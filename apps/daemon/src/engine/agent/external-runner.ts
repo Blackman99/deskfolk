@@ -23,7 +23,7 @@ import { AGENT_KINDS, type BotRunner, type CustomAgent, type Turn } from "@real-
 import { assembleAgentTurnInput, type AgentInputPart } from "../../context";
 import { memoryDigest } from "../../context/memory-digest";
 import type { ToolCall } from "../../completions";
-import { recordLiveProc } from "../../live-procs";
+import { GROUP_STOP_GRACE_MS, recordLiveProc } from "../../live-procs";
 import { INTERRUPT_FLAG, OWN_FILE_TOOLS, builtinTools, type ChatTool, type FailKind } from "../../prompts";
 import { agentSystemPrompt } from "../../prompts/agent-system";
 import { editedToolDescription, promptPage, turnPromptTextsIn } from "../../prompts/book";
@@ -514,7 +514,14 @@ export async function runExternalSession(input: {
       }
     }
     killsTree(child);
-    const stop = () => child.kill("SIGTERM");
+    const stop = () => {
+      child.kill("SIGTERM");
+      const force = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, GROUP_STOP_GRACE_MS);
+      force.unref?.();
+      child.once("exit", () => clearTimeout(force));
+    };
     if (live.abort.signal.aborted) stop();
     else live.abort.signal.addEventListener("abort", stop, { once: true });
     return child;
@@ -556,7 +563,17 @@ export async function runExternalSession(input: {
       writeFileSync(path, content);
     },
     runCommand(command, args, options) {
-      return runTerminal(spawnRecorded, command, args, options);
+      let touchedAt = Date.now();
+      return runTerminal(spawnRecorded, command, args, options, () => {
+        const now = Date.now();
+        if (now - touchedAt < 30_000) return;
+        touchedAt = now;
+        try {
+          store.touchTurn(turnId);
+        } catch {
+          // the turn may have already closed
+        }
+      });
     },
     spawn: spawnRecorded,
     emit: (event) => onEvent(event),
@@ -720,7 +737,9 @@ export async function runExternalSession(input: {
 
   // --- the session ---------------------------------------------------------------------------
   if (!active(turnId, live)) return;
-  live.streaming = true;
+  // Local agent sessions have no client-enforced time limit, so leave `live.streaming` unset:
+  // `sweepStalledTurns` watches them under `AGENT_STALE_TURN_MS` while every event touches the row.
+  store.touchTurn(turnId);
   publishTurn(store.getTurn(turnId), "");
   let startError: unknown = null;
   try {
@@ -737,7 +756,6 @@ export async function runExternalSession(input: {
     });
     await Promise.race([endedPromise, new Promise<void>((resolve) => live.abort.signal.addEventListener("abort", () => resolve(), { once: true }))]);
   }
-  live.streaming = false;
   live.sendNow = undefined;
   // However it ended (a Stop included), what the agent still reports from here changes nothing.
   const stoppedHere = live.abort.signal.aborted;
@@ -787,6 +805,7 @@ function runTerminal(
   command: string,
   args: string[],
   options: { cwd: string; env: Record<string, string>; outputByteLimit: number | null },
+  onOutput?: () => void,
 ): AppTerminal {
   const limit = options.outputByteLimit && options.outputByteLimit > 0 ? options.outputByteLimit : TERMINAL_OUTPUT_MAX;
   // A command handed over as one string (Grok's `bash -lc '…'`) runs through the shell it names.
@@ -796,6 +815,7 @@ function runTerminal(
   let truncated = false;
   let exit: { exitCode: number | null; signal: string | null } | null = null;
   const take = (chunk: Buffer | string) => {
+    onOutput?.();
     output += typeof chunk === "string" ? chunk : chunk.toString("utf8");
     if (Buffer.byteLength(output) > limit) {
       truncated = true;

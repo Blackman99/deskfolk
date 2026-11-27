@@ -453,3 +453,35 @@ test("an option is set to a value it offers, read in any case, or to what was as
   expect(usageOf({ inputTokens: 0, outputTokens: 0 })).toBeNull();
   expect(usageOf(undefined)).toBeNull();
 });
+
+test("the stale sweep closes a wedged external agent turn on the first pass after the agent idle limit and kills its child", async () => {
+  const h = await harness([[{ say: "正在检查远端状态。" }, { hang: true }]]);
+  const done = h.post("查一下远端队列");
+  // Wait until the agent has streamed its partial and is sitting inside { hang: true }.
+  for (let i = 0; i < 200 && !h.events.some((event) => event.event === "turn.upsert" && event.partial_text === "正在检查远端状态。"); i++) {
+    await Bun.sleep(20);
+  }
+  const running = h.store.listLiveTurns({ sessionId: h.session });
+  expect(running).toHaveLength(1);
+  const turn = running[0]!;
+  const last = Date.parse(turn.last_activity_at);
+
+  // 25 minutes of silence is past the hop-loop limit (20 min) but still inside a local agent's
+  // 60-minute ceiling, so long silent commands or GPU queues are left alone.
+  h.engine.sweepStalledTurns(new Date(last + 25 * 60_000));
+  expect(h.store.getTurn(turn.id).status).toBe("running");
+
+  // Past 60 minutes with no activity, the very first sweep closes the turn as stuck and aborts the child.
+  h.engine.sweepStalledTurns(new Date(last + 61 * 60_000));
+  expect(h.store.getTurn(turn.id).status).toBe("completed");
+  expect(h.lines("system")).toContain("这一轮没写完：卡住了，很久没有任何进展");
+  const route = h.store.db.query<{ outcome: string | null; fail_kind: string | null }, [string]>(
+    "SELECT outcome, fail_kind FROM turn_route_decisions WHERE turn_id = ?",
+  ).get(turn.id);
+  expect(route).toEqual({ outcome: "failed", fail_kind: "stuck" });
+  await done;
+  // The spawned agent process exits promptly once aborted.
+  const liveProcs = () => h.store.db.query<{ pid: number }, []>("SELECT pid FROM live_procs").all();
+  for (let i = 0; i < 200 && liveProcs().length > 0; i++) await Bun.sleep(20);
+  expect(liveProcs()).toEqual([]);
+}, 15_000);

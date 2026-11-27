@@ -987,11 +987,23 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       return null;
     }
     if (!active(turnId, live)) return null;
-    live.streaming = true;
+    // Claude Agent sessions have no client-enforced time limit, so leave `live.streaming` unset:
+    // `sweepStalledTurns` watches them under `AGENT_STALE_TURN_MS` while every SDK message touches the row.
+    store.touchTurn(turnId);
     publishTurn(store.getTurn(turnId), "");
     let iterationError: unknown = null;
+    const onAbort = () => {
+      end();
+      try {
+        session?.close();
+      } catch {
+        // already over
+      }
+    };
+    live.abort.signal.addEventListener("abort", onAbort, { once: true });
     try {
       session = query({ prompt: input.iterable, options, deskfolk: bridge });
+      if (live.abort.signal.aborted) onAbort();
       for await (const message of session) {
         store.touchTurn(turnId);
         // A card waiting on you is still the segment's: Claude Code reports a call still running
@@ -1006,7 +1018,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     } catch (error) {
       iterationError = error;
     } finally {
-      live.streaming = false;
+      live.abort.signal.removeEventListener("abort", onAbort);
       input.close();
       try {
         session?.close();

@@ -189,6 +189,13 @@ export function createLifecycle(deps: LifecycleDeps): Lifecycle {
    * bounds it (hop-limits.ts), and on a slow model that can be longer than this.
    */
   const STALE_TURN_MS = 20 * 60_000;
+  /**
+   * Local agents (Claude Code, Codex, Antigravity, Grok, ACP) run their own commands and background
+   * tasks without streaming intermediate output over the protocol (long GPU queues/renders can sit
+   * silent for 30–40 min), so they get a wider ceiling than the app's own loop — never an unbounded
+   * pass, since a wedged child process inside the agent can otherwise hold the turn open forever.
+   */
+  const AGENT_STALE_TURN_MS = 60 * 60_000;
 
   function startTurn(
     sessionId: string,
@@ -676,18 +683,22 @@ export function createLifecycle(deps: LifecycleDeps): Lifecycle {
     for (const turn of store.listLiveTurns()) {
       // waiting_approval and waiting_ask are waiting on you, so they never go stale.
       if (turn.status !== "running") continue;
+      const live = lives.get(turn.id);
       // A completion in flight has its own time limit, which the client enforces.
-      if (lives.get(turn.id)?.streaming) continue;
+      if (live?.streaming) continue;
       // A shut lid froze the turn along with everything else; that is not a turn getting nowhere.
       const last = Date.parse(turn.last_activity_at);
       const idle = at.getTime() - last - wake.sleptBetween(last, at.getTime());
-      if (idle < STALE_TURN_MS) continue;
-      abortLive(turn.id);
+      const limit = live?.agent ? AGENT_STALE_TURN_MS : STALE_TURN_MS;
+      if (idle < limit) continue;
+      // Fail the turn before aborting its live handle: failTurn skips an already-aborted turn,
+      // which would otherwise leave the row `running` until the next sweep after `live` unwinds.
       try {
         failTurn(turn.id, "stuck");
       } catch {
         // the turn or the store is already gone; the next boot still closes the row
       }
+      abortLive(turn.id);
     }
   }
 

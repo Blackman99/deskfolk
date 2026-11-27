@@ -930,3 +930,31 @@ test("steps of your own stand around Claude Code's calls too: a rule refuses one
   expect(uses[1]).toMatchObject({ allowed: true });
   expect(uses[1]!.after).toContain("lint: src/a.ts");
 });
+
+test("the stale sweep closes a wedged Claude Agent turn on the first pass after the agent idle limit and aborts the session", async () => {
+  let atWork!: () => void;
+  const working = new Promise<void>((resolve) => { atWork = resolve; });
+  let releaseHang!: () => void;
+  const hang = new Promise<void>((resolve) => { releaseHang = resolve; });
+  const h = await harness(async function* ({ options }) {
+    atWork();
+    options.abortController?.signal.addEventListener("abort", () => releaseHang(), { once: true });
+    await hang;
+  });
+  const done = h.post("帮我看一下");
+  await working;
+  const running = h.store.listLiveTurns({ sessionId: h.session });
+  expect(running).toHaveLength(1);
+  const turn = running[0]!;
+  const last = Date.parse(turn.last_activity_at);
+
+  h.engine.sweepStalledTurns(new Date(last + 25 * 60_000));
+  expect(h.store.getTurn(turn.id).status).toBe("running");
+
+  h.engine.sweepStalledTurns(new Date(last + 61 * 60_000));
+  expect(h.store.getTurn(turn.id).status).toBe("completed");
+  expect(h.lines("system")).toContain("这一轮没写完：卡住了，很久没有任何进展");
+  expect(h.seen.options?.abortController?.signal.aborted).toBe(true);
+  await done;
+  expect(h.seen.closed).toBe(true);
+});
