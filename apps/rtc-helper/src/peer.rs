@@ -133,8 +133,7 @@ impl PeerConnectionEventHandler for Handler {
                 }
                 let video_claimed = self.video_claimed.clone();
                 tokio::spawn(async move {
-                    bridge_video(channel).await;
-                    video_claimed.store(false, Ordering::SeqCst);
+                    bridge_video(channel, video_claimed).await;
                 });
                 return;
             }
@@ -363,9 +362,17 @@ fn sibling_screen_helper() -> Option<std::path::PathBuf> {
 /// Ending this bridge kills the capture helper and closes only the `video` channel, leaving the
 /// peer connection and RFB channel alive for seamless fallback.
 #[cfg(target_os = "macos")]
-async fn bridge_video(channel: Arc<dyn DataChannel>) {
+async fn bridge_video(channel: Arc<dyn DataChannel>, video_claimed: Arc<AtomicBool>) {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+
+    struct ReleaseClaim(Arc<AtomicBool>);
+    impl Drop for ReleaseClaim {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let claim_guard = ReleaseClaim(video_claimed);
 
     loop {
         match channel.poll().await {
@@ -450,6 +457,9 @@ async fn bridge_video(channel: Arc<dyn DataChannel>) {
         _ = to_helper => {}
     }
     let _ = child.kill();
+    // Release the claim right after killing the helper so an immediate H.264 fallback retry
+    // from the phone is never rejected while we reap the exited child.
+    drop(claim_guard);
     let _ = child.wait();
 }
 
@@ -557,6 +567,135 @@ mod tests {
             "the channel never carried the greeting and the echo"
         );
         assert_eq!(received, b"RFB 003.889\nRFB 003.008\n");
+        peer.close().await;
+        let _ = phone.close().await;
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn opens_secondary_video_channel_after_rfb_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Mimic real macOS screensharingd ARD (type 30) handshake -> SecurityResult OK -> ServerInit
+            socket.write_all(b"RFB 003.889\n").await.unwrap();
+            let mut buf = [0u8; 64];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket.write_all(&[4, 30, 33, 36, 35]).await.unwrap();
+            let _ = socket.read(&mut buf).await.unwrap(); // chosen=30
+            let mut ard = vec![0, 2, 0, 8];
+            ard.extend([1u8; 16]);
+            socket.write_all(&ard).await.unwrap();
+            let _ = socket.read(&mut buf).await.unwrap(); // client creds
+            socket.write_all(&[0, 0, 0, 0]).await.unwrap(); // SecurityResult OK
+            let _ = socket.read(&mut buf).await.unwrap(); // ClientInit
+            let mut init = vec![0u8; 24];
+            init[23] = 3;
+            init.extend_from_slice(b"Mac");
+            socket.write_all(&init).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        });
+
+        let (gathered_tx, mut gathered_rx) = mpsc::channel(1);
+        let settings = SettingEngineBuilder::new()
+            .with_include_loopback_candidate(true)
+            .build();
+        let phone = PeerConnectionBuilder::new()
+            .with_configuration(RTCConfigurationBuilder::new().build())
+            .with_setting_engine(settings)
+            .with_handler(Arc::new(Gathered(gathered_tx)))
+            .with_udp_addrs(vec!["127.0.0.1:0".to_string()])
+            .build()
+            .await
+            .unwrap();
+        let rfb = phone.create_data_channel(CHANNEL_LABEL, None).await.unwrap();
+        let offer = phone.create_offer(None).await.unwrap();
+        phone.set_local_description(offer).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(5), gathered_rx.recv()).await;
+        let sdp = phone.local_description().await.unwrap().sdp;
+
+        let peer = answer(
+            Offer { sdp, ice_servers: vec![] },
+            Options {
+                udp_addrs: vec!["127.0.0.1:0".into()],
+                include_loopback: true,
+                target,
+                gather_timeout: Duration::from_secs(2),
+            },
+            Output::new(tokio::io::sink()),
+        )
+        .await
+        .unwrap();
+        phone
+            .set_remote_description(RTCSessionDescription::answer(peer.answer.clone()).unwrap())
+            .await
+            .unwrap();
+
+        // Complete ARD handshake over `rfb` channel
+        let mut stage = 0u8;
+        let mut acc = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(ev) = rfb.poll().await {
+                if let DataChannelEvent::OnMessage(m) = ev {
+                    acc.extend_from_slice(&m.data);
+                    if stage == 0 && acc.len() >= 12 {
+                        rfb.send(BytesMut::from(&b"RFB 003.008\n"[..])).await.unwrap();
+                        acc.drain(..12);
+                        stage = 1;
+                    }
+                    if stage == 1 && acc.len() >= 5 {
+                        rfb.send(BytesMut::from(&[30u8][..])).await.unwrap();
+                        acc.drain(..5);
+                        stage = 2;
+                    }
+                    if stage == 2 && acc.len() >= 20 {
+                        rfb.send(BytesMut::from(&[0u8; 4][..])).await.unwrap();
+                        acc.drain(..20);
+                        stage = 3;
+                    }
+                    if stage == 3 && acc.len() >= 4 {
+                        rfb.send(BytesMut::from(&[1u8][..])).await.unwrap();
+                        acc.drain(..4);
+                        stage = 4;
+                    }
+                    if stage == 4 && acc.len() >= 27 {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("rfb handshake should finish");
+
+        // Now dynamically open secondary `video` channel WITHOUT renegotiation
+        let video = phone.create_data_channel(VIDEO_CHANNEL_LABEL, None).await.unwrap();
+        let mut got_hello = false;
+        let outcome = tokio::time::timeout(Duration::from_secs(8), async {
+            while let Some(ev) = video.poll().await {
+                match ev {
+                    DataChannelEvent::OnOpen => {
+                        // Send CLIENT_HELLO (type 0x10)
+                        let payload = br#"{"v":2,"maxW":1280,"maxH":720,"codecs":["h264"]}"#;
+                        let mut frame = Vec::with_capacity(5 + payload.len());
+                        frame.push(0x10);
+                        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+                        frame.extend_from_slice(payload);
+                        let _ = video.send(BytesMut::from(&frame[..])).await;
+                    }
+                    DataChannelEvent::OnMessage(m) => {
+                        if !m.data.is_empty() && m.data[0] == 0x01 {
+                            got_hello = true;
+                            break;
+                        }
+                    }
+                    DataChannelEvent::OnClose => break,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        assert!(outcome.is_ok() && got_hello, "secondary video channel must open and deliver HELLO (0x01)");
         peer.close().await;
         let _ = phone.close().await;
     }

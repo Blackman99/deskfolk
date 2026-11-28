@@ -139,12 +139,12 @@ impl Framebuffer {
 
     /// Packs changed 256x256 tiles as raw RGBA into a big-endian binary buffer:
     /// `[count:u32be]` followed by `[x:u32be][y:u32be][w:u32be][h:u32be][rgba: w*h*4]` per tile.
-    /// When `max_bytes > 0`, stops after exceeding the budget while always taking at least one tile
+    /// When `max_bytes > 0`, stops before exceeding the budget while always taking at least one tile
     /// so forward progress is guaranteed.
     pub fn take_dirty_rgba(&mut self, max_bytes: usize) -> Vec<u8> {
         let mut selected: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
         let mut payload_bytes = 0usize;
-        for ty in 0..self.tiles_y {
+        'rows: for ty in 0..self.tiles_y {
             for tx in 0..self.tiles_x {
                 let slot = ty * self.tiles_x + tx;
                 if !self.dirty[slot] {
@@ -154,14 +154,11 @@ impl Framebuffer {
                 let (w, h) = (TILE.min(self.w - x), TILE.min(self.h - y));
                 let entry_bytes = 16 + w * h * 4;
                 if max_bytes > 0 && !selected.is_empty() && payload_bytes + entry_bytes > max_bytes {
-                    break;
+                    break 'rows;
                 }
                 self.dirty[slot] = false;
                 payload_bytes += entry_bytes;
                 selected.push((slot, x, y, w, h));
-            }
-            if max_bytes > 0 && !selected.is_empty() && payload_bytes >= max_bytes {
-                break;
             }
         }
         if selected.is_empty() {
@@ -222,5 +219,50 @@ impl Framebuffer {
             }
         }
         bmp
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn take_dirty_rgba_drains_full_5k_framebuffer_in_row_order_without_skipping() {
+        let mut fb = Framebuffer::empty();
+        fb.resize(5120, 2880);
+        fb.fill_rect(0, 0, 5120, 2880, [12, 34, 56]);
+        let budget = 6 * 1024 * 1024;
+        let mut seen = Vec::new();
+        let mut passes = 0usize;
+        loop {
+            let chunk = fb.take_dirty_rgba(budget);
+            if chunk.is_empty() {
+                break;
+            }
+            passes += 1;
+            let count = u32::from_be_bytes(chunk[0..4].try_into().unwrap()) as usize;
+            assert!(count > 0);
+            let mut pos = 4usize;
+            for _ in 0..count {
+                let x = u32::from_be_bytes(chunk[pos..pos + 4].try_into().unwrap()) as usize;
+                let y = u32::from_be_bytes(chunk[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                let w = u32::from_be_bytes(chunk[pos + 8..pos + 12].try_into().unwrap()) as usize;
+                let h = u32::from_be_bytes(chunk[pos + 12..pos + 16].try_into().unwrap()) as usize;
+                pos += 16 + w * h * 4;
+                seen.push((x, y, w, h));
+            }
+            assert_eq!(pos, chunk.len());
+            assert!(passes <= 32, "drain should complete in bounded passes");
+        }
+        // 5120/256 = 20 columns, ceil(2880/256) = 12 rows => 240 tiles total, strictly in (y, x) order.
+        assert_eq!(seen.len(), 240);
+        assert!(passes >= 10);
+        for i in 1..seen.len() {
+            assert!(
+                (seen[i - 1].1, seen[i - 1].0) < (seen[i].1, seen[i].0),
+                "tiles must drain strictly in row-major order"
+            );
+        }
+        assert!(fb.take_dirty_rgba(budget).is_empty());
     }
 }

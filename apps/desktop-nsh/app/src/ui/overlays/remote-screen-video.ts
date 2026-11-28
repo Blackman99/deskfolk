@@ -243,26 +243,25 @@ export class VideoStreamPlayer {
         return false;
       }
     }
-    try {
-      this.#decoder.configure({
-        codec: cfg.codecString,
-        description: cfg.description,
-        codedWidth: cfg.width,
-        codedHeight: cfg.height,
-        hardwareAcceleration: "prefer-hardware",
-        optimizeForLatency: true,
-        colorSpace: {
-          primaries: "bt709",
-          transfer: "iec61966-2-1",
-          matrix: "bt709",
-          fullRange: false,
-        },
-      });
-      this.#waitingKeyframe = true;
-      return true;
-    } catch {
-      return false;
+    const base: VideoDecoderConfig = {
+      codec: cfg.codecString,
+      description: cfg.description,
+      codedWidth: cfg.width,
+      codedHeight: cfg.height,
+      optimizeForLatency: true,
+    };
+    // Omit explicit `colorSpace` override so Android MediaCodec / Chrome use the bitstream's own
+    // BT.709 / sRGB VUI headers instead of rejecting `iec61966-2-1` on hardware profiles.
+    for (const hw of ["prefer-hardware", "no-preference"] as const) {
+      try {
+        this.#decoder.configure({ ...base, hardwareAcceleration: hw });
+        this.#waitingKeyframe = true;
+        return true;
+      } catch {
+        // Try softer hardware acceleration preference before giving up.
+      }
     }
+    return false;
   }
 
   #onConfig(cfg: VideoConfigMsg): void {
@@ -396,8 +395,8 @@ export class VideoStreamPlayer {
               srcW: videoFrame.displayWidth,
               srcH: videoFrame.displayHeight,
             };
-      this.canvas.drawVideo(videoFrame, placement, false);
-      if (!this.#active) this.#setActive(true);
+      const drawn = this.canvas.drawVideo(videoFrame, placement, false);
+      if (drawn && !this.#active) this.#setActive(true);
     } finally {
       videoFrame.close();
     }

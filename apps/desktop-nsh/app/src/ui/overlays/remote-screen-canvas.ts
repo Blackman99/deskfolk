@@ -161,6 +161,8 @@ export class ScreenCanvas {
     canvas.style.position = "absolute";
     canvas.style.left = "0";
     canvas.style.top = "0";
+    canvas.style.maxWidth = "none";
+    canvas.style.maxHeight = "none";
     canvas.style.transformOrigin = "0 0";
     canvas.style.pointerEvents = "none";
     canvas.style.willChange = "transform";
@@ -229,8 +231,10 @@ export class ScreenCanvas {
     vc.style.position = "absolute";
     vc.style.left = "0";
     vc.style.top = "0";
-    vc.style.width = "100%";
-    vc.style.height = "100%";
+    vc.style.maxWidth = "none";
+    vc.style.maxHeight = "none";
+    vc.style.width = this.#stage.w > 0 ? `${this.#stage.w}px` : "100%";
+    vc.style.height = this.#stage.h > 0 ? `${this.#stage.h}px` : "100%";
     vc.style.pointerEvents = "none";
     vc.style.display = "none";
     const size = this.deviceStageSize(this.#stage, this.#dpr);
@@ -263,6 +267,8 @@ export class ScreenCanvas {
     if (this.#canvas.width !== w || this.#canvas.height !== h) {
       this.#canvas.width = w;
       this.#canvas.height = h;
+      this.#canvas.style.width = `${w}px`;
+      this.#canvas.style.height = `${h}px`;
       this.#ctx.imageSmoothingEnabled = true;
       this.#ctx.imageSmoothingQuality = "high";
       this.#applyTransform();
@@ -273,7 +279,13 @@ export class ScreenCanvas {
   /** Applies zoom/pan to the RFB canvas (CSS transform) and repaints the video snapshot if active. */
   setBox(box: Box | null, stage?: Size, dpr?: number): void {
     this.#box = box;
-    if (stage && stage.w > 0 && stage.h > 0) this.#stage = stage;
+    if (stage && stage.w > 0 && stage.h > 0) {
+      this.#stage = stage;
+      if (this.#videoCanvas) {
+        this.#videoCanvas.style.width = `${stage.w}px`;
+        this.#videoCanvas.style.height = `${stage.h}px`;
+      }
+    }
     if (dpr && dpr > 0) this.#dpr = dpr;
     if (this.#stage.w > 0 && this.#stage.h > 0 && (this.#deviceW === 0 || this.#deviceH === 0)) {
       this.#updateDeviceSize(Math.round(this.#stage.w * this.#dpr), Math.round(this.#stage.h * this.#dpr));
@@ -325,6 +337,8 @@ export class ScreenCanvas {
       vc.width = targetSize.w;
       vc.height = targetSize.h;
     }
+    vc.style.width = `${stage.w}px`;
+    vc.style.height = `${stage.h}px`;
 
     const scaleX = vc.width / stage.w;
     const scaleY = vc.height / stage.h;

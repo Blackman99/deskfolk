@@ -319,9 +319,9 @@ func applyViewport(_ vp: ViewportRequest, forceKey: Bool) {
     liveSource?.update(config: currentConfig)
     patternSource?.update(config: currentConfig)
   } else {
+    liveSource?.setInitialConfig(currentConfig)
+    patternSource?.setInitialConfig(currentConfig)
     startCaptureOnce()
-    liveSource?.update(config: currentConfig)
-    patternSource?.update(config: currentConfig)
   }
 }
 

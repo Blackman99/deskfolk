@@ -216,6 +216,9 @@ export class ScreenController {
     const mounted = this.canvas.mount("screen-surface", this.#dpr);
     const active = mounted && (this.#session ? this.#session.attachCanvas(this.canvas) : true);
     this.usingCanvas.set(active);
+    if (mounted && this.phase() === "live" && this.#session && this.#connection && !this.#video && !this.#videoStarting) {
+      this.#scheduleVideoStart(this.#session, this.#connection, 0);
+    }
   }
 
   /**
@@ -328,11 +331,22 @@ export class ScreenController {
     if (this.#video || this.#videoStarting || this.#session !== session || this.#gone) return;
     if (this.#isAllDisplaysView()) {
       this.videoReason.set("all_displays");
-      this.hud.set("RFB");
+      this.hud.set("RFB · all-displays");
       return;
     }
-    if (!opened.openVideo || !this.canvas.mounted || !webCodecsAvailable()) {
-      this.hud.set(this.usingCanvas() ? "RFB" : null);
+    if (!opened.openVideo) {
+      this.videoReason.set("no_video_offer");
+      this.hud.set(this.usingCanvas() ? "RFB · no-video-offer" : null);
+      return;
+    }
+    if (!this.canvas.mounted) {
+      this.videoReason.set("no_canvas");
+      this.hud.set(null);
+      return;
+    }
+    if (!webCodecsAvailable()) {
+      this.videoReason.set("no_webcodecs");
+      this.hud.set("RFB · no-webcodecs");
       return;
     }
     this.#videoStarting = true;
@@ -348,9 +362,11 @@ export class ScreenController {
       const channel = await opened.openVideo();
       if (!channel || this.#session !== session || this.#gone) {
         channel?.close();
-        this.hud.set(this.usingCanvas() ? "RFB" : null);
+        this.videoReason.set("open_video_failed");
+        this.hud.set(this.usingCanvas() ? "RFB · open-video-failed" : null);
         return;
       }
+      this.hud.set(`VIDEO · ${transport}`);
       const initialVp = stage.w && stage.h && frame ? this.#buildViewport(stage, frame) : undefined;
       const player = new VideoStreamPlayer(
         channel,
@@ -367,7 +383,7 @@ export class ScreenController {
               session.setVideoPaused(true);
             } else {
               if (reason) this.videoReason.set(reason);
-              this.hud.set(reason ? `RFB (${reason})` : "RFB");
+              this.hud.set(reason ? `RFB · ${reason}` : "RFB");
               this.#beginRfbReveal();
               session.setVideoPaused(false);
             }
@@ -386,7 +402,8 @@ export class ScreenController {
             this.#allowHevc = false;
             this.videoActive.set(false);
             this.videoReason.set("hevc_fallback_h264");
-            this.#scheduleVideoStart(session, opened, 100);
+            this.hud.set("VIDEO · h264-retry");
+            this.#scheduleVideoStart(session, opened, 350);
           },
           onClosed: () => {
             if (this.#video !== player) return;
@@ -509,6 +526,7 @@ export class ScreenController {
         return;
       case "resized":
         this.#onSize(event.width, event.height);
+        if (this.canvas.mounted) this.usingCanvas.set(session.attachCanvas(this.canvas));
         this.scheduleServerScale();
         return;
       case "surface":

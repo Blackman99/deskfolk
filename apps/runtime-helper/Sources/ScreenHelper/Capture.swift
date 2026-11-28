@@ -63,6 +63,10 @@ final class ScreenCaptureSource: NSObject, SCStreamOutput, SCStreamDelegate {
     super.init()
   }
 
+  func setInitialConfig(_ next: CaptureConfig) {
+    self.config = next
+  }
+
   func start() {
     if !CGPreflightScreenCaptureAccess() {
       onStatus("rfb_only", "no_permission")
@@ -268,6 +272,10 @@ final class TestPatternSource {
     self.config = initial
     self.onFrame = onFrame
     self.onStatus = onStatus
+  }
+
+  func setInitialConfig(_ next: CaptureConfig) {
+    self.config = next
   }
 
   func start() {

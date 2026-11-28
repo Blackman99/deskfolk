@@ -336,8 +336,10 @@ export class ScreenSession {
           const drawMs = performance.now() - t0;
           const prev = untracked(() => this.metrics());
           this.metrics.set({ ...prev, drawMs: Math.round(drawMs * 10) / 10, dirtyBlocks: blocks, renderer: "canvas" });
-          // If we hit the per-frame budget, schedule another pass on the next frame for remaining tiles.
-          if (packed.byteLength >= CANVAS_DIRTY_BUDGET) this.#scheduleDraw();
+          // Keep draining on the next frame until takeDirtyRgba returns 0 bytes. Checking
+          // `packed.byteLength >= CANVAS_DIRTY_BUDGET` missed partial chunks because take_dirty_rgba
+          // stops strictly before exceeding the budget, leaving 5K/Retina screens stuck on row 0.
+          if (blocks > 0) this.#scheduleDraw();
         }
         return;
       }
