@@ -18,7 +18,7 @@ import { PointerOut } from "../../m/overlays/screen-pointer.ts";
 import type { Modifier } from "../../m/overlays/remote-screen-keys.ts";
 import { actualZoom, boxFor, keepShown, maxZoom, zoomAround, type Size, type ZoomView } from "../../m/overlays/screen-zoom.ts";
 import type { ViewportParams } from "../../m/remote/video-wire.ts";
-import { desiredServerScale, ScreenCanvas } from "./remote-screen-canvas.ts";
+import { ScreenCanvas } from "./remote-screen-canvas.ts";
 import { ScreenSession, type ScreenEvent } from "./remote-screen-session.ts";
 import { probeSupportedCodecs, VideoStreamPlayer, webCodecsAvailable, type VideoTelemetry } from "./remote-screen-video.ts";
 
@@ -222,13 +222,17 @@ export class ScreenController {
   }
 
   /**
-   * Schedules a leading + trailing throttled (180 ms) Apple `SetServerScaling` (`0x08`) or
-   * `video-v1` RoI viewport update so continuous pinch/pan gestures sharpen immediately instead
-   * of waiting until the finger lifts.
+   * Schedules a leading + trailing throttled (180 ms) `video-v1` RoI viewport update so continuous
+   * pinch/pan gestures sharpen immediately instead of waiting until the finger lifts.
+   *
+   * Note: macOS RFB stays at native `scale = 1.0` (never sending Apple `SetServerScaling` 0x08)
+   * because hardware video (`real-bot-screen`) handles all downscaling/RoI while RFB carries
+   * 1:1 unscaled pointer input without coordinate drift.
    */
   scheduleServerScale(dpr?: number, immediate = false): void {
     if (dpr !== undefined && dpr > 0) this.#dpr = dpr;
     if (this.options.host !== "mac" || !this.#session || this.phase() !== "live") return;
+    if (!this.#video || !this.videoActive()) return;
     const run = () => {
       this.#scaleTimer = null;
       this.#lastScaleSentAt = Date.now();
@@ -237,10 +241,7 @@ export class ScreenController {
       if (!frame || !stage.w || !stage.h || !this.#session || this.phase() !== "live") return;
       if (this.#video && this.videoActive()) {
         this.#video.sendViewport(this.#buildViewport(stage, frame));
-        return;
       }
-      const next = desiredServerScale(stage, frame, this.view().zoom, this.#dpr, this.smooth());
-      this.#session.setScale(next);
     };
     const elapsed = Date.now() - this.#lastScaleSentAt;
     if (immediate || elapsed >= 180) {
@@ -451,12 +452,11 @@ export class ScreenController {
       this.#connection = opened;
       this.route.set(opened.mode);
       this.#smoothAnswer = opened.smooth;
-      const initialScale = this.options.host === "mac" && this.smooth() ? 0.5 : undefined;
       const session = new ScreenSession(
         opened.channel,
         (event) => this.#onEvent(session, event),
         loadDisplayChoice(),
-        initialScale,
+        undefined,
         this.canvas,
       );
       if (this.options.host !== "mac" && opened.mode === "direct") {
@@ -516,9 +516,9 @@ export class ScreenController {
         }
         if (this.#connection) {
           this.#watchTransfer(this.#connection);
-          // Wait briefly for Apple's initial display layout (`displays` event with asking=false)
-          // so CLIENT_HELLO captures the right displayId on frame 1 instead of restarting the stream.
-          this.#scheduleVideoStart(session, this.#connection, event.awaitingLayout ? 600 : 0);
+          // Wait for Apple's initial display layout (`displays` with asking=false fires immediately
+          // at 0ms when ready) so frame size and displayId settle before capture starts.
+          this.#scheduleVideoStart(session, this.#connection, event.awaitingLayout ? 1500 : 0);
         }
         return;
       case "update":
