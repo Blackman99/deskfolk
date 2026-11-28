@@ -305,7 +305,7 @@ export class RemoteApi extends ApiBase<PendingRemote> {
     this.features = {};
     try {
       const answer = await transport.rpc({ v: 1, id: ulid(), method: "POST", path: "/remote/features", body: { compress: ["deflate-raw"] } });
-      if (answer.status === 200 && answer.body && typeof answer.body === "object") this.features = answer.body as { screen?: unknown; host?: unknown };
+      if (answer.status === 200 && answer.body && typeof answer.body === "object") this.features = answer.body as { screen?: unknown; screenVideo?: unknown; host?: unknown };
     } catch {
       // Answers stay uncompressed, and the Mac offers nothing else this link knows of.
     }
@@ -329,6 +329,10 @@ export class RemoteApi extends ApiBase<PendingRemote> {
   get screenOffered(): boolean {
     return this.features.screen === "rfb-v1";
   }
+  /** Whether the Mac also offers hardware-encoded `video-v1` streaming beside RFB. */
+  get screenVideoOffered(): boolean {
+    return (this.features as { screenVideo?: unknown }).screenVideo === "video-v1";
+  }
   /** Which computer that screen is: a Windows PC or a Linux desktop behind a VNC server, or (what older daemons are) a Mac. */
   get screenHost(): "mac" | "windows" | "linux" {
     const host = this.features.host;
@@ -342,6 +346,9 @@ export class RemoteApi extends ApiBase<PendingRemote> {
   }
   async screenTunnel(sessionId: string): ReturnType<ScreenApi["screenTunnel"]> {
     return this.screenCall("/remote/screen/tunnel", { session_id: sessionId });
+  }
+  async screenVideoTunnel(sessionId: string): Promise<{ tunnel_id: number }> {
+    return this.screenCall("/remote/screen/video-tunnel", { session_id: sessionId });
   }
   /** The page's keepalive; the Mac ends a session it stops hearing from. */
   async screenStatus(sessionId: string): Promise<{ mode: string }> {

@@ -6,6 +6,7 @@ test("the native resource list is per-OS: Windows ships no Swift helper or crede
     "real-bot-daemon",
     "real-bot-runtime-helper",
     "real-bot-pty",
+    "real-bot-screen",
     "libRemoteCredentials.dylib",
     "real-bot-rtc",
   ]);

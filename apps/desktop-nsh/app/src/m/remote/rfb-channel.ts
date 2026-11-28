@@ -74,8 +74,10 @@ abstract class HeldChannel implements ScreenChannel {
     if (!handler) return;
     while (this.#held.length) {
       const bytes = this.#held.shift()!;
-      handler({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer });
+      // Acknowledge before synchronous RFB decode runs so the Mac keeps refilling the relay window
+      // in parallel with decoding rather than stalling for a full decode + RTT cycle.
       this.consumed(bytes.length);
+      handler({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer });
     }
   }
 
@@ -177,17 +179,25 @@ export class TunnelChannel extends HeldChannel {
   }
 }
 
-/** The remote screen straight to the Mac: the data channel `real-bot-rtc` answered. */
+/** The remote screen straight to the Mac: a data channel `real-bot-rtc` answered. */
 export class PeerChannel extends HeldChannel {
-  constructor(private readonly channel: RTCDataChannel, private readonly connection: RTCPeerConnection) {
+  #onState: () => void;
+
+  constructor(
+    private readonly channel: RTCDataChannel,
+    private readonly connection: RTCPeerConnection,
+    /** When false (secondary `video` channel), closing this channel leaves the shared peer connection open. */
+    private readonly ownsConnection = true,
+  ) {
     super();
     channel.binaryType = "arraybuffer";
     channel.onmessage = (event: MessageEvent) => this.deliver(new Uint8Array(event.data as ArrayBuffer));
     channel.onclose = () => this.ended();
     channel.onerror = (event) => this.onerror?.(event);
-    connection.onconnectionstatechange = () => {
+    this.#onState = () => {
       if (connection.connectionState === "failed" || connection.connectionState === "closed") this.ended(false);
     };
+    connection.addEventListener("connectionstatechange", this.#onState);
   }
 
   send(data: ArrayBuffer | ArrayBufferView): void {
@@ -197,8 +207,11 @@ export class PeerChannel extends HeldChannel {
 
   close(): void {
     if (this.state === "closed") return;
+    this.connection.removeEventListener("connectionstatechange", this.#onState);
     try { this.channel.close(); } catch {}
-    try { this.connection.close(); } catch {}
+    if (this.ownsConnection) {
+      try { this.connection.close(); } catch {}
+    }
     this.ended();
   }
 }

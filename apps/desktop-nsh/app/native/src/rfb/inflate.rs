@@ -4,7 +4,7 @@
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
-const CHUNK: usize = 16 * 1024;
+const CHUNK: usize = 64 * 1024;
 
 #[derive(Default)]
 pub struct Inflator {
@@ -19,7 +19,7 @@ impl Inflator {
     /// Inflates everything `input` yields, failing past `cap` output bytes.
     pub fn inflate_all(&mut self, input: &[u8], cap: usize) -> Result<Vec<u8>, String> {
         let state = self.state.get_or_insert_with(|| InflateState::new_boxed(DataFormat::Zlib));
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(cap.min(256 * 1024));
         let mut pos = 0;
         loop {
             let start = out.len();

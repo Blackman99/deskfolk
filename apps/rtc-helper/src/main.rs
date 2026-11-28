@@ -17,6 +17,7 @@ mod display;
 mod output;
 mod peer;
 mod protocol;
+mod rfb_gate;
 mod sdp;
 
 use std::net::{Ipv4Addr, SocketAddr};

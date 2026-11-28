@@ -384,7 +384,7 @@ function packageRelease() {
     run(process.execPath, ["apps/desktop-nsh/scripts/build-native.ts", "--target", triple], { ...signing }, repo);
     cpSync(built, native, { recursive: true, filter: (p) => !p.endsWith(".gitkeep") });
   }
-  for (const name of ["real-bot-daemon", "real-bot-pty", "real-bot-runtime-helper", "real-bot-rtc", "libRemoteCredentials.dylib"]) {
+  for (const name of ["real-bot-daemon", "real-bot-pty", "real-bot-screen", "real-bot-runtime-helper", "real-bot-rtc", "libRemoteCredentials.dylib"]) {
     if (!existsSync(join(native, name))) throw new Error(`native/${name} is missing`);
   }
 

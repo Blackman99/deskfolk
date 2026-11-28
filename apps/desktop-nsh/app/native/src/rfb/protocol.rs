@@ -43,6 +43,11 @@ pub fn pixel_format() -> Vec<u8> {
 /// Only the encodings this client decodes, in noVNC's preference order; to a Mac (`apple`), also
 /// the two that make it report its displays.
 pub fn encodings(apple: bool) -> Vec<u8> {
+    encodings_with_quality(apple, QUALITY_LEVEL)
+}
+
+pub fn encodings_with_quality(apple: bool, quality: i32) -> Vec<u8> {
+    let q = quality.clamp(0, 9);
     let mut encs = vec![
         ENC_COPYRECT,
         ENC_TIGHT,
@@ -51,7 +56,7 @@ pub fn encodings(apple: bool) -> Vec<u8> {
         ENC_RRE,
         ENC_ZLIB,
         ENC_RAW,
-        PSEUDO_QUALITY_0 + QUALITY_LEVEL,
+        PSEUDO_QUALITY_0 + q,
         PSEUDO_COMPRESS_0 + COMPRESS_LEVEL,
         PSEUDO_DESKTOP_SIZE,
         PSEUDO_EXTENDED_DESKTOP_SIZE,
@@ -81,12 +86,31 @@ pub fn update_request(incremental: bool, w: usize, h: usize) -> Vec<u8> {
 /// checking the selected display's bounds, and sends nothing back, leaving the client waiting
 /// forever.
 pub fn auto_update(w: usize, h: usize) -> Vec<u8> {
+    auto_update_rect(0, 0, 0, w, h)
+}
+
+pub fn auto_update_rect(interval_us: u32, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
     let mut m = vec![0x09, 0, 0, 0];
-    m.extend_from_slice(&0u32.to_be_bytes());
-    m.extend_from_slice(&0u16.to_be_bytes());
-    m.extend_from_slice(&0u16.to_be_bytes());
+    m.extend_from_slice(&interval_us.to_be_bytes());
+    m.extend_from_slice(&(x.min(65535) as u16).to_be_bytes());
+    m.extend_from_slice(&(y.min(65535) as u16).to_be_bytes());
     m.extend_from_slice(&(w.min(65535) as u16).to_be_bytes());
     m.extend_from_slice(&(h.min(65535) as u16).to_be_bytes());
+    m
+}
+
+/// Turns off Apple's AutoFrameBufferUpdate (`interval = u32::MAX`) so RFB carries input only while
+/// the hardware video stream is active.
+pub fn stop_auto_update() -> Vec<u8> {
+    auto_update_rect(u32::MAX, 0, 0, 0, 0)
+}
+
+/// Apple's SetServerScaling (`0x08`): asks macOS Screen Sharing to downscale on the Mac before
+/// encoding (`scale` in `(0, 1]`).
+pub fn set_server_scaling(scale: f64) -> Vec<u8> {
+    let clamped = if scale.is_finite() { scale.clamp(0.1, 1.0) } else { 1.0 };
+    let mut m = vec![0x08, 0];
+    m.extend_from_slice(&clamped.to_be_bytes());
     m
 }
 

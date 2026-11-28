@@ -25,6 +25,8 @@ export interface TunnelSocket {
 
 type Tunnel = {
   socket: TunnelSocket;
+  /** Lower number = higher priority when sharing the link's window (`0` RFB, `1` video). */
+  priority: number;
   /** Bytes read from the socket, not yet sent. */
   backlog: Uint8Array[];
   backlogBytes: number;
@@ -40,6 +42,10 @@ type Tunnel = {
 /**
  * The byte streams one remote link carries as type 9 frames. Each is bound to a local socket the
  * daemon opened itself; which sockets those are is the caller's business, never the phone's.
+ *
+ * All open tunnels on one link share a single {@link TUNNEL_WINDOW} budget so concurrent RFB and
+ * video tunnels never exceed the relay's 64 KiB per-socket buffer limit; higher-priority tunnels
+ * (RFB) are flushed before lower-priority ones (video).
  */
 export class TunnelMux {
   private readonly tunnels = new Map<number, Tunnel>();
@@ -56,24 +62,24 @@ export class TunnelMux {
     return this.tunnels.size;
   }
 
-  open(socket: TunnelSocket, onClose?: () => void): number {
+  open(socket: TunnelSocket, onClose?: () => void, priority = 0): number {
     const id = ++this.nextId;
-    const tunnel: Tunnel = { socket, backlog: [], backlogBytes: 0, paused: false, sent: 0n, acked: 0n, received: 0n,
+    const tunnel: Tunnel = { socket, priority, backlog: [], backlogBytes: 0, paused: false, sent: 0n, acked: 0n, received: 0n,
       ackedReceived: 0n, socketEnded: false, onClose };
     this.tunnels.set(id, tunnel);
     socket.on("data", (bytes) => {
       if (this.tunnels.get(id) !== tunnel) return;
       tunnel.backlog.push(new Uint8Array(bytes));
       tunnel.backlogBytes += bytes.length;
-      this.flush(id, tunnel);
+      this.flushAll();
     });
     socket.on("end", () => {
       tunnel.socketEnded = true;
-      this.flush(id, tunnel);
+      this.flushAll();
     });
     socket.on("close", () => {
       tunnel.socketEnded = true;
-      this.flush(id, tunnel);
+      this.flushAll();
     });
     socket.on("error", () => this.close(id));
     return id;
@@ -90,7 +96,7 @@ export class TunnelMux {
     if (chunk.kind === "ack") {
       if (chunk.offset < tunnel.acked || chunk.offset > tunnel.sent) throw new Error("tunnel_ack");
       tunnel.acked = chunk.offset;
-      this.flush(chunk.tunnelId, tunnel);
+      this.flushAll();
       return;
     }
     if (chunk.offset !== tunnel.received) throw new Error("tunnel_offset");
@@ -121,6 +127,7 @@ export class TunnelMux {
     tunnel.backlog.length = 0;
     tunnel.socket.destroy();
     tunnel.onClose?.();
+    this.flushAll();
   }
 
   /** The link is gone: nothing more is sent, every socket is dropped. */
@@ -128,10 +135,22 @@ export class TunnelMux {
     for (const id of [...this.tunnels.keys()]) this.close(id, false);
   }
 
+  private totalInFlight(): number {
+    let total = 0n;
+    for (const tunnel of this.tunnels.values()) total += tunnel.sent - tunnel.acked;
+    return Number(total);
+  }
+
+  private flushAll(): void {
+    const ordered = [...this.tunnels.entries()].sort((a, b) => a[1].priority - b[1].priority || a[0] - b[0]);
+    for (const [id, tunnel] of ordered) this.flush(id, tunnel);
+  }
+
   private flush(id: number, tunnel: Tunnel): void {
     if (this.tunnels.get(id) !== tunnel) return;
-    while (tunnel.backlog.length && tunnel.sent - tunnel.acked < BigInt(TUNNEL_WINDOW)) {
-      const room = Math.min(MAX_TUNNEL_CHUNK, TUNNEL_WINDOW - Number(tunnel.sent - tunnel.acked));
+    let inFlight = this.totalInFlight();
+    while (tunnel.backlog.length && inFlight < TUNNEL_WINDOW) {
+      const room = Math.min(MAX_TUNNEL_CHUNK, TUNNEL_WINDOW - inFlight);
       const head = tunnel.backlog[0]!;
       const piece = head.length <= room ? head : head.subarray(0, room);
       if (piece.length === head.length) tunnel.backlog.shift();
@@ -139,6 +158,7 @@ export class TunnelMux {
       tunnel.backlogBytes -= piece.length;
       this.emit({ tunnelId: id, offset: tunnel.sent, kind: "data", chunk: piece });
       tunnel.sent += BigInt(piece.length);
+      inFlight += piece.length;
     }
     if (!tunnel.paused && tunnel.backlogBytes > SOCKET_BACKLOG) {
       tunnel.paused = true;

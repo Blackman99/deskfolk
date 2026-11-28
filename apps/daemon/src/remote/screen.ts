@@ -4,6 +4,7 @@ import { HttpError } from "../errors";
 import { ulid } from "../ids";
 import type { Store } from "../store";
 import { rtcHelperPath, startDisplayHold, startRtcHelper, startStayAwake, type DisplayHold, type HoldDisplay, type IceServer, type LoweredDisplay, type RtcHelper, type RtcSpawn } from "./rtc-helper";
+import { screenHelperPath, spawnScreenHelper, type VideoSpawn } from "./screen-helper";
 import { RfbSniffer } from "./rfb-sniff";
 import type { TunnelMux, TunnelSocket } from "./tunnel";
 
@@ -38,14 +39,16 @@ export interface ScreenLink {
   readonly tunnels: TunnelMux;
 }
 
-type Session = ScreenSessionView & { id: string; link: ScreenLink; lastSeen: number; smooth: boolean; helper?: RtcHelper; tunnelId?: number; sniffer?: RfbSniffer };
+type Session = ScreenSessionView & { id: string; link: ScreenLink; lastSeen: number; smooth: boolean; helper?: RtcHelper; tunnelId?: number; videoTunnelId?: number; sniffer?: RfbSniffer };
 
 export type ScreenServiceOptions = {
   store: Store;
   /** Tests point this at a fake RFB server. Production has no way to name another port. */
   port?: number;
   helperPath?: () => string | null;
+  videoHelperPath?: () => string | null;
   spawnHelper?: RtcSpawn;
+  spawnVideo?: VideoSpawn;
   /** Opens the local socket a relayed session carries; `node:net` unless a test says. */
   connect?: (port: number) => TunnelSocket;
   now?: () => number;
@@ -117,6 +120,10 @@ export class ScreenService {
   private get port(): number { return this.options.port ?? SCREEN_SHARING_PORT; }
   private now(): number { return this.options.now?.() ?? Date.now(); }
   private helperPath(): string | null { return (this.options.helperPath ?? rtcHelperPath)(); }
+  private videoHelperPath(): string | null { return (this.options.videoHelperPath ?? screenHelperPath)(); }
+
+  /** Whether this host can serve hardware-encoded `video-v1` streams (macOS + `real-bot-screen`). */
+  get videoAvailable(): boolean { return this.videoHelperPath() !== null; }
 
   settings(): { enabled: boolean; iceServers: IceServer[] } {
     const row = this.options.store.db.query<{ enabled: number; ice_servers: string }, []>(
@@ -191,6 +198,7 @@ export class ScreenService {
     switch (path) {
       case "/remote/screen/offer": return this.offer(session, body?.sdp);
       case "/remote/screen/tunnel": return this.tunnel(session);
+      case "/remote/screen/video-tunnel": return this.videoTunnel(session);
       case "/remote/screen/status":
         session.lastSeen = this.now();
         return { mode: session.mode };
@@ -300,6 +308,28 @@ export class ScreenService {
     return { tunnel_id: tunnelId };
   }
 
+  /** Secondary relayed `video-v1` tunnel, strictly gated on RFB ServerInit authentication. */
+  private videoTunnel(session: Session): Record<string, unknown> {
+    const path = this.videoHelperPath();
+    if (!path) throw new HttpError(409, "video_unavailable", "hardware video helper is not available");
+    if (session.tunnelId === undefined || session.sniffer?.facts.width === undefined) {
+      throw new HttpError(403, "rfb_not_authenticated", "RFB sign-in must complete before opening video");
+    }
+    if (session.videoTunnelId !== undefined) {
+      const old = session.videoTunnelId;
+      session.videoTunnelId = undefined;
+      session.link.tunnels.close(old);
+    }
+    session.lastSeen = this.now();
+    const socket = (this.options.spawnVideo ?? spawnScreenHelper)(path, ["--mode", "relay"]);
+    const tunnelId = session.link.tunnels.open(socket, () => {
+      // Closing the video tunnel only ends video; the RFB session keeps running as fallback.
+      if (session.videoTunnelId === tunnelId) session.videoTunnelId = undefined;
+    }, 1);
+    session.videoTunnelId = tunnelId;
+    return { tunnel_id: tunnelId };
+  }
+
   private sessionFor(link: ScreenLink, id: unknown): Session {
     const session = typeof id === "string" ? this.sessions.get(id) : undefined;
     if (!session || session.link !== link) throw new HttpError(404, "screen_session_gone", "no such screen session");
@@ -320,6 +350,9 @@ export class ScreenService {
     const helper = session.helper;
     session.helper = undefined;
     helper?.close();
+    const videoTunnelId = session.videoTunnelId;
+    session.videoTunnelId = undefined;
+    if (videoTunnelId !== undefined) session.link.tunnels.close(videoTunnelId);
     const tunnelId = session.tunnelId;
     session.tunnelId = undefined;
     if (tunnelId !== undefined) session.link.tunnels.close(tunnelId);

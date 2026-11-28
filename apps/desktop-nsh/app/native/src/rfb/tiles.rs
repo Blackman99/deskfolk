@@ -93,16 +93,23 @@ impl Framebuffer {
         self.mark(x, y, cw, ch);
     }
 
-    /// Draws tightly packed RGB pixels.
+    /// Draws tightly packed RGB pixels directly into the framebuffer without an intermediate buffer.
     pub fn blit_rgb(&mut self, x: usize, y: usize, w: usize, h: usize, rgb: &[u8]) {
         if rgb.len() < w * h * 3 {
             return;
         }
-        let mut rgba = Vec::with_capacity(w * h * 4);
-        for px in rgb[..w * h * 3].chunks_exact(3) {
-            rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        let Some((x, y, cw, ch)) = self.clip(x, y, w, h) else { return };
+        for row in 0..ch {
+            let src = &rgb[row * w * 3..(row * w + cw) * 3];
+            let dst = &mut self.rgba[((y + row) * self.w + x) * 4..((y + row) * self.w + x + cw) * 4];
+            for (s, d) in src.chunks_exact(3).zip(dst.chunks_exact_mut(4)) {
+                d[0] = s[0];
+                d[1] = s[1];
+                d[2] = s[2];
+                d[3] = 255;
+            }
         }
-        self.blit(x, y, w, h, &rgba);
+        self.mark(x, y, cw, ch);
     }
 
     pub fn copy_rect(&mut self, sx: usize, sy: usize, dx: usize, dy: usize, w: usize, h: usize) {
@@ -123,6 +130,56 @@ impl Framebuffer {
                 .copy_from_slice(&region[row * w * 4..(row + 1) * w * 4]);
         }
         self.mark(dx, dy, w, h);
+    }
+
+    /// Marks every tile dirty so the next draw repaints the full framebuffer.
+    pub fn invalidate_all(&mut self) {
+        self.dirty.fill(true);
+    }
+
+    /// Packs changed 256x256 tiles as raw RGBA into a big-endian binary buffer:
+    /// `[count:u32be]` followed by `[x:u32be][y:u32be][w:u32be][h:u32be][rgba: w*h*4]` per tile.
+    /// When `max_bytes > 0`, stops after exceeding the budget while always taking at least one tile
+    /// so forward progress is guaranteed.
+    pub fn take_dirty_rgba(&mut self, max_bytes: usize) -> Vec<u8> {
+        let mut selected: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
+        let mut payload_bytes = 0usize;
+        for ty in 0..self.tiles_y {
+            for tx in 0..self.tiles_x {
+                let slot = ty * self.tiles_x + tx;
+                if !self.dirty[slot] {
+                    continue;
+                }
+                let (x, y) = (tx * TILE, ty * TILE);
+                let (w, h) = (TILE.min(self.w - x), TILE.min(self.h - y));
+                let entry_bytes = 16 + w * h * 4;
+                if max_bytes > 0 && !selected.is_empty() && payload_bytes + entry_bytes > max_bytes {
+                    break;
+                }
+                self.dirty[slot] = false;
+                payload_bytes += entry_bytes;
+                selected.push((slot, x, y, w, h));
+            }
+            if max_bytes > 0 && !selected.is_empty() && payload_bytes >= max_bytes {
+                break;
+            }
+        }
+        if selected.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(4 + payload_bytes);
+        out.extend_from_slice(&(selected.len() as u32).to_be_bytes());
+        for (_, x, y, w, h) in selected {
+            out.extend_from_slice(&(x as u32).to_be_bytes());
+            out.extend_from_slice(&(y as u32).to_be_bytes());
+            out.extend_from_slice(&(w as u32).to_be_bytes());
+            out.extend_from_slice(&(h as u32).to_be_bytes());
+            for row in y..y + h {
+                let start = (row * self.w + x) * 4;
+                out.extend_from_slice(&self.rgba[start..start + w * 4]);
+            }
+        }
+        out
     }
 
     /// The tiles changed since the last call, as BMPs; clears the dirty set.

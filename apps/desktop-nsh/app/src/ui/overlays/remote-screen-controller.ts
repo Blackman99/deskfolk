@@ -17,7 +17,9 @@ import { loadTrackpadMode, saveTrackpadMode, type Point } from "../../m/overlays
 import { PointerOut } from "../../m/overlays/screen-pointer.ts";
 import type { Modifier } from "../../m/overlays/remote-screen-keys.ts";
 import { actualZoom, boxFor, keepShown, maxZoom, zoomAround, type Size, type ZoomView } from "../../m/overlays/screen-zoom.ts";
+import { desiredServerScale, ScreenCanvas } from "./remote-screen-canvas.ts";
 import { ScreenSession, type ScreenEvent } from "./remote-screen-session.ts";
+import { VideoStreamPlayer, webCodecsAvailable } from "./remote-screen-video.ts";
 
 export type Phase = "connecting" | "signin" | "live" | "ended" | "failed" | "paused";
 /** Where a connection is while it is connecting, so a page that stays on it says which step. */
@@ -81,6 +83,11 @@ export class ScreenController {
   readonly displays = signal<ScreenDisplay[]>([]);
   readonly currentDisplay = signal<number | null>(null);
   readonly displayMenu = signal(false);
+  /** The single `<canvas>` surface used when running in a browser DOM (null/unmounted in headless `.ui` tests). */
+  readonly canvas = new ScreenCanvas();
+  readonly usingCanvas = signal(false);
+  /** Whether hardware `video-v1` is currently driving the canvas (false = RFB picture). */
+  readonly videoActive = signal(false);
 
   readonly out = new PointerOut((bytes) => {
     const at = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -88,11 +95,15 @@ export class ScreenController {
   });
 
   #session: ScreenSession | null = null;
+  #video: VideoStreamPlayer | null = null;
+  #videoGen = 0;
   #connection: ScreenConnection | null = null;
   #keepalive: ReturnType<typeof setInterval> | null = null;
   #answerTimer: ReturnType<typeof setTimeout> | null = null;
+  #scaleTimer: ReturnType<typeof setTimeout> | null = null;
   #meter: ReturnType<typeof setInterval> | null = null;
   #tipTimer: ReturnType<typeof setTimeout> | null = null;
+  #dpr = 2;
   #rememberedLoaded = false;
   #remembered: { username?: string; password?: string } | null = null;
   #smoothAnswer: SmoothResult | null | undefined;
@@ -135,6 +146,8 @@ export class ScreenController {
     if (this.#keepalive) clearInterval(this.#keepalive);
     this.#keepalive = null;
     this.#clearAnswerTimer();
+    if (this.#scaleTimer) clearTimeout(this.#scaleTimer);
+    this.#scaleTimer = null;
     if (this.#meter) clearInterval(this.#meter);
     this.#meter = null;
     this.transfer.set(null);
@@ -144,6 +157,10 @@ export class ScreenController {
     this.displays.set([]);
     this.currentDisplay.set(null);
     this.displayMenu.set(false);
+    const video = this.#video;
+    this.#video = null;
+    video?.close();
+    this.videoActive.set(false);
     const held = this.#connection;
     this.#connection = null;
     const session = this.#session;
@@ -167,6 +184,95 @@ export class ScreenController {
     if (this.#tipTimer) clearTimeout(this.#tipTimer);
     this.#attempt++;
     this.teardown();
+    this.canvas.dispose();
+    this.usingCanvas.set(false);
+  }
+
+  /** Attaches the `<canvas>` renderer if a browser DOM is available; no-op in headless `.ui` tests. */
+  mountCanvas(dpr: number): void {
+    this.#dpr = Math.max(1, dpr || 1);
+    const mounted = this.canvas.mount("screen-surface");
+    const active = mounted && (this.#session ? this.#session.attachCanvas(this.canvas) : true);
+    this.usingCanvas.set(active);
+  }
+
+  /** Schedules a debounced Apple `SetServerScaling` (`0x08`) or `video-v1` RoI viewport update. */
+  scheduleServerScale(dpr?: number): void {
+    if (dpr !== undefined && dpr > 0) this.#dpr = dpr;
+    if (this.options.host !== "mac" || !this.#session || this.phase() !== "live") return;
+    if (this.#scaleTimer) clearTimeout(this.#scaleTimer);
+    this.#scaleTimer = setTimeout(() => {
+      this.#scaleTimer = null;
+      const frame = this.frame();
+      const stage = this.stage();
+      if (!frame || !stage.w || !stage.h || !this.#session || this.phase() !== "live") return;
+      if (this.#video && this.videoActive()) {
+        this.#pushVideoViewport(stage, frame);
+        return;
+      }
+      const next = desiredServerScale(stage, frame, this.view().zoom, this.#dpr, this.smooth());
+      this.#session.setScale(next);
+    }, 250);
+  }
+
+  #pushVideoViewport(stage: Size, frame: Size): void {
+    if (!this.#video) return;
+    const view = this.view();
+    const box = boxFor(stage, frame, view);
+    const scale = box.width / frame.w || 1;
+    const visLeft = Math.max(0, -box.left / scale);
+    const visTop = Math.max(0, -box.top / scale);
+    const visRight = Math.min(frame.w, (stage.w - box.left) / scale);
+    const visBottom = Math.min(frame.h, (stage.h - box.top) / scale);
+    const roiX = clamp(visLeft / frame.w, 0, 0.95);
+    const roiY = clamp(visTop / frame.h, 0, 0.95);
+    const roiW = clamp((visRight - visLeft) / frame.w, 0.05, 1 - roiX);
+    const roiH = clamp((visBottom - visTop) / frame.h, 0.05, 1 - roiY);
+    const isRelay = this.route() === "relay";
+    this.#video.sendViewport({
+      gen: ++this.#videoGen,
+      displayId: this.currentDisplay() ?? 0,
+      targetW: Math.round(stage.w * this.#dpr),
+      targetH: Math.round(stage.h * this.#dpr),
+      roiX: view.zoom > 1.05 ? roiX : 0,
+      roiY: view.zoom > 1.05 ? roiY : 0,
+      roiW: view.zoom > 1.05 ? roiW : 1,
+      roiH: view.zoom > 1.05 ? roiH : 1,
+      maxBitrateKbps: isRelay ? 1200 : this.smooth() ? 4000 : 10000,
+      maxFps: isRelay ? 30 : 60,
+    });
+  }
+
+  async #startVideoIfAvailable(session: ScreenSession, opened: ScreenConnection): Promise<void> {
+    if (!opened.openVideo || !this.canvas.mounted || !webCodecsAvailable()) return;
+    const channel = await opened.openVideo();
+    if (!channel || this.#session !== session || this.#gone) {
+      channel?.close();
+      return;
+    }
+    const player = new VideoStreamPlayer(channel, this.canvas, {
+      onVideoActive: (active) => {
+        if (this.#video !== player) return;
+        this.videoActive.set(active);
+        session.setVideoPaused(active);
+        if (active) this.scheduleServerScale();
+      },
+      onDisplaySize: (w, h) => {
+        if (this.#video !== player) return;
+        this.#onSize(w, h);
+      },
+      onCursorPos: (cursor) => {
+        if (this.#video !== player || !cursor.visible || !cursor.onDisplay) return;
+        if (!this.trackpad()) this.pointer.set({ x: cursor.x, y: cursor.y });
+      },
+      onClosed: () => {
+        if (this.#video !== player) return;
+        this.#video = null;
+        this.videoActive.set(false);
+        session.setVideoPaused(false);
+      },
+    });
+    this.#video = player;
   }
 
   async start(): Promise<void> {
@@ -186,7 +292,9 @@ export class ScreenController {
         if (mine !== this.#attempt) return;
       }
       this.step.set("linking");
-      const opened = await this.#connect(this.options.api, { smooth: this.smooth() && this.options.host === "mac" });
+      // On macOS, server-side scaling (`SetServerScaling` 0x08) replaces `display-hold` so smooth
+      // mode never blurs the Mac's own physical screen and works across external displays too.
+      const opened = await this.#connect(this.options.api);
       if (mine !== this.#attempt || this.#gone) {
         opened.channel.close();
         void this.options.api.screenStop(opened.sessionId).catch(() => {});
@@ -196,9 +304,22 @@ export class ScreenController {
       this.#connection = opened;
       this.route.set(opened.mode);
       this.#smoothAnswer = opened.smooth;
-      const session = new ScreenSession(opened.channel, (event) => this.#onEvent(session, event), loadDisplayChoice());
+      const initialScale = this.options.host === "mac" && this.smooth() ? 0.5 : undefined;
+      const session = new ScreenSession(
+        opened.channel,
+        (event) => this.#onEvent(session, event),
+        loadDisplayChoice(),
+        initialScale,
+        this.canvas,
+      );
+      if (this.options.host !== "mac" && opened.mode === "direct") {
+        session.setQuality(8);
+      }
       this.#session = session;
       this.session.set(session);
+      if (this.canvas.mounted) {
+        this.usingCanvas.set(session.attachCanvas(this.canvas));
+      }
       this.#awaitAnswer(session);
       this.#keepalive = setInterval(() => {
         const live = this.#connection;
@@ -239,15 +360,24 @@ export class ScreenController {
         this.#clearAnswerTimer();
         this.phase.set("live");
         this.#onSize(event.width, event.height);
+        if (this.canvas.mounted) this.usingCanvas.set(session.attachCanvas(this.canvas));
+        this.scheduleServerScale();
         if (this.#smoothAnswer !== undefined) this.showTip(this.#smoothText(this.#smoothAnswer));
         // In: whatever got it in is kept, unless the person said not to.
         if (this.#remembered && this.keepSignIn()) {
           void this.options.remember?.save({ ...this.#remembered, password: this.#remembered.password ?? "" });
         }
-        if (this.#connection) this.#watchTransfer(this.#connection);
+        if (this.#connection) {
+          this.#watchTransfer(this.#connection);
+          void this.#startVideoIfAvailable(session, this.#connection);
+        }
         return;
       case "resized":
         this.#onSize(event.width, event.height);
+        this.scheduleServerScale();
+        return;
+      case "surface":
+        if (this.canvas.mounted) this.usingCanvas.set(session.attachCanvas(this.canvas));
         return;
       case "displays":
         this.displays.set(event.displays);
@@ -391,12 +521,11 @@ export class ScreenController {
       : null;
   }
 
-  /** The Mac takes the request when the session starts: a connection under way starts again. */
+  /** Toggles server-side scaling cap in place on macOS (no reconnect, no Mac display blur). */
   toggleSmooth(): void {
     this.smooth.set(!this.smooth());
     saveScreenFlag("smooth", this.smooth());
-    const phase = this.phase();
-    if (phase === "live" || phase === "connecting" || phase === "signin") void this.start();
+    if (this.phase() === "live") this.scheduleServerScale();
   }
 
   /** The picker's row: kept on this phone for the next connection, and asked of the Mac now. */

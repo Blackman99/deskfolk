@@ -123,10 +123,44 @@ impl Screens {
         with(&id, |s| s.request_update(full));
     }
 
-    /// `[width, height]`, `[0, 0]` until connected.
+    /// `[width, height]` in unscaled display pixels, `[0, 0]` until connected.
     pub fn size(id: String) -> Vec<f64> {
+        with(&id, |s| if s.connected() { vec![s.display_w as f64, s.display_h as f64] } else { vec![0.0, 0.0] })
+            .unwrap_or_else(|| vec![0.0, 0.0])
+    }
+
+    /// `[width, height]` of the actual scaled framebuffer, `[0, 0]` until connected.
+    pub fn surface_size(id: String) -> Vec<f64> {
         with(&id, |s| if s.connected() { vec![s.fb.w as f64, s.fb.h as f64] } else { vec![0.0, 0.0] })
             .unwrap_or_else(|| vec![0.0, 0.0])
+    }
+
+    /// Asks macOS Screen Sharing to scale the framebuffer server-side (`(0.25, 1.0]`). Returns
+    /// whether a `SetServerScaling` message was queued now (wait for answering layout).
+    pub fn set_scale(id: String, scale: f64) -> bool {
+        with(&id, |s| s.set_scale(scale)).unwrap_or(false)
+    }
+
+    /// Silences RFB framebuffer updates while hardware video is running, or repaints on resume.
+    pub fn set_video_paused(id: String, paused: bool) {
+        with(&id, |s| s.set_video_paused(paused));
+    }
+
+    /// Sets Tight/JPEG quality (`0..=9`) for non-Apple VNC servers.
+    pub fn set_quality(id: String, quality: f64) {
+        with(&id, |s| s.set_quality(quality as i32));
+    }
+
+    /// Marks the entire framebuffer dirty so the next draw repaints every tile.
+    pub fn invalidate(id: String) {
+        with(&id, |s| s.fb.invalidate_all());
+    }
+
+    /// The changed 256x256 tiles packed as big-endian binary RGBA (`[count][x,y,w,h,rgba]...`).
+    /// `max_bytes <= 0` takes every dirty tile; positive values bound per-frame upload volume.
+    pub fn take_dirty_rgba(id: String, max_bytes: f64) -> Vec<u8> {
+        let budget = if max_bytes > 0.0 { max_bytes as usize } else { 0 };
+        with(&id, |s| s.fb.take_dirty_rgba(budget)).unwrap_or_default()
     }
 
     /// The changed 256x256 tiles as `[{x, y, w, h, uri}]` (BMP data URLs); clears the changes.

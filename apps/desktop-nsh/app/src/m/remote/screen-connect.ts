@@ -9,9 +9,11 @@ export type SmoothResult =
 
 /** The Mac's half of the remote screen, as {@link RemoteApi} offers it. */
 export interface ScreenApi {
+  readonly screenVideoOffered?: boolean;
   screenStart(options?: { smooth?: boolean }): Promise<{ session_id: string; ice_servers: RTCIceServer[]; direct: boolean; smooth?: SmoothResult }>;
   screenOffer(sessionId: string, sdp: string): Promise<{ sdp: string }>;
   screenTunnel(sessionId: string): Promise<{ tunnel_id: number }>;
+  screenVideoTunnel?(sessionId: string): Promise<{ tunnel_id: number }>;
   openScreenTunnel(tunnelId: number): ScreenChannel;
 }
 
@@ -19,6 +21,8 @@ export type ScreenConnection = {
   sessionId: string;
   channel: ScreenChannel;
   mode: ScreenMode;
+  /** Opens the secondary `video-v1` byte stream after RFB sign-in succeeds (macOS host only). */
+  openVideo?: () => Promise<ScreenChannel | null>;
   /** Present when the connection asked for smooth: the Mac's answer, or null from a Mac too old to give one. */
   smooth?: SmoothResult | null;
 };
@@ -56,7 +60,12 @@ function gathered(connection: RTCPeerConnection, ms: number): Promise<void> {
  * servers the Mac's settings name); otherwise through the relay. The offer travels over the
  * end-to-end encrypted link, so the DTLS fingerprint in it is this paired phone's.
  */
-async function direct(api: ScreenApi, sessionId: string, iceServers: RTCIceServer[], options: Required<Omit<ConnectOptions, "smooth">>): Promise<ScreenChannel> {
+async function direct(
+  api: ScreenApi,
+  sessionId: string,
+  iceServers: RTCIceServer[],
+  options: Required<Omit<ConnectOptions, "smooth">>,
+): Promise<{ channel: ScreenChannel; connection: RTCPeerConnection }> {
   const connection = options.peerConnection({ iceServers });
   try {
     const channel = connection.createDataChannel("rfb", { ordered: true });
@@ -78,10 +87,27 @@ async function direct(api: ScreenApi, sessionId: string, iceServers: RTCIceServe
     const { sdp } = await api.screenOffer(sessionId, offer);
     await connection.setRemoteDescription({ type: "answer", sdp });
     await within(opened, options.openMs, "direct channel did not open");
-    return new PeerChannel(channel, connection);
+    return { channel: new PeerChannel(channel, connection, true), connection };
   } catch (error) {
     connection.close();
     throw error;
+  }
+}
+
+async function openDirectVideo(connection: RTCPeerConnection, openMs = 4000): Promise<ScreenChannel | null> {
+  if (connection.connectionState === "failed" || connection.connectionState === "closed") return null;
+  try {
+    const dc = connection.createDataChannel("video", { ordered: true });
+    const opened = new Promise<void>((resolve, reject) => {
+      if (dc.readyState === "open") return resolve();
+      dc.onopen = () => resolve();
+      dc.onclose = () => reject(new Error("video channel closed"));
+    });
+    opened.catch(() => {});
+    await within(opened, openMs, "video channel did not open");
+    return new PeerChannel(dc, connection, false);
+  } catch {
+    return null;
   }
 }
 
@@ -91,12 +117,34 @@ export async function connectScreen(api: ScreenApi, options: ConnectOptions = {}
   const factory = options.peerConnection ?? (typeof RTCPeerConnection === "function" ? (config: RTCConfiguration) => new RTCPeerConnection(config) : undefined);
   if (start.direct && factory) {
     try {
-      const channel = await direct(api, start.session_id, start.ice_servers, { peerConnection: factory, gatherMs: options.gatherMs ?? 3000, openMs: options.openMs ?? 8000 });
-      return { sessionId: start.session_id, channel, mode: "direct", ...smooth };
+      const { channel, connection } = await direct(api, start.session_id, start.ice_servers, { peerConnection: factory, gatherMs: options.gatherMs ?? 3000, openMs: options.openMs ?? 8000 });
+      return {
+        sessionId: start.session_id,
+        channel,
+        mode: "direct",
+        ...(api.screenVideoOffered ? { openVideo: () => openDirectVideo(connection) } : {}),
+        ...smooth,
+      };
     } catch {
       // Not reachable this way from where the phone is; the relay always is.
     }
   }
   const { tunnel_id } = await api.screenTunnel(start.session_id);
-  return { sessionId: start.session_id, channel: api.openScreenTunnel(tunnel_id), mode: "relay", ...smooth };
+  const openVideo = api.screenVideoOffered && api.screenVideoTunnel
+    ? async () => {
+        try {
+          const { tunnel_id: videoId } = await api.screenVideoTunnel!(start.session_id);
+          return api.openScreenTunnel(videoId);
+        } catch {
+          return null;
+        }
+      }
+    : undefined;
+  return {
+    sessionId: start.session_id,
+    channel: api.openScreenTunnel(tunnel_id),
+    mode: "relay",
+    ...(openVideo ? { openVideo } : {}),
+    ...smooth,
+  };
 }

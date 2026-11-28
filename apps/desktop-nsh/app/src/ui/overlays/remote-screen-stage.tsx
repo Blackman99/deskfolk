@@ -4,7 +4,7 @@
  * pointer, the tip and transfer lines over it, and what covers it before it is live: the wait, the
  * sign-in form, the ended and failed notes.
  */
-import { Image, Text, View, type ViewRef } from "nsh";
+import { effect, Image, pixelRatio, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Button } from "../Button";
 import { Checkbox } from "../Checkbox";
@@ -107,6 +107,17 @@ export function ScreenStage(props: { screen: ScreenController }) {
     const b = box();
     return frame && b ? b.width / frame.w : 1;
   };
+  effect(() => {
+    const live = screen.phase() === "live";
+    const currentBox = live ? box() : null;
+    screen.canvas.setBox(currentBox);
+  });
+  effect(() => {
+    // Re-evaluate adaptive Apple server scaling whenever zoom or stage settles.
+    const _zoom = screen.view().zoom;
+    const _stage = screen.stage();
+    if (screen.phase() === "live") screen.scheduleServerScale(pixelRatio());
+  });
   return (
     <View
       ref={(node) => (stage = node)}
@@ -114,11 +125,13 @@ export function ScreenStage(props: { screen: ScreenController }) {
       class="flex-1 min-h-0 overflow-hidden bg-black"
       onLayout={(e) => {
         screen.stage.set({ w: e.bounds.size.width, h: e.bounds.size.height });
+        screen.mountCanvas(pixelRatio());
         void stage?.measure().then((m) => m && gestures.measured(m.pagePosition));
       }}
       {...gestures.panHandlers}
     >
-      <If when={screen.phase() === "live" ? box() : null}>
+      <View testID="screen-surface" class="absolute inset-0" style={{ pointerEvents: "none" }} />
+      <If when={screen.phase() === "live" && !screen.usingCanvas() ? box() : null}>
         {() => (
           <View
             testID="screen-canvas"

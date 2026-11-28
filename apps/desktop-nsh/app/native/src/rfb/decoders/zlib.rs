@@ -38,17 +38,23 @@ struct Cursor<'a> {
     pos: usize,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
     fn byte(&mut self) -> Result<u8, String> {
         let b = *self.data.get(self.pos).ok_or("ZRLE data ended early")?;
         self.pos += 1;
         Ok(b)
     }
 
-    /// `n` CPIXELs (3 bytes each) as RGBA.
-    fn pixels(&mut self, n: usize) -> Result<Vec<u8>, String> {
+    /// `n` raw CPIXELs (3 bytes each) borrowed directly from the inflated buffer.
+    fn cpixels(&mut self, n: usize) -> Result<&'a [u8], String> {
         let bytes = self.data.get(self.pos..self.pos + n * 3).ok_or("ZRLE data ended early")?;
         self.pos += n * 3;
+        Ok(bytes)
+    }
+
+    /// `n` CPIXELs (3 bytes each) as RGBA.
+    fn pixels(&mut self, n: usize) -> Result<Vec<u8>, String> {
+        let bytes = self.cpixels(n)?;
         let mut out = Vec::with_capacity(n * 4);
         for p in bytes.chunks_exact(3) {
             out.extend_from_slice(&[p[0], p[1], p[2], 255]);
@@ -80,9 +86,13 @@ pub fn zrle(stream: &mut Inflator, fb: &mut Framebuffer, r: Rect, data: &[u8]) -
             let size = tw * th;
             let sub = c.byte()?;
             let pixels = match sub {
-                0 => c.pixels(size)?,
+                0 => {
+                    let raw_rgb = c.cpixels(size)?;
+                    fb.blit_rgb(tx, ty, tw, th, raw_rgb);
+                    continue;
+                }
                 1 => {
-                    let p = c.pixels(1)?;
+                    let p = c.cpixels(1)?;
                     fb.fill_rect(tx, ty, tw, th, [p[0], p[1], p[2]]);
                     continue;
                 }

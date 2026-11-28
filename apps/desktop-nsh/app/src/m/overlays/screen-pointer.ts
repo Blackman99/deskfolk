@@ -45,7 +45,7 @@ export class PointerOut {
   constructor(
     private readonly send: (bytes: Uint8Array) => void,
     private readonly clock: Clock = realClock,
-    private readonly gapMs = 25,
+    private readonly gapMs = 16,
   ) {}
 
   moveTo(point: Point): void {

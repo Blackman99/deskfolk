@@ -66,6 +66,19 @@ pub struct Session {
     pub(super) layout: Option<Layout>,
     /// A SetDisplay sent and not yet answered: the view it asked for (`None`, all screens).
     pub(super) display_asked: Option<Option<u32>>,
+    /// The Mac's unscaled display pixel size (what pointer events and UI zoom use).
+    pub(super) display_w: usize,
+    pub(super) display_h: usize,
+    /// Desired Apple server scaling factor (`0x08`, `None` = leave at server default).
+    pub(super) want_scale: Option<f64>,
+    /// A SetServerScaling sent and not yet answered.
+    pub(super) scale_asked: Option<f64>,
+    /// Waiting for Apple's initial display layout after handshake before requesting the first frame.
+    pub(super) awaiting_layout: bool,
+    /// Hardware video stream is driving the picture: keep RFB quiet for zero-latency input.
+    pub(super) video_paused: bool,
+    /// Tight/JPEG quality level (0..=9) for non-Apple VNC servers.
+    pub(super) quality: i32,
     /// The next update request asks for the whole screen, not for what changed.
     pub(super) repaint: bool,
     /// Apple's AutoFrameBufferUpdate (`0x09`) is active for the current layout/framebuffer.
@@ -92,6 +105,13 @@ impl Session {
             want: Want::Main,
             layout: None,
             display_asked: None,
+            display_w: 0,
+            display_h: 0,
+            want_scale: None,
+            scale_asked: None,
+            awaiting_layout: false,
+            video_paused: false,
+            quality: QUALITY_LEVEL,
             repaint: false,
             auto_updates: false,
         }
@@ -222,7 +242,7 @@ impl Session {
     /// after the switch (`displays`).
     fn finish_update(&mut self) {
         self.changed = true;
-        if self.display_asked.is_some() {
+        if self.video_paused || self.display_asked.is_some() || self.scale_asked.is_some() || self.awaiting_layout {
             return;
         }
         let full = std::mem::take(&mut self.repaint);
@@ -320,15 +340,30 @@ impl Session {
     }
 
     pub(super) fn resize(&mut self, w: usize, h: usize) -> Result<(), Failure> {
-        if w * h > (1 << 26) {
+        self.resize_surface(w, h, w, h)
+    }
+
+    pub(super) fn resize_surface(&mut self, fb_w: usize, fb_h: usize, display_w: usize, display_h: usize) -> Result<(), Failure> {
+        if fb_w * fb_h > (1 << 26) {
             return Err(Failure::new("The remote screen is too large"));
         }
-        if (w, h) != (self.fb.w, self.fb.h) {
-            self.fb.resize(w, h);
+        let fb_changed = (fb_w, fb_h) != (self.fb.w, self.fb.h);
+        if fb_changed {
+            self.fb.resize(fb_w, fb_h);
             if self.phase == Phase::Normal {
                 self.changed = true;
-                self.emit(json!({"type": "resized", "width": w, "height": h}));
             }
+        }
+        let display_changed = (display_w, display_h) != (self.display_w, self.display_h);
+        if display_changed {
+            self.display_w = display_w;
+            self.display_h = display_h;
+            if self.phase == Phase::Normal {
+                self.emit(json!({"type": "resized", "width": display_w, "height": display_h}));
+            }
+        }
+        if fb_changed && self.phase == Phase::Normal && (!display_changed || (fb_w, fb_h) != (display_w, display_h)) {
+            self.emit(json!({"type": "surface", "width": fb_w, "height": fb_h}));
         }
         Ok(())
     }
@@ -336,11 +371,16 @@ impl Session {
     // Input from the user, sent only once connected.
 
     pub fn pointer(&mut self, x: f64, y: f64, buttons: f64) {
-        if !self.connected() || self.fb.w == 0 || self.fb.h == 0 {
+        let (lim_w, lim_h) = if self.display_w > 0 && self.display_h > 0 {
+            (self.display_w, self.display_h)
+        } else {
+            (self.fb.w, self.fb.h)
+        };
+        if !self.connected() || lim_w == 0 || lim_h == 0 {
             return;
         }
-        let x = (x.max(0.0) as usize).min(self.fb.w - 1) as u16;
-        let y = (y.max(0.0) as usize).min(self.fb.h - 1) as u16;
+        let x = (x.max(0.0) as usize).min(lim_w - 1) as u16;
+        let y = (y.max(0.0) as usize).min(lim_h - 1) as u16;
         self.out.extend(pointer_event(x, y, buttons as u32 as u8));
     }
 
@@ -356,18 +396,52 @@ impl Session {
         }
     }
 
-    /// Also ends a wait for the Mac's answer to SetDisplay: the page gave up on it.
+    /// Also ends any pending wait (initial layout, SetDisplay or SetServerScaling).
     pub fn request_update(&mut self, full: bool) {
         self.display_asked = None;
+        self.scale_asked = None;
+        self.awaiting_layout = false;
         if full {
             self.repaint = false;
         }
-        if self.connected() {
+        if self.connected() && !self.video_paused {
             self.out.extend(update_request(!full, self.fb.w, self.fb.h));
             if self.apple && (full || !self.auto_updates) {
                 self.out.extend(auto_update(self.fb.w, self.fb.h));
                 self.auto_updates = true;
             }
+        }
+    }
+
+    /// Silences RFB framebuffer updates while the hardware video stream is active so input events
+    /// never queue behind pixel updates; resumes with a full repaint on fallback.
+    pub fn set_video_paused(&mut self, paused: bool) {
+        if self.video_paused == paused {
+            return;
+        }
+        self.video_paused = paused;
+        if !self.connected() {
+            return;
+        }
+        if paused {
+            if self.apple && self.auto_updates {
+                self.out.extend(stop_auto_update());
+                self.auto_updates = false;
+            }
+        } else {
+            self.request_update(true);
+        }
+    }
+
+    /// Adjusts Tight/JPEG quality (0..=9) for non-Apple VNC servers.
+    pub fn set_quality(&mut self, quality: i32) {
+        let next = quality.clamp(0, 9);
+        if self.quality == next {
+            return;
+        }
+        self.quality = next;
+        if self.connected() && !self.apple {
+            self.out.extend(encodings_with_quality(false, self.quality));
         }
     }
 }

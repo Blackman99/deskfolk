@@ -32,12 +32,16 @@ const SCREENS = [
 const VIEWS: Record<string, [number, number]> = { all: [96, 48], 7: [64, 48], 5: [32, 24] };
 
 /** A FramebufferUpdate holding Apple's display layout (encoding 0x451) for the view being sent. */
-function layoutUpdate(view: "all" | number): number[] {
-  const [w, h] = VIEWS[String(view)]!;
+function layoutUpdate(view: "all" | number, scale = 1): number[] {
+  const [rawW, rawH] = VIEWS[String(view)]!;
+  const w = Math.max(1, Math.round(rawW * scale));
+  const h = Math.max(1, Math.round(rawH * scale));
+  const scaleBytes = new Uint8Array(8);
+  new DataView(scaleBytes.buffer).setFloat64(0, scale, false);
   const i16 = (n: number) => u16(n & 0xffff);
   const records = SCREENS.flatMap((s) => [
     ...[63, 240, 0, 0, 0, 0, 0, 0], // density 1.0
-    ...[63, 240, 0, 0, 0, 0, 0, 0], // scale 1.0
+    ...scaleBytes,
     ...u32(s.id),
     ...[s.top, s.left, s.bottom, s.right].flatMap(i16),
     ...[s.top, s.left + 32, s.bottom, s.right + 32].flatMap(i16),
@@ -62,8 +66,9 @@ export class FakeChannel implements ScreenChannel {
   #from: Uint8Array = new Uint8Array(0);
   #phase: "version" | "security" | "ard" | "init" | "live" = "version";
   #updates = 0;
-  /** The two-screen Mac's view being sent. */
+  /** The two-screen Mac's view being sent, and its active server scale. */
   #view: "all" | number = "all";
+  #scale = 1;
 
   constructor(private readonly scenario: Scenario) {
     if (scenario !== "silent") this.#say(ascii(scenario === "displays" ? "RFB 003.889\n" : "RFB 003.008\n"));
@@ -172,13 +177,20 @@ export class FakeChannel implements ScreenChannel {
       } else this.#update();
       return true;
     }
+    if (type === 0x08) {
+      const m = this.#take(10);
+      if (!m) return false;
+      this.#scale = new DataView(m.buffer, m.byteOffset, m.byteLength).getFloat64(2, false);
+      this.#say(layoutUpdate(this.#view, this.#scale));
+      return true;
+    }
     if (type === 0x09) return this.#take(16) !== null;
     if (type === 0x0d) {
       const m = this.#take(8);
       if (!m) return false;
       this.#view = m[1] ? "all" : new DataView(m.buffer).getUint32(4);
       note(`display:${this.#view}`);
-      this.#say(layoutUpdate(this.#view));
+      this.#say(layoutUpdate(this.#view, this.#scale));
       return true;
     }
     if (type === 4) {
@@ -220,7 +232,9 @@ export class FakeChannel implements ScreenChannel {
 
   /** The two-screen Mac answers a request for the whole screen with the view it is sending, in one raw rect. */
   #picture(): void {
-    const [w, h] = VIEWS[String(this.#view)]!;
+    const [rawW, rawH] = VIEWS[String(this.#view)]!;
+    const w = Math.max(1, Math.round(rawW * this.#scale));
+    const h = Math.max(1, Math.round(rawH * this.#scale));
     const colour = this.#view === "all" ? [0, 0, 255, 0] : this.#view === 7 ? [255, 0, 0, 0] : [0, 160, 0, 0];
     const pixels: number[] = [];
     for (let i = 0; i < w * h; i++) pixels.push(...colour);

@@ -20,15 +20,19 @@ use webrtc::peer_connection::{
 
 use crate::output::Output;
 use crate::protocol::Offer;
+use crate::rfb_gate::RfbGate;
 
-/// The only label the phone opens; anything else is closed unanswered.
+/// The primary RFB channel the phone opens.
 pub const CHANNEL_LABEL: &str = "rfb";
+/// Optional secondary channel for macOS `video-v1` hardware H.264 frames (gated on RFB sign-in).
+pub const VIDEO_CHANNEL_LABEL: &str = "video";
 /// One read from the Screen Sharing socket per channel message. Under the 16 KiB a browser is
 /// sure to accept in one message.
 const CHUNK: usize = 16 * 1024;
 /// Bytes handed to SCTP and not yet acknowledged before `send` waits — which stops the socket
-/// reads, which lets TCP push back on screensharingd. The screen never outruns the phone's link.
-const SEND_BUFFER_LIMIT: usize = 1024 * 1024;
+/// reads, which lets TCP push back on screensharingd so its AutoFrameBufferUpdate drain estimator
+/// sees real link speed instead of building a multi-second queue.
+const SEND_BUFFER_LIMIT: usize = 256 * 1024;
 /// How often the daemon hears how much has gone through.
 const STATS_EVERY: Duration = Duration::from_secs(2);
 
@@ -72,7 +76,9 @@ impl Peer {
 struct Handler {
     gathered: mpsc::Sender<()>,
     done: mpsc::Sender<()>,
-    claimed: AtomicBool,
+    rfb_claimed: AtomicBool,
+    video_claimed: Arc<AtomicBool>,
+    rfb_authenticated: Arc<AtomicBool>,
     target: SocketAddr,
     output: Output,
 }
@@ -97,18 +103,45 @@ impl PeerConnectionEventHandler for Handler {
 
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
         // Spawned, never awaited here: the driver that called us is what moves the channel along.
-        if self.claimed.swap(true, Ordering::SeqCst) {
-            tokio::spawn(async move {
-                let _ = channel.close().await;
-            });
+        let label = channel.label().await.ok().unwrap_or_default();
+        if label == CHANNEL_LABEL {
+            if self.rfb_claimed.swap(true, Ordering::SeqCst) {
+                tokio::spawn(async move {
+                    let _ = channel.close().await;
+                });
+                return;
+            }
+            tokio::spawn(bridge(
+                channel,
+                self.target,
+                self.done.clone(),
+                self.output.clone(),
+                self.rfb_authenticated.clone(),
+            ));
             return;
         }
-        tokio::spawn(bridge(
-            channel,
-            self.target,
-            self.done.clone(),
-            self.output.clone(),
-        ));
+        if label == VIDEO_CHANNEL_LABEL {
+            #[cfg(target_os = "macos")]
+            {
+                if !self.rfb_authenticated.load(Ordering::SeqCst)
+                    || self.video_claimed.swap(true, Ordering::SeqCst)
+                {
+                    tokio::spawn(async move {
+                        let _ = channel.close().await;
+                    });
+                    return;
+                }
+                let video_claimed = self.video_claimed.clone();
+                tokio::spawn(async move {
+                    bridge_video(channel).await;
+                    video_claimed.store(false, Ordering::SeqCst);
+                });
+                return;
+            }
+        }
+        tokio::spawn(async move {
+            let _ = channel.close().await;
+        });
     }
 }
 
@@ -141,7 +174,9 @@ pub async fn answer(offer: Offer, options: Options, output: Output) -> Result<Pe
         .with_handler(Arc::new(Handler {
             gathered: gathered_tx,
             done: done_tx,
-            claimed: AtomicBool::new(false),
+            rfb_claimed: AtomicBool::new(false),
+            video_claimed: Arc::new(AtomicBool::new(false)),
+            rfb_authenticated: Arc::new(AtomicBool::new(false)),
             target: options.target,
             output,
         }))
@@ -183,6 +218,7 @@ async fn bridge(
     target: SocketAddr,
     done: mpsc::Sender<()>,
     output: Output,
+    rfb_authenticated: Arc<AtomicBool>,
 ) {
     let finish = |done: &mpsc::Sender<()>| {
         let _ = done.try_send(());
@@ -215,6 +251,9 @@ async fn bridge(
     let channel_for_mac = channel.clone();
     let sent = Arc::new(AtomicU64::new(0));
     let received = Arc::new(AtomicU64::new(0));
+    let gate = Arc::new(std::sync::Mutex::new(RfbGate::new()));
+    let gate_in = gate.clone();
+    let auth_in = rfb_authenticated.clone();
     let sent_count = sent.clone();
     let to_phone = async move {
         let mut buf = vec![0u8; CHUNK];
@@ -222,6 +261,14 @@ async fn bridge(
             match socket_in.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    if !auth_in.load(Ordering::Relaxed) {
+                        if let Ok(mut g) = gate_in.lock() {
+                            g.from_server(&buf[..n]);
+                            if g.is_authenticated() {
+                                auth_in.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
                     if sender.send(BytesMut::from(&buf[..n])).await.is_err() {
                         break;
                     }
@@ -231,10 +278,20 @@ async fn bridge(
         }
     };
     let received_count = received.clone();
+    let gate_out = gate.clone();
+    let auth_out = rfb_authenticated.clone();
     let to_mac = async move {
         while let Some(event) = channel_for_mac.poll().await {
             match event {
                 DataChannelEvent::OnMessage(message) => {
+                    if !auth_out.load(Ordering::Relaxed) {
+                        if let Ok(mut g) = gate_out.lock() {
+                            g.from_client(&message.data);
+                            if g.is_authenticated() {
+                                auth_out.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
                     if socket_out.write_all(&message.data).await.is_err() {
                         break;
                     }
@@ -265,6 +322,135 @@ async fn bridge(
     }
     let _ = channel.close().await;
     finish(&done);
+}
+
+#[cfg(target_os = "macos")]
+fn sibling_screen_helper() -> Option<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Ok(path) = std::env::var("REAL_BOT_SCREEN_HELPER") {
+        let p = std::path::PathBuf::from(path);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("real-bot-screen");
+            if sibling.exists() {
+                return Some(sibling);
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-helper/.build");
+        for rel in [
+            "release/real-bot-screen",
+            "debug/real-bot-screen",
+            "out/Products/Release/real-bot-screen",
+            "out/Products/Debug/real-bot-screen",
+        ] {
+            let p = root.join(rel);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Bridges the secondary `video` data channel to the sibling `real-bot-screen` Swift process.
+/// Ending this bridge kills the capture helper and closes only the `video` channel, leaving the
+/// peer connection and RFB channel alive for seamless fallback.
+#[cfg(target_os = "macos")]
+async fn bridge_video(channel: Arc<dyn DataChannel>) {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    loop {
+        match channel.poll().await {
+            Some(DataChannelEvent::OnOpen) => break,
+            Some(DataChannelEvent::OnClose) | None => return,
+            _ => {}
+        }
+    }
+    let Some(helper_path) = sibling_screen_helper() else {
+        let _ = channel.close().await;
+        return;
+    };
+    let Ok(mut child) = Command::new(&helper_path)
+        .args(["--mode", "direct"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        let _ = channel.close().await;
+        return;
+    };
+    let Some(mut child_stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = channel.close().await;
+        return;
+    };
+    let Some(mut child_stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = channel.close().await;
+        return;
+    };
+
+    let (out_tx, mut out_rx) = mpsc::channel::<BytesMut>(32);
+    let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(32);
+
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            match child_stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out_tx.blocking_send(BytesMut::from(&buf[..n])).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        while let Some(chunk) = in_rx.blocking_recv() {
+            if child_stdin.write_all(&chunk).is_err() || child_stdin.flush().is_err() {
+                break;
+            }
+        }
+    });
+
+    let sender = channel.clone();
+    let to_phone = async move {
+        while let Some(chunk) = out_rx.recv().await {
+            if sender.send(chunk).await.is_err() {
+                break;
+            }
+        }
+    };
+    let to_helper = async move {
+        while let Some(event) = channel.poll().await {
+            match event {
+                DataChannelEvent::OnMessage(message) => {
+                    if in_tx.send(message.data.to_vec()).await.is_err() {
+                        break;
+                    }
+                }
+                DataChannelEvent::OnClose => break,
+                _ => {}
+            }
+        }
+    };
+
+    tokio::select! {
+        _ = to_phone => {}
+        _ = to_helper => {}
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]

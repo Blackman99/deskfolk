@@ -575,7 +575,11 @@ export class RemoteController {
           const compress = request.body?.compress;
           deflate = Array.isArray(compress) && compress.includes("deflate-raw");
           sendJson(2, { v: 1, id, status: 200, body: { compress: deflate ? "deflate-raw" : null,
-            ...(this.options.screen ? { screen: "rfb-v1", host: screenHost(this.options.platform ?? process.platform) } : {}) } });
+            ...(this.options.screen ? {
+              screen: "rfb-v1",
+              host: screenHost(this.options.platform ?? process.platform),
+              ...(this.options.screen.videoAvailable ? { screenVideo: "video-v1" } : {}),
+            } : {}) } });
           return;
         }
         if (request.method === "POST" && request.path.startsWith("/remote/screen/") && this.options.screen) {

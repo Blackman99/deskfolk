@@ -17,7 +17,7 @@ export const minimumMacOS = "14.0";
 export function nativeFilesFor(platform: string): string[] {
   if (platform === "win32") return ["real-bot-daemon.exe", "real-bot-pty.exe", "real-bot-rtc.exe"];
   if (platform === "linux") return ["real-bot-daemon", "real-bot-pty", "real-bot-rtc"];
-  return ["real-bot-daemon", "real-bot-runtime-helper", "real-bot-pty", "libRemoteCredentials.dylib", "real-bot-rtc"];
+  return ["real-bot-daemon", "real-bot-runtime-helper", "real-bot-pty", "real-bot-screen", "libRemoteCredentials.dylib", "real-bot-rtc"];
 }
 
 const nativeFiles = nativeFilesFor("darwin");

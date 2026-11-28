@@ -294,3 +294,105 @@ fn a_request_from_the_page_ends_a_wait_the_mac_never_answers() {
     s.feed(&[0, 0, 0, 0]);
     assert!(s.out.is_empty());
 }
+
+fn scaled_layout_update(current: Option<u32>, fb: (u16, u16), scale: f64, screens: &[Screen]) -> Vec<u8> {
+    let mut body = payload(current, fb, screens);
+    for i in 0..screens.len() {
+        let at = 0x14 + i * 0x38 + 0x08;
+        body[at..at + 8].copy_from_slice(&scale.to_be_bytes());
+    }
+    let mut m = vec![0, 0, 0, 1];
+    m.extend([0u8; 8]);
+    m.extend(0x451i32.to_be_bytes());
+    m.extend((body.len() as u16).to_be_bytes());
+    m.extend(body);
+    m
+}
+
+#[test]
+fn apple_handshake_waits_for_layout_before_first_update_request() {
+    let mut s = Session::new();
+    let mut hello = b"RFB 003.889\n".to_vec();
+    hello.extend([1, 1, 0, 0, 0, 0]);
+    hello.extend(server_init(COMBINED.0, COMBINED.1, "Mac"));
+    let ev = s.feed(&hello);
+    assert_eq!(ev[0]["type"], "connected");
+    assert_eq!(ev[0]["awaitingLayout"], true);
+    let req = update_request(false, COMBINED.0 as usize, COMBINED.1 as usize);
+    assert!(!s.out.windows(req.len()).any(|w| w == req.as_slice()));
+}
+
+#[test]
+fn sequential_set_display_then_server_scaling_keeps_unscaled_pointer_space() {
+    let mut s = mac(None);
+    s.set_scale(0.5);
+    // Step 1: initial combined layout asks only for SetDisplay (not 0x08 yet).
+    s.feed(&layout_update(None, COMBINED, &SCREENS));
+    assert_eq!(std::mem::take(&mut s.out), set_display(Some(3)));
+
+    // Step 2: main display arrives at scale 1.0 -> now asks for SetServerScaling(0.5).
+    let ev = s.feed(&layout_update(Some(3), MAIN, &SCREENS));
+    assert_eq!(types(&ev), ["resized", "displays", "update"]);
+    assert_eq!(ev[1]["asking"], true);
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::set_server_scaling(0.5));
+
+    // Step 3: scaled layout arrives (2560x1440 framebuffer, scale 0.5) -> only `surface` fires,
+    // `resized` does NOT fire (unscaled display size is still 5120x2880), and full frame is requested.
+    let ev = s.feed(&scaled_layout_update(Some(3), (2560, 1440), 0.5, &SCREENS));
+    assert_eq!(types(&ev), ["surface", "displays", "update"]);
+    assert_eq!(ev[0], json!({"type": "surface", "width": 2560, "height": 1440}));
+    assert_eq!(ev[1]["asking"], false);
+    assert_eq!(std::mem::take(&mut s.out), full((2560, 1440)));
+
+    // Pointer events still use unscaled 5120x2880 coordinates (not clamped to 2560x1440).
+    s.pointer(4000.0, 2200.0, 1.0);
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::pointer_event(4000, 2200, 1));
+}
+
+#[test]
+fn video_pause_silences_auto_updates_and_resumes_with_full_repaint() {
+    let mut s = mac(Some(Want::All));
+    s.feed(&layout_update(None, COMBINED, &SCREENS));
+    s.out.clear();
+    s.set_video_paused(true);
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::stop_auto_update());
+    // Incoming RFB update while paused triggers no requests.
+    s.feed(&[0, 0, 0, 0]);
+    assert!(s.out.is_empty());
+    // Resuming repaints and re-arms auto_update.
+    s.set_video_paused(false);
+    assert_eq!(std::mem::take(&mut s.out), full(COMBINED));
+}
+
+#[test]
+fn dirty_rgba_packing_and_5k_benchmark() {
+    use std::time::Instant;
+    let mut fb = super::tiles::Framebuffer::empty();
+    fb.resize(5120, 2880);
+    let t0 = Instant::now();
+    let packed = fb.take_dirty_rgba(0);
+    let rgba_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let count = u32::from_be_bytes(packed[0..4].try_into().unwrap());
+    assert_eq!(count, 20 * 12);
+    assert!(fb.take_dirty_rgba(0).is_empty());
+
+    // Budgeted pull returns a subset and guarantees forward progress.
+    fb.invalidate_all();
+    let chunk = fb.take_dirty_rgba(512 * 1024);
+    let chunk_count = u32::from_be_bytes(chunk[0..4].try_into().unwrap());
+    assert!(chunk_count >= 1 && chunk_count < 240);
+
+    // Compare against legacy BMP + Base64 + JSON path for Phase 0-B measurement.
+    fb.invalidate_all();
+    let t1 = Instant::now();
+    let legacy = fb.take_dirty();
+    let legacy_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(legacy.len(), 240);
+    eprintln!(
+        "[bench 5K] take_dirty_rgba: {:.2}ms ({:.1} MB) vs take_dirty BMP (pre-base64/JSON): {:.2}ms ({} tiles)",
+        rgba_ms,
+        packed.len() as f64 / (1024.0 * 1024.0),
+        legacy_ms,
+        legacy.len()
+    );
+}

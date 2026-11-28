@@ -1,0 +1,28 @@
+# Optional STUN-only coturn sidecar for direct WebRTC remote-screen connections across NAT.
+# Usage:
+#   docker compose -f compose.yaml -f compose.stun.yaml up -d
+# Then add `stun:<RELAY_DOMAIN>:3478` in Deskfolk Settings -> Remote access -> STUN / TURN servers.
+services:
+  stun:
+    image: coturn/coturn:4.6.3-alpine
+    command:
+      - --stun-only
+      - --listening-port=3478
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --log-file=stdout
+    ports:
+      - "${REMOTE_BIND_IP:-0.0.0.0}:3478:3478/udp"
+      - "${REMOTE_BIND_IP:-0.0.0.0}:3478:3478/tcp"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.25
+    mem_limit: 96m
+    pids_limit: 64
+    tmpfs: ["/var/lib/coturn:size=4m,mode=0700"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "2" }

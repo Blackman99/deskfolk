@@ -175,11 +175,11 @@ async function buildDarwin(root: string, triple: string, output: string): Promis
   const arch = triple.startsWith("aarch64") ? "arm64" : "x86_64";
   const macTriple = `${arch}-apple-macosx${minimumMacOS}`;
 
-  for (const product of ["real-bot-runtime-helper", "real-bot-pty", "RemoteCredentials"]) {
+  for (const product of ["real-bot-runtime-helper", "real-bot-pty", "real-bot-screen", "RemoteCredentials"]) {
     await run(root, ["swift", "build", "--package-path", "apps/runtime-helper", "-c", "release", "--triple", macTriple, "--product", product]);
   }
   const bin = await runCapture(root, ["swift", "build", "--package-path", "apps/runtime-helper", "-c", "release", "--triple", macTriple, "--show-bin-path"]);
-  for (const name of ["real-bot-runtime-helper", "real-bot-pty", "libRemoteCredentials.dylib"]) {
+  for (const name of ["real-bot-runtime-helper", "real-bot-pty", "real-bot-screen", "libRemoteCredentials.dylib"]) {
     await copyFile(resolve(bin, name), resolve(output, name));
   }
 
@@ -198,6 +198,8 @@ async function buildDarwin(root: string, triple: string, output: string): Promis
     ["real-bot-runtime-helper", "com.real-bot.runtime-helper"],
     // Signed like the rest, but it carries no access group: a pty is not a credential principal.
     ["real-bot-pty", "com.real-bot.pty"],
+    // The remote screen's hardware capture/encoder: no entitlements, spawned after RFB sign-in.
+    ["real-bot-screen", "com.real-bot.screen"],
     // The remote screen's direct path: no entitlements, and it only ever dials Screen Sharing.
     ["real-bot-rtc", "com.real-bot.rtc"],
     ["libRemoteCredentials.dylib", "com.real-bot.remote-credentials"],

@@ -195,12 +195,23 @@ impl Session {
         }
         let name = String::from_utf8_lossy(&data[24..24 + name_len]).into_owned();
         let (w, h) = (be16(data, 0), be16(data, 2));
-        self.resize(w, h)?;
+        self.resize_surface(w, h, w, h)?;
         self.out.extend(pixel_format());
-        self.out.extend(encodings(self.apple));
-        self.out.extend(update_request(false, w, h));
+        self.out.extend(encodings_with_quality(self.apple, self.quality));
+        if self.apple {
+            // macOS Screen Sharing pushes its display layout unasked right after SetEncodings; wait
+            // for it before asking for a full frame so multi-display Macs do not ship the combined
+            // desktop before SetDisplay + SetServerScaling take effect.
+            self.awaiting_layout = true;
+        } else {
+            self.out.extend(update_request(false, w, h));
+        }
         self.phase = Phase::Normal;
-        self.emit(json!({"type": "connected", "width": w, "height": h, "name": name}));
+        let mut connected = json!({"type": "connected", "width": w, "height": h, "name": name});
+        if self.apple {
+            connected["awaitingLayout"] = json!(true);
+        }
+        self.emit(connected);
         Ok(Step::Done(24 + name_len))
     }
 }
