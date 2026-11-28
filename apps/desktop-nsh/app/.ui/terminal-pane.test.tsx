@@ -218,3 +218,58 @@ shellTest("a paste reaches the shell as the program asks for it, and 结束会�
   expect(app.shows("id:terminal-end-confirm")).toBe(false);
   await forgotten(app);
 });
+
+shellTest("a docked terminal pane lets content_glass through and follows custom interface tokens", async () => {
+  const app = await newTerminal(await openApp({}, { material: "glass" }));
+  const openInterfaceSettings = async () => {
+    await app.press("id:foot-settings");
+    await app.waitFor("id:settings-tab-interface", { timeout: 10_000 });
+    await app.press("id:settings-tab-interface");
+    await app.waitFor("id:interface-tab", { timeout: 10_000 });
+  };
+  try {
+    // Solid by default: the pane paints its own solid bg-pane.
+    expect(app.viewStyle("id:pane-terminal").backgroundColor).toBe("#ffffffff");
+
+    // Turn on clear glass and set custom --pane / --ink tokens through Settings › Interface.
+    await openInterfaceSettings();
+    await app.waitFor("id:behaviour-content_glass-clear");
+    await app.press("id:behaviour-content_glass-clear");
+    await app.press("id:interface-tab-tokens");
+    await app.waitFor("id:token-name");
+    await app.type("id:token-name", "--pane");
+    await app.type("id:token-value", "#fdf6e3");
+    await app.waitUntil(() => app.enabled("id:token-add"));
+    await app.press("id:token-add");
+    await app.waitFor("id:token-light---pane");
+    await app.press("id:settings-close");
+    await app.waitFor("id:settings-modal", { state: "gone" });
+
+    // Under content_glass: clear, PaneTerminal drops bg-pane so WorkbenchLeaf's translucent glass card shows through.
+    await app.waitUntil(
+      () => /^(transparent|#00000000)$/.test(app.viewStyle("id:pane-terminal").backgroundColor ?? "transparent"),
+      { timeout: 8000 },
+    );
+
+    // Back to default (solid) with custom --pane still set: PaneTerminal picks up #fdf6e3.
+    await openInterfaceSettings();
+    await app.press("id:interface-tab-behaviour");
+    await app.waitFor("id:behaviour-content_glass-default");
+    await app.press("id:behaviour-content_glass-default");
+    await app.press("id:settings-close");
+    await app.waitFor("id:settings-modal", { state: "gone" });
+    await app.waitUntil(() => app.viewStyle("id:pane-terminal").backgroundColor === "#fdf6e3ff", { timeout: 8000 });
+  } finally {
+    // Restore the shared interface profile to defaults for any later test.
+    await openInterfaceSettings();
+    await app.press("id:interface-tab-history");
+    await app.waitFor("id:interface-reset");
+    await app.press("id:interface-reset");
+    await app.waitFor("id:interface-reset-confirm");
+    await app.press("id:interface-reset-confirm");
+    await app.press("id:settings-close");
+    await app.waitFor("id:settings-modal", { state: "gone" });
+    await endShell(app);
+    await forgotten(app);
+  }
+});

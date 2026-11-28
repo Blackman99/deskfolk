@@ -47,6 +47,7 @@ impl Palette {
     }
 }
 
+#[cfg(test)]
 pub fn hex(c: Rgb) -> u32 {
     (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32
 }

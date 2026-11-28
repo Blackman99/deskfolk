@@ -1,6 +1,6 @@
-/** How `NshTerminal` talks to the runtime: typed text out as base64, the stream's base64 frames in, skipped where already shown, decoded as one text. */
+/** How `NshTerminal` talks to the runtime: typed text out as base64, the stream's base64 frames in, skipped where already shown, decoded as one text, and colours reported for OSC queries. */
 import { expect, test } from "nsh/test";
-import { bytesOf, encode, unseen } from "./src/NshTerminal";
+import { bytesOf, encode, terminalColorsOf, unseen } from "./src/NshTerminal";
 
 test("text goes to the pty as UTF-8 in base64", () => {
   expect(encode("ls\r")).toBe("bHMN");
@@ -28,4 +28,21 @@ test("a character split across two frames comes out whole", () => {
   const zhong = bytesOf("5Lit");
   expect(decoder.decode(zhong.subarray(0, 2), { stream: true })).toBe("");
   expect(decoder.decode(zhong.subarray(2), { stream: true })).toBe("中");
+});
+
+test("reported OSC colours follow active tokens and pick ANSI polarity from the pane ground", () => {
+  const light = terminalColorsOf({ dark: false, ink: "#3b2f2fff", pane: "#fdf6e3ff", brand: "#7040c0ff" });
+  expect(light.foreground).toBe("#3b2f2f");
+  expect(light.background).toBe("#fdf6e3");
+  expect(light.cursor).toBe("#7040c0");
+  expect(light.palette?.[1]).toBe("#c62828");
+
+  const inverted = terminalColorsOf({ dark: false, ink: "#c0caf5ff", pane: "#1a1b26ff", brand: "#7aa2f7ff" });
+  expect(inverted.foreground).toBe("#c0caf5");
+  expect(inverted.background).toBe("#1a1b26");
+  expect(inverted.palette?.[1]).toBe("#ef6b6b");
+
+  const transparentPane = terminalColorsOf({ dark: true, ink: "#eef2f3ff", pane: "#00000000", brand: "#45b0c3ff" });
+  expect(transparentPane.background).toBe("#192125");
+  expect(transparentPane.palette?.[1]).toBe("#ef6b6b");
 });

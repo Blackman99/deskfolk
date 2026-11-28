@@ -20,9 +20,13 @@ import { Terminal } from "../../native";
 import { NshTerminal } from "../lazy-views";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
+import { onGlassCard, SEAM_BORDER } from "../glass";
+import { ui } from "../interface/hooks";
 import { tip } from "../tip";
 
 export function PaneTerminal(props: { terminalId: string | null; onBind: (id: string | null) => void }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card, so the terminal lets the glass through too. */
+  const glassCard = onGlassCard();
   const error = signal<string | null>(null);
   const opening = signal(false);
   /** The session whose 结束会话 was pressed once while it ran; the second press ends it. */
@@ -65,7 +69,7 @@ export function PaneTerminal(props: { terminalId: string | null; onBind: (id: st
   const head = (r: () => TerminalRow) => {
     const t = () => copy().terminal;
     return (
-      <View testID="terminal-head" class="flex-row items-center gap-2 px-2 py-[6px] border-b border-line">
+      <View testID="terminal-head" class={`flex-row items-center gap-2 px-2 py-[6px] border-b ${SEAM_BORDER}`}>
         {/* Where the shell is. The tab above names it; the path is what tells two apart. */}
         <View class="flex-1 shrink min-w-0 flex-row items-center gap-2">
           <Text testID="terminal-cwd" tooltip={tip(r().cwd)} class="shrink min-w-0 line-clamp-1 font-mono text-[12px] text-ink-muted">
@@ -111,7 +115,7 @@ export function PaneTerminal(props: { terminalId: string | null; onBind: (id: st
   };
 
   return (
-    <View class="flex-1 min-h-0 bg-pane">
+    <View testID="pane-terminal" class={ui("terminal", `flex-1 min-h-0 ${glassCard() ? "" : "bg-pane"}`)}>
       <If when={row()}>{(r) => head(r)}</If>
       <If when={error() && props.terminalId}>
         <Text testID="terminal-error" class="px-3 py-1 text-[12px] text-danger-text">

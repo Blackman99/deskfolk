@@ -12,7 +12,7 @@
  * Glass content (ADR 0106, the behaviour `content_glass`; `content-glass.css`) goes one step on: a
  * docked pane's card lets the glass through too, and what lies on the card paints no ground of its
  * own, so there is one layer between you and the glass, not three. The blur is the window's own.
- * Menus, dialogs, the settings drawer, floating panes, the editor and the terminal stay solid.
+ * Menus, dialogs, the settings drawer, floating panes and the editor stay solid.
  * Not carried over: a profile's `--content-glass` share (NSH's theme holds colours, not shares).
  */
 import { colorScheme, context, token } from "nsh";
@@ -75,8 +75,8 @@ export const InPaneBody = context(false);
 
 /**
  * Whether what lies here is on a glass card and so leaves its ground to the card (`content-glass.css`:
- * `.wb-body [data-ui=chat|chat-header|transcript|preview|workspace-tree]`). A floating pane's card is
- * solid, so a clear ground on it shows the same solid card. Call in a component's setup.
+ * `.wb-body [data-ui=chat|chat-header|transcript|preview|workspace-tree|terminal]`). A floating pane's
+ * card is solid, so a clear ground on it shows the same solid card. Call in a component's setup.
  */
 export function onGlassCard(): () => boolean {
   const inBody = InPaneBody();

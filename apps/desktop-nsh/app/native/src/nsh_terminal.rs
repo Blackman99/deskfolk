@@ -5,20 +5,22 @@
 //!   runtime's screen (`apps/daemon/src/terminal-screen.ts`) answers those for every pane at once,
 //!   and a pane that answered too would type a second answer into the program; `Terminal` sends its
 //!   emulator's answers through `onData`, with the keys, where TSX cannot tell them apart.
-//! - Its colours are the app's (`palette.rs`): the sixteen ANSI colours, the default text and an
-//!   inverse cell's default ground, in the appearance the terminal is shown in. `Terminal` itself
-//!   has VS Code's sixteen and the theme's foreground.
+//! - Its colours follow the app's interface (`palette.rs` over NSH's active design tokens): the
+//!   default text takes `--ink`, an inverse cell's default ground takes `--pane`, and the sixteen
+//!   ANSI colours are picked for whether the effective pane ground is dark. `Terminal` itself has
+//!   VS Code's sixteen and the theme's foreground.
 //!
 //! TSX puts the terminal inside [`RuntimeTerminals`], which hands this emulator to the terminals
-//! below it and lays the palette's ground under them.
+//! below it and leaves the ground to its parent (so a docked pane's glass card or a custom
+//! `--pane` shows through).
 
 use nsh_base::{
     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalLine,
     TerminalModes, TerminalSize, TerminalStyle,
 };
-use nsh_core::prelude::*;
+use nsh_core::{element::Tokens, prelude::*};
 
-use crate::palette::{Palette, Rgb, hex};
+use crate::palette::{Palette, Rgb};
 
 /// `E` as the runtime's terminals show it: its replies to the program dropped (the title and the
 /// bell kept), its lines in the app's palette for the appearance `dark` holds.
@@ -35,6 +37,40 @@ impl<E> RuntimeEmulator<E> {
 
 fn rgb_of((r, g, b): Rgb) -> TerminalColor {
     TerminalColor::Rgb(r, g, b)
+}
+
+fn token_rgba(tokens: &Tokens, name: &str, dark: bool) -> Option<(Rgb, f32)> {
+    let color = tokens.color(name)?;
+    let hsla = if dark { color.dark } else { color.light };
+    let packed = nsh_core::Color::from(hsla).0;
+    Some((((packed >> 24) as u8, (packed >> 16) as u8, (packed >> 8) as u8), hsla.a))
+}
+
+fn luminance((r, g, b): Rgb) -> f32 {
+    let linear = |channel: u8| {
+        let s = channel as f32 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// The terminal's palette under `tokens` in appearance `dark`: `--ink` and `--pane` from the
+/// active theme (so interface-profile token overrides apply live), with the sixteen ANSI colours
+/// picked for whether the effective pane ground is dark.
+pub fn palette_with_tokens(dark: bool, tokens: &Tokens) -> Palette {
+    let pane = token_rgba(tokens, "pane", dark);
+    let effective_dark = match pane {
+        Some((rgb, alpha)) if alpha >= 0.5 => luminance(rgb) < 0.2,
+        _ => dark,
+    };
+    let mut palette = Palette::new(effective_dark);
+    if let Some((fg, alpha)) = token_rgba(tokens, "ink", dark) && alpha > 0.0 {
+        palette.foreground = fg;
+    }
+    if let Some((bg, alpha)) = pane && alpha >= 0.5 {
+        palette.background = bg;
+    }
+    palette
 }
 
 /// `style` in `palette`: the sixteen ANSI colours as the palette has them (the cube, the greys and
@@ -73,9 +109,12 @@ impl<E: TerminalEmulator> TerminalEmulator for RuntimeEmulator<E> {
         self.inner.line_count()
     }
 
-    /// Read where `Terminal` draws a row, so the row follows the appearance (`dark` is tracked).
+    /// Read where `Terminal` draws a row, so the row follows the appearance and active theme tokens
+    /// (`dark` and `tokens()` are tracked).
     fn line(&self, index: usize) -> TerminalLine {
-        let palette = Palette::new(self.dark.get());
+        let dark = self.dark.get();
+        let tokens = nsh_core::element::tokens();
+        let palette = palette_with_tokens(dark, &tokens);
         let mut line = self.inner.line(index);
         for run in &mut line.runs {
             run.style = recolour(run.style, &palette);
@@ -118,25 +157,23 @@ fn emulator(size: TerminalSize, scrollback: usize) -> nsh_base::VtEmulator {
 }
 
 /// Gives the `Terminal`s below it the runtime's emulator ([`RuntimeEmulator`] over Ghostty's or
-/// `VtEmulator`), on the palette's ground; fills its parent.
+/// `VtEmulator`); fills its parent and leaves the ground to it (solid `bg-pane`, custom `--pane`,
+/// or a docked card's frosted/clear glass).
 #[component]
 pub fn RuntimeTerminals(props: RuntimeTerminalsProps, _cx: Scope<NoEvent>) -> impl IntoElement {
     let dark = computed(move || props.dark.get());
     provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
         Box::new(RuntimeEmulator::new(emulator(size, scrollback), dark))
     }));
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .bg(move || -> Hsla { nsh_core::color::rgb(hex(Palette::new(dark.get()).background)).into() })
-        .child(props.children)
+    view().flex_1().min_h(px(0.0)).child(props.children)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{recolour, without_replies};
+    use super::{palette_with_tokens, recolour, without_replies};
     use crate::palette::Palette;
     use nsh_base::{TerminalColor, TerminalEmulator, TerminalEmulatorEvent, TerminalSize, TerminalStyle, VtEmulator};
+    use nsh_core::element::{AdaptiveColor, Tokens};
 
     fn style(fg: Option<TerminalColor>, bg: Option<TerminalColor>, inverse: bool) -> TerminalStyle {
         let mut s = TerminalStyle::default();
@@ -185,5 +222,38 @@ mod tests {
         assert_eq!(inverse.fg, Some(TerminalColor::Rgb(0x12, 0x1c, 0x20)));
         assert_eq!(inverse.bg, Some(TerminalColor::Rgb(0xff, 0xff, 0xff)));
         assert!(inverse.inverse, "Terminal swaps them");
+    }
+
+    #[test]
+    fn palette_follows_interface_ink_and_pane_tokens() {
+        let mut tokens = Tokens::default();
+        tokens.set_color("ink", AdaptiveColor::rgb(0x3b2f2f, 0xd4e4ff));
+        tokens.set_color("pane", AdaptiveColor::rgb(0xfdf6e3, 0x0a0c10));
+        let light = palette_with_tokens(false, &tokens);
+        assert_eq!(light.foreground, (0x3b, 0x2f, 0x2f));
+        assert_eq!(light.background, (0xfd, 0xf6, 0xe3));
+        assert_eq!(light.ansi(1), (0xc6, 0x28, 0x28), "light pane keeps light ANSI");
+
+        let dark = palette_with_tokens(true, &tokens);
+        assert_eq!(dark.foreground, (0xd4, 0xe4, 0xff));
+        assert_eq!(dark.background, (0x0a, 0x0c, 0x10));
+        assert_eq!(dark.ansi(1), (0xef, 0x6b, 0x6b), "dark pane keeps dark ANSI");
+    }
+
+    #[test]
+    fn inverted_custom_pane_picks_matching_ansi_and_transparent_pane_falls_back() {
+        let mut inverted = Tokens::default();
+        inverted.set_color("ink", AdaptiveColor::rgb(0xc0caf5, 0x121c20));
+        inverted.set_color("pane", AdaptiveColor::rgb(0x1a1b26, 0xfdf6e3));
+        // Dark pane while the window is in light appearance: bright dark-mode ANSI stays readable.
+        assert_eq!(palette_with_tokens(false, &inverted).ansi(1), (0xef, 0x6b, 0x6b));
+        // Light pane while the window is in dark appearance: crisp light-mode ANSI stays readable.
+        assert_eq!(palette_with_tokens(true, &inverted).ansi(1), (0xc6, 0x28, 0x28));
+
+        let mut clear = Tokens::default();
+        clear.set_color("pane", AdaptiveColor::TRANSPARENT);
+        let fallback = palette_with_tokens(false, &clear);
+        assert_eq!(fallback.background, (0xff, 0xff, 0xff), "transparent pane keeps readable inverse text");
+        assert_eq!(fallback.ansi(1), (0xc6, 0x28, 0x28));
     }
 }

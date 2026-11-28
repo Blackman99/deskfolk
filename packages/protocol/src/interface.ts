@@ -116,7 +116,7 @@ export type InterfaceBehaviour = {
   /**
    * Whether the content cards let the window's glass through, on a desktop whose window has a
    * material (macOS, Windows 11): solid as the app ships, frosted, or clear. Menus, dialogs,
-   * floating panes, the editor and the terminal stay solid.
+   * floating panes and the editor stay solid.
    */
   content_glass?: "solid" | "frosted" | "clear";
   /** How external web links in conversations open on the desktop: in-app WebView (default) or the system browser. */
@@ -133,7 +133,7 @@ export const INTERFACE_BEHAVIOUR_SPECS: Record<InterfaceBehaviourKey, { values: 
   send_key: { values: ["enter", "mod_enter"], desktopOnly: false, zh: "回车发送，或 ⌘/Ctrl+回车 发送", en: "Enter sends, or ⌘/Ctrl+Enter sends" },
   time_format: { values: ["24h", "12h"], desktopOnly: false, zh: "消息时间按 24 小时或 12 小时制", en: "Message times in 24-hour or 12-hour form" },
   motion: { values: ["system", "reduce"], desktopOnly: false, zh: "动效跟随系统，或一直减弱", en: "Motion as the system says, or always reduced" },
-  content_glass: { values: ["solid", "frosted", "clear"], desktopOnly: true, zh: "内容区透出窗口的毛玻璃：实色、磨砂或通透；只在有窗口材质的桌面上（macOS、Windows 11），菜单、弹窗、浮窗、编辑器和终端保持实色。要内容区毛玻璃就用它", en: "Whether the content cards let the window's glass through: solid, frosted or clear; only on a desktop whose window has a material (macOS, Windows 11), with menus, dialogs, floating panes, the editor and the terminal staying solid. This is the way to glass content" },
+  content_glass: { values: ["solid", "frosted", "clear"], desktopOnly: true, zh: "内容区透出窗口的毛玻璃：实色、磨砂或通透；只在有窗口材质的桌面上（macOS、Windows 11），菜单、弹窗、浮窗和编辑器保持实色。要内容区毛玻璃就用它", en: "Whether the content cards let the window's glass through: solid, frosted or clear; only on a desktop whose window has a material (macOS, Windows 11), with menus, dialogs, floating panes and the editor staying solid. This is the way to glass content" },
   code_theme: { values: "per-look", desktopOnly: false, zh: "代码高亮的配色，浅色深色各选一个：聊天代码块、命令输出和文件编辑器都用它，连同它的底色", en: "The colours code is highlighted in, one per look: chat's code blocks, command output and the file editor all take it, its background too" },
   external_link_open: { values: ["webview", "browser"], desktopOnly: true, zh: "会话输出里的外链在桌面上怎么打开：应用内 WebView（默认）或系统默认浏览器", en: "How external web links in conversation output open on the desktop: in-app WebView (default) or the system browser" },
 };

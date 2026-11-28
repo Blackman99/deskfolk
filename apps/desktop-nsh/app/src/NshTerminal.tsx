@@ -12,12 +12,45 @@
  * (`deskfolk/native`) gives it an emulator that never answers the program (the runtime's screen
  * does that for every pane) and draws in the app's palette. Taken off the screen it stops watching.
  */
-import { cleanup, colorScheme } from "nsh";
+import { cleanup, colorScheme, effect, signal, token, untracked } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { RuntimeTerminals } from "deskfolk/native";
-import type { StreamFrame } from "@real-bot/protocol";
+import type { StreamFrame, TerminalColors } from "@real-bot/protocol";
 import { bracketedPasteMode, cursorKeysMode } from "./m/overlays/terminal-keys.ts";
 import { runtime } from "./runtime";
+import { luminance, parseHex, type Rgba } from "./ui/interface/contrast";
+
+const ANSI_DARK = [
+  "#2e393e", "#ef6b6b", "#4ade80", "#fbbf24", "#60a5fa", "#c084fc", "#45b0c3", "#c5cfd3",
+  "#5d6a70", "#f87171", "#86efac", "#fde68a", "#93c5fd", "#d8b4fe", "#6cc3d2", "#ffffff",
+];
+const ANSI_LIGHT = [
+  "#121c20", "#c62828", "#15803d", "#b45309", "#1d4ed8", "#7e22ce", "#146a7c", "#5f6d74",
+  "#37444a", "#dc2626", "#16a34a", "#d97706", "#2563eb", "#9333ea", "#0f8ba3", "#95a2a8",
+];
+
+function hex6(c: Rgba): string {
+  const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0");
+  return `#${byte(c.r)}${byte(c.g)}${byte(c.b)}`;
+}
+
+/**
+ * The colours reported to the runtime's screen (`POST /v1/terminals/:id/colors`), matching
+ * `palette_with_tokens` in `nsh_terminal.rs`: live `--ink`, `--pane` and `--accent` tokens, with
+ * the sixteen ANSI colours chosen for whether the effective pane ground is dark.
+ */
+export function terminalColorsOf(input: { dark: boolean; ink: unknown; pane: unknown; brand: unknown }): TerminalColors {
+  const pane = parseHex(input.pane);
+  const effectiveDark = pane && pane.a >= 0.5 ? luminance(pane) < 0.2 : input.dark;
+  const ink = parseHex(input.ink);
+  const brand = parseHex(input.brand);
+  return {
+    foreground: ink && ink.a > 0 ? hex6(ink) : effectiveDark ? "#eef2f3" : "#121c20",
+    background: pane && pane.a >= 0.5 ? hex6(pane) : effectiveDark ? "#192125" : "#ffffff",
+    cursor: brand && brand.a > 0 ? hex6(brand) : effectiveDark ? "#45b0c3" : "#146a7c",
+    palette: effectiveDark ? ANSI_DARK : ANSI_LIGHT,
+  };
+}
 
 /** Text as the runtime's terminal input takes it: UTF-8 in base64. */
 export function encode(text: string): string {
@@ -107,6 +140,18 @@ export function NshTerminal(props: {
   let application = false;
   let bracketed = false;
   const early: StreamFrame[] = [];
+  const live = signal(false);
+
+  effect(() => {
+    if (!live()) return;
+    const colors = terminalColorsOf({
+      dark: colorScheme() === "dark",
+      ink: token("ink"),
+      pane: token("pane"),
+      brand: token("brand"),
+    });
+    untracked(() => void runtime.client?.terminalColors?.(id, colors).catch(() => undefined));
+  });
 
   const write = (text: string) => {
     application = cursorKeysMode(text, application);
@@ -142,6 +187,7 @@ export function NshTerminal(props: {
     write(new TextDecoder().decode(bytesOf(screen.data)));
     next = screen.offset;
     attached = true;
+    live.set(true);
     for (const frame of early.splice(0)) show(frame);
     await client.watchTerminal(id, screen.offset);
   };

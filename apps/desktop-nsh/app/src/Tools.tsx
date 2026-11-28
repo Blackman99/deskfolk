@@ -30,7 +30,7 @@ export function TerminalPane() {
     if (cwd && !terminalId()) void ensure(cwd);
   });
   return (
-    <View class="flex-1">
+    <View class="flex-1 bg-pane">
       <If when={terminalId()} else={<Text class="p-6 text-[13px] text-muted-foreground">{error() ?? (workspacePath() ? "正在打开终端…" : "还没有工作区：在设置里选一个")}</Text>}>
         {(id) =>
           nativeTerminal ? (
