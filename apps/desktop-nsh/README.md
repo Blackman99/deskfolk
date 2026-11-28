@@ -52,7 +52,7 @@
 
 `bun apps/desktop-nsh/scripts/dev.ts --stable-instance` 让 NSH 版顶替装好的稳定版，接上你自己的对话、设置和远程控制：运行时还是源码起的守护进程，但用稳定版那一套（17890、标准数据目录、`com.real-bot.daemon` 钥匙串服务），定时任务和防休眠打开；远程控制用数据目录里 `dev-remote/credentials.json` 那个身份，已经配对的手机照常连，源码运行时要 `REAL_BOT_DEV_REMOTE=1` 才读它，脚本自己设上（设好就从环境里拿掉，Bot 跑的命令不继承），所以配对和移除设备在设置面板里确认，不弹 Touch ID。窗口还是「Deskfolk Dev」，改 `app/` 照样热重载；登录项、更新、独立运行仍按开发版回答（不装、不换、不开）。宿主只有带着 `--stable-instance` 才连 17890，而且只连 17890；不带时照旧拒绝它。
 
-它是顶替，不是并存：装好的稳定版开着时（`local-api.json` 里的进程跑在某个 `.app` 里）两个脚本都拒绝启动，先退出稳定版；稳定版要是登录时自动启动，也会先占住 17890。数据库第一次被这一版的守护进程打开时补上这一版的迁移（几秒）。窗口自己的偏好（工作台布局、侧栏宽度、置顶）存在 `<数据目录>/nsh/com.real-bot.desktop.nsh-dev/storage.json`。`dev-runtime.ts --stable-instance` 可以单独起运行时，关窗口不影响它；由 `dev.ts` 顺带起的，关窗口时一起停。
+它是顶替，不是并存：装好的稳定版开着时（`local-api.json` 里的进程跑在某个 `.app` 里）两个脚本都拒绝启动，先退出稳定版；稳定版要是登录时自动启动，也会先占住 17890。数据库第一次被这一版的守护进程打开时补上这一版的迁移（几秒）。窗口自己的偏好（工作台布局、侧栏宽度、置顶）存在 `<数据目录>/nsh/com.real-bot.desktop.nsh-dev/storage.json`。`dev-runtime.ts --stable-instance` 可以单独起运行时，关窗口不影响它；由 `dev.ts` 顺带起的，关窗口时一起停。`dev.ts --stable-instance --restart-runtime` 先停掉正在跑的那一份（单独起的也算，进行中的轮次记成中断）再起一个新的，新的这个归这次 `dev.ts`，关窗口时一起停。
 
 ## 正式版（macOS、Windows）
 
@@ -78,6 +78,7 @@
 bun apps/desktop-nsh/scripts/dev.ts            # 起开发运行时（没起的话）、编宿主、编界面，打开「Deskfolk Dev」；改 app/ 自动重载
                                                # 宿主是调试构建，但依赖（NSH、QuickJS、排版）按 opt-level 3 编（Cargo.toml 的 profile.dev.package."*"），第一次编要几分钟
 bun apps/desktop-nsh/scripts/dev.ts --seed-from-stable   # 空数据目录时从稳定版的库拷一份快照（只读拷贝；Bot 仍指向你真实的工作区）
+bun apps/desktop-nsh/scripts/dev.ts --restart-runtime    # 改了 apps/daemon 之后：先停掉已在跑的运行时（进行中的轮次记成中断）再从源码起；可配 --stable-instance
 bun apps/desktop-nsh/scripts/dev.ts --stable-instance    # 当日常用的版本：顶替稳定版，用你自己的对话、设置和远程控制（见上面）
 bun apps/desktop-nsh/scripts/web-dev.ts        # 编 web 包（app/native 编成 wasm）并在 http://127.0.0.1:17991/ 提供，连开发运行时
 bun apps/desktop-nsh/scripts/phone-package.ts --build   # 手机页面：以正式名字 nsh package Hosted.tsx --target web，再加 `assets/phone/` 里的 /sw.js（推送、点通知、远程媒体）和主屏幕图标，清单沿用页面最初安装时的身份（id "./"），去掉只有本机窗口要的块，写进版本号（页面参数 + _app/version.json），加一条页面自己的样式（嵌在会话里的滚动区把自己滚不动的滑动交给会话），放进代码配色的语法和主题（giallo 的 builtin.zst，按内容命名为 nsh-giallo.<摘要>.bin）；打包后先核对首屏要下什么（`checkFirstScreen`：`Main.js` 只带 core、菜单、浮层、Select、Combobox，应用自己的 Rust 是单独的副模块，重的视图从 `src/ui/lazy-views.ts` 引）；中继提供的就是 build/phone/Deskfolk

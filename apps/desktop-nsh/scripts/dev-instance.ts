@@ -19,6 +19,7 @@ import {
   LOCAL_API_DESCRIPTOR_NAME,
   LOCAL_API_PORT,
 } from "../../../packages/protocol/src/index.ts";
+import { pidAlive, readDescriptor } from "../../daemon/src/descriptor";
 
 export const DEV_HOST = "127.0.0.1";
 export const DEV_PORT = 17990;
@@ -126,6 +127,35 @@ export function installedRuntime(dataDir: string): { pid: number; command: strin
 /** A process run out of an app bundle (`/Applications/Deskfolk.app/Contents/…`), not from source. */
 export function isInstalledCommand(command: string): boolean {
   return /\.app\/Contents\//.test(command);
+}
+
+/** `dev.ts` takes this to stop the runtime already answering and start it again from source. */
+export const RESTART_RUNTIME_FLAG = "--restart-runtime";
+
+/**
+ * Stops the runtime holding `instance` and returns its pid, so the start after it runs the current
+ * source. It sends the window's own quit (`POST /v1/runtime/quit` with the token in
+ * `local-api.json`; signals never reach a runtime on Windows), which marks its live turns
+ * interrupted and removes that file, so the pid is read first. Then it waits for that process to
+ * be gone: until then the port still answers, and the next start would take the old runtime for
+ * its own and connect to it.
+ */
+export async function stopRuntime(instance: DevInstance, timeoutMs = 30_000): Promise<number> {
+  const descriptor = readDescriptor(instance.dataDir);
+  if (!descriptor) throw new Error(`no readable ${LOCAL_API_DESCRIPTOR_NAME} in ${instance.dataDir}; cannot ask the runtime to quit`);
+  if (descriptor.port !== instance.port) {
+    throw new Error(`${LOCAL_API_DESCRIPTOR_NAME} in ${instance.dataDir} names port ${descriptor.port}, not ${instance.port}; not stopping it`);
+  }
+  const res = await fetch(`${originOf(instance)}/v1/runtime/quit`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${descriptor.token}` },
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (res.status !== 204) throw new Error(`the runtime (pid ${descriptor.pid}) refused to quit: ${res.status}`);
+  for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await Bun.sleep(100)) {
+    if (!pidAlive(descriptor.pid)) return descriptor.pid;
+  }
+  throw new Error(`the runtime (pid ${descriptor.pid}) did not stop within ${Math.round(timeoutMs / 1000)} s after quit`);
 }
 
 /**

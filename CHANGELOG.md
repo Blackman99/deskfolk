@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### `pnpm dev --restart-runtime`
+
+- From source, `pnpm dev --restart-runtime` (also with `--stable-instance`) stops the runtime already answering on the instance's port and starts it again from source, so `apps/daemon` edits take effect without stopping it by hand. It sends the same quit as the window (turns still running end as interrupted) and waits for the old process to exit before starting the new one, which belongs to this `dev.ts` and stops when the window quits. With no runtime up it starts one as before.
+
 ### The usage page loads card by card
 
 - The usage tab, the phone's usage page and the usage widget no longer stay blank until every agent has answered. The header and Refresh are there at once, grey placeholders stand in for the board until the first answer, and each account's card fills as soon as its own answer comes. A card still being checked shows a small spinner; before its first answer it shows placeholder bars or dials, and on a refresh it keeps its numbers, faded, until the new ones arrive.

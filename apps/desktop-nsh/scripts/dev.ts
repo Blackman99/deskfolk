@@ -1,15 +1,16 @@
 /**
  * One command for the NSH dev build, beside the installed stable Deskfolk:
  *
- *   bun apps/desktop-nsh/scripts/dev.ts [--schedule] [--seed-from-stable]
- *   bun apps/desktop-nsh/scripts/dev.ts --stable-instance
+ *   bun apps/desktop-nsh/scripts/dev.ts [--schedule] [--seed-from-stable] [--restart-runtime]
+ *   bun apps/desktop-nsh/scripts/dev.ts --stable-instance [--restart-runtime]
  *
  * `--stable-instance` makes this the build you use: the same window, on the stable instance (your
  * conversations, settings and remote access on 17890; see dev-runtime.ts), in place of the installed
  * app, which must not be running.
  *
  * 1. The dev runtime (dev-runtime.ts) on 17990 with its own data directory, unless one already
- *    answers there.
+ *    answers there. `--restart-runtime` stops that one first (its live turns end as interrupted),
+ *    so `apps/daemon` edits take effect; the runtime started in its place is this script's.
  * 2. The shell (`cargo build`), wrapped in `build/Deskfolk Dev.app` so it has a bundle identity of
  *    its own (`com.real-bot.desktop.nsh-dev`): Notification Center needs one, and the stable app's
  *    permissions and window state stay apart.
@@ -32,7 +33,9 @@ import {
   originOf,
   placeAppIcon,
   registerAppIcon,
+  RESTART_RUNTIME_FLAG,
   STABLE_INSTANCE_FLAG,
+  stopRuntime,
 } from "./dev-instance";
 import { ghosttyEnv } from "./ghostty";
 import { nshCli } from "./nsh-cli";
@@ -53,6 +56,7 @@ trimTargets();
 const nsh = nshCli({ build: true });
 const cargo = process.env.CARGO ?? join(homedir(), ".cargo", "bin", "cargo");
 const stable = process.argv.includes(STABLE_INSTANCE_FLAG);
+const restart = process.argv.includes(RESTART_RUNTIME_FLAG);
 const instance = chosenInstance();
 const origin = originOf(instance);
 const runtimeName = stable ? "stable-instance runtime" : "dev runtime";
@@ -95,10 +99,14 @@ async function startRuntime(): Promise<void> {
   const installed = stable ? installedRuntime(instance.dataDir) : undefined;
   if (installed) throw new Error(`the installed Deskfolk's runtime (pid ${installed.pid}) holds ${instance.dataDir}; quit Deskfolk first`);
   if (await runtimeUp()) {
-    console.log(`${runtimeName} already on ${origin}`);
-    return;
+    if (!restart) {
+      console.log(`${runtimeName} already on ${origin}`);
+      return;
+    }
+    const pid = await stopRuntime(instance);
+    console.log(`stopped the ${runtimeName} (pid ${pid}) on ${origin}; starting it again from source`);
   }
-  const args = [join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2)];
+  const args = [join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2).filter((arg) => arg !== RESTART_RUNTIME_FLAG)];
   const env: Record<string, string | undefined> = { ...process.env, FORCE_COLOR: "" };
   const helper = ptyHelper();
   if (helper) env.REAL_BOT_PTY_HELPER = helper;

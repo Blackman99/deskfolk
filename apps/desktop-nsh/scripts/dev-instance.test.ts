@@ -20,6 +20,8 @@ import {
   STABLE_INSTANCE_FLAG,
   stableDataDir,
   stableInstance,
+  stopRuntime,
+  type DevInstance,
 } from "./dev-instance";
 
 describe("the dev instance stays apart from the stable one", () => {
@@ -116,6 +118,100 @@ describe("--stable-instance: the NSH build as the one you use", () => {
       expect(installedRuntime(dir)).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("--restart-runtime: stopping the runtime that answers", () => {
+  // A stand-in for a runtime: answers the window's quit when the token is right, then exits unless
+  // told to outlive it. It prints the port it took.
+  const FAKE_RUNTIME = `
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      if (req.method !== "POST" || new URL(req.url).pathname !== "/v1/runtime/quit") return new Response(null, { status: 404 });
+      if (req.headers.get("authorization") !== "Bearer " + process.env.FAKE_TOKEN) return new Response(null, { status: 401 });
+      if (process.env.FAKE_EXIT === "1") setTimeout(() => process.exit(0), 50);
+      return new Response(null, { status: 204 });
+    } });
+    console.log(server.port);
+  `;
+
+  async function fakeRuntime(exitOnQuit = true) {
+    const dataDir = mkdtempSync(join(tmpdir(), "nsh-restart-runtime-"));
+    const child = Bun.spawn([process.execPath, "-e", FAKE_RUNTIME], {
+      stdout: "pipe",
+      env: { ...process.env, FAKE_TOKEN: "t0k", FAKE_EXIT: exitOnQuit ? "1" : "" },
+    });
+    const reader = child.stdout.getReader();
+    let text = "";
+    while (!text.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += new TextDecoder().decode(value);
+    }
+    reader.releaseLock();
+    const port = Number(text.trim());
+    const instance: DevInstance = { bind: `127.0.0.1:${port}`, port, dataDir, keychainService: "test" };
+    const writeLocalApi = (fields: Record<string, unknown> = {}) =>
+      writeFileSync(
+        join(dataDir, "local-api.json"),
+        JSON.stringify({ pid: child.pid, port, token: "t0k", started_at: new Date().toISOString(), ...fields }),
+      );
+    writeLocalApi();
+    const done = () => {
+      child.kill();
+      rmSync(dataDir, { recursive: true, force: true });
+    };
+    return { child, instance, writeLocalApi, done };
+  }
+
+  test("asks it to quit with its token and returns once its process is gone", async () => {
+    const fake = await fakeRuntime();
+    try {
+      expect(await stopRuntime(fake.instance)).toBe(fake.child.pid);
+      expect(fake.child.exitCode).toBe(0);
+    } finally {
+      fake.done();
+    }
+  });
+
+  test("a refused quit is an error, and the runtime stays up", async () => {
+    const fake = await fakeRuntime();
+    try {
+      fake.writeLocalApi({ token: "stale" });
+      await expect(stopRuntime(fake.instance)).rejects.toThrow(/refused to quit: 401/);
+      expect(fake.child.exitCode).toBeNull();
+    } finally {
+      fake.done();
+    }
+  });
+
+  test("leaves alone a runtime whose local-api.json names another port", async () => {
+    const fake = await fakeRuntime();
+    try {
+      fake.writeLocalApi({ port: fake.instance.port + 1 });
+      await expect(stopRuntime(fake.instance)).rejects.toThrow(/names port/);
+      expect(fake.child.exitCode).toBeNull();
+    } finally {
+      fake.done();
+    }
+  });
+
+  test("without local-api.json there is nothing to ask", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nsh-restart-runtime-"));
+    try {
+      await expect(stopRuntime({ ...devInstance(), dataDir: dir })).rejects.toThrow(/no readable local-api.json/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("gives up when the process outlives its quit", async () => {
+    const fake = await fakeRuntime(false);
+    try {
+      await expect(stopRuntime(fake.instance, 300)).rejects.toThrow(/did not stop within/);
+      expect(fake.child.exitCode).toBeNull();
+    } finally {
+      fake.done();
     }
   });
 });
