@@ -69,8 +69,9 @@ export function listRows(input: ListInput): ListRow[] {
     return rows;
   }
 
-  // On desktop file drop lives in the footer (and surfaces in LiveStrip on unread), unless filtered to working/unread.
-  if (input.fileDrop && (input.phone || input.filtered)) {
+  // The file drop lives in the footer on desktop and in the bottom bar on a phone (and surfaces in
+  // LiveStrip on unread); it is a row only while the list is filtered to working/unread.
+  if (input.fileDrop && input.filtered) {
     rows.push({ kind: "session", key: `file-drop:${input.fileDrop.id}`, session: input.fileDrop, variant: "file-drop", first: first() });
   }
 

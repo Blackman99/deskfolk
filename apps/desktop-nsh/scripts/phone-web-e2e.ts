@@ -53,6 +53,7 @@ import { devSocketPath } from "../../daemon/src/remote/dev-setup";
 import { ulid } from "../../daemon/src/ids";
 import { hostSigningFingerprint } from "../app/src/m/remote/fingerprint.ts";
 import { base64url, encodePairingCode, randomBytes, type PairingQr } from "../../../packages/remote/src/index.ts";
+import { FILE_DROP_SESSION_ID } from "../../../packages/protocol/src/constants.ts";
 import { RELEASE_APP_NAME } from "./package";
 import { ALLOWED_QUERY, certificate, RELAY_ROUTES, startCaddyEdge, startEdge } from "./phone-edge";
 import { buildPhoneSite, LOCAL_ONLY_CHUNKS, PHONE_OUT, VERSION_FILE } from "./phone-package";
@@ -1370,6 +1371,48 @@ try {
   await row.waitFor({ timeout: 5_000 });
   await expectAt("Back after leaving settings by the bar", "/");
   step("settings is one of the bottom bar's places: no head over its list, the bar under it; the bar leaves it, and Back stays on the page");
+
+  // The file drop is the bar's 文件 entry, no longer a row of the Bots page: it opens the
+  // conversation over the page, the way a row does, and one Back is the page it was opened from —
+  // from the Bots, from the projects, and out of settings' list (settings goes, the conversation
+  // opens, in one press).
+  const fileDropAt = `/?s=${FILE_DROP_SESSION_ID}`;
+  if (await testid(page, `session-${FILE_DROP_SESSION_ID}`).count()) throw new Error("the file drop is still a row of the Bots page");
+  await showing("nav-files");
+  await testid(page, "nav-files").click();
+  await showing("conversation");
+  await expectAt("the file drop from the bar", fileDropAt);
+  await until("no bottom bar over the file drop", 5_000, async () => (await testid(page, "mobile-nav").count()) === 0);
+  await page.screenshot({ path: shot("3d-file-drop") });
+  await back();
+  await putAway("conversation");
+  await expectAt("Back from the file drop", "/");
+  await row.waitFor({ timeout: 5_000 });
+  await testid(page, "nav-projects").click();
+  await until("the projects page", 5_000, async () => (await row.count()) === 0);
+  await testid(page, "nav-files").click();
+  await showing("conversation");
+  await expectAt("the file drop from the projects page", fileDropAt);
+  await back();
+  await putAway("conversation");
+  await expectAt("Back from the file drop to the projects page", "/");
+  await showing("mobile-nav");
+  if (await row.count()) throw new Error("Back from the file drop opened on the projects page landed on the Bots");
+  await testid(page, "nav-sessions").click();
+  await row.waitFor({ timeout: 5_000 });
+  await testid(page, "nav-settings").click();
+  await showing("settings-nav");
+  await expectAt("settings from the bar", "/?o=settings");
+  await sheetEntry();
+  await testid(page, "nav-files").click();
+  await putAway("settings-modal");
+  await showing("conversation");
+  await expectAt("the file drop out of settings", fileDropAt);
+  await back();
+  await putAway("conversation");
+  await expectAt("Back from the file drop opened out of settings", "/");
+  await row.waitFor({ timeout: 5_000 });
+  step("the file drop is the bottom bar's 文件 entry, not a row: one Back from it is the Bots, the projects, or the roster after settings");
 
   // Usage, roles and the archived conversations are pages one level down from Tools, each with its
   // own ‹: no bottom bar under them (it showed Bot / Projects / Settings, none of them where the

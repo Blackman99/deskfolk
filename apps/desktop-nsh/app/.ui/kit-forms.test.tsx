@@ -71,6 +71,10 @@ test("the update notice offers a reload and can be waved off", async () => {
 test("the navigation bar reports the destination and the image menu closes", async () => {
   const app = await openStory("kit-forms");
   await app.waitFor("id:mobile-nav", { timeout: 10_000 });
+  // Four entries; the file drop's unread count rides on its icon.
+  expect(app.shows("id:nav-files")).toBe(true);
+  expect(app.shows("id:nav-files-unread")).toBe(true);
+  expect(app.shows("id:nav-files-unread >> text:3")).toBe(true);
   await app.press("id:nav-settings");
   await app.press("id:open-image");
   await app.waitFor("id:image-context-menu");

@@ -1,5 +1,6 @@
 /** The whole window: the sidebar and the workbench on a desktop, the roster and its pages on a phone, and the window's own keys. */
 import { expect, test } from "nsh/test";
+import { FILE_DROP_SESSION_ID } from "@real-bot/protocol";
 import { copyFor } from "../src/m/copy";
 import { openStory, seeded } from "./fixture";
 
@@ -104,6 +105,41 @@ test("narrow: settings is one of the bottom bar's places: its list has no head a
   await app.waitUntil(() => has(app, "settings:0"));
   await app.waitUntil(() => app.count("id:settings-nav") === 0);
   expect(app.count("id:mobile-nav")).toBe(1);
+});
+
+test("narrow: the file drop is the bottom bar's 文件 entry, not a row of the Bots page; leaving it lands on the page it was opened from", async () => {
+  const app = await open({ width: 420 });
+  expect(app.shows("id:nav-files")).toBe(true);
+  expect(app.count(`id:session-${FILE_DROP_SESSION_ID}`)).toBe(0);
+  // Its row's menu (clear history) moved with it: held, or right-clicked, on the entry.
+  await app.rightClick("id:nav-files");
+  await app.waitFor("id:session-menu-clear", { timeout: 5_000 });
+  expect(has(app, "selected:-")).toBe(true);
+  await app.back();
+  await app.waitFor("id:session-menu-clear", { state: "gone" });
+  // From the Bots page: the conversation covers the bar, as a row's does.
+  await app.press("id:nav-files");
+  await app.waitUntil(() => has(app, `selected:${FILE_DROP_SESSION_ID}`));
+  await app.waitFor("id:conversation", { timeout: 10_000 });
+  await app.waitUntil(() => app.count("id:mobile-nav") === 0);
+  await app.press("id:story-deselect");
+  await app.waitUntil(() => app.count("id:conversation") === 0);
+  await app.waitFor(`id:session-${seeded.writerDirect}`);
+  // From the Projects page, putting it down goes back to Projects, not to the Bots.
+  await app.press("id:nav-projects");
+  await app.waitFor(`id:session-${seeded.writerDirect}`, { state: "gone" });
+  await app.press("id:nav-files");
+  await app.waitUntil(() => has(app, `selected:${FILE_DROP_SESSION_ID}`));
+  await app.press("id:story-deselect");
+  await app.waitUntil(() => app.count("id:conversation") === 0);
+  await app.waitUntil(() => app.count("id:mobile-nav") === 1);
+  expect(app.count(`id:session-${seeded.writerDirect}`)).toBe(0);
+  // From settings' list: settings goes and the conversation opens.
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-nav", { timeout: 10_000 });
+  await app.press("id:nav-files");
+  await app.waitUntil(() => has(app, "settings:0") && has(app, `selected:${FILE_DROP_SESSION_ID}`));
+  await app.waitFor("id:conversation", { timeout: 10_000 });
 });
 
 test("narrow: usage, roles and the archived list are pages one level down: no bottom bar under them, their ‹ brings it back", async () => {

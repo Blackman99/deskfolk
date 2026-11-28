@@ -103,7 +103,7 @@ export function SettingsModal(props: {
   workbench?: boolean;
   onHandle?: (handle: SettingsModalHandle) => void;
   /** The shell's bottom bar, where it shows one under settings' list (a phone). */
-  mobileNavigation?: { active: Destination; updateAvailable?: boolean; onNavigate: (destination: Destination) => void } | null;
+  mobileNavigation?: { active: Destination; updateAvailable?: boolean; filesUnread?: number; onNavigate: (destination: Destination) => void } | null;
 }) {
   const t = () => copy();
   const snapshot = () => runtime.snapshot;
@@ -708,7 +708,7 @@ export function SettingsModal(props: {
                     <View class="flex-1 min-h-0 flex-col">
                       {nav()}
                       <If when={props.mobileNavigation}>
-                        {(bar) => <MobileNavigation active={bar().active} updateAvailable={bar().updateAvailable} onNavigate={bar().onNavigate} />}
+                        {(bar) => <MobileNavigation active={bar().active} updateAvailable={bar().updateAvailable} filesUnread={bar().filesUnread} onNavigate={bar().onNavigate} />}
                       </If>
                     </View>
                   }

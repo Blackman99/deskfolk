@@ -12,14 +12,15 @@
  * 0108); its words reach every screen through `copy()`, which is `t` here.
  */
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
-import type { Bot, SearchHit, SessionSummary } from "@real-bot/protocol";
+import { FILE_DROP_SESSION_ID, type Bot, type SearchHit, type SessionSummary } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
 import { dangerCopy, shouldDropConfirm } from "../../m/overlays/danger-confirm.ts";
 import { ShellDangerConfirm } from "../../m/overlays/danger-confirm.svelte.ts";
 import { ShellArtifact } from "../../m/overlays/shell-artifact.svelte.ts";
 import { ShellSessionMenu } from "../../m/sidebar/session-menu-actions.svelte.ts";
 import { ShellWorkbench } from "../../m/workbench/shell-workbench.svelte.ts";
-import { classifySession, presentBotIds, youBotPeer } from "../../m/sidebar/session-groups.ts";
+import { classifySession, isFileDropSession, presentBotIds, youBotPeer } from "../../m/sidebar/session-groups.ts";
+import { sessionUnreadCount } from "../../m/sidebar/unread.ts";
 import { sessionTitle } from "../../m/sidebar/session-title.ts";
 import { cleanPinnedIds, loadPinnedIds, savePinnedIds, togglePinnedId } from "../../m/sidebar/pinned-sessions.ts";
 import {
@@ -481,11 +482,18 @@ export function createShellState() {
     }
   });
   effect(() => {
-    const kind = selected()?.kind;
-    if (!kind) return;
+    const open = selected();
+    // The file drop is the bar's own entry, on neither page: leaving it lands where you were.
+    if (!open || isFileDropSession(open)) return;
+    const kind = open.kind;
     untracked(() => phoneList.set(kind === "project" ? "projects" : "bots"));
   });
   const mobileDestination = (): MobileDestination => (runtime.settingsOpen ? "settings" : phoneList() === "projects" ? "projects" : "sessions");
+  /** The file drop's unread messages, on the bar's 文件 entry (no longer a row of the Bots page). */
+  const mobileFilesUnread = (): number => {
+    const drop = sessionsById().get(FILE_DROP_SESSION_ID);
+    return drop ? sessionUnreadCount(drop, runtime.selectedId) : 0;
+  };
   function navigateMobile(destination: MobileDestination): void {
     if (destination === mobileDestination()) return;
     const navigate = () => {
@@ -494,6 +502,11 @@ export function createShellState() {
       closeGlobalSearch();
       if (destination === "settings") {
         runtime.openSettings();
+      } else if (destination === "files") {
+        // An entry, as the wide list's foot has it: the conversation opens over the page, the way a row's does.
+        closeSettings();
+        runtime.closeWorkspace();
+        if (sessionsById().has(FILE_DROP_SESSION_ID)) void runtime.selectSession(FILE_DROP_SESSION_ID);
       } else {
         closeSettings();
         runtime.closeWorkspace();
@@ -797,6 +810,7 @@ export function createShellState() {
     selectSearchHit,
     phoneList,
     mobileDestination,
+    mobileFilesUnread,
     navigateMobile,
     mobileNavigationVisible,
     backMobileLayer,

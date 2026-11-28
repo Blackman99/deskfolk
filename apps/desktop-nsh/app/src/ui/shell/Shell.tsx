@@ -17,7 +17,7 @@
  * restoring. A conversation dragged from the sidebar comes onto the workbench through
  * `session-drag.ts`; the interface profile is applied from `shell-state.ts` (ADR 0108).
  */
-import type { SessionSummary } from "@real-bot/protocol";
+import { FILE_DROP_SESSION_ID, type SessionSummary } from "@real-bot/protocol";
 import { cleanup, computed, effect, PanResponder, platform, safeArea, Text, untracked, View } from "nsh";
 import { snapshot } from "../../lib/reactive";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions.ts";
@@ -314,7 +314,16 @@ function ShellBody(props: { s: ShellState }) {
       {/* The phone's bottom bar: narrow windows only (the Svelte hid it above 680 points by CSS).
           Under settings' list the settings dialog draws it, as this one is under the dialog. */}
       <If when={s.narrow() && s.mobileNavigationVisible() && !runtime.settingsOpen}>
-        <MobileNavigation active={s.mobileDestination()} updateAvailable={updateChecker.updateVisible} onNavigate={s.navigateMobile} />
+        <MobileNavigation
+          active={s.mobileDestination()}
+          updateAvailable={updateChecker.updateVisible}
+          filesUnread={s.mobileFilesUnread()}
+          onFilesMenu={(at) => {
+            const drop = s.sessionsById().get(FILE_DROP_SESSION_ID);
+            if (drop) openMenuAt(at, drop);
+          }}
+          onNavigate={s.navigateMobile}
+        />
       </If>
       <ShellLayers s={s} />
     </View>
@@ -713,7 +722,7 @@ function ShellLayers(props: { s: ShellState }) {
           // (no head, no fade) instead of fading out with its head back for a moment.
           mobileNavigation={
             s.narrow() && s.mobileNavigationVisible()
-              ? { active: s.mobileDestination(), updateAvailable: updateChecker.updateVisible, onNavigate: s.navigateMobile }
+              ? { active: s.mobileDestination(), updateAvailable: updateChecker.updateVisible, filesUnread: s.mobileFilesUnread(), onNavigate: s.navigateMobile }
               : null
           }
         />

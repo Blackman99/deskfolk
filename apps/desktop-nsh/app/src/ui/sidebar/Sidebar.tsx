@@ -164,7 +164,7 @@ export function Sidebar(props: {
     const ids = workingIds();
     return ids !== null && shownPins().some((session) => ids.has(session.id));
   };
-  /** File drop session (always addressable from the desktop footer even if pinned or filtered). */
+  /** File drop session (always addressable from the desktop footer or the phone's bottom bar, even if pinned or filtered). */
   const fileDropAny = () => snapshot().sessions.find(isFileDropSession) ?? null;
   const fileDrop = () => (showBots() ? listed().fileDrop : null);
   const botRows = () => (showBots() ? listed().bots : []);
@@ -180,7 +180,6 @@ export function Sidebar(props: {
   const rosterEmpty = () =>
     showBots() &&
     workingIds() === null &&
-    (phone() ? !fileDrop() : true) &&
     botRows().length === 0 &&
     projectGroups().length === 0 &&
     shownPins().length === 0;

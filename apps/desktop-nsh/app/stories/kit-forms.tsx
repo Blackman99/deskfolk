@@ -60,7 +60,7 @@ export default function KitForms() {
       <EmptyState size="inline" title="还没有对话" hint="从左边选一个 Bot 开始">
         <Button variant="primary" size="sm">新建</Button>
       </EmptyState>
-      <MobileNavigation active={nav()} updateAvailable onNavigate={(d) => nav.set(d)} />
+      <MobileNavigation active={nav()} updateAvailable filesUnread={3} onNavigate={(d) => nav.set(d)} />
       <If when={!dismissed()}>
         <BuildUpdateNotice updates={updates} onReload={() => dismissed.set(true)} />
       </If>

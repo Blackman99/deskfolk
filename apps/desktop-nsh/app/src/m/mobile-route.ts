@@ -18,8 +18,11 @@
  */
 import type { UrlOverlay, UrlView } from "./session-url.ts";
 
-/** The phone's three destinations, in the order the bottom bar shows them. */
-export type MobileDestination = "sessions" | "projects" | "settings";
+/**
+ * The phone's bottom bar, in the order it shows them. `files` is an entry rather than a place the
+ * bar stays on: it opens the file drop's conversation, which covers the bar like any other.
+ */
+export type MobileDestination = "sessions" | "projects" | "files" | "settings";
 
 export type RouteStep = "deeper" | "shallower" | "lateral" | "swap";
 export type UrlNavigation = "push" | "replace" | "back";

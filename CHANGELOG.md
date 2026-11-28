@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Files in the phone's bottom bar
+
+- On the phone, the file drop (Files) is now its own entry in the bottom bar, between Projects and Settings, instead of a row at the top of the Bots page. A tap opens its conversation over the page as the row did, and Back returns to the page you opened it from (Bots or Projects; the roster when you came from Settings). Its unread count sits on the icon, and holding it brings up the menu the row had (clear history). While the list is filtered to working and unread it still shows as a row too, as on the desktop.
+
 ### `pnpm dev --restart-runtime`
 
 - From source, `pnpm dev --restart-runtime` (also with `--stable-instance`) stops the runtime already answering on the instance's port and starts it again from source, so `apps/daemon` edits take effect without stopping it by hand. It sends the same quit as the window (turns still running end as interrupted) and waits for the old process to exit before starting the new one, which belongs to this `dev.ts` and stops when the window quits. With no runtime up it starts one as before.
