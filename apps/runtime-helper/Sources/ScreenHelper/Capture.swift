@@ -114,10 +114,12 @@ final class ScreenCaptureSource: NSObject, SCStreamOutput, SCStreamDelegate {
       let wanted = resolvedDisplayId(config.displayId)
       let chosen: SCDisplay?
       if config.displayId != 0 {
-        // Never silently capture the wrong display when the user picked a specific displayId.
+        // Match exact CGDirectDisplayID; if only one display exists on this Mac, use it cleanly.
         chosen = shareable.displays.first(where: { $0.displayID == wanted })
+          ?? (shareable.displays.count == 1 ? shareable.displays.first : nil)
         if chosen == nil {
-          onStatus("rfb_only", "display_not_found")
+          let ids = shareable.displays.map { String($0.displayID) }.joined(separator: ",")
+          onStatus("rfb_only", "display_not_found:\(wanted)/[\(ids)]")
           return
         }
       } else {

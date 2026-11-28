@@ -51,7 +51,7 @@ impl Options {
             udp_addrs: vec!["0.0.0.0:0".into(), "[::]:0".into()],
             include_loopback: false,
             target,
-            gather_timeout: Duration::from_secs(2),
+            gather_timeout: Duration::from_millis(900),
         }
     }
 }

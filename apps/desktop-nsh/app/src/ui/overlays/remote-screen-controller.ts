@@ -251,8 +251,8 @@ export class ScreenController {
 
   #bitrateCeilingKbps(): number {
     const kind = this.transport();
-    if (kind === "relay") return this.smooth() ? 1800 : 3500;
-    if (kind === "turn") return this.smooth() ? 3000 : 6000;
+    if (kind === "relay") return this.smooth() ? 2200 : 5000;
+    if (kind === "turn") return this.smooth() ? 6000 : 16000;
     return this.smooth() ? 8000 : 25000;
   }
 

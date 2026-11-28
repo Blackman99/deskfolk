@@ -80,17 +80,6 @@ export function RemoteScreenView(props: {
               </View>
             )}
           </If>
-          <If when={live() ? screen.hud() : null}>
-            {(hud: () => string) => (
-              <View
-                testID="screen-hud"
-                tooltip={screen.videoReason() ?? undefined}
-                class="shrink-0 px-[6px] py-px rounded-full bg-input-bg"
-              >
-                <Text class="text-[10px] font-mono text-ink-muted">{hud()}</Text>
-              </View>
-            )}
-          </If>
         </View>
         <If when={live()}>
           <TextButton testID="screen-trackpad" pressed={screen.trackpad()} tooltip={words().trackpadTitle} onPress={() => screen.toggleTrackpad()}>

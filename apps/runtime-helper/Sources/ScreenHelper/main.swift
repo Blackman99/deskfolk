@@ -30,7 +30,7 @@ while idx < args.count {
     if idx < args.count {
       mode = args[idx]
       if mode == "relay" {
-        maxBitrateKbps = min(maxBitrateKbps, 3_500)
+        maxBitrateKbps = min(maxBitrateKbps, 5_000)
         maxFps = min(maxFps, 60)
       }
     }

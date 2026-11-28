@@ -169,6 +169,13 @@ export function ScreenStage(props: { screen: ScreenController }) {
           </View>
         )}
       </If>
+      <If when={screen.phase() === "live" ? screen.hud() : null}>
+        {(hud: () => string) => (
+          <View role="text" style={{ pointerEvents: "none" }} testID="screen-hud" class="absolute bottom-2 left-2 max-w-[92%] px-2 py-[3px] rounded-full bg-black/65">
+            <Text class="text-[11px] font-mono text-white">{hud()}</Text>
+          </View>
+        )}
+      </If>
       <If when={screen.phase() === "live" ? screen.transfer() : null}>
         {(transfer: () => { total: number; rate: number }) => (
           <View role="text" style={{ pointerEvents: "none" }} testID="screen-transfer" class="absolute bottom-3 self-center px-[10px] py-1 rounded-full bg-black/60">
