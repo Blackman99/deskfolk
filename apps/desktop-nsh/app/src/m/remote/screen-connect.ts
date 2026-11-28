@@ -1,6 +1,7 @@
 import { PeerChannel, type ScreenChannel } from "./rfb-channel.ts";
 
 export type ScreenMode = "direct" | "relay";
+export type TransportKind = "direct" | "turn" | "relay";
 
 /** What the Mac did for a session that asked for a smooth picture: its display lowered, or why not. */
 export type SmoothResult =
@@ -21,6 +22,8 @@ export type ScreenConnection = {
   sessionId: string;
   channel: ScreenChannel;
   mode: ScreenMode;
+  /** Inspects the live WebRTC ICE candidate pair to distinguish true P2P vs TURN relay. */
+  detectTransport?: () => Promise<TransportKind>;
   /** Opens the secondary `video-v1` byte stream after RFB sign-in succeeds (macOS host only). */
   openVideo?: () => Promise<ScreenChannel | null>;
   /** Present when the connection asked for smooth: the Mac's answer, or null from a Mac too old to give one. */
@@ -55,8 +58,40 @@ function gathered(connection: RTCPeerConnection, ms: number): Promise<void> {
   });
 }
 
+/** Detects whether an open RTCPeerConnection is flowing directly (host/srflx/prflx) or via TURN relay. */
+async function detectPeerTransport(connection: RTCPeerConnection): Promise<TransportKind> {
+  if (typeof connection.getStats !== "function") return "direct";
+  try {
+    const stats = await connection.getStats();
+    let activeLocalId: string | undefined;
+    let activeRemoteId: string | undefined;
+    stats.forEach((report: Record<string, unknown>) => {
+      if (report.type === "transport" && typeof report.selectedCandidatePairId === "string") {
+        const pair = stats.get(report.selectedCandidatePairId) as Record<string, unknown> | undefined;
+        if (pair) {
+          activeLocalId = pair.localCandidateId as string | undefined;
+          activeRemoteId = pair.remoteCandidateId as string | undefined;
+        }
+      } else if (
+        !activeLocalId &&
+        report.type === "candidate-pair" &&
+        (report.selected === true || (report.nominated === true && report.state === "succeeded"))
+      ) {
+        activeLocalId = report.localCandidateId as string | undefined;
+        activeRemoteId = report.remoteCandidateId as string | undefined;
+      }
+    });
+    const local = activeLocalId ? (stats.get(activeLocalId) as Record<string, unknown> | undefined) : undefined;
+    const remote = activeRemoteId ? (stats.get(activeRemoteId) as Record<string, unknown> | undefined) : undefined;
+    if (local?.candidateType === "relay" || remote?.candidateType === "relay") return "turn";
+  } catch {
+    // Fall back to direct assumption when stats API is unavailable.
+  }
+  return "direct";
+}
+
 /**
- * Straight to the Mac when the two can reach each other (same Wi-Fi, IPv6, or through the STUN
+ * Straight to the Mac when the two can reach each other (same Wi-Fi, IPv6, or through the STUN/TURN
  * servers the Mac's settings name); otherwise through the relay. The offer travels over the
  * end-to-end encrypted link, so the DTLS fingerprint in it is this paired phone's.
  */
@@ -72,17 +107,14 @@ async function direct(
     const opened = new Promise<void>((resolve, reject) => {
       channel.onopen = () => resolve();
       channel.onclose = () => reject(new Error("direct channel closed"));
-      // ICE gave up: no use waiting out the rest of the timeout.
       connection.addEventListener("connectionstatechange", () => {
         if (connection.connectionState === "failed") reject(new Error("direct connection failed"));
       });
     });
-    // Settled later or never; a failure before then is not an unhandled one.
     opened.catch(() => {});
     await connection.setLocalDescription(await connection.createOffer());
     await gathered(connection, options.gatherMs);
     const offer = connection.localDescription!.sdp;
-    // Nothing to offer the Mac (no network, or a browser that keeps WebRTC off the network).
     if (!/^a=candidate:/m.test(offer)) throw new Error("no local candidates");
     const { sdp } = await api.screenOffer(sessionId, offer);
     await connection.setRemoteDescription({ type: "answer", sdp });
@@ -116,12 +148,17 @@ export async function connectScreen(api: ScreenApi, options: ConnectOptions = {}
   const smooth = options.smooth ? { smooth: start.smooth ?? null } : {};
   const factory = options.peerConnection ?? (typeof RTCPeerConnection === "function" ? (config: RTCConfiguration) => new RTCPeerConnection(config) : undefined);
   if (start.direct && factory) {
+    // Tighter defaults: gather <= 1.5s and open <= 3.5s so unreachable direct paths fall back to
+    // the relay quickly instead of stalling the user for 11 seconds.
+    const gatherMs = options.gatherMs ?? 1500;
+    const openMs = options.openMs ?? 3500;
     try {
-      const { channel, connection } = await direct(api, start.session_id, start.ice_servers, { peerConnection: factory, gatherMs: options.gatherMs ?? 3000, openMs: options.openMs ?? 8000 });
+      const { channel, connection } = await direct(api, start.session_id, start.ice_servers, { peerConnection: factory, gatherMs, openMs });
       return {
         sessionId: start.session_id,
         channel,
         mode: "direct",
+        detectTransport: () => detectPeerTransport(connection),
         ...(api.screenVideoOffered ? { openVideo: () => openDirectVideo(connection) } : {}),
         ...smooth,
       };
@@ -144,6 +181,7 @@ export async function connectScreen(api: ScreenApi, options: ConnectOptions = {}
     sessionId: start.session_id,
     channel: api.openScreenTunnel(tunnel_id),
     mode: "relay",
+    detectTransport: async () => "relay",
     ...(openVideo ? { openVideo } : {}),
     ...smooth,
   };

@@ -1,12 +1,16 @@
 /**
- * Client-side WebCodecs hardware H.264 player for the `video-v1` stream.
+ * Client-side WebCodecs hardware HEVC / H.264 player for the `video-v1` (in-band `v: 2`) stream.
  *
  * Design invariants:
- * - Never calls `VideoDecoder.flush()` (which can hang on mobile WebKit/Chromium).
- * - Never awaits any decoder promise before painting.
- * - Always calls `frame.close()` in a `finally` block after `ctx.drawImage(...)`.
- * - Tracks a 3-second no-frame watchdog after receiving packets; if the device's hardware decoder
- *   fails to emit frames, falls back cleanly to RFB and remembers the unsupported state for this tab.
+ * - Probes `VideoDecoder.isConfigSupported()` for hardware HEVC + H.264 at real stage pixels.
+ * - Sends `CLIENT_HELLO` with initial `viewport` so Mac captures exact display/DPR/cursor on frame 1.
+ * - Sends `ACK` immediately upon frame receipt (for true network RTT / BDP congestion control)
+ *   carrying the most recent measured hardware decode time.
+ * - Never calls `VideoDecoder.flush()` and always calls `frame.close()` in `finally`.
+ * - Self-heals on decoder error (recreates & reconfigures from cached CONFIG + requests keyframe).
+ * - Automatically falls back from HEVC -> H.264 before ever falling back to RFB.
+ * - Guards against stale async PNG patches using `afterSeq >= lastDecodedSeq`.
+ * - Uses temporary 60 s backoff instead of permanently disabling video in `sessionStorage`.
  */
 import type { ScreenChannel } from "../../m/remote/rfb-channel.ts";
 import {
@@ -15,21 +19,26 @@ import {
   encodeVideoAck,
   encodeVideoStop,
   encodeViewport,
+  VIDEO_CODEC,
   VideoFrameReader,
   type VideoConfigMsg,
   type VideoCursorPosMsg,
   type VideoDownlink,
   type VideoFrameMsg,
   type VideoPatchMsg,
+  type VideoStatsMsg,
+  type ViewportParams,
 } from "../../m/remote/video-wire.ts";
-import type { ScreenCanvas } from "./remote-screen-canvas.ts";
+import type { ScreenCanvas, VideoFramePlacement } from "./remote-screen-canvas.ts";
 
-const UNSUPPORTED_KEY = "deskfolk:video-v1:unsupported";
+const BACKOFF_UNTIL_KEY = "deskfolk:video-v2:backoff-until";
+const BACKOFF_MS = 60_000;
 
 export function webCodecsAvailable(): boolean {
   try {
-    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(UNSUPPORTED_KEY) === "1") {
-      return false;
+    if (typeof sessionStorage !== "undefined") {
+      const until = Number(sessionStorage.getItem(BACKOFF_UNTIL_KEY) ?? "0");
+      if (until > Date.now()) return false;
     }
   } catch {
     // Ignore storage restriction.
@@ -38,18 +47,58 @@ export function webCodecsAvailable(): boolean {
   return typeof g.VideoDecoder === "function" && typeof g.EncodedVideoChunk === "function";
 }
 
-function rememberUnsupported(): void {
+function rememberShortBackoff(): void {
   try {
-    sessionStorage.setItem(UNSUPPORTED_KEY, "1");
+    sessionStorage.setItem(BACKOFF_UNTIL_KEY, String(Date.now() + BACKOFF_MS));
   } catch {
     // Ignore storage restriction.
   }
 }
 
+/** Probes real browser hardware decode support (HEVC preferred when supported, H.264 fallback). */
+export async function probeSupportedCodecs(width: number, height: number, allowHevc = true): Promise<string[]> {
+  const g = globalThis as unknown as {
+    VideoDecoder?: { isConfigSupported?: (cfg: VideoDecoderConfig) => Promise<{ supported?: boolean }> };
+  };
+  const check = g.VideoDecoder?.isConfigSupported;
+  const w = Math.max(256, Math.min(3840, Math.round(width) & ~1));
+  const h = Math.max(256, Math.min(2160, Math.round(height) & ~1));
+  const out: string[] = [];
+  if (allowHevc && typeof check === "function") {
+    try {
+      const res = await check({
+        codec: "hvc1.1.6.L123.B0",
+        codedWidth: w,
+        codedHeight: h,
+        hardwareAcceleration: "prefer-hardware",
+        optimizeForLatency: true,
+      });
+      if (res?.supported) out.push("hevc");
+    } catch {
+      // HEVC not supported on this browser/device.
+    }
+  }
+  out.push("h264");
+  return out;
+}
+
+export type VideoTelemetry = {
+  codec: string;
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  rttMs: number;
+  decodeMs: number;
+  dropped: number;
+  mode: string;
+};
+
 export type VideoPlayerCallbacks = {
   onVideoActive: (active: boolean, reason?: string) => void;
-  onDisplaySize: (w: number, h: number) => void;
   onCursorPos: (cursor: VideoCursorPosMsg) => void;
+  onTelemetry: (stats: VideoTelemetry) => void;
+  onHevcFailed: () => void;
   onClosed: () => void;
 };
 
@@ -73,29 +122,39 @@ export class VideoStreamPlayer {
   #waitingKeyframe = true;
   #framesReceived = 0;
   #framesDecoded = 0;
-  #watchdog: ReturnType<typeof setTimeout> | null = null;
+  #lastDecodedSeq = 0;
+  #lastDecodeMs = 4;
+  #lastDecodedAt = 0;
+  #decoderErrors = 0;
+  #startupWatchdog: ReturnType<typeof setTimeout> | null = null;
+  #stallWatchdog: ReturnType<typeof setInterval> | null = null;
   #pendingMeta = new Map<number, QueuedMeta>();
   #currentGen = 0;
   #displayW = 0;
   #displayH = 0;
+  #lastStats: VideoStatsMsg | null = null;
 
   constructor(
     private readonly channel: ScreenChannel,
     private readonly canvas: ScreenCanvas,
     private readonly callbacks: VideoPlayerCallbacks,
+    codecs: string[] = ["h264"],
+    initialViewport?: ViewportParams,
   ) {
     channel.binaryType = "arraybuffer";
     channel.onmessage = (event) => this.#onBytes(new Uint8Array(event.data));
     channel.onclose = () => this.#onTransportGone();
     channel.onerror = () => this.#onTransportGone();
-    this.channel.send(encodeClientHello(3840, 2160));
+    if (initialViewport) this.#currentGen = initialViewport.gen;
+    this.channel.send(encodeClientHello(3840, 2160, codecs, initialViewport));
+    this.#stallWatchdog = setInterval(() => this.#checkStall(), 2000);
   }
 
   get active(): boolean {
     return this.#active;
   }
 
-  sendViewport(vp: Parameters<typeof encodeViewport>[0]): void {
+  sendViewport(vp: ViewportParams): void {
     if (this.#closed) return;
     this.#currentGen = vp.gen;
     try {
@@ -108,7 +167,7 @@ export class VideoStreamPlayer {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.#clearWatchdog();
+    this.#clearWatchdogs();
     this.#pendingMeta.clear();
     try {
       this.channel.send(encodeVideoStop());
@@ -143,11 +202,18 @@ export class VideoStreamPlayer {
   #handle(msg: VideoDownlink): void {
     switch (msg.type) {
       case "hello":
+        if (msg.v < 2) {
+          this.#fallback("version_mismatch");
+        }
         return;
       case "status":
         if (msg.state === "rfb_only") {
           this.#setActive(false, msg.reason);
         }
+        return;
+      case "stats":
+        this.#lastStats = msg;
+        this.#emitTelemetry();
         return;
       case "config":
         this.#onConfig(msg);
@@ -166,59 +232,106 @@ export class VideoStreamPlayer {
     }
   }
 
-  #onConfig(cfg: VideoConfigMsg): void {
-    this.#config = cfg;
-    this.#displayW = cfg.displayW || cfg.width;
-    this.#displayH = cfg.displayH || cfg.height;
-    this.callbacks.onDisplaySize(this.#displayW, this.#displayH);
-    this.canvas.setSurfaceSize(this.#displayW, this.#displayH);
-
+  #configureDecoder(cfg: VideoConfigMsg): boolean {
     if (!this.#decoder || this.#decoder.state === "closed") {
       try {
         this.#decoder = new VideoDecoder({
           output: (frame) => this.#onDecodedFrame(frame),
-          error: () => {
-            this.#waitingKeyframe = true;
-            try {
-              this.channel.send(encodeKeyframeRequest(true));
-            } catch {}
-          },
+          error: () => this.#onDecoderError(),
         });
       } catch {
-        rememberUnsupported();
-        this.#fallback("unsupported_decoder");
-        return;
+        return false;
       }
     }
     try {
       this.#decoder.configure({
         codec: cfg.codecString,
-        description: cfg.avcC,
+        description: cfg.description,
         codedWidth: cfg.width,
         codedHeight: cfg.height,
         hardwareAcceleration: "prefer-hardware",
         optimizeForLatency: true,
+        colorSpace: {
+          primaries: "bt709",
+          transfer: "iec61966-2-1",
+          matrix: "bt709",
+          fullRange: false,
+        },
       });
       this.#waitingKeyframe = true;
+      return true;
     } catch {
-      rememberUnsupported();
-      this.#fallback("unsupported_decoder");
+      return false;
+    }
+  }
+
+  #onConfig(cfg: VideoConfigMsg): void {
+    this.#config = cfg;
+    this.#displayW = cfg.displayW || cfg.width;
+    this.#displayH = cfg.displayH || cfg.height;
+    if (!this.#configureDecoder(cfg)) {
+      if (cfg.codec === VIDEO_CODEC.HEVC) {
+        this.#failHevc();
+      } else {
+        rememberShortBackoff();
+        this.#fallback("unsupported_decoder");
+      }
+    }
+  }
+
+  #onDecoderError(): void {
+    if (this.#closed) return;
+    this.#decoderErrors++;
+    // If HEVC fails before producing any frames, fall back cleanly to H.264 on a fresh channel.
+    if (this.#config?.codec === VIDEO_CODEC.HEVC && this.#framesDecoded === 0) {
+      this.#failHevc();
+      return;
+    }
+    if (this.#decoderErrors > 6) {
+      this.#fallback("decoder_error");
+      return;
+    }
+    // WebCodecs closes the decoder upon error: immediately rebuild from cached CONFIG and ask for an IDR.
+    this.#closeDecoder();
+    if (this.#config && this.#configureDecoder(this.#config)) {
+      try {
+        this.channel.send(encodeKeyframeRequest(true));
+      } catch {}
+    } else {
+      this.#fallback("decoder_error");
     }
   }
 
   #onFrame(frame: VideoFrameMsg): void {
-    if (!this.#decoder || this.#decoder.state !== "configured") return;
+    // Immediate receipt ACK gives the Mac true network RTT for BDP in-flight sizing, even if the
+    // decoder is still waiting for a keyframe or busy decoding the previous frame.
+    try {
+      this.channel.send(encodeVideoAck(frame.seq, this.#lastDecodeMs));
+    } catch {}
+
+    if (!this.#decoder || this.#decoder.state !== "configured") {
+      if (this.#config && this.#configureDecoder(this.#config)) {
+        try {
+          this.channel.send(encodeKeyframeRequest(true));
+        } catch {}
+      }
+      return;
+    }
     if (this.#waitingKeyframe && !frame.keyframe) return;
     this.#waitingKeyframe = false;
     this.#framesReceived++;
-    if (this.#framesDecoded === 0 && !this.#watchdog) {
-      this.#watchdog = setTimeout(() => {
-        this.#watchdog = null;
-        if (!this.#closed && this.#framesDecoded === 0 && this.#framesReceived >= 3) {
-          rememberUnsupported();
-          this.#fallback("unsupported_decoder");
+    if (this.#framesDecoded === 0 && !this.#startupWatchdog) {
+      this.#startupWatchdog = setTimeout(() => {
+        this.#startupWatchdog = null;
+        if (!this.#closed && this.#framesDecoded === 0 && this.#framesReceived >= 2) {
+          if (this.#config?.codec === VIDEO_CODEC.HEVC) {
+            this.#failHevc();
+          } else {
+            rememberShortBackoff();
+            this.#fallback("unsupported_decoder");
+          }
         }
-      }, 3000);
+      }, 2500);
     }
     this.#pendingMeta.set(frame.ptsUs, {
       seq: frame.seq,
@@ -242,10 +355,7 @@ export class VideoStreamPlayer {
       });
       this.#decoder.decode(chunk);
     } catch {
-      this.#waitingKeyframe = true;
-      try {
-        this.channel.send(encodeKeyframeRequest(true));
-      } catch {}
+      this.#onDecoderError();
     }
   }
 
@@ -253,26 +363,41 @@ export class VideoStreamPlayer {
     try {
       if (this.#closed) return;
       this.#framesDecoded++;
-      this.#clearWatchdog();
+      this.#decoderErrors = 0;
+      this.#lastDecodedAt = performance.now();
+      if (this.#startupWatchdog) {
+        clearTimeout(this.#startupWatchdog);
+        this.#startupWatchdog = null;
+      }
       const meta = this.#pendingMeta.get(videoFrame.timestamp);
-      if (meta) this.#pendingMeta.delete(videoFrame.timestamp);
-      const dw = this.#displayW || videoFrame.displayWidth;
-      const dh = this.#displayH || videoFrame.displayHeight;
-      if (this.canvas.width !== dw || this.canvas.height !== dh) {
-        this.canvas.setSurfaceSize(dw, dh);
-      }
-      if (meta && meta.isRoi && meta.roiW > 0 && meta.roiH > 0) {
-        this.canvas.drawImage(videoFrame, meta.roiX, meta.roiY, meta.roiW, meta.roiH);
-      } else {
-        this.canvas.drawImage(videoFrame, 0, 0, dw, dh);
-      }
-      if (!this.#active) this.#setActive(true);
       if (meta) {
-        const decodeMs = Math.max(0, performance.now() - meta.enqueuedAt);
-        try {
-          this.channel.send(encodeVideoAck(meta.seq, decodeMs));
-        } catch {}
+        this.#pendingMeta.delete(videoFrame.timestamp);
+        if (meta.seq > this.#lastDecodedSeq) this.#lastDecodedSeq = meta.seq;
+        const dms = Math.max(0, performance.now() - meta.enqueuedAt);
+        this.#lastDecodeMs = this.#lastDecodeMs * 0.7 + dms * 0.3;
       }
+      const dw = this.#displayW || videoFrame.displayWidth || 1;
+      const dh = this.#displayH || videoFrame.displayHeight || 1;
+      const placement: VideoFramePlacement =
+        meta && meta.isRoi && meta.roiW > 0 && meta.roiH > 0
+          ? {
+              normX: meta.roiX / dw,
+              normY: meta.roiY / dh,
+              normW: meta.roiW / dw,
+              normH: meta.roiH / dh,
+              srcW: videoFrame.displayWidth,
+              srcH: videoFrame.displayHeight,
+            }
+          : {
+              normX: 0,
+              normY: 0,
+              normW: 1,
+              normH: 1,
+              srcW: videoFrame.displayWidth,
+              srcH: videoFrame.displayHeight,
+            };
+      this.canvas.drawVideo(videoFrame, placement, false);
+      if (!this.#active) this.#setActive(true);
     } finally {
       videoFrame.close();
     }
@@ -281,19 +406,63 @@ export class VideoStreamPlayer {
   async #onPatch(patch: VideoPatchMsg): Promise<void> {
     if (this.#closed || !this.#active || patch.fmt !== 1) return;
     if (patch.gen !== this.#currentGen && this.#currentGen !== 0) return;
+    if (patch.afterSeq > 0 && patch.afterSeq < this.#lastDecodedSeq) return;
     if (typeof createImageBitmap !== "function") return;
     try {
       const bitmap = await createImageBitmap(new Blob([patch.data as BlobPart], { type: "image/png" }));
       try {
-        if (!this.#closed && this.#active) {
-          this.canvas.drawImage(bitmap, patch.x, patch.y, patch.w, patch.h);
-        }
+        // Re-check after async decode so an older PNG patch never overwrites a newer video frame.
+        if (this.#closed || !this.#active) return;
+        if (patch.afterSeq > 0 && patch.afterSeq < this.#lastDecodedSeq) return;
+        const dw = this.#displayW || patch.w || 1;
+        const dh = this.#displayH || patch.h || 1;
+        this.canvas.drawVideo(
+          bitmap,
+          {
+            normX: patch.x / dw,
+            normY: patch.y / dh,
+            normW: patch.w / dw,
+            normH: patch.h / dh,
+            srcW: bitmap.width,
+            srcH: bitmap.height,
+          },
+          true,
+        );
       } finally {
         bitmap.close();
       }
     } catch {
       // Ignore transient decode failure on optional static refinement patch.
     }
+  }
+
+  #checkStall(): void {
+    if (this.#closed || !this.#active) return;
+    if (this.#pendingMeta.size >= 8 && performance.now() - this.#lastDecodedAt > 4000) {
+      this.#fallback("decoder_stalled");
+    }
+  }
+
+  #emitTelemetry(): void {
+    const s = this.#lastStats;
+    const cfg = this.#config;
+    if (!s && !cfg) return;
+    this.callbacks.onTelemetry({
+      codec: s?.codec ?? cfg?.codecName ?? "h264",
+      width: s?.width || cfg?.width || 0,
+      height: s?.height || cfg?.height || 0,
+      fps: s?.fps ?? 0,
+      bitrateKbps: s?.bitrateKbps ?? 0,
+      rttMs: s?.rttMs ?? 0,
+      decodeMs: Math.round(this.#lastDecodeMs),
+      dropped: s?.dropped ?? 0,
+      mode: s?.mode ?? "direct",
+    });
+  }
+
+  #failHevc(): void {
+    this.close();
+    this.callbacks.onHevcFailed();
   }
 
   #setActive(active: boolean, reason?: string): void {
@@ -307,9 +476,11 @@ export class VideoStreamPlayer {
     this.close();
   }
 
-  #clearWatchdog(): void {
-    if (this.#watchdog) clearTimeout(this.#watchdog);
-    this.#watchdog = null;
+  #clearWatchdogs(): void {
+    if (this.#startupWatchdog) clearTimeout(this.#startupWatchdog);
+    this.#startupWatchdog = null;
+    if (this.#stallWatchdog) clearInterval(this.#stallWatchdog);
+    this.#stallWatchdog = null;
   }
 
   #closeDecoder(): void {

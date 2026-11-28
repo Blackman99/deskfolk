@@ -274,8 +274,10 @@ export class ScreenSession {
     }
     for (const event of events) {
       if (this.#closed) return;
-      if (event.type === "update") this.#scheduleDraw();
-      else if (event.type === "surface") {
+      if (event.type === "update") {
+        this.#scheduleDraw();
+        this.onEvent(event);
+      } else if (event.type === "surface") {
         this.#syncSurface(event.width, event.height);
         this.#scheduleDraw();
         this.onEvent(event);

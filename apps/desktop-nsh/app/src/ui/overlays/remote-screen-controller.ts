@@ -9,7 +9,7 @@
 import { signal, type Signal } from "nsh";
 import type { Copy } from "../../m/copy.ts";
 import { ApiError } from "../../m/api.ts";
-import { connectScreen, type ScreenApi, type ScreenConnection, type SmoothResult } from "../../m/remote/screen-connect.ts";
+import { connectScreen, type ScreenApi, type ScreenConnection, type SmoothResult, type TransportKind } from "../../m/remote/screen-connect.ts";
 import type { RememberedSignIn } from "../../m/remote/screen-sign-in.ts";
 import { loadScreenFlag, saveScreenFlag } from "../../m/overlays/screen-prefs.ts";
 import { loadDisplayChoice, saveDisplayChoice, type DisplayChoice, type ScreenDisplay } from "../../m/overlays/screen-displays.ts";
@@ -17,9 +17,10 @@ import { loadTrackpadMode, saveTrackpadMode, type Point } from "../../m/overlays
 import { PointerOut } from "../../m/overlays/screen-pointer.ts";
 import type { Modifier } from "../../m/overlays/remote-screen-keys.ts";
 import { actualZoom, boxFor, keepShown, maxZoom, zoomAround, type Size, type ZoomView } from "../../m/overlays/screen-zoom.ts";
+import type { ViewportParams } from "../../m/remote/video-wire.ts";
 import { desiredServerScale, ScreenCanvas } from "./remote-screen-canvas.ts";
 import { ScreenSession, type ScreenEvent } from "./remote-screen-session.ts";
-import { VideoStreamPlayer, webCodecsAvailable } from "./remote-screen-video.ts";
+import { probeSupportedCodecs, VideoStreamPlayer, webCodecsAvailable, type VideoTelemetry } from "./remote-screen-video.ts";
 
 export type Phase = "connecting" | "signin" | "live" | "ended" | "failed" | "paused";
 /** Where a connection is while it is connecting, so a page that stays on it says which step. */
@@ -83,11 +84,17 @@ export class ScreenController {
   readonly displays = signal<ScreenDisplay[]>([]);
   readonly currentDisplay = signal<number | null>(null);
   readonly displayMenu = signal(false);
-  /** The single `<canvas>` surface used when running in a browser DOM (null/unmounted in headless `.ui` tests). */
+  /** The dual `<canvas>` surface used when running in a browser DOM (null/unmounted in headless `.ui` tests). */
   readonly canvas = new ScreenCanvas();
   readonly usingCanvas = signal(false);
-  /** Whether hardware `video-v1` is currently driving the canvas (false = RFB picture). */
+  /** Whether hardware `video-v1` is currently driving the video overlay canvas (false = RFB picture). */
   readonly videoActive = signal(false);
+  /** Actual transport kind (`direct` P2P, `turn` UDP relay, or `relay` WebSocket tunnel). */
+  readonly transport = signal<TransportKind>("relay");
+  /** Compact live telemetry string shown in the header HUD (codec, resolution, fps, bitrate, rtt). */
+  readonly hud = signal<string | null>(null);
+  /** Last video fallback reason, surfaced on the HUD tooltip for quick diagnosis. */
+  readonly videoReason = signal<string | null>(null);
 
   readonly out = new PointerOut((bytes) => {
     const at = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -97,6 +104,12 @@ export class ScreenController {
   #session: ScreenSession | null = null;
   #video: VideoStreamPlayer | null = null;
   #videoGen = 0;
+  #videoStarting = false;
+  #videoStartTimer: ReturnType<typeof setTimeout> | null = null;
+  #videoHideTimer: ReturnType<typeof setTimeout> | null = null;
+  #awaitingRfbReveal = false;
+  #allowHevc = true;
+  #lastScaleSentAt = 0;
   #connection: ScreenConnection | null = null;
   #keepalive: ReturnType<typeof setInterval> | null = null;
   #answerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,8 +172,17 @@ export class ScreenController {
     this.displayMenu.set(false);
     const video = this.#video;
     this.#video = null;
+    this.#videoStarting = false;
+    if (this.#videoStartTimer) clearTimeout(this.#videoStartTimer);
+    this.#videoStartTimer = null;
+    if (this.#videoHideTimer) clearTimeout(this.#videoHideTimer);
+    this.#videoHideTimer = null;
+    this.#awaitingRfbReveal = false;
     video?.close();
+    this.canvas.setVideoVisible(false);
     this.videoActive.set(false);
+    this.hud.set(null);
+    this.videoReason.set(null);
     const held = this.#connection;
     this.#connection = null;
     const session = this.#session;
@@ -191,32 +213,50 @@ export class ScreenController {
   /** Attaches the `<canvas>` renderer if a browser DOM is available; no-op in headless `.ui` tests. */
   mountCanvas(dpr: number): void {
     this.#dpr = Math.max(1, dpr || 1);
-    const mounted = this.canvas.mount("screen-surface");
+    const mounted = this.canvas.mount("screen-surface", this.#dpr);
     const active = mounted && (this.#session ? this.#session.attachCanvas(this.canvas) : true);
     this.usingCanvas.set(active);
   }
 
-  /** Schedules a debounced Apple `SetServerScaling` (`0x08`) or `video-v1` RoI viewport update. */
-  scheduleServerScale(dpr?: number): void {
+  /**
+   * Schedules a leading + trailing throttled (180 ms) Apple `SetServerScaling` (`0x08`) or
+   * `video-v1` RoI viewport update so continuous pinch/pan gestures sharpen immediately instead
+   * of waiting until the finger lifts.
+   */
+  scheduleServerScale(dpr?: number, immediate = false): void {
     if (dpr !== undefined && dpr > 0) this.#dpr = dpr;
     if (this.options.host !== "mac" || !this.#session || this.phase() !== "live") return;
-    if (this.#scaleTimer) clearTimeout(this.#scaleTimer);
-    this.#scaleTimer = setTimeout(() => {
+    const run = () => {
       this.#scaleTimer = null;
+      this.#lastScaleSentAt = Date.now();
       const frame = this.frame();
       const stage = this.stage();
       if (!frame || !stage.w || !stage.h || !this.#session || this.phase() !== "live") return;
       if (this.#video && this.videoActive()) {
-        this.#pushVideoViewport(stage, frame);
+        this.#video.sendViewport(this.#buildViewport(stage, frame));
         return;
       }
       const next = desiredServerScale(stage, frame, this.view().zoom, this.#dpr, this.smooth());
       this.#session.setScale(next);
-    }, 250);
+    };
+    const elapsed = Date.now() - this.#lastScaleSentAt;
+    if (immediate || elapsed >= 180) {
+      if (this.#scaleTimer) clearTimeout(this.#scaleTimer);
+      run();
+      return;
+    }
+    if (this.#scaleTimer) clearTimeout(this.#scaleTimer);
+    this.#scaleTimer = setTimeout(run, 180 - elapsed);
   }
 
-  #pushVideoViewport(stage: Size, frame: Size): void {
-    if (!this.#video) return;
+  #bitrateCeilingKbps(): number {
+    const kind = this.transport();
+    if (kind === "relay") return this.smooth() ? 1800 : 3500;
+    if (kind === "turn") return this.smooth() ? 3000 : 6000;
+    return this.smooth() ? 8000 : 25000;
+  }
+
+  #buildViewport(stage: Size, frame: Size): ViewportParams {
     const view = this.view();
     const box = boxFor(stage, frame, view);
     const scale = box.width / frame.w || 1;
@@ -228,51 +268,141 @@ export class ScreenController {
     const roiY = clamp(visTop / frame.h, 0, 0.95);
     const roiW = clamp((visRight - visLeft) / frame.w, 0.05, 1 - roiX);
     const roiH = clamp((visBottom - visTop) / frame.h, 0.05, 1 - roiY);
-    const isRelay = this.route() === "relay";
-    this.#video.sendViewport({
+    const dev = this.canvas.deviceStageSize(stage, this.#dpr);
+    return {
       gen: ++this.#videoGen,
       displayId: this.currentDisplay() ?? 0,
-      targetW: Math.round(stage.w * this.#dpr),
-      targetH: Math.round(stage.h * this.#dpr),
+      targetW: dev.w,
+      targetH: dev.h,
       roiX: view.zoom > 1.05 ? roiX : 0,
       roiY: view.zoom > 1.05 ? roiY : 0,
       roiW: view.zoom > 1.05 ? roiW : 1,
       roiH: view.zoom > 1.05 ? roiH : 1,
-      maxBitrateKbps: isRelay ? 1200 : this.smooth() ? 4000 : 10000,
-      maxFps: isRelay ? 30 : 60,
-    });
+      maxBitrateKbps: this.#bitrateCeilingKbps(),
+      maxFps: 60,
+      // In tap mode the phone hides its virtual arrow, so ask Mac to draw the real system cursor.
+      showCursor: !this.trackpad(),
+    };
+  }
+
+  #isAllDisplaysView(): boolean {
+    return this.currentDisplay() === null && this.displays().length >= 2;
+  }
+
+  #scheduleVideoStart(session: ScreenSession, opened: ScreenConnection, delayMs = 0): void {
+    if (this.#videoStartTimer) clearTimeout(this.#videoStartTimer);
+    this.#videoStartTimer = setTimeout(() => {
+      this.#videoStartTimer = null;
+      void this.#startVideoIfAvailable(session, opened);
+    }, delayMs);
+  }
+
+  #beginRfbReveal(): void {
+    this.#awaitingRfbReveal = true;
+    if (this.#videoHideTimer) clearTimeout(this.#videoHideTimer);
+    this.#videoHideTimer = setTimeout(() => {
+      this.#videoHideTimer = null;
+      this.#awaitingRfbReveal = false;
+      this.canvas.setVideoVisible(false);
+    }, 700);
+  }
+
+  #finishRfbReveal(): void {
+    if (!this.#awaitingRfbReveal) return;
+    this.#awaitingRfbReveal = false;
+    if (this.#videoHideTimer) clearTimeout(this.#videoHideTimer);
+    this.#videoHideTimer = null;
+    if (!this.videoActive()) this.canvas.setVideoVisible(false);
+  }
+
+  #formatVideoHud(stats: VideoTelemetry): string {
+    const codec = stats.codec.toUpperCase();
+    const res = stats.width && stats.height ? `${stats.width}×${stats.height}` : "";
+    const mbps = stats.bitrateKbps > 0 ? `${(stats.bitrateKbps / 1000).toFixed(1)}M` : "";
+    const fps = stats.fps > 0 ? `${stats.fps}fps` : "";
+    const latency = stats.rttMs > 0 ? `${stats.rttMs}ms` : `${stats.decodeMs}ms`;
+    return [codec, res, fps, mbps, latency].filter(Boolean).join(" · ");
   }
 
   async #startVideoIfAvailable(session: ScreenSession, opened: ScreenConnection): Promise<void> {
-    if (!opened.openVideo || !this.canvas.mounted || !webCodecsAvailable()) return;
-    const channel = await opened.openVideo();
-    if (!channel || this.#session !== session || this.#gone) {
-      channel?.close();
+    if (this.#video || this.#videoStarting || this.#session !== session || this.#gone) return;
+    if (this.#isAllDisplaysView()) {
+      this.videoReason.set("all_displays");
+      this.hud.set("RFB");
       return;
     }
-    const player = new VideoStreamPlayer(channel, this.canvas, {
-      onVideoActive: (active) => {
-        if (this.#video !== player) return;
-        this.videoActive.set(active);
-        session.setVideoPaused(active);
-        if (active) this.scheduleServerScale();
-      },
-      onDisplaySize: (w, h) => {
-        if (this.#video !== player) return;
-        this.#onSize(w, h);
-      },
-      onCursorPos: (cursor) => {
-        if (this.#video !== player || !cursor.visible || !cursor.onDisplay) return;
-        if (!this.trackpad()) this.pointer.set({ x: cursor.x, y: cursor.y });
-      },
-      onClosed: () => {
-        if (this.#video !== player) return;
-        this.#video = null;
-        this.videoActive.set(false);
-        session.setVideoPaused(false);
-      },
-    });
-    this.#video = player;
+    if (!opened.openVideo || !this.canvas.mounted || !webCodecsAvailable()) {
+      this.hud.set(this.usingCanvas() ? "RFB" : null);
+      return;
+    }
+    this.#videoStarting = true;
+    try {
+      const transport = opened.detectTransport ? await opened.detectTransport() : opened.mode;
+      if (this.#session !== session || this.#gone) return;
+      this.transport.set(transport);
+      const stage = this.stage();
+      const frame = this.frame();
+      const dev = this.canvas.deviceStageSize(stage.w && stage.h ? stage : { w: 1280, h: 720 }, this.#dpr);
+      const codecs = await probeSupportedCodecs(dev.w, dev.h, this.#allowHevc);
+      if (this.#session !== session || this.#gone) return;
+      const channel = await opened.openVideo();
+      if (!channel || this.#session !== session || this.#gone) {
+        channel?.close();
+        this.hud.set(this.usingCanvas() ? "RFB" : null);
+        return;
+      }
+      const initialVp = stage.w && stage.h && frame ? this.#buildViewport(stage, frame) : undefined;
+      const player = new VideoStreamPlayer(
+        channel,
+        this.canvas,
+        {
+          onVideoActive: (active, reason) => {
+            if (this.#video !== player) return;
+            this.videoActive.set(active);
+            if (active) {
+              this.#awaitingRfbReveal = false;
+              if (this.#videoHideTimer) clearTimeout(this.#videoHideTimer);
+              this.#videoHideTimer = null;
+              this.videoReason.set(null);
+              session.setVideoPaused(true);
+            } else {
+              if (reason) this.videoReason.set(reason);
+              this.hud.set(reason ? `RFB (${reason})` : "RFB");
+              this.#beginRfbReveal();
+              session.setVideoPaused(false);
+            }
+          },
+          onCursorPos: (cursor) => {
+            if (this.#video !== player || !cursor.visible || !cursor.onDisplay) return;
+            if (!this.trackpad()) this.pointer.set({ x: cursor.x, y: cursor.y });
+          },
+          onTelemetry: (stats) => {
+            if (this.#video !== player) return;
+            this.hud.set(this.#formatVideoHud(stats));
+          },
+          onHevcFailed: () => {
+            if (this.#video !== player) return;
+            this.#video = null;
+            this.#allowHevc = false;
+            this.videoActive.set(false);
+            this.videoReason.set("hevc_fallback_h264");
+            this.#scheduleVideoStart(session, opened, 100);
+          },
+          onClosed: () => {
+            if (this.#video !== player) return;
+            this.#video = null;
+            this.videoActive.set(false);
+            this.#beginRfbReveal();
+            session.setVideoPaused(false);
+          },
+        },
+        codecs,
+        initialVp,
+      );
+      this.#video = player;
+    } finally {
+      this.#videoStarting = false;
+    }
   }
 
   async start(): Promise<void> {
@@ -369,8 +499,13 @@ export class ScreenController {
         }
         if (this.#connection) {
           this.#watchTransfer(this.#connection);
-          void this.#startVideoIfAvailable(session, this.#connection);
+          // Wait briefly for Apple's initial display layout (`displays` event with asking=false)
+          // so CLIENT_HELLO captures the right displayId on frame 1 instead of restarting the stream.
+          this.#scheduleVideoStart(session, this.#connection, event.awaitingLayout ? 600 : 0);
         }
+        return;
+      case "update":
+        this.#finishRfbReveal();
         return;
       case "resized":
         this.#onSize(event.width, event.height);
@@ -382,6 +517,25 @@ export class ScreenController {
       case "displays":
         this.displays.set(event.displays);
         this.currentDisplay.set(event.current);
+        if (!event.asking && this.#connection) {
+          if (this.#isAllDisplaysView()) {
+            // Single-display ScreenCaptureKit stream does not cover the combined multi-display desktop.
+            if (this.#video) {
+              const v = this.#video;
+              this.#video = null;
+              v.close();
+              this.videoActive.set(false);
+              this.#beginRfbReveal();
+              session.setVideoPaused(false);
+            }
+            this.videoReason.set("all_displays");
+            this.hud.set("RFB");
+          } else if (this.#video && this.videoActive()) {
+            this.scheduleServerScale(undefined, true);
+          } else if (!this.#video) {
+            this.#scheduleVideoStart(session, this.#connection, 0);
+          }
+        }
         return;
       case "failed":
         if (event.securityFailure) {
@@ -508,6 +662,7 @@ export class ScreenController {
     this.trackpad.set(!this.trackpad());
     saveTrackpadMode(this.trackpad());
     this.showTip(this.trackpad() ? this.words.trackpadHint : null);
+    if (this.phase() === "live" && this.videoActive()) this.scheduleServerScale(undefined, true);
   }
 
   showTip(text: string | null): void {

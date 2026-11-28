@@ -1,13 +1,16 @@
 /**
- * The remote screen's fast canvas renderer and server-scaling helpers.
+ * The remote screen's dual-canvas renderer and server-scaling helpers.
  *
- * When running in a browser (the phone PWA, where NSH runs app code inside a hidden same-origin
- * iframe and renders DOM into `parent.document`), mounting a single `<canvas>` inside a stable
- * empty leaf container (`[data-testid="screen-surface"]`) eliminates the 256x256 BMP -> Base64 ->
- * JSON -> 240x `<img>` pipeline and lets pinch/pan run as a single GPU-composited CSS transform.
- *
- * Headless `.ui` tests have no DOM; `mount()` returns `false` and the session falls back cleanly
- * to the existing tile grid so every `.ui` assertion stays valid.
+ * Two independent `<canvas>` layers live inside `[data-testid="screen-surface"]`:
+ * 1. `screen-canvas-el` (RFB layer): backing size equals the RFB framebuffer (`fb.w × fb.h`),
+ *    scaled by a single GPU-composited CSS transform. Kept untouched so `putImageData` coordinates
+ *    and Gate 1 Playwright tests work identically.
+ * 2. `screen-video-el` (Hardware Video layer, lazily created only when `video-v1` runs): backing
+ *    size equals the stage's exact physical device pixels (via `ResizeObserver`
+ *    `devicePixelContentBoxSize`, falling back to `Math.round(css * dpr)`), with ZERO CSS
+ *    transform. Decoded HEVC/H.264 `VideoFrame`s and sRGB PNG patches paint 1:1 directly onto
+ *    physical pixels (disabling smoothing when 1:1 aligned) and keep a snapshot of the last frame
+ *    so pinch/pan gestures stay smooth and RFB fallback never flashes stale frames.
  */
 import type { Box, Size } from "../../m/overlays/screen-zoom.ts";
 
@@ -17,6 +20,16 @@ export type DirtyRgbaRect = {
   w: number;
   h: number;
   rgba: Uint8ClampedArray<ArrayBuffer>;
+};
+
+export type VideoFramePlacement = {
+  /** Normalized source rectangle on the Mac display [0..1]. */
+  normX: number;
+  normY: number;
+  normW: number;
+  normH: number;
+  srcW: number;
+  srcH: number;
 };
 
 /**
@@ -38,8 +51,6 @@ export function unpackDirtyRgba(bytes: Uint8Array): DirtyRgbaRect[] {
     pos += 16;
     const len = w * h * 4;
     if (len === 0 || pos + len > bytes.byteLength) break;
-    // Copy into a standalone ArrayBuffer so `new ImageData(rgba, w, h)` never holds onto the full
-    // WASM transfer buffer and always passes strict SharedArrayBuffer/ArrayBuffer typing.
     const rgba = new Uint8ClampedArray(len);
     rgba.set(bytes.subarray(pos, pos + len));
     pos += len;
@@ -51,10 +62,6 @@ export function unpackDirtyRgba(bytes: Uint8Array): DirtyRgbaRect[] {
 /** Quantized Apple `SetServerScaling` (`0x08`) stops so pinch/zoom does not thrash server layouts. */
 const SCALE_STEPS = [0.35, 0.5, 0.75, 1.0] as const;
 
-/**
- * Picks the smallest quantized server-side scale (`(0, 1]`) that still delivers native physical
- * pixels for the visible viewport on the phone, capped lower when smooth mode is requested.
- */
 export function desiredServerScale(
   stage: Size,
   frame: Size,
@@ -87,12 +94,27 @@ function hostDocument(): Document | null {
 }
 
 export class ScreenCanvas {
+  // RFB framebuffer layer
   #canvas: HTMLCanvasElement | null = null;
   #ctx: CanvasRenderingContext2D | null = null;
   #container: Element | null = null;
   #w = 0;
   #h = 0;
   #box: Box | null = null;
+  #stage: Size = { w: 0, h: 0 };
+  #dpr = 1;
+
+  // Lazy physical-pixel video overlay layer (created only when hardware video runs)
+  #videoCanvas: HTMLCanvasElement | null = null;
+  #videoCtx: CanvasRenderingContext2D | null = null;
+  #videoVisible = false;
+  #deviceW = 0;
+  #deviceH = 0;
+  #ro: ResizeObserver | null = null;
+  // Snapshot of the most recent video frame so pinch/pan gestures repaint smoothly with zero flicker.
+  #snapCanvas: HTMLCanvasElement | null = null;
+  #snapCtx: CanvasRenderingContext2D | null = null;
+  #snapMeta: VideoFramePlacement | null = null;
 
   get mounted(): boolean {
     return this.#canvas !== null && this.#ctx !== null && Boolean(this.#canvas.isConnected);
@@ -106,11 +128,28 @@ export class ScreenCanvas {
     return this.#h;
   }
 
+  get videoVisible(): boolean {
+    return this.#videoVisible;
+  }
+
+  /** Exact physical device pixels of the stage (preferring ResizeObserver devicePixelContentBoxSize). */
+  deviceStageSize(fallbackStage: Size, dpr: number): Size {
+    if (this.#deviceW > 0 && this.#deviceH > 0) {
+      return { w: this.#deviceW, h: this.#deviceH };
+    }
+    const ratio = Math.max(1, dpr || this.#dpr || 1);
+    return {
+      w: Math.max(128, Math.round(fallbackStage.w * ratio)),
+      h: Math.max(128, Math.round(fallbackStage.h * ratio)),
+    };
+  }
+
   /**
-   * Finds `[data-testid="screen-surface"]` in the browser DOM and appends our `<canvas>` inside it.
+   * Finds `[data-testid="screen-surface"]` in the browser DOM and appends the RFB `<canvas>`.
    * Returns `true` when ready to draw; `false` in headless/native runtimes without DOM.
    */
-  mount(testId = "screen-surface"): boolean {
+  mount(testId = "screen-surface", dpr = 1): boolean {
+    this.#dpr = Math.max(1, dpr || 1);
     if (this.mounted) return true;
     const doc = hostDocument();
     if (!doc) return false;
@@ -133,12 +172,89 @@ export class ScreenCanvas {
     this.#container = container;
     this.#canvas = canvas;
     this.#ctx = ctx;
+    this.#observeDeviceSize(doc, container);
     if (this.#w > 0 && this.#h > 0) this.setSurfaceSize(this.#w, this.#h);
-    if (this.#box) this.setBox(this.#box);
+    if (this.#box) this.setBox(this.#box, this.#stage, this.#dpr);
     return true;
   }
 
-  /** Sets the canvas backing pixel size. Returns `false` if the size exceeds mobile GPU limits. */
+  #observeDeviceSize(doc: Document, container: Element): void {
+    this.#ro?.disconnect();
+    this.#ro = null;
+    const RO = doc.defaultView?.ResizeObserver ?? (globalThis as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+    if (typeof RO !== "function") return;
+    try {
+      const ro = new RO((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const dp = (entry as ResizeObserverEntry & { devicePixelContentBoxSize?: ReadonlyArray<{ inlineSize: number; blockSize: number }> })
+          .devicePixelContentBoxSize?.[0];
+        if (dp && dp.inlineSize > 0 && dp.blockSize > 0) {
+          this.#updateDeviceSize(Math.round(dp.inlineSize), Math.round(dp.blockSize));
+        } else if (entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+          const ratio = doc.defaultView?.devicePixelRatio || this.#dpr || 1;
+          this.#updateDeviceSize(Math.round(entry.contentRect.width * ratio), Math.round(entry.contentRect.height * ratio));
+        }
+      });
+      try {
+        ro.observe(container, { box: "device-pixel-content-box" });
+      } catch {
+        ro.observe(container);
+      }
+      this.#ro = ro;
+    } catch {
+      // Optional enhancement.
+    }
+  }
+
+  #updateDeviceSize(w: number, h: number): void {
+    if (w <= 0 || h <= 0 || w * h > MAX_CANVAS_AREA) return;
+    if (this.#deviceW === w && this.#deviceH === h) return;
+    this.#deviceW = w;
+    this.#deviceH = h;
+    if (this.#videoCanvas) {
+      this.#videoCanvas.width = w;
+      this.#videoCanvas.height = h;
+      this.#redrawSnap();
+    }
+  }
+
+  /** Lazily mounts the 1:1 physical-pixel video overlay canvas on top of the RFB canvas. */
+  ensureVideoLayer(): boolean {
+    if (this.#videoCanvas && this.#videoCtx && this.#videoCanvas.isConnected) return true;
+    const doc = hostDocument();
+    if (!doc || !this.#container || !this.#container.isConnected) return false;
+    const vc = doc.createElement("canvas");
+    vc.setAttribute("data-testid", "screen-video-el");
+    vc.style.position = "absolute";
+    vc.style.left = "0";
+    vc.style.top = "0";
+    vc.style.width = "100%";
+    vc.style.height = "100%";
+    vc.style.pointerEvents = "none";
+    vc.style.display = "none";
+    const size = this.deviceStageSize(this.#stage, this.#dpr);
+    vc.width = size.w;
+    vc.height = size.h;
+    const ctx = vc.getContext("2d", { alpha: false, desynchronized: true }) ?? vc.getContext("2d");
+    if (!ctx) return false;
+    this.#container.appendChild(vc);
+    this.#videoCanvas = vc;
+    this.#videoCtx = ctx;
+    return true;
+  }
+
+  setVideoVisible(visible: boolean): void {
+    this.#videoVisible = visible;
+    if (this.#videoCanvas) {
+      this.#videoCanvas.style.display = visible ? "block" : "none";
+    }
+    if (!visible) {
+      this.#snapMeta = null;
+    }
+  }
+
+  /** Sets the RFB canvas backing pixel size. Returns `false` if the size exceeds mobile GPU limits. */
   setSurfaceSize(w: number, h: number): boolean {
     if (w <= 0 || h <= 0 || w * h > MAX_CANVAS_AREA) return false;
     this.#w = w;
@@ -154,10 +270,16 @@ export class ScreenCanvas {
     return true;
   }
 
-  /** Applies zoom/pan as a single GPU-composited CSS transform (zero DOM layout work per frame). */
-  setBox(box: Box | null): void {
+  /** Applies zoom/pan to the RFB canvas (CSS transform) and repaints the video snapshot if active. */
+  setBox(box: Box | null, stage?: Size, dpr?: number): void {
     this.#box = box;
+    if (stage && stage.w > 0 && stage.h > 0) this.#stage = stage;
+    if (dpr && dpr > 0) this.#dpr = dpr;
+    if (this.#stage.w > 0 && this.#stage.h > 0 && (this.#deviceW === 0 || this.#deviceH === 0)) {
+      this.#updateDeviceSize(Math.round(this.#stage.w * this.#dpr), Math.round(this.#stage.h * this.#dpr));
+    }
     this.#applyTransform();
+    if (this.#videoVisible) this.#redrawSnap();
   }
 
   #applyTransform(): void {
@@ -175,7 +297,7 @@ export class ScreenCanvas {
     canvas.style.imageRendering = sx >= 1.5 ? "pixelated" : "auto";
   }
 
-  /** Draws packed dirty RGBA rectangles onto the canvas. Returns the count of rects drawn. */
+  /** Draws packed dirty RGBA rectangles onto the RFB canvas. Returns the count of rects drawn. */
   drawDirtyRgba(bytes: Uint8Array): number {
     if (!this.#ctx || !this.#canvas?.isConnected) return 0;
     const rects = unpackDirtyRgba(bytes);
@@ -186,7 +308,90 @@ export class ScreenCanvas {
     return rects.length;
   }
 
-  /** Draws a decoded video frame or lossless patch directly onto the canvas (Phase 2). */
+  /**
+   * Draws a hardware-decoded `VideoFrame` or lossless sRGB PNG patch 1:1 onto the physical-pixel
+   * video overlay canvas, keeping a compact snapshot for zero-flicker pan/zoom redraws.
+   */
+  drawVideo(source: CanvasImageSource, placement: VideoFramePlacement, isPatch = false): boolean {
+    if (!this.ensureVideoLayer() || !this.#videoCanvas || !this.#videoCtx) return false;
+    const vc = this.#videoCanvas;
+    const vctx = this.#videoCtx;
+    const stage = this.#stage;
+    const box = this.#box;
+    if (!box || !stage.w || !stage.h) return false;
+
+    const targetSize = this.deviceStageSize(stage, this.#dpr);
+    if (vc.width !== targetSize.w || vc.height !== targetSize.h) {
+      vc.width = targetSize.w;
+      vc.height = targetSize.h;
+    }
+
+    const scaleX = vc.width / stage.w;
+    const scaleY = vc.height / stage.h;
+    const dstX = (box.left + placement.normX * box.width) * scaleX;
+    const dstY = (box.top + placement.normY * box.height) * scaleY;
+    const dstW = placement.normW * box.width * scaleX;
+    const dstH = placement.normH * box.height * scaleY;
+
+    // Clear outer letterbox only on full-screen video updates (never wipe existing surrounding
+    // content when an RoI tile or refinement patch lands).
+    if (!isPatch && placement.normW >= 0.995 && placement.normH >= 0.995) {
+      vctx.fillStyle = "#000";
+      vctx.fillRect(0, 0, vc.width, vc.height);
+    }
+
+    // 1:1 pixel alignment disables bilinear softening so small UI text stays razor-sharp.
+    const oneToOne =
+      Math.abs(dstW - placement.srcW) <= 1.5 && Math.abs(dstH - placement.srcH) <= 1.5;
+    vctx.imageSmoothingEnabled = !oneToOne;
+    if (!oneToOne) vctx.imageSmoothingQuality = "high";
+    vctx.drawImage(source, Math.round(dstX), Math.round(dstY), Math.round(dstW), Math.round(dstH));
+
+    // Cache snapshot for smooth gesture redraws (pinch/pan before Mac sends the next RoI frame).
+    this.#saveSnap(source, placement);
+    if (!this.#videoVisible) this.setVideoVisible(true);
+    return true;
+  }
+
+  #saveSnap(source: CanvasImageSource, placement: VideoFramePlacement): void {
+    const doc = hostDocument();
+    if (!doc || placement.srcW <= 0 || placement.srcH <= 0) return;
+    if (!this.#snapCanvas) {
+      this.#snapCanvas = doc.createElement("canvas");
+      this.#snapCtx = this.#snapCanvas.getContext("2d", { alpha: false });
+    }
+    if (!this.#snapCanvas || !this.#snapCtx) return;
+    if (this.#snapCanvas.width !== placement.srcW || this.#snapCanvas.height !== placement.srcH) {
+      this.#snapCanvas.width = placement.srcW;
+      this.#snapCanvas.height = placement.srcH;
+    }
+    this.#snapCtx.drawImage(source, 0, 0, placement.srcW, placement.srcH);
+    this.#snapMeta = placement;
+  }
+
+  #redrawSnap(): void {
+    if (!this.#videoVisible || !this.#videoCanvas || !this.#videoCtx || !this.#snapCanvas || !this.#snapMeta) return;
+    const box = this.#box;
+    const stage = this.#stage;
+    if (!box || !stage.w || !stage.h) return;
+    const vc = this.#videoCanvas;
+    const vctx = this.#videoCtx;
+    const scaleX = vc.width / stage.w;
+    const scaleY = vc.height / stage.h;
+    const m = this.#snapMeta;
+    const dstX = (box.left + m.normX * box.width) * scaleX;
+    const dstY = (box.top + m.normY * box.height) * scaleY;
+    const dstW = m.normW * box.width * scaleX;
+    const dstH = m.normH * box.height * scaleY;
+    vctx.fillStyle = "#000";
+    vctx.fillRect(0, 0, vc.width, vc.height);
+    const oneToOne = Math.abs(dstW - m.srcW) <= 1.5 && Math.abs(dstH - m.srcH) <= 1.5;
+    vctx.imageSmoothingEnabled = !oneToOne;
+    if (!oneToOne) vctx.imageSmoothingQuality = "high";
+    vctx.drawImage(this.#snapCanvas, Math.round(dstX), Math.round(dstY), Math.round(dstW), Math.round(dstH));
+  }
+
+  /** Legacy helper kept for tests/callers drawing directly on the RFB layer. */
   drawImage(source: CanvasImageSource, dx: number, dy: number, dw: number, dh: number): boolean {
     if (!this.#ctx || !this.#canvas?.isConnected) return false;
     this.#ctx.drawImage(source, dx, dy, dw, dh);
@@ -194,6 +399,17 @@ export class ScreenCanvas {
   }
 
   unmount(): void {
+    this.#ro?.disconnect();
+    this.#ro = null;
+    if (this.#videoCanvas && this.#videoCanvas.parentNode) {
+      this.#videoCanvas.parentNode.removeChild(this.#videoCanvas);
+    }
+    this.#videoCanvas = null;
+    this.#videoCtx = null;
+    this.#videoVisible = false;
+    this.#snapCanvas = null;
+    this.#snapCtx = null;
+    this.#snapMeta = null;
     if (this.#canvas && this.#canvas.parentNode) {
       this.#canvas.parentNode.removeChild(this.#canvas);
     }
@@ -206,6 +422,8 @@ export class ScreenCanvas {
     this.unmount();
     this.#w = 0;
     this.#h = 0;
+    this.#deviceW = 0;
+    this.#deviceH = 0;
     this.#box = null;
   }
 }

@@ -1,12 +1,12 @@
-// `real-bot-screen`: macOS ScreenCaptureKit + VideoToolbox hardware H.264 encoder for Deskfolk's
-// remote screen `video-v1` stream.
+// `real-bot-screen`: macOS ScreenCaptureKit + VideoToolbox hardware HEVC/H.264 encoder for
+// Deskfolk's remote screen `video-v1` (in-band `v: 2`) stream.
 //
 // Speaks length-prefixed binary frames (`[type:u8][len:u32be][payload]`) over stdin/stdout so it
 // can be bridged directly by `real-bot-rtc` (WebRTC DataChannel `video`) or by the daemon (second
 // Noise tunnel over the relay). Holds no credentials and carries no entitlements.
 //
 //   real-bot-screen [--mode direct|relay] [--max-bitrate-kbps N] [--max-fps N]
-//                   [--test-pattern] [--check-permission]
+//                   [--codec auto|hevc|h264] [--test-pattern] [--max-frames N] [--check-permission]
 import AppKit
 import CoreGraphics
 import CoreVideo
@@ -14,8 +14,9 @@ import Darwin
 import Foundation
 
 var mode = "direct"
-var maxBitrateKbps: Int = 8000
+var maxBitrateKbps: Int = 25_000
 var maxFps: Int = 60
+var forcedCodec: String = "auto"
 var testPattern = false
 var checkPermissionOnly = false
 var maxTestFrames = 0
@@ -29,16 +30,19 @@ while idx < args.count {
     if idx < args.count {
       mode = args[idx]
       if mode == "relay" {
-        maxBitrateKbps = min(maxBitrateKbps, 1200)
-        maxFps = min(maxFps, 30)
+        maxBitrateKbps = min(maxBitrateKbps, 3_500)
+        maxFps = min(maxFps, 60)
       }
     }
   case "--max-bitrate-kbps":
     idx += 1
-    if idx < args.count, let v = Int(args[idx]) { maxBitrateKbps = max(300, min(25_000, v)) }
+    if idx < args.count, let v = Int(args[idx]) { maxBitrateKbps = max(350, min(35_000, v)) }
   case "--max-fps":
     idx += 1
     if idx < args.count, let v = Int(args[idx]) { maxFps = max(5, min(60, v)) }
+  case "--codec":
+    idx += 1
+    if idx < args.count { forcedCodec = args[idx].lowercased() }
   case "--test-pattern":
     testPattern = true
   case "--max-frames":
@@ -68,7 +72,7 @@ signal(SIGTERM, SIG_IGN)
 signal(SIGHUP, SIG_IGN)
 
 let writer = WireWriter()
-let workQueue = DispatchQueue(label: "com.real-bot.screen.main")
+let workQueue = DispatchQueue(label: "com.real-bot.screen.main", qos: .userInteractive)
 
 let startNs = DispatchTime.now().uptimeNanoseconds
 func nowUs() -> UInt64 {
@@ -78,47 +82,81 @@ func nowUs() -> UInt64 {
 var currentConfig = CaptureConfig(
   displayId: 0,
   gen: 0,
-  targetW: mode == "relay" ? 1280 : 1920,
-  targetH: mode == "relay" ? 720 : 1200,
+  targetW: mode == "relay" ? 1440 : 1920,
+  targetH: mode == "relay" ? 900 : 1200,
   roiX: 0,
   roiY: 0,
   roiW: 1,
   roiH: 1,
-  fps: maxFps
+  fps: maxFps,
+  showCursor: true
 )
 
+var selectedCodec: VideoCodec = forcedCodec == "hevc" ? .hevc : .h264
+var captureStarted = false
 var seq: UInt32 = 0
 var ackedSeq: UInt32 = 0
 var forceNextKeyframe = true
-var currentBitrateBps = (mode == "relay" ? 900 : 4000) * 1000
-let minBitrateBps = 350_000
-let ceilingBitrateBps = maxBitrateKbps * 1000
-let maxInFlight: UInt32 = mode == "relay" ? 2 : 4
+var effectiveCeilingBps = maxBitrateKbps * 1000
+var currentBitrateBps = (mode == "relay" ? 1_500 : 8_000) * 1000
+let minBitrateBps = 400_000
+let serverCeilingBps = maxBitrateKbps * 1000
+let pipeBackpressureLimit = mode == "relay" ? 192 * 1024 : 1024 * 1024
+
+// RTT-adaptive BDP congestion control state
+var sentAtUs: [UInt32: UInt64] = [:]
+var minRttMs: Double = mode == "relay" ? 40.0 : 8.0
+var srttMs: Double = mode == "relay" ? 50.0 : 12.0
+var lastDecodeMs: Double = 4.0
+var lastBackoffAtUs: UInt64 = 0
+var healthyAcks: Int = 0
+var framesEncodedInWindow: Int = 0
+var framesDroppedInWindow: Int = 0
+
+// Pending latest-frame slot so the final frame before SCStream goes idle is NEVER lost.
+var pendingFrame: (CVPixelBuffer, CapturedMeta)? = nil
 var lastMeta: CapturedMeta?
 var lastPixelBuffer: CVPixelBuffer?
+var lastSentSeq: UInt32 = 0
 var idlePatchTimer: DispatchSourceTimer?
-var lastFrameSentAtUs: UInt64 = 0
 var encodedCount = 0
+
+func allowedInFlightFrames() -> UInt32 {
+  let bdp = Int(ceil(((srttMs + lastDecodeMs) / 1000.0) * Double(max(10, currentConfig.fps))))
+  let floorLimit = mode == "relay" ? 3 : 4
+  return UInt32(max(floorLimit, min(16, bdp + 2)))
+}
+
+func canSendNow() -> Bool {
+  let inFlight = seq &- ackedSeq
+  return inFlight < allowedInFlightFrames() && writer.pendingBytes < pipeBackpressureLimit
+}
 
 let encoder = HardwareEncoder { encoded in
   workQueue.async {
-    guard let meta = lastMeta else { return }
-    if let avcC = encoded.avcC {
+    let meta = encoded.meta
+    if let desc = encoded.description {
       writer.sendConfig(
-        codec: 1,
+        codec: encoded.codec.wireByte,
         displayId: meta.displayId,
         gen: meta.gen,
-        width: UInt16(min(encoder.width, Int(UInt16.max))),
-        height: UInt16(min(encoder.height, Int(UInt16.max))),
+        width: UInt16(min(encoded.width, Int(UInt16.max))),
+        height: UInt16(min(encoded.height, Int(UInt16.max))),
         displayW: UInt16(min(meta.displayW, Int(UInt16.max))),
         displayH: UInt16(min(meta.displayH, Int(UInt16.max))),
-        colorSpace: 0,
-        avcC: avcC
+        colorSpace: 1, // sRGB
+        description: desc
       )
     }
     seq &+= 1
+    let thisSeq = seq
+    sentAtUs[thisSeq] = nowUs()
+    if sentAtUs.count > 128 {
+      let cutoff = thisSeq &- 128
+      sentAtUs = sentAtUs.filter { $0.key > cutoff || (thisSeq < 128 && $0.key > UInt32.max - 128) }
+    }
     writer.sendFrame(
-      seq: seq,
+      seq: thisSeq,
       gen: meta.gen,
       ptsUs: encoded.ptsUs,
       keyframe: encoded.keyframe,
@@ -127,28 +165,44 @@ let encoder = HardwareEncoder { encoded in
       roiY: meta.roiY,
       roiW: meta.roiW,
       roiH: meta.roiH,
-      avccPayload: encoded.payload
+      payload: encoded.payload
     )
-    lastFrameSentAtUs = nowUs()
+    lastSentSeq = thisSeq
+    framesEncodedInWindow += 1
     encodedCount += 1
     if maxTestFrames > 0 && encodedCount >= maxTestFrames {
+      writer.flushSync()
       exit(0)
     }
   }
 }
 
+func maybeBackoffBitrate(reason: String) {
+  let now = nowUs()
+  if now &- lastBackoffAtUs < 250_000 { return }
+  lastBackoffAtUs = now
+  healthyAcks = 0
+  let reduced = max(minBitrateBps, currentBitrateBps * 85 / 100)
+  if reduced != currentBitrateBps {
+    currentBitrateBps = reduced
+    encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+  }
+  _ = reason
+}
+
 func scheduleIdlePatch() {
   idlePatchTimer?.cancel()
-  guard mode == "direct" else { return }
   let t = DispatchSource.makeTimerSource(queue: workQueue)
-  t.schedule(deadline: .now() + .milliseconds(250))
+  t.schedule(deadline: .now() + .milliseconds(220))
   t.setEventHandler {
     guard let pb = lastPixelBuffer, let meta = lastMeta else { return }
     let inFlight = seq &- ackedSeq
-    guard inFlight <= 1 else { return }
-    if let png = encodePngPatch(from: pb), png.count <= 1_500_000 {
+    guard inFlight <= 2 && writer.pendingBytes < pipeBackpressureLimit / 2 else { return }
+    let maxBytes = mode == "relay" ? 260_000 : 1_200_000
+    if let png = encodePngPatch(from: pb), png.count <= maxBytes {
       writer.sendPatch(
         gen: meta.gen,
+        afterSeq: lastSentSeq,
         x: meta.roiX,
         y: meta.roiY,
         w: meta.roiW,
@@ -156,37 +210,56 @@ func scheduleIdlePatch() {
         fmt: 1,
         payload: png
       )
+    } else {
+      // Fallback for busy screens whose PNG exceeds budget: send a fresh high-bitrate refinement frame.
+      let w = CVPixelBufferGetWidth(pb)
+      let h = CVPixelBufferGetHeight(pb)
+      if encoder.configure(codec: selectedCodec, width: w, height: h, bitrateBps: effectiveCeilingBps, fps: currentConfig.fps) {
+        encoder.encode(pixelBuffer: pb, meta: meta, ptsUs: nowUs(), forceKeyframe: false)
+      }
     }
   }
   t.resume()
   idlePatchTimer = t
 }
 
+func submitFrameToEncoder(_ pixelBuffer: CVPixelBuffer, _ meta: CapturedMeta) {
+  let w = CVPixelBufferGetWidth(pixelBuffer)
+  let h = CVPixelBufferGetHeight(pixelBuffer)
+  var configured = encoder.configure(codec: selectedCodec, width: w, height: h, bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+  if !configured && selectedCodec == .hevc {
+    selectedCodec = .h264
+    configured = encoder.configure(codec: .h264, width: w, height: h, bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+  }
+  guard configured else { return }
+  lastMeta = meta
+  lastPixelBuffer = pixelBuffer
+  let kf = forceNextKeyframe
+  forceNextKeyframe = false
+  encoder.encode(pixelBuffer: pixelBuffer, meta: meta, ptsUs: nowUs(), forceKeyframe: kf)
+  scheduleIdlePatch()
+}
+
 func handleCapturedFrame(_ pixelBuffer: CVPixelBuffer, _ meta: CapturedMeta) {
   workQueue.async {
-    // Drop non-keyframe frames if the link/decoder already has too many frames in flight.
-    let inFlight = seq &- ackedSeq
-    if inFlight >= maxInFlight && !forceNextKeyframe {
-      // Back off bitrate smoothly under congestion.
-      let reduced = max(minBitrateBps, currentBitrateBps * 85 / 100)
-      if reduced != currentBitrateBps {
-        currentBitrateBps = reduced
-        encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+    if !canSendNow() && !forceNextKeyframe {
+      // Never lose the latest screen state: keep one pending frame to flush as soon as ACK arrives.
+      if pendingFrame != nil { framesDroppedInWindow += 1 }
+      pendingFrame = (pixelBuffer, meta)
+      if writer.pendingBytes >= pipeBackpressureLimit {
+        maybeBackoffBitrate(reason: "pipe")
       }
       return
     }
-    let w = CVPixelBufferGetWidth(pixelBuffer)
-    let h = CVPixelBufferGetHeight(pixelBuffer)
-    guard encoder.configure(width: w, height: h, bitrateBps: currentBitrateBps, fps: currentConfig.fps) else {
-      return
-    }
-    lastMeta = meta
-    lastPixelBuffer = pixelBuffer
-    let kf = forceNextKeyframe
-    forceNextKeyframe = false
-    encoder.encode(pixelBuffer: pixelBuffer, ptsUs: nowUs(), forceKeyframe: kf)
-    scheduleIdlePatch()
+    pendingFrame = nil
+    submitFrameToEncoder(pixelBuffer, meta)
   }
+}
+
+func drainPendingIfReady() {
+  guard let (pb, meta) = pendingFrame, canSendNow() else { return }
+  pendingFrame = nil
+  submitFrameToEncoder(pb, meta)
 }
 
 func sendStatus(_ state: String, _ reason: String?) {
@@ -202,6 +275,56 @@ let patternSource: TestPatternSource? = testPattern
   ? TestPatternSource(initial: currentConfig, onFrame: handleCapturedFrame, onStatus: sendStatus)
   : nil
 
+func startCaptureOnce() {
+  guard !captureStarted else { return }
+  captureStarted = true
+  if testPattern {
+    patternSource?.start()
+  } else {
+    liveSource?.start()
+  }
+}
+
+func applyViewport(_ vp: ViewportRequest, forceKey: Bool) {
+  let prevTargetW = currentConfig.targetW
+  let prevTargetH = currentConfig.targetH
+  let prevDisplay = currentConfig.displayId
+  effectiveCeilingBps = vp.maxBitrateKbps > 0
+    ? min(serverCeilingBps, max(minBitrateBps, Int(vp.maxBitrateKbps) * 1000))
+    : serverCeilingBps
+  currentBitrateBps = min(currentBitrateBps, effectiveCeilingBps)
+  // If client raises ceiling (e.g. direct P2P confirmed), bump smoothly instead of staying throttled.
+  if currentBitrateBps < effectiveCeilingBps / 2 && writer.pendingBytes < pipeBackpressureLimit / 4 {
+    currentBitrateBps = min(effectiveCeilingBps, max(currentBitrateBps, effectiveCeilingBps * 2 / 3))
+  }
+  currentConfig = CaptureConfig(
+    displayId: vp.displayId,
+    gen: vp.gen,
+    targetW: vp.targetW,
+    targetH: vp.targetH,
+    roiX: vp.roiX,
+    roiY: vp.roiY,
+    roiW: vp.roiW,
+    roiH: vp.roiH,
+    fps: min(maxFps, Int(vp.maxFps)),
+    showCursor: vp.showCursor
+  )
+  // Only force a keyframe when dimensions/display actually change; panning/zooming with stable
+  // output size keeps the P-frame chain intact with zero visual pulse!
+  if forceKey || prevTargetW != vp.targetW || prevTargetH != vp.targetH || prevDisplay != vp.displayId {
+    forceNextKeyframe = true
+  }
+  encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+  if captureStarted {
+    liveSource?.update(config: currentConfig)
+    patternSource?.update(config: currentConfig)
+  } else {
+    startCaptureOnce()
+    liveSource?.update(config: currentConfig)
+    patternSource?.update(config: currentConfig)
+  }
+}
+
 func shutdown() -> Never {
   liveSource?.stop()
   patternSource?.stop()
@@ -216,8 +339,6 @@ let hupSource = DispatchSource.makeSignalSource(signal: SIGHUP, queue: .global()
 hupSource.setEventHandler { shutdown() }
 hupSource.resume()
 
-// Watch macOS screen lock / unlock notifications so the phone immediately falls back to RFB at
-// the lock screen (where Screen Sharing can type the Mac password) and resumes video on unlock.
 if !testPattern {
   let center = DistributedNotificationCenter.default()
   center.addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: nil) { _ in
@@ -234,23 +355,52 @@ if !testPattern {
   }
 }
 
-// Announce capabilities and start capturing.
+// Announce v2 capabilities (HEVC + H.264) and wait briefly (300ms) for CLIENT_HELLO + initial
+// viewport so frame 1 captures the exact right display, DPR resolution, codec, and cursor mode.
+let advertisedCodecs = forcedCodec == "h264" ? ["h264"] : ["hevc", "h264"]
 writer.sendJSON(type: WireType.hello, object: [
-  "v": 1,
-  "codecs": ["h264"],
+  "v": 2,
+  "codecs": advertisedCodecs,
   "host": "mac",
   "mode": mode,
-  "maxWidth": mode == "relay" ? 1920 : 3840,
-  "maxHeight": mode == "relay" ? 1200 : 2160,
+  "maxWidth": 3840,
+  "maxHeight": 2160,
 ])
 
 if testPattern {
-  patternSource?.start()
+  startCaptureOnce()
 } else {
-  liveSource?.start()
+  workQueue.asyncAfter(deadline: .now() + .milliseconds(300)) {
+    startCaptureOnce()
+  }
 }
 
-// Cursor position & shape polling (lightweight, 30 Hz when live video is active).
+// 1 Hz telemetry stream so the phone HUD displays real codec, fps, bitrate, RTT, and drops.
+let statsTimer = DispatchSource.makeTimerSource(queue: workQueue)
+statsTimer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
+statsTimer.setEventHandler {
+  guard captureStarted else { return }
+  let inFlight = seq &- ackedSeq
+  writer.sendJSON(type: WireType.stats, object: [
+    "fps": framesEncodedInWindow,
+    "dropped": framesDroppedInWindow,
+    "bitrateKbps": currentBitrateBps / 1000,
+    "inFlight": Int(inFlight),
+    "rttMs": Int(round(srttMs)),
+    "codec": selectedCodec.rawValue,
+    "width": encoder.width,
+    "height": encoder.height,
+    "mode": mode,
+    "pendingKB": writer.pendingBytes / 1024,
+  ])
+  framesEncodedInWindow = 0
+  framesDroppedInWindow = 0
+  // Gently decay minRtt upward over time so route changes don't look like permanent queue buildup.
+  minRttMs = min(srttMs, minRttMs + 1.0)
+}
+statsTimer.resume()
+
+// Lightweight cursor position polling when trackpad mode hides Mac's system cursor.
 var lastCursorX: UInt16 = 0
 var lastCursorY: UInt16 = 0
 var lastCursorVisible = false
@@ -258,7 +408,7 @@ let cursorTimer = DispatchSource.makeTimerSource(queue: workQueue)
 if !testPattern {
   cursorTimer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(33))
   cursorTimer.setEventHandler {
-    guard let meta = lastMeta, let loc = CGEvent(source: nil)?.location else { return }
+    guard !currentConfig.showCursor, let meta = lastMeta, let loc = CGEvent(source: nil)?.location else { return }
     let bounds = CGDisplayBounds(meta.displayId)
     let onDisplay = bounds.contains(loc)
     let scaleX = bounds.width > 0 ? Double(meta.displayW) / bounds.width : 1.0
@@ -288,41 +438,52 @@ stdinQueue.async {
     let msg = decodeUplink(type: type, payload: payload)
     workQueue.async {
       switch msg {
-      case .clientHello:
+      case .clientHello(let hello):
+        if hello.version < 2 {
+          sendStatus("rfb_only", "version_mismatch")
+          writer.flushSync()
+          shutdown()
+        }
+        if forcedCodec == "auto" {
+          selectedCodec = hello.codecs.contains("hevc") ? .hevc : .h264
+        }
         forceNextKeyframe = true
+        if let vp = hello.initialViewport {
+          applyViewport(vp, forceKey: true)
+        } else {
+          startCaptureOnce()
+        }
       case .ack(let ackSeq, let decodeMs):
         if ackSeq > ackedSeq { ackedSeq = ackSeq }
-        let inFlight = seq &- ackedSeq
-        if inFlight <= 1 && decodeMs < 18 {
-          // Gently probe upward toward ceiling when decoder and link have headroom.
-          let bumped = min(ceilingBitrateBps, currentBitrateBps + 250_000)
-          if bumped != currentBitrateBps {
-            currentBitrateBps = bumped
-            encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+        if decodeMs > 0 { lastDecodeMs = lastDecodeMs * 0.7 + Double(decodeMs) * 0.3 }
+        if let sentUs = sentAtUs.removeValue(forKey: ackSeq) {
+          let sampleRtt = max(1.0, Double(nowUs() &- sentUs) / 1000.0)
+          minRttMs = min(minRttMs, sampleRtt)
+          srttMs = srttMs * 0.8 + sampleRtt * 0.2
+          let queueDelayMs = max(0.0, sampleRtt - minRttMs)
+          if queueDelayMs > 40.0 || writer.pendingBytes >= pipeBackpressureLimit {
+            maybeBackoffBitrate(reason: "queue")
+          } else {
+            healthyAcks += 1
+            if healthyAcks >= 6 {
+              healthyAcks = 0
+              let step = mode == "relay" ? 200_000 : 750_000
+              let bumped = min(effectiveCeilingBps, currentBitrateBps + step)
+              if bumped != currentBitrateBps {
+                currentBitrateBps = bumped
+                encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
+              }
+            }
           }
         }
+        drainPendingIfReady()
       case .viewport(let vp):
-        let effectiveBitrate = vp.maxBitrateKbps > 0
-          ? min(ceilingBitrateBps, max(minBitrateBps, Int(vp.maxBitrateKbps) * 1000))
-          : ceilingBitrateBps
-        currentBitrateBps = min(currentBitrateBps, effectiveBitrate)
-        currentConfig = CaptureConfig(
-          displayId: vp.displayId,
-          gen: vp.gen,
-          targetW: vp.targetW,
-          targetH: vp.targetH,
-          roiX: vp.roiX,
-          roiY: vp.roiY,
-          roiW: vp.roiW,
-          roiH: vp.roiH,
-          fps: min(maxFps, Int(vp.maxFps))
-        )
-        forceNextKeyframe = true
-        encoder.updateRate(bitrateBps: currentBitrateBps, fps: currentConfig.fps)
-        liveSource?.update(config: currentConfig)
-        patternSource?.update(config: currentConfig)
+        applyViewport(vp, forceKey: false)
       case .keyframe:
         forceNextKeyframe = true
+        if let pb = lastPixelBuffer, let meta = lastMeta {
+          submitFrameToEncoder(pb, meta)
+        }
       case .stop:
         shutdown()
       case .unknown:

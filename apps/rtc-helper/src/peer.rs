@@ -51,7 +51,7 @@ impl Options {
             udp_addrs: vec!["0.0.0.0:0".into(), "[::]:0".into()],
             include_loopback: false,
             target,
-            gather_timeout: Duration::from_secs(5),
+            gather_timeout: Duration::from_secs(2),
         }
     }
 }
@@ -512,7 +512,7 @@ mod tests {
             udp_addrs: vec!["127.0.0.1:0".into()],
             include_loopback: true,
             target,
-            gather_timeout: Duration::from_secs(5),
+            gather_timeout: Duration::from_secs(2),
         };
         let peer = answer(
             Offer {

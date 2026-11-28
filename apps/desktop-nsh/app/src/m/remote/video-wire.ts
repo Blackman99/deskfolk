@@ -1,5 +1,5 @@
 /**
- * Pure binary wire codec for `video-v1` (`real-bot-screen` <-> phone).
+ * Pure binary wire codec for `video-v1` / in-band `v: 2` (`real-bot-screen` <-> phone).
  *
  * Frame layout: `[type:u8][len:u32be][payload]`. Because WebRTC data channels chunk at 16 KiB and
  * Noise tunnels chunk at ~32 KiB, `VideoFrameReader` reassembles arbitrary byte boundaries and
@@ -15,6 +15,7 @@ export const VIDEO_TYPE = {
   CURSOR_SHAPE: 0x05,
   CURSOR_POS: 0x06,
   PATCH: 0x07,
+  STATS: 0x08,
   // Uplink: Phone -> Mac
   CLIENT_HELLO: 0x11,
   ACK: 0x12,
@@ -23,14 +24,34 @@ export const VIDEO_TYPE = {
   STOP: 0x15,
 } as const;
 
+export const VIDEO_CODEC = {
+  H264: 1,
+  HEVC: 2,
+} as const;
+
 export type VideoStatus = {
   state: "starting" | "video" | "rfb_only";
   reason?: string;
 };
 
+export type VideoStatsMsg = {
+  type: "stats";
+  fps: number;
+  dropped: number;
+  bitrateKbps: number;
+  inFlight: number;
+  rttMs: number;
+  codec: string;
+  width: number;
+  height: number;
+  mode: string;
+  pendingKB: number;
+};
+
 export type VideoConfigMsg = {
   type: "config";
   codec: number;
+  codecName: "h264" | "hevc";
   codecString: string;
   displayId: number;
   gen: number;
@@ -39,6 +60,8 @@ export type VideoConfigMsg = {
   displayW: number;
   displayH: number;
   colorSpace: number;
+  description: Uint8Array;
+  /** Alias for compatibility with older callers/tests. */
   avcC: Uint8Array;
 };
 
@@ -78,6 +101,7 @@ export type VideoCursorPosMsg = {
 export type VideoPatchMsg = {
   type: "patch";
   gen: number;
+  afterSeq: number;
   x: number;
   y: number;
   w: number;
@@ -93,15 +117,65 @@ export type VideoDownlink =
   | VideoFrameMsg
   | VideoCursorShapeMsg
   | VideoCursorPosMsg
-  | VideoPatchMsg;
+  | VideoPatchMsg
+  | VideoStatsMsg;
 
-const MAX_DOWNLINK_FRAME = 4 * 1024 * 1024;
+export type ViewportParams = {
+  gen: number;
+  displayId: number;
+  targetW: number;
+  targetH: number;
+  roiX: number;
+  roiY: number;
+  roiW: number;
+  roiH: number;
+  maxBitrateKbps: number;
+  maxFps: number;
+  showCursor?: boolean;
+};
+
+const MAX_DOWNLINK_FRAME = 6 * 1024 * 1024;
 
 /** Derives an RFC 6381 `avc1.PPCCLL` codec string from an AVCDecoderConfigurationRecord (`avcC`). */
 export function avcCodecString(avcC: Uint8Array): string {
   if (avcC.length < 4) return "avc1.640028";
   const hex = (b: number) => b.toString(16).padStart(2, "0");
   return `avc1.${hex(avcC[1]!)}${hex(avcC[2]!)}${hex(avcC[3]!)}`;
+}
+
+function reverseBits32(n: number): number {
+  let x = n >>> 0;
+  let r = 0;
+  for (let i = 0; i < 32; i++) {
+    r = ((r << 1) | (x & 1)) >>> 0;
+    x >>>= 1;
+  }
+  return r >>> 0;
+}
+
+/**
+ * Derives an RFC 6381 / WebCodecs `hvc1.*` codec string from an HEVCDecoderConfigurationRecord (`hvcC`).
+ * Per ISO/IEC 14496-15: general_profile_compatibility_flags is bit-reversed in hex, level is decimal,
+ * and trailing zero constraint indicator bytes are stripped.
+ */
+export function hevcCodecString(hvcC: Uint8Array): string {
+  if (hvcC.length < 13) return "hvc1.1.6.L120.b0";
+  const b1 = hvcC[1]!;
+  const profileSpace = (b1 >>> 6) & 0x03;
+  const tierFlag = (b1 >>> 5) & 0x01;
+  const profileIdc = b1 & 0x1f;
+  const spacePrefix = profileSpace === 1 ? "A" : profileSpace === 2 ? "B" : profileSpace === 3 ? "C" : "";
+  const compatRaw =
+    ((hvcC[2]! << 24) | (hvcC[3]! << 16) | (hvcC[4]! << 8) | hvcC[5]!) >>> 0;
+  const compatHex = reverseBits32(compatRaw).toString(16).toUpperCase();
+  const tier = tierFlag ? "H" : "L";
+  const level = hvcC[12]!;
+  const constraints: number[] = [hvcC[6]!, hvcC[7]!, hvcC[8]!, hvcC[9]!, hvcC[10]!, hvcC[11]!];
+  while (constraints.length > 1 && constraints[constraints.length - 1] === 0) {
+    constraints.pop();
+  }
+  const constraintSuffix = constraints.map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(".");
+  return `hvc1.${spacePrefix}${profileIdc}.${compatHex}.${tier}${level}.${constraintSuffix}`;
 }
 
 export function encodeVideoFrame(type: number, payload: Uint8Array): Uint8Array {
@@ -112,8 +186,29 @@ export function encodeVideoFrame(type: number, payload: Uint8Array): Uint8Array 
   return out;
 }
 
-export function encodeClientHello(maxWidth: number, maxHeight: number): Uint8Array {
-  const json = new TextEncoder().encode(JSON.stringify({ v: 1, codecs: ["h264"], maxWidth, maxHeight }));
+export function encodeClientHello(
+  maxWidth: number,
+  maxHeight: number,
+  codecs: string[] = ["h264"],
+  viewport?: ViewportParams,
+): Uint8Array {
+  const body: Record<string, unknown> = { v: 2, codecs, maxWidth, maxHeight };
+  if (viewport) {
+    body.viewport = {
+      gen: viewport.gen >>> 0,
+      displayId: viewport.displayId >>> 0,
+      targetW: Math.max(128, Math.min(3840, Math.round(viewport.targetW) & ~1)),
+      targetH: Math.max(128, Math.min(3840, Math.round(viewport.targetH) & ~1)),
+      roiX: viewport.roiX,
+      roiY: viewport.roiY,
+      roiW: viewport.roiW,
+      roiH: viewport.roiH,
+      maxBitrateKbps: viewport.maxBitrateKbps >>> 0,
+      maxFps: Math.max(5, Math.min(60, Math.round(viewport.maxFps))),
+      showCursor: viewport.showCursor ?? true,
+    };
+  }
+  const json = new TextEncoder().encode(JSON.stringify(body));
   return encodeVideoFrame(VIDEO_TYPE.CLIENT_HELLO, json);
 }
 
@@ -125,19 +220,8 @@ export function encodeVideoAck(seq: number, decodeMs: number): Uint8Array {
   return encodeVideoFrame(VIDEO_TYPE.ACK, payload);
 }
 
-export function encodeViewport(vp: {
-  gen: number;
-  displayId: number;
-  targetW: number;
-  targetH: number;
-  roiX: number;
-  roiY: number;
-  roiW: number;
-  roiH: number;
-  maxBitrateKbps: number;
-  maxFps: number;
-}): Uint8Array {
-  const payload = new Uint8Array(33);
+export function encodeViewport(vp: ViewportParams): Uint8Array {
+  const payload = new Uint8Array(34);
   const dv = new DataView(payload.buffer);
   dv.setUint32(0, vp.gen >>> 0, false);
   dv.setUint32(4, vp.displayId >>> 0, false);
@@ -149,6 +233,7 @@ export function encodeViewport(vp: {
   dv.setFloat32(24, vp.roiH, false);
   dv.setUint32(28, vp.maxBitrateKbps >>> 0, false);
   payload[32] = Math.max(5, Math.min(60, Math.round(vp.maxFps)));
+  payload[33] = vp.showCursor === false ? 0 : 1;
   return encodeVideoFrame(VIDEO_TYPE.VIEWPORT, payload);
 }
 
@@ -187,6 +272,26 @@ export function parseDownlink(type: number, payload: Uint8Array): VideoDownlink 
         return null;
       }
     }
+    case VIDEO_TYPE.STATS: {
+      try {
+        const obj = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
+        return {
+          type: "stats",
+          fps: Number(obj.fps ?? 0),
+          dropped: Number(obj.dropped ?? 0),
+          bitrateKbps: Number(obj.bitrateKbps ?? 0),
+          inFlight: Number(obj.inFlight ?? 0),
+          rttMs: Number(obj.rttMs ?? 0),
+          codec: typeof obj.codec === "string" ? obj.codec : "h264",
+          width: Number(obj.width ?? 0),
+          height: Number(obj.height ?? 0),
+          mode: typeof obj.mode === "string" ? obj.mode : "direct",
+          pendingKB: Number(obj.pendingKB ?? 0),
+        };
+      } catch {
+        return null;
+      }
+    }
     case VIDEO_TYPE.CONFIG: {
       if (payload.byteLength < 20) return null;
       const codec = payload[0]!;
@@ -197,10 +302,26 @@ export function parseDownlink(type: number, payload: Uint8Array): VideoDownlink 
       const displayW = dv.getUint16(13, false);
       const displayH = dv.getUint16(15, false);
       const colorSpace = payload[17]!;
-      const avcCLen = dv.getUint16(18, false);
-      if (payload.byteLength < 20 + avcCLen) return null;
-      const avcC = payload.slice(20, 20 + avcCLen);
-      return { type: "config", codec, codecString: avcCodecString(avcC), displayId, gen, width, height, displayW, displayH, colorSpace, avcC };
+      const descLen = dv.getUint16(18, false);
+      if (payload.byteLength < 20 + descLen) return null;
+      const description = payload.slice(20, 20 + descLen);
+      const isHevc = codec === VIDEO_CODEC.HEVC;
+      const codecString = isHevc ? hevcCodecString(description) : avcCodecString(description);
+      return {
+        type: "config",
+        codec,
+        codecName: isHevc ? "hevc" : "h264",
+        codecString,
+        displayId,
+        gen,
+        width,
+        height,
+        displayW,
+        displayH,
+        colorSpace,
+        description,
+        avcC: description,
+      };
     }
     case VIDEO_TYPE.FRAME: {
       if (payload.byteLength < 25) return null;
@@ -248,14 +369,15 @@ export function parseDownlink(type: number, payload: Uint8Array): VideoDownlink 
       return { type: "cursor_pos", cursorId, x, y, visible: (flags & 1) !== 0, onDisplay: (flags & 2) !== 0 };
     }
     case VIDEO_TYPE.PATCH: {
-      if (payload.byteLength < 13) return null;
+      if (payload.byteLength < 17) return null;
       const gen = dv.getUint32(0, false);
-      const x = dv.getUint16(4, false);
-      const y = dv.getUint16(6, false);
-      const w = dv.getUint16(8, false);
-      const h = dv.getUint16(10, false);
-      const fmt = payload[12]!;
-      return { type: "patch", gen, x, y, w, h, fmt, data: payload.slice(13) };
+      const afterSeq = dv.getUint32(4, false);
+      const x = dv.getUint16(8, false);
+      const y = dv.getUint16(10, false);
+      const w = dv.getUint16(12, false);
+      const h = dv.getUint16(14, false);
+      const fmt = payload[16]!;
+      return { type: "patch", gen, afterSeq, x, y, w, h, fmt, data: payload.slice(17) };
     }
     default:
       return null;

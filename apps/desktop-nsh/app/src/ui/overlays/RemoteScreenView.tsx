@@ -71,10 +71,23 @@ export function RemoteScreenView(props: {
             {(route: () => string) => (
               <View
                 testID="screen-route"
-                tooltip={route() === "relay" ? words().relayHint : undefined}
+                tooltip={route() === "relay" ? words().relayHint : screen.videoReason() ?? undefined}
                 class={`shrink-0 px-[6px] py-px rounded-full bg-accent-tint`}
               >
-                <Text class="text-[11px] font-medium text-ink-muted">{route() === "relay" ? words().relay : words().direct}</Text>
+                <Text class="text-[11px] font-medium text-ink-muted">
+                  {route() === "relay" ? words().relay : screen.transport() === "turn" ? "TURN" : words().direct}
+                </Text>
+              </View>
+            )}
+          </If>
+          <If when={live() ? screen.hud() : null}>
+            {(hud: () => string) => (
+              <View
+                testID="screen-hud"
+                tooltip={screen.videoReason() ?? undefined}
+                class="shrink-0 px-[6px] py-px rounded-full bg-input-bg"
+              >
+                <Text class="text-[10px] font-mono text-ink-muted">{hud()}</Text>
               </View>
             )}
           </If>

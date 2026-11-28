@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Wire framing for `video-v1`: `[type:u8][len:u32be][payload]`.
+/// Wire framing for `video-v1` / in-band `v: 2`: `[type:u8][len:u32be][payload]`.
 enum WireType {
   // Downlink: real-bot-screen -> phone
   static let hello: UInt8 = 0x01
@@ -11,6 +11,7 @@ enum WireType {
   static let cursorShape: UInt8 = 0x05
   static let cursorPos: UInt8 = 0x06
   static let patch: UInt8 = 0x07
+  static let stats: UInt8 = 0x08
 
   // Uplink: phone -> real-bot-screen
   static let clientHello: UInt8 = 0x11
@@ -20,8 +21,16 @@ enum WireType {
   static let stop: UInt8 = 0x15
 }
 
+struct ClientHello {
+  let version: Int
+  let codecs: [String]
+  let maxWidth: Int
+  let maxHeight: Int
+  let initialViewport: ViewportRequest?
+}
+
 enum UplinkMessage {
-  case clientHello(maxWidth: Int, maxHeight: Int)
+  case clientHello(ClientHello)
   case ack(seq: UInt32, decodeMs: UInt16)
   case viewport(ViewportRequest)
   case keyframe(decoderError: Bool)
@@ -40,34 +49,53 @@ struct ViewportRequest {
   let roiH: Float
   let maxBitrateKbps: UInt32
   let maxFps: UInt8
+  let showCursor: Bool
 }
 
-struct WireWriter {
+/// Asynchronous length-prefixed frame writer on a dedicated serial queue so pipe backpressure
+/// never stalls the encoder/ACK control queue and can be observed via `pendingBytes`.
+final class WireWriter {
   private let fd: Int32
-  private let lock = NSLock()
+  private let writeQueue = DispatchQueue(label: "com.real-bot.screen.write", qos: .userInteractive)
+  private let bytesLock = NSLock()
+  private var _pendingBytes: Int = 0
 
   init(fd: Int32 = STDOUT_FILENO) {
     self.fd = fd
   }
 
-  func send(type: UInt8, payload: Data) {
-    var header = [UInt8](repeating: 0, count: 5)
-    let len = UInt32(payload.count)
-    header[0] = type
-    header[1] = UInt8((len >> 24) & 0xff)
-    header[2] = UInt8((len >> 16) & 0xff)
-    header[3] = UInt8((len >> 8) & 0xff)
-    header[4] = UInt8(len & 0xff)
+  var pendingBytes: Int {
+    bytesLock.lock()
+    defer { bytesLock.unlock() }
+    return _pendingBytes
+  }
 
-    lock.lock()
-    defer { lock.unlock() }
-    header.withUnsafeBytes { raw in
-      if let base = raw.baseAddress { writeAll(fd, base, 5) }
-    }
-    if !payload.isEmpty {
-      payload.withUnsafeBytes { raw in
-        if let base = raw.baseAddress { writeAll(fd, base, payload.count) }
+  func flushSync() {
+    writeQueue.sync {}
+  }
+
+  func send(type: UInt8, payload: Data) {
+    var packet = Data(capacity: 5 + payload.count)
+    let len = UInt32(payload.count)
+    packet.append(type)
+    packet.append(UInt8((len >> 24) & 0xff))
+    packet.append(UInt8((len >> 16) & 0xff))
+    packet.append(UInt8((len >> 8) & 0xff))
+    packet.append(UInt8(len & 0xff))
+    packet.append(payload)
+
+    let count = packet.count
+    bytesLock.lock()
+    _pendingBytes += count
+    bytesLock.unlock()
+
+    writeQueue.async { [fd, bytesLock] in
+      packet.withUnsafeBytes { raw in
+        if let base = raw.baseAddress { writeAll(fd, base, count) }
       }
+      bytesLock.lock()
+      self._pendingBytes = max(0, self._pendingBytes - count)
+      bytesLock.unlock()
     }
   }
 
@@ -79,7 +107,7 @@ struct WireWriter {
   }
 
   func sendConfig(
-    codec: UInt8 = 1,
+    codec: UInt8,
     displayId: UInt32,
     gen: UInt32,
     width: UInt16,
@@ -87,9 +115,9 @@ struct WireWriter {
     displayW: UInt16,
     displayH: UInt16,
     colorSpace: UInt8,
-    avcC: Data
+    description: Data
   ) {
-    var data = Data(capacity: 20 + avcC.count)
+    var data = Data(capacity: 20 + description.count)
     data.append(codec)
     appendBE(&data, displayId)
     appendBE(&data, gen)
@@ -98,8 +126,8 @@ struct WireWriter {
     appendBE(&data, displayW)
     appendBE(&data, displayH)
     data.append(colorSpace)
-    appendBE(&data, UInt16(min(avcC.count, Int(UInt16.max))))
-    data.append(avcC)
+    appendBE(&data, UInt16(min(description.count, Int(UInt16.max))))
+    data.append(description)
     send(type: WireType.config, payload: data)
   }
 
@@ -113,9 +141,9 @@ struct WireWriter {
     roiY: UInt16,
     roiW: UInt16,
     roiH: UInt16,
-    avccPayload: Data
+    payload: Data
   ) {
-    var data = Data(capacity: 25 + avccPayload.count)
+    var data = Data(capacity: 25 + payload.count)
     appendBE(&data, seq)
     appendBE(&data, gen)
     appendBE(&data, ptsUs)
@@ -127,19 +155,8 @@ struct WireWriter {
     appendBE(&data, roiY)
     appendBE(&data, roiW)
     appendBE(&data, roiH)
-    data.append(avccPayload)
+    data.append(payload)
     send(type: WireType.frame, payload: data)
-  }
-
-  func sendCursorShape(cursorId: UInt32, w: UInt16, h: UInt16, hotX: UInt16, hotY: UInt16, rgba: Data) {
-    var data = Data(capacity: 12 + rgba.count)
-    appendBE(&data, cursorId)
-    appendBE(&data, w)
-    appendBE(&data, h)
-    appendBE(&data, hotX)
-    appendBE(&data, hotY)
-    data.append(rgba)
-    send(type: WireType.cursorShape, payload: data)
   }
 
   func sendCursorPos(cursorId: UInt32, x: UInt16, y: UInt16, visible: Bool, onDisplay: Bool) {
@@ -154,9 +171,11 @@ struct WireWriter {
     send(type: WireType.cursorPos, payload: data)
   }
 
-  func sendPatch(gen: UInt32, x: UInt16, y: UInt16, w: UInt16, h: UInt16, fmt: UInt8, payload: Data) {
-    var data = Data(capacity: 13 + payload.count)
+  /// v2 patch carries `afterSeq` so the phone drops stale async patches if a newer frame arrived.
+  func sendPatch(gen: UInt32, afterSeq: UInt32, x: UInt16, y: UInt16, w: UInt16, h: UInt16, fmt: UInt8, payload: Data) {
+    var data = Data(capacity: 17 + payload.count)
     appendBE(&data, gen)
+    appendBE(&data, afterSeq)
     appendBE(&data, x)
     appendBE(&data, y)
     appendBE(&data, w)
@@ -167,15 +186,45 @@ struct WireWriter {
   }
 }
 
+private func parseViewportDict(_ dict: [String: Any]) -> ViewportRequest? {
+  let gen = UInt32(max(0, (dict["gen"] as? Int) ?? 0))
+  let displayId = UInt32(max(0, (dict["displayId"] as? Int) ?? 0))
+  let targetW = max(128, min(3840, ((dict["targetW"] as? Int) ?? 1920) & ~1))
+  let targetH = max(128, min(3840, ((dict["targetH"] as? Int) ?? 1200) & ~1))
+  let rx = clampUnit(Float((dict["roiX"] as? Double) ?? 0), fallback: 0)
+  let ry = clampUnit(Float((dict["roiY"] as? Double) ?? 0), fallback: 0)
+  let rw = max(0.05, min(1.0 - rx, clampUnit(Float((dict["roiW"] as? Double) ?? 1), fallback: 1)))
+  let rh = max(0.05, min(1.0 - ry, clampUnit(Float((dict["roiH"] as? Double) ?? 1), fallback: 1)))
+  let maxBr = UInt32(max(0, (dict["maxBitrateKbps"] as? Int) ?? 0))
+  let maxFps = UInt8(max(5, min(60, (dict["maxFps"] as? Int) ?? 60)))
+  let showCursor = (dict["showCursor"] as? Bool) ?? true
+  return ViewportRequest(
+    gen: gen,
+    displayId: displayId,
+    targetW: targetW,
+    targetH: targetH,
+    roiX: rx,
+    roiY: ry,
+    roiW: rw,
+    roiH: rh,
+    maxBitrateKbps: maxBr,
+    maxFps: maxFps,
+    showCursor: showCursor
+  )
+}
+
 func decodeUplink(type: UInt8, payload: [UInt8]) -> UplinkMessage {
   switch type {
   case WireType.clientHello:
     if let obj = (try? JSONSerialization.jsonObject(with: Data(payload))) as? [String: Any] {
-      let maxW = (obj["maxWidth"] as? Int) ?? 1920
-      let maxH = (obj["maxHeight"] as? Int) ?? 1920
-      return .clientHello(maxWidth: max(128, min(3840, maxW)), maxHeight: max(128, min(3840, maxH)))
+      let version = (obj["v"] as? Int) ?? 1
+      let codecs = (obj["codecs"] as? [String]) ?? ["h264"]
+      let maxW = max(128, min(3840, (obj["maxWidth"] as? Int) ?? 1920))
+      let maxH = max(128, min(3840, (obj["maxHeight"] as? Int) ?? 1920))
+      let vp = (obj["viewport"] as? [String: Any]).flatMap(parseViewportDict)
+      return .clientHello(ClientHello(version: version, codecs: codecs, maxWidth: maxW, maxHeight: maxH, initialViewport: vp))
     }
-    return .clientHello(maxWidth: 1920, maxHeight: 1920)
+    return .clientHello(ClientHello(version: 1, codecs: ["h264"], maxWidth: 1920, maxHeight: 1920, initialViewport: nil))
   case WireType.ack:
     guard payload.count >= 6 else { return .unknown }
     return .ack(seq: readBE32(payload, 0), decodeMs: readBE16(payload, 4))
@@ -191,6 +240,7 @@ func decodeUplink(type: UInt8, payload: [UInt8]) -> UplinkMessage {
     let rh = max(0.05, min(1.0 - ry, clampUnit(readBEF32(payload, 24), fallback: 1)))
     let maxBr = readBE32(payload, 28)
     let maxFps = max(5, min(60, payload[32]))
+    let showCursor = payload.count >= 34 ? (payload[33] & 1) != 0 : true
     return .viewport(ViewportRequest(
       gen: gen,
       displayId: displayId,
@@ -201,7 +251,8 @@ func decodeUplink(type: UInt8, payload: [UInt8]) -> UplinkMessage {
       roiW: rw,
       roiH: rh,
       maxBitrateKbps: maxBr,
-      maxFps: maxFps
+      maxFps: maxFps,
+      showCursor: showCursor
     ))
   case WireType.keyframe:
     let decoderError = payload.first == 1
