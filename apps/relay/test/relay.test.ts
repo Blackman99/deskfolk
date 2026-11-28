@@ -205,6 +205,33 @@ describe('authenticated routes and real Noise', () => {
       expect((await f.command(control, 'health')).routes).toBe(0);
     } finally { await f.close(); }
   });
+  test('authenticated same-device reconnect replaces a half-open route while bad proof leaves it intact', async () => {
+    const f = await fixture();
+    try {
+      await f.enroll(); const control = await f.host(); await f.register(control);
+      const stale = await f.route(control);
+      // Unauthenticated peer claiming the same deviceId must fail proof without disrupting the live route.
+      const impostor = f.peer('device'); await impostor.open();
+      const issued = await challenge(impostor, DEVICE);
+      impostor.text({ type: 'proof', signature: signEnrollmentProof(issued, f.hostKeys.enrollment) });
+      await deadline(impostor.closed);
+      stale.device.binary(new Uint8Array([7])); expect(await stale.link.next()).toEqual(new Uint8Array([7]));
+      // Real device reconnecting after Wi-Fi -> 5G handover proves its key and replaces the stale route.
+      const fresh = f.peer('device'); await fresh.open();
+      await authenticate(fresh, DEVICE, f.deviceKeys);
+      const closedNotice = await control.json();
+      expect(closedNotice).toEqual({ type: 'route_closed', route_id: stale.routeId });
+      await deadline(Promise.all([stale.device.closed, stale.link.closed]));
+      const pending = await control.json();
+      expect(pending.type).toBe('route_pending'); expect(pending.device_id).toBe(DEVICE);
+      expect(pending.route_id).not.toBe(stale.routeId);
+      const link = f.peer('host'); await link.open();
+      await authenticate(link, HOST, f.hostKeys, { mode: 'link', route_id: pending.route_id, device_id: DEVICE });
+      expect((await link.json()).type).toBe('ok'); expect((await fresh.json()).type).toBe('ok');
+      fresh.binary(new Uint8Array([42])); expect(await link.next()).toEqual(new Uint8Array([42]));
+      expect((await f.command(control, 'health')).routes).toBe(1);
+    } finally { await f.close(); }
+  });
 });
 
 describe('unregistered opaque pairing mailbox', () => {

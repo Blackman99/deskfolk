@@ -123,7 +123,7 @@ export function startRelay(options: RelayOptions) {
         const route = routes.get(data.routeId);
         requireValue(route && !route.host && route.deviceId === data.deviceId);
       }
-    } else requireValue(control && ![...routes.values()].some(route => route.deviceId === id));
+    } else requireValue(control);
     data.id = id; data.publicKey = publicKey;
     data.challenge = { role: data.role, id, nonce_c: message.nonce_c, nonce_s: base64url(randomBytes(16)), ts: Math.floor(now() / 1_000), relay_id: options.relayId };
     data.phase = 'proof'; data.deadline = now() + LIMITS.challengeMs;
@@ -145,7 +145,14 @@ export function startRelay(options: RelayOptions) {
       requireValue(!control); control = socket; data.phase = 'control';
       send(socket, canonicalize({ type: 'ok', mode: 'control' }));
     } else if (data.role === 'device') {
-      requireValue(control && routes.size * 2 < LIMITS.slots && ![...routes.values()].some(route => route.deviceId === data.id));
+      requireValue(control);
+      // A network handover (e.g. Wi-Fi -> 5G) can leave the previous TCP connection half-open on
+      // the proxy. Only after Ed25519 proof succeeds, evict any stale route for this device so the
+      // live reconnect succeeds immediately without allowing unauthenticated pre-proof DoS.
+      for (const existing of [...routes.values()]) {
+        if (existing.deviceId === data.id) dropRoute(existing.id, 1000);
+      }
+      requireValue(routes.size * 2 < LIMITS.slots);
       const routeId = base64url(randomBytes(16));
       data.routeId = routeId; data.phase = 'waiting'; data.deadline = now() + LIMITS.challengeMs;
       routes.set(routeId, { id: routeId, deviceId: data.id!, device: socket });
