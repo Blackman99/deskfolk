@@ -9,7 +9,7 @@
 - **单 `<canvas>` 直绘取代瓦片 Base64/JSON 管线**：Rust `Screens` 新增 `take_dirty_rgba(id, max_bytes)`，以大端二进制打包脏矩形 RGBA（`[count][x,y,w,h,rgba]...`），经 `Uint8Array` 直接 `putImageData` 到挂在稳定空叶子节点 `[data-testid="screen-surface"]` 内的单张 `<canvas>` 上；双指缩放和平移只改单层 CSS `transform: translate3d(...) scale(...)`。保留 `dirty_tiles` 供无 DOM 的无头 `.ui` 测试与超限回退。
 - **ZRLE 零中间分配直写**：`Framebuffer::blit_rgb` 直接把 ZRLE CPIXEL 写入 RGBA 帧缓冲，`Inflator` 块大小提到 64 KiB 并预分配容量。
 - **苹果服务端缩放 `SetServerScaling`（`0x08`）取代改变 Mac 本机分辨率的「流畅」**：
-  - `displays.rs` 解析布局记录 `+0x08` 缩放因子与 `+0x1c` 未缩放像素边界；UI 的 `frame` 始终维持**未缩放显示器像素**，服务端缩放只触发 `surface` 事件改画布底图尺寸，不重置用户缩放视角，指针也无需反向换算。
+  - `displays.rs` 解析布局记录 `+0x08` 缩放因子与 `+0x1c` 未缩放像素边界；UI 的 `frame` 始终维持**未缩放显示器像素**，服务端缩放只触发 `surface` 事件改画布底图尺寸、不重置用户缩放视角，由 `Session::pointer` 在发往 `screensharingd` 前线性映射到当前缩放帧缓冲 `fb.w × fb.h`。
   - macOS 握手后跳过立即请求多屏拼接整帧，按顺序等布局 → `SetDisplay` → 等布局 → `SetServerScaling` → 再要首帧，每段等待在 TS 侧均有超时兜底防死锁。
   - 守护进程侧保留 `smooth` / `display-hold` 以兼容旧手机页。
 - **流控与确认**：

@@ -344,9 +344,20 @@ fn sequential_set_display_then_server_scaling_keeps_unscaled_pointer_space() {
     assert_eq!(ev[1]["asking"], false);
     assert_eq!(std::mem::take(&mut s.out), full((2560, 1440)));
 
-    // Pointer events still use unscaled 5120x2880 coordinates (not clamped to 2560x1440).
+    // Pointer events arrive in unscaled 5120x2880 UI coordinates and map linearly into the
+    // server's scaled 2560x1440 framebuffer space expected by screensharingd.
     s.pointer(4000.0, 2200.0, 1.0);
-    assert_eq!(std::mem::take(&mut s.out), super::protocol::pointer_event(4000, 2200, 1));
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::pointer_event(2000, 1100, 1));
+
+    // Also verify 0.35 scaling (1792x1008 framebuffer for 5120x2880 display): center and edge map cleanly.
+    s.set_scale(0.35);
+    s.out.clear();
+    s.feed(&scaled_layout_update(Some(3), (1792, 1008), 0.35, &SCREENS));
+    s.out.clear();
+    s.pointer(2560.0, 1440.0, 0.0);
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::pointer_event(896, 504, 0));
+    s.pointer(5119.0, 2879.0, 1.0);
+    assert_eq!(std::mem::take(&mut s.out), super::protocol::pointer_event(1791, 1007, 1));
 }
 
 #[test]

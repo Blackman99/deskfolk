@@ -371,17 +371,27 @@ impl Session {
     // Input from the user, sent only once connected.
 
     pub fn pointer(&mut self, x: f64, y: f64, buttons: f64) {
-        let (lim_w, lim_h) = if self.display_w > 0 && self.display_h > 0 {
-            (self.display_w, self.display_h)
-        } else {
-            (self.fb.w, self.fb.h)
-        };
-        if !self.connected() || lim_w == 0 || lim_h == 0 {
+        if !self.connected() || self.fb.w == 0 || self.fb.h == 0 {
             return;
         }
-        let x = (x.max(0.0) as usize).min(lim_w - 1) as u16;
-        let y = (y.max(0.0) as usize).min(lim_h - 1) as u16;
-        self.out.extend(pointer_event(x, y, buttons as u32 as u8));
+        // RFB PointerEvent (type 5) coordinates live in the server's current framebuffer pixel
+        // space (`fb.w × fb.h`). When Apple's `SetServerScaling` (`0x08`) downscales the
+        // framebuffer while the UI keeps `frame` in unscaled display pixels (`display_w ×
+        // display_h`), map linearly into `fb` so taps and trackpad motion land where drawn.
+        let (sx, sy) = if self.display_w > 0
+            && self.display_h > 0
+            && (self.display_w != self.fb.w || self.display_h != self.fb.h)
+        {
+            (
+                x * (self.fb.w as f64) / (self.display_w as f64),
+                y * (self.fb.h as f64) / (self.display_h as f64),
+            )
+        } else {
+            (x, y)
+        };
+        let px = (sx.round().max(0.0) as usize).min(self.fb.w - 1) as u16;
+        let py = (sy.round().max(0.0) as usize).min(self.fb.h - 1) as u16;
+        self.out.extend(pointer_event(px, py, buttons as u32 as u8));
     }
 
     pub fn key(&mut self, keysym: f64, down: bool) {

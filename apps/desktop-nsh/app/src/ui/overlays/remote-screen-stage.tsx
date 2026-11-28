@@ -113,6 +113,11 @@ export function ScreenStage(props: { screen: ScreenController }) {
     screen.canvas.setBox(currentBox, screen.stage(), pixelRatio());
   });
   effect(() => {
+    const _phase = screen.phase();
+    const _stage = screen.stage();
+    if (_phase === "live") void stage?.measure().then((m) => m && gestures.measured(m.pagePosition));
+  });
+  effect(() => {
     // Re-evaluate adaptive Apple server scaling / video RoI whenever zoom, pan, or stage changes.
     const view = screen.view();
     const _zoom = view.zoom;
