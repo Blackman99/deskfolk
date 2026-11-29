@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Switching GitHub PRs and issues answers at once
+
+- In the Git pane's GitHub view, pressing a PR or issue now marks its row and shows its title, number, author and state right away; the body and discussion follow when GitHub answers. "Loading…" appears only when that takes a while, and a failed read says so instead of leaving the previous item on screen. An item you have opened before shows at once when pressed again, and resting the mouse on a row starts reading it before the click. On the phone's page, opening an item no longer shows the previous item's body until the new one arrives.
+
 ### The Git pane's repo and worktree picker is a tree
 
 - In a project folder with several repositories, the Git pane's repo/worktree picker (the breadcrumb's popover, a sheet on the phone) now draws them as a tree: each repository is a row that folds and unfolds when pressed (its chevron turns to match), showing how many worktrees it has while folded, and its worktrees hang under it on guide lines. Folding is kept while the pane is open; the repository you are viewing unfolds again each time the picker opens. A folder with a single repository lists its worktrees as before, without a root row.

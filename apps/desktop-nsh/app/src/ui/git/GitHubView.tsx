@@ -11,7 +11,7 @@ import type {
   GitHubRelatedResponse,
   GitHubRepoStatus,
 } from "@real-bot/protocol";
-import { cleanup, effect, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, effect, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
@@ -23,6 +23,27 @@ import { formatRelativeIso } from "./git-ui-helpers";
 import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 const FILTERS: readonly GitHubListFilter[] = ["open", "mine", "review_requested", "closed"];
+
+type ItemKind = SelectedGitHubItem["kind"];
+type Picked = { kind: ItemKind; number: number };
+
+/** How long the mouse rests on a row before its detail is read ahead of a press. */
+const PREFETCH_DWELL_MS = 150;
+/** Reads ahead at most this many details at once, so a press never queues behind them in `gh`. */
+const PREFETCH_MAX = 2;
+
+/** A row's summary as a detail whose body and comments are still on their way. */
+function provisionalPr(pr: GitHubPrSummary): SelectedGitHubItem {
+  return {
+    kind: "pr",
+    partial: true,
+    detail: { ...pr, body: "", labels: [], closing_issues: [], comments: [], comments_truncated: false },
+  };
+}
+
+function provisionalIssue(issue: GitHubIssueSummary): SelectedGitHubItem {
+  return { kind: "issue", partial: true, detail: { ...issue, body: "", comments: [], comments_truncated: false } };
+}
 
 export function GitHubView(props: {
   sessionId: string;
@@ -55,8 +76,15 @@ export function GitHubView(props: {
   const listLoading = signal(false);
 
   const selected = signal<SelectedGitHubItem | null>(null);
+  /** The row last pressed: it is marked at once, while its detail may still be on its way. */
+  const picked = signal<Picked | null>(null);
   const detailLoading = signal(false);
+  const detailFailed = signal(false);
   const narrowDetail = signal(false);
+  const isPicked = (kind: ItemKind, number: number) => {
+    const p = picked();
+    return p !== null && p.kind === kind && p.number === number;
+  };
 
   effect(() => {
     props.onDrillDepthChange?.(props.narrow && narrowDetail() ? 1 : 0);
@@ -73,9 +101,43 @@ export function GitHubView(props: {
   let relSeq = 0;
   let listSeq = 0;
   let detailSeq = 0;
-  let activeDetailAc: AbortController | null = null;
   let lastForce = props.forceRefreshToken;
-  cleanup(() => activeDetailAc?.abort());
+
+  /**
+   * Details read in this repository, by `kind:number`, so going back to one shows it at once (then
+   * refreshes it). Requests are not dropped when another row is pressed: the answer still fills
+   * this, and only the last press decides what is shown.
+   */
+  const details = new Map<string, SelectedGitHubItem>();
+  const inflight = new Map<string, Promise<SelectedGitHubItem | null>>();
+  let scopeAc = new AbortController();
+  let scopeKey: string | null = null;
+  let prefetching = 0;
+  cleanup(() => scopeAc.abort());
+
+  // A new conversation, repository or worktree starts over; a forced refresh reads details anew.
+  effect(() => {
+    const key = `${props.sessionId}\n${props.repo ?? ""}\n${props.worktree ?? ""}`;
+    void props.forceRefreshToken;
+    untracked(() => {
+      details.clear();
+      if (key === scopeKey) return;
+      const first = scopeKey === null;
+      scopeKey = key;
+      if (first) return;
+      scopeAc.abort();
+      scopeAc = new AbortController();
+      inflight.clear();
+      prefetching = 0;
+      detailSeq++;
+      batch(() => {
+        selected.set(null);
+        picked.set(null);
+        detailLoading.set(false);
+        detailFailed.set(false);
+      });
+    });
+  });
 
   effect(() => {
     const sid = props.sessionId;
@@ -96,10 +158,13 @@ export function GitHubView(props: {
         .githubRelated(sid, { repo, worktree: wt, refresh }, ac.signal)
         .then((res) => {
           if (seq !== relSeq || ac.signal.aborted) return;
-          related.set(res);
-          if (!selected() && res.branch_pr) {
-            selected.set({ kind: "pr", detail: res.branch_pr });
-          }
+          batch(() => {
+            related.set(res);
+            if (!picked() && res.branch_pr) {
+              selected.set({ kind: "pr", detail: res.branch_pr });
+              picked.set({ kind: "pr", number: res.branch_pr.number });
+            }
+          });
         })
         .catch(() => {
           // Keep existing cached view on transient network/abort errors.
@@ -155,49 +220,101 @@ export function GitHubView(props: {
     if (props.narrow) drillIn(isPage(), () => narrowDetail.set(true));
   };
 
-  const openPr = (number: number) => {
-    if (related()?.branch_pr?.number === number) {
-      selected.set({ kind: "pr", detail: related()!.branch_pr! });
-      openDetailStep();
-      return;
-    }
+  /** Reads one detail into `details`; a second ask for the same item joins the first. */
+  const readDetail = (kind: ItemKind, number: number): Promise<SelectedGitHubItem | null> => {
+    const key = `${kind}:${number}`;
+    const running = inflight.get(key);
+    if (running) return running;
     const api = runtime.client;
-    if (!api) return;
-    activeDetailAc?.abort();
-    const ac = new AbortController();
-    activeDetailAc = ac;
-    const seq = ++detailSeq;
-    detailLoading.set(true);
-    openDetailStep();
-    void api
-      .githubPrDetail(props.sessionId, number, { repo: props.repo, worktree: props.worktree }, ac.signal)
-      .then((detail) => {
-        if (seq === detailSeq && !ac.signal.aborted) selected.set({ kind: "pr", detail });
+    if (!api) return Promise.resolve(null);
+    const ac = scopeAc;
+    const opts = { repo: props.repo, worktree: props.worktree };
+    const request: Promise<SelectedGitHubItem> =
+      kind === "pr"
+        ? api.githubPrDetail(props.sessionId, number, opts, ac.signal).then((detail) => ({ kind: "pr", detail }))
+        : api.githubIssueDetail(props.sessionId, number, opts, ac.signal).then((detail) => ({ kind: "issue", detail }));
+    const read = request
+      .then((item) => {
+        if (ac.signal.aborted) return null;
+        details.set(key, item);
+        return item;
       })
-      .catch(() => {})
       .finally(() => {
-        if (seq === detailSeq && !ac.signal.aborted) detailLoading.set(false);
+        if (inflight.get(key) === read) inflight.delete(key);
       });
+    inflight.set(key, read);
+    return read;
   };
 
-  const openIssue = (number: number) => {
-    const api = runtime.client;
-    if (!api) return;
-    activeDetailAc?.abort();
-    const ac = new AbortController();
-    activeDetailAc = ac;
+  /**
+   * Marks the row and shows what is already known at once: the detail read before, the branch's PR,
+   * or the row's own summary with the body to come. The request then fills in or refreshes it.
+   */
+  const openItem = (kind: ItemKind, number: number, summary: () => SelectedGitHubItem) => {
     const seq = ++detailSeq;
-    detailLoading.set(true);
+    const branchPr = kind === "pr" && related()?.branch_pr?.number === number ? related()!.branch_pr! : null;
+    const known: SelectedGitHubItem | null =
+      details.get(`${kind}:${number}`) ?? (branchPr ? { kind: "pr", detail: branchPr } : null);
+    batch(() => {
+      picked.set({ kind, number });
+      selected.set(known ?? summary());
+      detailLoading.set(known === null);
+      detailFailed.set(false);
+    });
     openDetailStep();
-    void api
-      .githubIssueDetail(props.sessionId, number, { repo: props.repo, worktree: props.worktree }, ac.signal)
-      .then((detail) => {
-        if (seq === detailSeq && !ac.signal.aborted) selected.set({ kind: "issue", detail });
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (seq === detailSeq && !ac.signal.aborted) detailLoading.set(false);
-      });
+    // The branch's PR comes with `related` and is refreshed with it.
+    if (branchPr) return;
+    readDetail(kind, number).then(
+      (item) => {
+        if (seq !== detailSeq || !item) return;
+        batch(() => {
+          // A refresh that changed nothing leaves the shown detail as it is.
+          if (!known || JSON.stringify(known.detail) !== JSON.stringify(item.detail)) selected.set(item);
+          detailLoading.set(false);
+        });
+      },
+      () => {
+        if (seq !== detailSeq) return;
+        batch(() => {
+          detailLoading.set(false);
+          // A detail read before stays on screen; only one still to come reports the failure.
+          if (!known) detailFailed.set(true);
+        });
+      },
+    );
+  };
+
+  const openPr = (pr: GitHubPrSummary) => openItem("pr", pr.number, () => provisionalPr(pr));
+  const openIssue = (issue: GitHubIssueSummary) => openItem("issue", issue.number, () => provisionalIssue(issue));
+
+  /** Reads a row's detail while the mouse rests on it, so the press that usually follows finds it. */
+  const prefetchOnHover = (kind: ItemKind, number: number) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    cleanup(stop);
+    return {
+      onMouseEnter: () => {
+        if (props.narrow) return;
+        stop();
+        timer = setTimeout(() => {
+          timer = null;
+          const key = `${kind}:${number}`;
+          if (details.has(key) || inflight.has(key) || prefetching >= PREFETCH_MAX) return;
+          if (kind === "pr" && related()?.branch_pr?.number === number) return;
+          prefetching++;
+          const ac = scopeAc;
+          readDetail(kind, number)
+            .catch(() => null)
+            .finally(() => {
+              if (ac === scopeAc) prefetching--;
+            });
+        }, PREFETCH_DWELL_MS);
+      },
+      onMouseLeave: stop,
+    };
   };
 
   const quoteToComposer = (number: number, title: string, url: string) => {
@@ -248,13 +365,14 @@ export function GitHubView(props: {
   };
 
   const prRow = (pr: GitHubPrSummary, tag?: string) => {
-    const active = () => !props.narrow && selected()?.kind === "pr" && selected()!.detail.number === pr.number;
+    const active = () => !props.narrow && isPicked("pr", pr.number);
     return (
       <View
         role="button"
         testID={`git-gh-pr-${pr.number}`}
         accessibilityState={{ selected: active() }}
-        onPress={() => openPr(pr.number)}
+        onPress={() => openPr(pr)}
+        {...prefetchOnHover("pr", pr.number)}
         class={`cursor-pointer select-none rounded-(--radius-sm) gap-[3px] ${
           props.narrow ? "px-[10px] py-[10px] active:bg-row-hover" : "px-[8px] py-[7px]"
         } ${active() ? "bg-accent-tint" : "hover:bg-row-hover"}`}
@@ -293,13 +411,14 @@ export function GitHubView(props: {
   };
 
   const issueRow = (issue: GitHubIssueSummary, tag?: string) => {
-    const active = () => !props.narrow && selected()?.kind === "issue" && selected()!.detail.number === issue.number;
+    const active = () => !props.narrow && isPicked("issue", issue.number);
     return (
       <View
         role="button"
         testID={`git-gh-issue-${issue.number}`}
         accessibilityState={{ selected: active() }}
-        onPress={() => openIssue(issue.number)}
+        onPress={() => openIssue(issue)}
+        {...prefetchOnHover("issue", issue.number)}
         class={`cursor-pointer select-none rounded-(--radius-sm) gap-[3px] ${
           props.narrow ? "px-[10px] py-[10px] active:bg-row-hover" : "px-[8px] py-[7px]"
         } ${active() ? "bg-accent-tint" : "hover:bg-row-hover"}`}
@@ -489,6 +608,7 @@ export function GitHubView(props: {
             <GitHubDetail
               item={selected()}
               loading={detailLoading()}
+              failed={detailFailed()}
               host={props.host}
               narrow={props.narrow}
               onQuote={quoteToComposer}

@@ -4,7 +4,7 @@
  * On narrow mobile pages, actions pin cleanly to a sticky bottom bar with safe-area padding.
  */
 import type { GitHubIssueDetail, GitHubPrDetail } from "@real-bot/protocol";
-import { safeArea, Scroll, Text, View } from "nsh";
+import { cleanup, effect, safeArea, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { openExternalLink } from "../../m/open-link.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
@@ -15,13 +15,19 @@ import type { GitHost } from "./git-levels";
 import { formatRelativeIso } from "./git-ui-helpers";
 import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
+/** `partial`: only the list row's summary so far; the body and comments are on their way. */
 export type SelectedGitHubItem =
-  | { kind: "pr"; detail: GitHubPrDetail }
-  | { kind: "issue"; detail: GitHubIssueDetail };
+  | { kind: "pr"; detail: GitHubPrDetail; partial?: boolean }
+  | { kind: "issue"; detail: GitHubIssueDetail; partial?: boolean };
+
+/** A body still on its way says so only after this long, so a quick answer never flashes it. */
+const LOADING_SHOWN_AFTER_MS = 250;
 
 export function GitHubDetail(props: {
   item: SelectedGitHubItem | null;
   loading: boolean;
+  /** The detail could not be read: shown where its body would be. */
+  failed?: boolean;
   host?: GitHost;
   narrow?: boolean;
   onQuote: (number: number, title: string, url: string) => void;
@@ -32,6 +38,28 @@ export function GitHubDetail(props: {
   const t = () => copy();
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
   const isMobilePage = () => props.host === "page" && props.narrow === true;
+
+  const itemKey = () => (props.item ? `${props.item.kind}:${props.item.detail.number}` : null);
+  const pending = () => props.item?.partial === true && !props.failed;
+  const loadingLong = signal(false);
+  effect(() => {
+    const waiting = pending();
+    void itemKey();
+    untracked(() => loadingLong.set(false));
+    if (!waiting) return;
+    const timer = setTimeout(() => loadingLong.set(true), LOADING_SHOWN_AFTER_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  // The body scroll is kept across items: another item starts at its top.
+  let bodyScroll: ScrollRef | null = null;
+  let shownKey: string | null = null;
+  effect(() => {
+    const key = itemKey();
+    if (key === shownKey) return;
+    shownKey = key;
+    bodyScroll?.scrollTo({ y: 0, animated: false });
+  });
 
   const stateBadge = (state: string, isDraft?: boolean) => {
     const g = t().git.github;
@@ -50,7 +78,10 @@ export function GitHubDetail(props: {
       </If>
 
       <If when={!props.loading && !props.item}>
-        <EmptyState testID="git-github-detail-empty" title={t().git.github.selectItemHint} />
+        <EmptyState
+          testID="git-github-detail-empty"
+          title={props.failed ? t().git.github.detailFailed : t().git.github.selectItemHint}
+        />
       </If>
 
       <If when={props.item}>
@@ -155,67 +186,79 @@ export function GitHubDetail(props: {
                 </If>
               </View>
 
-              <Scroll class="flex-1 min-h-0" contentClass="p-[12px] gap-[12px]">
-                <If when={d().labels.length > 0}>
-                  <View class="flex-row flex-wrap gap-[4px]">
-                    <Each of={d().labels.slice()} key={(l) => l.name}>
-                      {(l) => (
-                        <View class="px-[6px] h-[18px] rounded-full bg-chip border border-line items-center justify-center">
-                          <Text class="text-[10px] text-ink-secondary">{l().name}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+              <Scroll
+                ref={(r: ScrollRef) => (bodyScroll = r)}
+                class="flex-1 min-h-0"
+                contentClass="p-[12px] gap-[12px]"
+              >
+                <If when={sel().partial}>
+                  <Text testID="git-gh-detail-pending" class="text-[12px] text-ink-muted">
+                    {props.failed ? t().git.github.detailFailed : loadingLong() ? t().git.loading : ""}
+                  </Text>
                 </If>
 
-                <If
-                  when={d().body.trim().length > 0}
-                  else={<Text class="text-[12px] text-ink-muted">{t().git.github.noBody}</Text>}
-                >
-                  <MarkdownBody source={d().body} copyLabel={t().pane.copy} />
-                </If>
-
-                <If when={pr()?.checks && pr()!.checks!.items.length > 0}>
-                  <View class="p-[10px] rounded-(--radius-card-sm) border border-line-subtle bg-sidebar-bg gap-[4px]">
-                    <Each of={pr()!.checks!.items.slice()} key={(c) => `${c.name}:${c.status}`}>
-                      {(c) => (
-                        <View class="flex-row items-center gap-[6px]">
-                          <Text
-                            class={`text-[11px] font-semibold ${
-                              c().conclusion === "SUCCESS" || c().status === "SUCCESS"
-                                ? "text-ok-text"
-                                : c().conclusion === "FAILURE" || c().status === "FAILURE"
-                                  ? "text-danger-text"
-                                  : "text-warn-text"
-                            }`}
-                          >
-                            {c().conclusion === "SUCCESS" || c().status === "SUCCESS" ? "✓" : c().conclusion === "FAILURE" || c().status === "FAILURE" ? "✕" : "•"}
-                          </Text>
-                          <Text class="text-[11px] text-ink flex-1 min-w-0 line-clamp-1">{c().name}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-
-                <If when={d().comments.length > 0}>
-                  <View class="gap-[8px] pt-[6px] border-t border-line-subtle">
-                    <Text class="text-[12px] font-semibold text-ink-secondary">{t().git.github.commentsHead(d().comments.length)}</Text>
-                    <If when={d().comments_truncated}>
-                      <Text class="text-[11px] text-ink-muted">{t().git.github.commentsTruncated}</Text>
-                    </If>
-                    <Each of={d().comments.slice()} key={(c) => `${c.author}:${c.created_at}`}>
-                      {(c) => (
-                        <View class="p-[10px] rounded-(--radius-card-sm) border border-line-subtle bg-sidebar-bg gap-[6px]">
-                          <View class="flex-row items-center gap-[6px]">
-                            <Text class="text-[12px] font-semibold text-ink">{c().author}</Text>
-                            <Text class="text-[11px] text-ink-muted">{formatRelativeIso(c().created_at, locale())}</Text>
+                <If when={!sel().partial}>
+                  <If when={d().labels.length > 0}>
+                    <View class="flex-row flex-wrap gap-[4px]">
+                      <Each of={d().labels.slice()} key={(l) => l.name}>
+                        {(l) => (
+                          <View class="px-[6px] h-[18px] rounded-full bg-chip border border-line items-center justify-center">
+                            <Text class="text-[10px] text-ink-secondary">{l().name}</Text>
                           </View>
-                          <MarkdownBody source={c().body} copyLabel={t().pane.copy} />
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+
+                  <If
+                    when={d().body.trim().length > 0}
+                    else={<Text class="text-[12px] text-ink-muted">{t().git.github.noBody}</Text>}
+                  >
+                    <MarkdownBody source={d().body} copyLabel={t().pane.copy} />
+                  </If>
+
+                  <If when={pr()?.checks && pr()!.checks!.items.length > 0}>
+                    <View class="p-[10px] rounded-(--radius-card-sm) border border-line-subtle bg-sidebar-bg gap-[4px]">
+                      <Each of={pr()!.checks!.items.slice()} key={(c) => `${c.name}:${c.status}`}>
+                        {(c) => (
+                          <View class="flex-row items-center gap-[6px]">
+                            <Text
+                              class={`text-[11px] font-semibold ${
+                                c().conclusion === "SUCCESS" || c().status === "SUCCESS"
+                                  ? "text-ok-text"
+                                  : c().conclusion === "FAILURE" || c().status === "FAILURE"
+                                    ? "text-danger-text"
+                                    : "text-warn-text"
+                              }`}
+                            >
+                              {c().conclusion === "SUCCESS" || c().status === "SUCCESS" ? "✓" : c().conclusion === "FAILURE" || c().status === "FAILURE" ? "✕" : "•"}
+                            </Text>
+                            <Text class="text-[11px] text-ink flex-1 min-w-0 line-clamp-1">{c().name}</Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+
+                  <If when={d().comments.length > 0}>
+                    <View class="gap-[8px] pt-[6px] border-t border-line-subtle">
+                      <Text class="text-[12px] font-semibold text-ink-secondary">{t().git.github.commentsHead(d().comments.length)}</Text>
+                      <If when={d().comments_truncated}>
+                        <Text class="text-[11px] text-ink-muted">{t().git.github.commentsTruncated}</Text>
+                      </If>
+                      <Each of={d().comments.slice()} key={(c) => `${c.author}:${c.created_at}`}>
+                        {(c) => (
+                          <View class="p-[10px] rounded-(--radius-card-sm) border border-line-subtle bg-sidebar-bg gap-[6px]">
+                            <View class="flex-row items-center gap-[6px]">
+                              <Text class="text-[12px] font-semibold text-ink">{c().author}</Text>
+                              <Text class="text-[11px] text-ink-muted">{formatRelativeIso(c().created_at, locale())}</Text>
+                            </View>
+                            <MarkdownBody source={c().body} copyLabel={t().pane.copy} />
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                 </If>
               </Scroll>
 

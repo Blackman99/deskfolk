@@ -57,4 +57,5 @@ export const stories: Record<string, Story> = {
   tip: () => import("./tip"),
   "git-changes": () => import("./git-changes"),
   "git-picker": () => import("./git-picker"),
+  "git-github": () => import("./git-github"),
 };
