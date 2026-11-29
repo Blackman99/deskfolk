@@ -56,4 +56,5 @@ export const stories: Record<string, Story> = {
   interface: () => import("./interface"),
   tip: () => import("./tip"),
   "git-changes": () => import("./git-changes"),
+  "git-picker": () => import("./git-picker"),
 };

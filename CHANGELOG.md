@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### The Git pane's repo and worktree picker is a tree
+
+- In a project folder with several repositories, the Git pane's repo/worktree picker (the breadcrumb's popover, a sheet on the phone) now draws them as a tree: each repository is a row that folds and unfolds when pressed (its chevron turns to match), showing how many worktrees it has while folded, and its worktrees hang under it on guide lines. Folding is kept while the pane is open; the repository you are viewing unfolds again each time the picker opens. A folder with a single repository lists its worktrees as before, without a root row.
+
 ### Files in the phone's bottom bar
 
 - On the phone, the file drop (Files) is now its own entry in the bottom bar, between Projects and Settings, instead of a row at the top of the Bots page. A tap opens its conversation over the page as the row did, and Back returns to the page you opened it from (Bots or Projects; the roster when you came from Settings). Its unread count sits on the icon, and holding it brings up the menu the row had (clear history). While the list is filtered to working and unread it still shows as a row too, as on the desktop.

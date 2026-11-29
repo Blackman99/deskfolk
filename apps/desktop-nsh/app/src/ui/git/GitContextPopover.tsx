@@ -1,5 +1,8 @@
 /**
- * Unified Repo -> Worktree grouped switcher popover (ADR 0118).
+ * Unified Repo -> Worktree switcher popover (ADR 0118), drawn as a tree when the project holds
+ * more than one repository: each repo is a node that folds (chevron, worktree count while folded) and
+ * its worktrees hang under it on guide lines. A lone repo shows its worktrees without a root row.
+ * Folding is kept while the pane lives; the repo being viewed opens again each time the picker does.
  * Desktop renders an anchored `Overlay` with internal `Scroll`; phones render a `BottomSheet`
  * using the sheet's own scroll container (no nested double-scroll).
  * On local connections, dirty/ahead/behind badges lazy-load per row with `AbortSignal` and bounded
@@ -13,7 +16,7 @@ import type {
   GitTreeWorktree,
   SessionSummary,
 } from "@real-bot/protocol";
-import { cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, Overlay, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { newProjectIn } from "../../m/sidebar/project-actions.ts";
 import { dirDisplay, isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups.ts";
 import { copy, runtime } from "../../runtime";
@@ -37,6 +40,15 @@ const LAZY_TTL_MS = 15_000;
 const LAZY_MAX_ROWS = 16;
 const LAZY_CONCURRENCY = 2;
 
+/**
+ * Tree geometry, in points from the left of a repo block. `guide` is the middle of the repo row's
+ * chevron (row padding + half the icon), where the 1pt guide line is centred; a worktree row starts
+ * at `indent`; `elbowY` is the middle of a worktree row's first line (wrapper `pt-[4px]` + border +
+ * the row's top padding + half the branch line).
+ */
+const TREE_DESKTOP = { guide: 14, indent: 24, elbowY: 20 } as const;
+const TREE_SHEET = { guide: 18, indent: 28, elbowY: 25 } as const;
+
 export function GitContextPopover(props: {
   open: boolean;
   anchor: ViewRef | null;
@@ -56,6 +68,27 @@ export function GitContextPopover(props: {
   const statuses = signal<Record<string, LazyStatus>>({});
   const sessionsById = computed(() => new Map(runtime.snapshot.sessions.map((s) => [s.id, s] as const)));
   const useSheet = () => narrowWindow() || (props.host === "page" && props.narrow === true);
+  /** Repo ids folded in the tree; replaced whole on each change. */
+  const collapsed = signal<ReadonlySet<string>>(new Set());
+  const toggleRepo = (id: string) => {
+    const next = new Set(collapsed());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    collapsed.set(next);
+  };
+
+  // Each opening shows the worktree being viewed: its repo unfolds if it was folded.
+  effect(() => {
+    if (!props.open) return;
+    const id = props.selectedRepoId;
+    untracked(() => {
+      const cur = collapsed();
+      if (!id || !cur.has(id)) return;
+      const next = new Set(cur);
+      next.delete(id);
+      collapsed.set(next);
+    });
+  });
 
   // Escape closes desktop overlay cleanly.
   effect(() => {
@@ -306,6 +339,36 @@ export function GitContextPopover(props: {
     );
   };
 
+  /**
+   * One worktree under its repo node (`inTree`): the row, indented, with the guide line coming down
+   * from the repo's chevron and an elbow into the row; the last child's line stops at its elbow.
+   * Outside a tree the row stands as before, 4pt below the one above.
+   */
+  const treeBranch = (sheet: boolean, inTree: () => boolean, last: () => boolean, row: JSX.Element) => {
+    const g = sheet ? TREE_SHEET : TREE_DESKTOP;
+    return (
+      <View class="relative" style={inTree() ? { paddingTop: 4, paddingLeft: g.indent } : undefined}>
+        <If when={inTree()}>
+          <View
+            accessible={false}
+            class="absolute bg-line"
+            style={
+              last()
+                ? { left: g.guide - 0.5, top: 0, width: 1, height: g.elbowY + 1 }
+                : { left: g.guide - 0.5, top: 0, bottom: 0, width: 1 }
+            }
+          />
+          <View
+            accessible={false}
+            class="absolute bg-line"
+            style={{ left: g.guide - 0.5, top: g.elbowY, width: g.indent - g.guide - 1.5, height: 1 }}
+          />
+        </If>
+        {row}
+      </View>
+    );
+  };
+
   const listContent = (sheet: boolean) => {
     const repos = () => props.tree?.repos ?? [];
     const multiRepo = () => repos().length > 1;
@@ -317,27 +380,64 @@ export function GitContextPopover(props: {
           </View>
         </If>
         <Each of={repos()} key={(r) => r.id}>
-          {(repo) => (
-            <View testID={`git-ctx-repo-${repo().id}`} class="gap-[4px]">
-              <If when={multiRepo() || Boolean(repo().error)}>
-                <View class="flex-row items-center gap-[6px] px-[8px] pt-[4px] pb-[2px]">
-                  <Icon name="folder" size={12} class="tint-ink-muted shrink-0" />
-                  <Text class="text-[11.5px] font-semibold text-ink-secondary line-clamp-1 shrink min-w-0">
-                    {repo().name}
+          {(repo) => {
+            const asTree = () => multiRepo() || Boolean(repo().error);
+            const hasRows = () => repo().worktrees.length > 0;
+            const open = () => !collapsed().has(repo().id);
+            const isLast = (wt: GitTreeWorktree) => repo().worktrees.at(-1)?.path === wt.path;
+            return (
+              <View testID={`git-ctx-repo-${repo().id}`} class={asTree() ? "" : "gap-[4px]"}>
+                <If when={asTree()}>
+                  <View
+                    role="button"
+                    testID={`git-ctx-repo-toggle-${repo().id}`}
+                    accessibilityLabel={repo().name}
+                    accessibilityState={{ expanded: open() }}
+                    disabled={!hasRows()}
+                    onPress={() => toggleRepo(repo().id)}
+                    class={`cursor-pointer select-none disabled:cursor-default flex-row items-center rounded-(--radius-sm) hover:bg-row-hover active:bg-row-hover ${
+                      sheet ? "min-h-[40px] px-[10px] gap-[6px]" : "px-[8px] py-[4px] gap-[4px]"
+                    }`}
+                  >
+                    <View
+                      accessible={false}
+                      class="shrink-0"
+                      style={{ transform: open() ? "rotate(90deg)" : "none", opacity: hasRows() ? 1 : 0 }}
+                    >
+                      <Icon name="chevron-right" size={sheet ? 16 : 12} class="tint-ink-muted" />
+                    </View>
+                    <Icon name="folder" size={sheet ? 16 : 12} class="tint-ink-muted shrink-0" />
+                    <Text
+                      class={`${sheet ? "text-[13.5px]" : "text-[11.5px]"} font-semibold text-ink-secondary line-clamp-1 shrink min-w-0`}
+                    >
+                      {repo().name}
+                    </Text>
+                    <If when={repo().id !== "." && repo().id !== repo().name}>
+                      <Text class="font-mono text-[10px] text-ink-muted line-clamp-1 shrink min-w-0">{repo().id}</Text>
+                    </If>
+                    <If when={!open() && hasRows()}>
+                      <Text class="ml-auto pl-[6px] font-mono text-[10.5px] text-ink-muted shrink-0">
+                        {String(repo().worktrees.length)}
+                      </Text>
+                    </If>
+                  </View>
+                </If>
+                <If when={repo().error}>
+                  <Text
+                    class="text-[11px] text-danger-text pr-[8px] py-[2px]"
+                    style={{ paddingLeft: asTree() ? (sheet ? TREE_SHEET : TREE_DESKTOP).indent : 8 }}
+                  >
+                    {repo().error}
                   </Text>
-                  <If when={repo().id !== "." && repo().id !== repo().name}>
-                    <Text class="font-mono text-[10px] text-ink-muted line-clamp-1">{repo().id}</Text>
-                  </If>
-                </View>
-              </If>
-              <If when={repo().error}>
-                <Text class="text-[11px] text-danger-text px-[8px] py-[2px]">{repo().error}</Text>
-              </If>
-              <Each of={repo().worktrees} key={(wt) => wt.path}>
-                {(wt) => renderWorktreeRow(repo(), wt(), sheet)}
-              </Each>
-            </View>
-          )}
+                </If>
+                <If when={!asTree() || open()}>
+                  <Each of={repo().worktrees} key={(wt) => wt.path}>
+                    {(wt) => treeBranch(sheet, asTree, () => isLast(wt()), renderWorktreeRow(repo(), wt(), sheet))}
+                  </Each>
+                </If>
+              </View>
+            );
+          }}
         </Each>
       </View>
     );
