@@ -146,7 +146,7 @@ export function MapHud(props: {
           >
             <View class="flex-row items-center gap-[6px] mb-1">
               <View class="w-[8px] h-[8px] rounded-[2px] shrink-0" style={{ backgroundColor: cssColor(card().color) }} />
-              <Text class="text-[13px] font-bold text-ink">{card().name}</Text>
+              <Text tooltip={tip(card().full || card().name)} class="shrink min-w-0 text-[13px] font-bold text-ink line-clamp-1">{card().name}</Text>
               <Text tooltip={tip(card().full)} class="flex-1 min-w-0 font-mono text-[9.5px] text-ink-muted line-clamp-1">{card().path}</Text>
               <IconButton icon="x" label={props.t.insp.close} size="xs" testID="taskmap-insp-close" onPress={() => props.onClosePlace()} />
             </View>

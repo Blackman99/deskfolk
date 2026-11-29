@@ -571,7 +571,7 @@ export function MapScene(props: {
           }}
           onMouseEnter={() => props.onHover(p.q)}
           onMouseLeave={() => props.onHover(-1)}
-          class={`cursor-pointer select-none items-center px-[7px] pt-[2px] pb-[3px] rounded-[8px] border bg-pane/95 ${on() ? "border-ink" : hot() ? "border-muted-light" : "border-line"}`}
+          class={`cursor-pointer select-none px-[7px] pt-[2px] pb-[3px] rounded-[8px] border bg-pane/95 ${on() ? "border-ink" : hot() ? "border-muted-light" : "border-line"}`}
           style={{ maxWidth: 180, boxShadow: "0 1px 3px rgba(18,28,32,.14)" }}
         >
           <If when={b().flag}>
@@ -583,7 +583,7 @@ export function MapScene(props: {
               <Text class="text-[13px] font-extrabold text-on-mustard">!</Text>
             </View>
           </If>
-          <View class="flex-row items-center justify-center gap-1">
+          <View class="flex-row items-center justify-center gap-1 min-w-0 max-w-full">
             <View class="w-[8px] h-[8px] rounded-[2px] shrink-0" style={{ backgroundColor: cssColor(b().district.color) }} />
             <If when={!b().compact || hot() || on()}>
               <Text class="shrink min-w-0 text-[12px] font-bold text-ink line-clamp-1">{b().name}</Text>
@@ -592,9 +592,9 @@ export function MapScene(props: {
           </View>
           <Each of={b().lines}>
             {(line) => (
-              <View class="flex-row items-center justify-center gap-[3px]">
+              <View class="flex-row items-center justify-center gap-[3px] min-w-0 max-w-full">
                 <If when={props.logos[line().b]}>{(logo) => <MapLogo source={logo()} size={12} />}</If>
-                <Text class="text-[10px] line-clamp-1" style={{ color: whoInk(props.colors[line().b] ?? "#146a7c") }}>
+                <Text class="shrink min-w-0 text-[10px] line-clamp-1" style={{ color: whoInk(props.colors[line().b] ?? "#146a7c") }}>
                   {line().text}
                   <Text class="text-ink-muted">{line().model}</Text>
                 </Text>

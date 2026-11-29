@@ -100,7 +100,7 @@ export function MapTimeline(props: {
         </If>
         <View class="flex-1" />
         <If when={props.tickNote}>
-          <Text testID="taskmap-tick-note" class="text-[13px] text-ink-secondary">{props.tickNote}</Text>
+          <Text testID="taskmap-tick-note" tooltip={tip(props.tickNote)} class="shrink min-w-0 max-w-full text-[13px] text-ink-secondary line-clamp-1">{props.tickNote}</Text>
         </If>
         <Text testID="taskmap-step" class="text-[13px] text-ink-muted">{props.t.controls.step(props.step, props.steps)}</Text>
       </View>
