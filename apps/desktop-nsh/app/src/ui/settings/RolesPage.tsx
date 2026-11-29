@@ -15,8 +15,11 @@ import { holdBack } from "../../m/chat/message-text-pages.ts";
 import { holdLevels } from "../../platform/page-levels";
 import { IconButton } from "../IconButton";
 import { RoutingTab, type RoutingTabHandle } from "./RoutingTab";
+import { onGlassCard } from "../glass";
 
 export function RolesPage(props: { host?: "pane" | "page"; onBack?: () => void }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const page = () => props.host === "page";
   const items = signal<PromptSummary[]>([]);
   const failed = signal(false);
@@ -59,7 +62,7 @@ export function RolesPage(props: { host?: "pane" | "page"; onBack?: () => void }
   cleanup(holdLevels({ name: "roles-call", depth: () => (page() && roles()?.inSection() ? 1 : 0), inModal: false, stepOut: () => void roles()?.backFromSection() }));
 
   return (
-    <View testID="roles-page" class="flex-1 min-h-0 min-w-0 flex-col bg-pane">
+    <View testID="roles-page" class={`flex-1 min-h-0 min-w-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       <If when={page()}>
         <View class="flex-row items-center justify-between h-[52px] pl-2 pr-3 py-[6px] border-b border-line shrink-0">
           <IconButton icon="chevron-left" size="lg" label={copy().common.back} testID="roles-page-back" onPress={back} />

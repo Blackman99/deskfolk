@@ -46,6 +46,7 @@ import { TicketList } from "./TicketList";
 import { TicketRail } from "./TicketRail";
 import { TraceView, type PaneBox, type TraceViewHandle } from "./TraceView";
 import { settled } from "../workbench/drag-settle";
+import { onGlassCard } from "../glass";
 
 type Style = Record<string, unknown>;
 const HIDDEN: Style = { visibility: "hidden", pointerEvents: "none" };
@@ -105,6 +106,8 @@ export function JobLayout(props: {
   /** A width to lay out by instead of measuring one: stories and tests. */
   width?: number;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const host = () => props.host ?? "pane";
   const line = () => props.line ?? null;
@@ -543,7 +546,7 @@ export function JobLayout(props: {
       testID="job-pane"
       accessibilityLabel={narrow() ? `job-narrow:${segmentShown()}` : medium() ? "job-medium" : "job-wide"}
       onLayout={(e) => measuredWidth.set(e.bounds.size.width)}
-      class="relative flex-1 w-full h-full min-w-0 min-h-0 bg-pane overflow-hidden"
+      class={`relative flex-1 w-full h-full min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"} overflow-hidden`}
     >
       <JobHeader
         job={job}
@@ -656,7 +659,7 @@ export function JobLayout(props: {
           />
         </View>
         <If when={boardOpen() && job.detail}>
-          <View testID="job-board" class="min-w-0 min-h-0 bg-pane border-r border-line" style={boardStyle()}>
+          <View testID="job-board" class={`min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"} border-r border-line`} style={boardStyle()}>
             <BoardHead onClose={() => boardOpen.set(false)} />
             <View class="flex-1 min-h-0 overflow-hidden">
               <TicketList
@@ -688,7 +691,7 @@ export function JobLayout(props: {
             role="region"
             testID="job-inspector"
             accessibilityLabel={t().plan.job.inspector}
-            class={`relative min-w-0 min-h-0 bg-pane ${inspectorBox()}`}
+            class={`relative min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"} ${inspectorBox()}`}
             style={inspectorStyle()}
           >
             <If when={!narrow()}>

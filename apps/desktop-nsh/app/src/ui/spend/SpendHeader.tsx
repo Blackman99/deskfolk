@@ -18,6 +18,7 @@ import { Select } from "../Select";
 import { tip } from "../tip";
 import { SpendIcon } from "./SpendIcon";
 import { widthAtMost } from "../../platform/viewport";
+import { onGlassCard } from "../glass";
 
 const RANGES: SpendRangePreset[] = ["today", "last7", "last30", "all", "custom"];
 const SECTIONS = ["overview", "details"] as const;
@@ -34,6 +35,8 @@ export function SpendHeader(props: {
   /** The ledger is narrower than 620 points (its container query); defaults to a phone-sized window. */
   narrow?: boolean;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const narrow = () => props.narrow ?? narrowWindow();
 
   /** The tab that has the keyboard focus, if any. */
@@ -95,7 +98,7 @@ export function SpendHeader(props: {
   return (
     <View
       testID="spend-header"
-      class={`bg-pane relative shrink-0 border-b border-line ${narrow() ? "pt-[6px] px-[6px]" : "pt-4 px-6"}`}
+      class={`${glassCard() ? "" : "bg-pane"} relative shrink-0 border-b border-line ${narrow() ? "pt-[6px] px-[6px]" : "pt-4 px-6"}`}
     >
       <View class={`flex-row items-center justify-between min-w-0 ${narrow() ? "gap-1 min-h-[48px]" : "gap-4"}`}>
         <View class={`flex-row items-center flex-1 min-w-0 ${narrow() ? "gap-[2px]" : "gap-3"} ${narrow() && !props.onClose ? "pl-2" : ""}`}>

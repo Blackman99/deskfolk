@@ -25,6 +25,7 @@ import { SpendHeader } from "../lazy-views";
 import { SpendIcon } from "./SpendIcon";
 import { SpendSummary } from "./SpendSummary";
 import { settled } from "../workbench/drag-settle";
+import { onGlassCard } from "../glass";
 
 /** The container query's breakpoints. */
 const NARROW_AT = 620;
@@ -57,6 +58,8 @@ export function SpendView(props: {
   /** The endpoints, for the vendor's logo in front of a model. */
   providers?: readonly Pick<Provider, "id" | "base_url" | "api_format">[];
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const locale = () => props.locale ?? "zh";
   const timeZone = () => props.timeZone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const copy = () => spendCopyFor(locale());
@@ -105,7 +108,7 @@ export function SpendView(props: {
 
 
   return (
-    <View testID="spend-view" role="region" accessibilityLabel={copy().title} class="flex-1 min-w-0 min-h-0 overflow-hidden bg-sidebar-bg" onLayout={(e) => width.set(e.bounds.size.width)}>
+    <View testID="spend-view" role="region" accessibilityLabel={copy().title} class={`flex-1 min-w-0 min-h-0 overflow-hidden ${glassCard() ? "" : "bg-sidebar-bg"}`} onLayout={(e) => width.set(e.bounds.size.width)}>
       <SpendHeader copy={copy()} ledger={ledger} api={props.api} section={section()} switchSection={switchSection} onClose={props.onClose} backLabel={props.backLabel} narrow={narrow()} />
 
       <Scroll

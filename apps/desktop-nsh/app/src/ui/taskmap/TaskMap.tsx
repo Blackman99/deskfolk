@@ -31,6 +31,7 @@ import { MapScene } from "./MapScene";
 import { MapSide } from "./MapSide";
 import { MapTimeline } from "./MapTimeline";
 import { settled } from "../workbench/drag-settle";
+import { onGlassCard } from "../glass";
 
 type Cam = { tx: number; ty: number; k: number };
 
@@ -52,6 +53,8 @@ export function TaskMap(props: {
   client?: TaskMapClient | null;
   agentCalls?: AgentCallLog;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const session = () => props.session;
   // The pane hands over a new summary of the conversation on every change to it (each streamed line):
@@ -559,7 +562,7 @@ export function TaskMap(props: {
 
   const head = () => (
     <If when={bots() && jobs().length > 0}>
-      <View testID="taskmap-head" class="flex-row items-center gap-[10px] min-w-0 px-3 py-[6px] border-b border-line-subtle bg-pane">
+      <View testID="taskmap-head" class={`flex-row items-center gap-[10px] min-w-0 px-3 py-[6px] border-b border-line-subtle ${glassCard() ? "" : "bg-pane"}`}>
         <TraceJobSwitcher
           jobs={jobs()}
           currentId={planId()}
@@ -731,7 +734,7 @@ export function TaskMap(props: {
   );
 
   return (
-    <View testID="taskmap" class="flex-1 min-h-0 bg-ground" onLayout={(e) => width.set(e.bounds.size.width)}>
+    <View testID="taskmap" class={`flex-1 min-h-0 ${glassCard() ? "" : "bg-ground"}`} onLayout={(e) => width.set(e.bounds.size.width)}>
       <If
         when={wide()}
         else={

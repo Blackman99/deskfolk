@@ -8,6 +8,7 @@ import { effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { cssColor } from "../styles";
 import { EVENT_MIN_HEIGHT, HOUR_HEIGHT, isSameDay, layoutDay, minutesOfDay, weekdayShort, type CalEvent, type CalLocale } from "./calendar-dates";
 import { botOfEvent, EventFace, isPaused } from "./EventFace";
+import { onGlassCard } from "../glass";
 
 const RULER = 52;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -20,6 +21,8 @@ export function WeekGrid(props: {
   nowIndicator: boolean;
   onOpen: (event: CalEvent) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const now = signal(new Date());
   effect(() => {
     if (!props.nowIndicator) return;
@@ -38,7 +41,7 @@ export function WeekGrid(props: {
 
   return (
     <View testID="calendar-week" class="flex-1 min-h-0">
-      <View class="flex-row border-b border-line bg-pane">
+      <View class={`flex-row border-b border-line ${glassCard() ? "" : "bg-pane"}`}>
         <View style={{ width: RULER }} />
         <Each of={props.days.slice()} key={(day) => day.getTime()}>
           {(day) => {

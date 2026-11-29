@@ -20,6 +20,7 @@ import { EmptyState } from "../EmptyState";
 import { GitHubDetail, type SelectedGitHubItem } from "./GitHubDetail";
 import { drillIn, registerGitLevels, type GitHost } from "./git-levels";
 import { formatRelativeIso } from "./git-ui-helpers";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 const FILTERS: readonly GitHubListFilter[] = ["open", "mine", "review_requested", "closed"];
 
@@ -37,6 +38,8 @@ export function GitHubView(props: {
   onDrillDepthChange?: (depth: number) => void;
   onLeaveAfterQuote?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const isPage = () => props.host === "page";
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
@@ -331,7 +334,7 @@ export function GitHubView(props: {
   };
 
   return (
-    <View testID="git-github-view" class="flex-1 min-h-0 bg-pane">
+    <View testID="git-github-view" class={`flex-1 min-h-0 ${glassCard() ? "" : "bg-pane"}`}>
       <If when={relatedLoading() && !related()}>
         <View class="flex-1 items-center justify-center p-6">
           <Text class="text-[13px] text-ink-muted">{t().git.loading}</Text>
@@ -347,7 +350,7 @@ export function GitHubView(props: {
           <If when={!props.narrow || !narrowDetail()}>
             <View
               testID="git-gh-list-pane"
-              class={`${props.narrow ? "flex-1" : "w-[300px] shrink-0 border-r border-line"} min-h-0 bg-sidebar-bg`}
+              class={`${props.narrow ? "flex-1" : "w-[300px] shrink-0 border-r border-line"} min-h-0 ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"}`}
             >
               <If when={related()!.stale}>
                 <View class="px-[8px] py-[5px] bg-warn-bg border-b border-warn-line shrink-0">

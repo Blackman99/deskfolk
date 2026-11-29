@@ -15,6 +15,7 @@ import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
 import { tip } from "../tip";
 import type { GitHost } from "./git-levels";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 export function GitDiffViewer(props: {
   diff: GitDiffResponse | null;
@@ -27,6 +28,8 @@ export function GitDiffViewer(props: {
   onLoadFull?: () => void;
   onBack?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const layout = signal<"split" | "unified">("unified");
   const softWrap = signal(true);
@@ -53,10 +56,10 @@ export function GitDiffViewer(props: {
   );
 
   return (
-    <View testID="git-diff-viewer" class="flex-1 min-h-0 min-w-0 bg-pane">
+    <View testID="git-diff-viewer" class={`flex-1 min-h-0 min-w-0 ${glassCard() ? "" : "bg-pane"}`}>
       <If when={props.diff || props.onBack}>
         <View
-          class={`flex-row items-center gap-[6px] shrink-0 border-b border-line-subtle bg-sidebar-bg ${
+          class={`flex-row items-center gap-[6px] shrink-0 border-b border-line-subtle ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"} ${
             isPage() && isNarrow() ? "min-h-[48px] px-[4px]" : "h-[36px] px-[10px]"
           }`}
           style={isPage() && isNarrow() ? { paddingTop: safeArea().top } : undefined}

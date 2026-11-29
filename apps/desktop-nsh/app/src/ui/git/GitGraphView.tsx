@@ -48,6 +48,7 @@ import { GitDiffPager } from "./GitDiffPager";
 import { GitSplitHandle } from "./GitSplitHandle";
 import { drillIn, registerGitLevels, type GitHost } from "./git-levels";
 import { formatRelativeIso, laneStrokeColor } from "./git-ui-helpers";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 const COL_W = 14;
 const PAD_X = 10;
@@ -135,6 +136,8 @@ export function GitGraphView(props: {
   reloadToken: number;
   onDrillDepthChange?: (depth: number) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const isPage = () => props.host === "page";
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
@@ -363,7 +366,7 @@ export function GitGraphView(props: {
   const graphListPane = () => (
     <View
       testID="git-graph-list-pane"
-      class={`${props.narrow ? "flex-1" : "shrink-0"} min-h-0 bg-sidebar-bg`}
+      class={`${props.narrow ? "flex-1" : "shrink-0"} min-h-0 ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"}`}
       style={props.narrow ? undefined : { width: graphListWidth() }}
     >
       <View class="px-[8px] py-[8px] gap-[6px] border-b border-line-subtle shrink-0">
@@ -507,7 +510,7 @@ export function GitGraphView(props: {
   const commitInspector = () => (
     <View
       testID="git-commit-detail"
-      class="flex-1 min-h-0 min-w-0 bg-pane"
+      class={`flex-1 min-h-0 min-w-0 ${glassCard() ? "" : "bg-pane"}`}
       onLayout={(e) => inspectorWidth.set(e.bounds.size.width)}
     >
       <If when={detailLoading() && !detail()}>
@@ -523,7 +526,7 @@ export function GitGraphView(props: {
           <View class="flex-1 min-h-0">
             <If when={!props.narrow || narrowStep() === "detail"}>
               <View
-                class="px-[10px] py-[10px] border-b border-line-subtle gap-[5px] shrink-0 bg-sidebar-bg"
+                class={`px-[10px] py-[10px] border-b border-line-subtle gap-[5px] shrink-0 ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"}`}
                 style={isPage() && props.narrow ? { paddingTop: Math.max(8, safeArea().top) } : undefined}
               >
                 <View class="flex-row items-center gap-[6px]">
@@ -575,7 +578,7 @@ export function GitGraphView(props: {
                   testID="git-commit-files-pane"
                   class={`${
                     props.narrow ? "flex-1 min-h-0" : filesSideBySide() ? "shrink-0 min-h-0" : "shrink-0 min-w-0"
-                  } bg-sidebar-bg`}
+                  } ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"}`}
                   style={
                     props.narrow
                       ? undefined

@@ -29,6 +29,7 @@ import { GitGraphView } from "./GitGraphView";
 import { GitHeader } from "./GitHeader";
 import { GitHubView } from "./GitHubView";
 import type { GitHost } from "./git-levels";
+import { onGlassCard } from "../glass";
 
 export function GitPane(props: {
   sessionId: string;
@@ -55,6 +56,8 @@ export function GitPane(props: {
     sessionId?: string | null,
   ) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const host = (): GitHost => props.host ?? "pane";
   const isRemote = () => runtime.client?.kind === "remote";
@@ -399,7 +402,7 @@ export function GitPane(props: {
   return (
     <View
       testID="git-pane"
-      class="flex-1 min-h-0 min-w-0 bg-pane"
+      class={`flex-1 min-h-0 min-w-0 ${glassCard() ? "" : "bg-pane"}`}
       onLayout={(e) => paneWidth.set(e.bounds.size.width)}
     >
       <If when={showHeader()}>

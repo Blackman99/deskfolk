@@ -65,6 +65,13 @@ export const GLASS_EDGE = "border-[0.5px] border-ink/14 dark:border-ink/11";
 export const SEAM_LINE = "bg-ink/6 dark:bg-ink/10";
 export const SEAM_BORDER = "border-ink/6 dark:border-ink/10";
 
+/**
+ * A recessed panel or bar on a glass card, where a solid view paints `bg-sidebar-bg` (git's lists
+ * and bars): a faint veil of the ink, so it still reads apart from the card around it while the
+ * glass shows through.
+ */
+export const SUNKEN_GLASS = "bg-ink/4 dark:bg-ink/6";
+
 /** Token `name` with only `share` percent of it kept: a glass card's ground. Reactive, like `token`. */
 export function glassOf(name: "pane" | "ground", share: number): string {
   return `color-mix(in srgb, ${String(token(name))} ${share}%, transparent)`;
@@ -75,8 +82,11 @@ export const InPaneBody = context(false);
 
 /**
  * Whether what lies here is on a glass card and so leaves its ground to the card (`content-glass.css`:
- * `.wb-body [data-ui=chat|chat-header|transcript|preview|workspace-tree|terminal]`). A floating pane's
- * card is solid, so a clear ground on it shows the same solid card. Call in a component's setup.
+ * `.wb-body [data-ui=chat|chat-header|transcript|preview|workspace-tree|terminal]`, and every other
+ * pane's own ground: spending, usage, the calendar, roles, the task map, a job's board, git, a web
+ * page's bar). Cards inside a view (a spend table, a usage board) stay solid, as cards in a
+ * conversation do. A floating pane's card is solid, so a clear ground on it shows the same solid
+ * card. Call in a component's setup.
  */
 export function onGlassCard(): () => boolean {
   const inBody = InPaneBody();

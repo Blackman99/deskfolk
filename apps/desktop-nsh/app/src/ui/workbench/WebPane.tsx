@@ -27,6 +27,7 @@ import { copy } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
 import { IconButton } from "../IconButton";
+import { onGlassCard } from "../glass";
 
 export function WebPane(props: {
   url: string;
@@ -36,6 +37,8 @@ export function WebPane(props: {
   onClose?: () => void;
   onNavigate?: (next: { url: string; title: string | null }) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy().pane;
   let web: WebViewRef | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -131,10 +134,10 @@ export function WebPane(props: {
   const isPage = () => props.host === "page";
 
   return (
-    <View testID="web-pane" class="flex-1 min-h-0 min-w-0 flex-col bg-pane">
+    <View testID="web-pane" class={`flex-1 min-h-0 min-w-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       <View
         testID="web-pane-toolbar"
-        class="flex-row items-center gap-[4px] px-2 py-[5px] border-b border-line shrink-0 bg-pane"
+        class={`flex-row items-center gap-[4px] px-2 py-[5px] border-b border-line shrink-0 ${glassCard() ? "" : "bg-pane"}`}
         style={isPage() ? { paddingTop: 5 + safeArea().top } : undefined}
       >
         <If when={isPage() && props.onClose}>

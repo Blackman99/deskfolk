@@ -20,6 +20,7 @@ import { StopMenu } from "../chat/StopMenu";
 import { Icon } from "../Icon";
 import { tip } from "../tip";
 import { TraceJobSwitcher } from "./TraceJobSwitcher";
+import { onGlassCard } from "../glass";
 
 const STATUS_TONE: Record<string, { box: string; text: string }> = {
   active: { box: "border-accent-border bg-accent-tint", text: "text-brand" },
@@ -52,6 +53,8 @@ export function JobHeader(props: {
   /** What the row says of the job beside its stop menu. */
   end?: JSX.Element;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const job = props.job;
   const botsById = () => new Map(props.bots.map((bot) => [bot.id, bot]));
@@ -127,7 +130,7 @@ export function JobHeader(props: {
   };
 
   return (
-    <View class="relative z-10 border-b border-line bg-pane" testID="job-header">
+    <View class={`relative z-10 border-b border-line ${glassCard() ? "" : "bg-pane"}`} testID="job-header">
       <View class="flex-row flex-wrap items-start justify-between gap-x-4 gap-y-[10px] pt-3 pr-[14px] pb-[10px] pl-[14px]">
         <View class="flex-1 min-w-0 gap-[2px]" style={{ flexBasis: 0 }}>
           <If

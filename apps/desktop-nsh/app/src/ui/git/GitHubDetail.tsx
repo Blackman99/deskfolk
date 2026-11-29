@@ -13,6 +13,7 @@ import { Icon } from "../Icon";
 import { MarkdownBody } from "../lazy-views";
 import type { GitHost } from "./git-levels";
 import { formatRelativeIso } from "./git-ui-helpers";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 export type SelectedGitHubItem =
   | { kind: "pr"; detail: GitHubPrDetail }
@@ -26,6 +27,8 @@ export function GitHubDetail(props: {
   onQuote: (number: number, title: string, url: string) => void;
   onBack?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
   const isMobilePage = () => props.host === "page" && props.narrow === true;
@@ -39,7 +42,7 @@ export function GitHubDetail(props: {
   };
 
   return (
-    <View testID="git-github-detail" class="flex-1 min-h-0 min-w-0 bg-pane">
+    <View testID="git-github-detail" class={`flex-1 min-h-0 min-w-0 ${glassCard() ? "" : "bg-pane"}`}>
       <If when={props.loading && !props.item}>
         <View class="flex-1 items-center justify-center p-6">
           <Text class="text-[13px] text-ink-muted">{t().git.loading}</Text>
@@ -58,7 +61,7 @@ export function GitHubDetail(props: {
           return (
             <View class="flex-1 min-h-0">
               <View
-                class="px-[12px] py-[10px] border-b border-line-subtle gap-[6px] bg-sidebar-bg shrink-0"
+                class={`px-[12px] py-[10px] border-b border-line-subtle gap-[6px] ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"} shrink-0`}
                 style={isMobilePage() ? { paddingTop: Math.max(8, safeArea().top) } : undefined}
               >
                 <View class="flex-row items-center gap-[6px] flex-wrap">
@@ -220,7 +223,7 @@ export function GitHubDetail(props: {
               <If when={isMobilePage()}>
                 <View
                   testID="git-gh-mobile-bar"
-                  class="flex-row items-center gap-[8px] px-[12px] pt-[8px] border-t border-line bg-sidebar-bg shrink-0"
+                  class={`flex-row items-center gap-[8px] px-[12px] pt-[8px] border-t border-line ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"} shrink-0`}
                   style={{ paddingBottom: Math.max(10, safeArea().bottom) }}
                 >
                   <Button

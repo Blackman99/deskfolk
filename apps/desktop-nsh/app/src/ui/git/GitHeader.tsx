@@ -14,6 +14,7 @@ import { IconButton } from "../IconButton";
 import { MENU_ITEM, MENU_SURFACE, shadow } from "../styles";
 import { tip } from "../tip";
 import type { GitHost } from "./git-levels";
+import { onGlassCard } from "../glass";
 
 const VIEW_ICONS: Record<GitPaneView, IconName> = {
   changes: "git-branch",
@@ -44,6 +45,8 @@ export function GitHeader(props: {
   onOpenFolder: () => void;
   onClose?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const actionsOpen = signal(false);
   const actionsAnchor = signal<ViewRef | null>(null);
@@ -154,7 +157,7 @@ export function GitHeader(props: {
         else={
           <View
             testID="git-header"
-            class="flex-row items-center gap-[6px] px-[10px] min-h-[42px] py-[6px] border-b border-line bg-pane shrink-0 flex-wrap"
+            class={`flex-row items-center gap-[6px] px-[10px] min-h-[42px] py-[6px] border-b border-line ${glassCard() ? "" : "bg-pane"} shrink-0 flex-wrap`}
             style={props.host === "page" ? { paddingTop: Math.max(6, safeArea().top) } : undefined}
           >
             <If when={props.host === "page" && props.onClose}>
@@ -213,7 +216,7 @@ export function GitHeader(props: {
         {/* Phone 2-row header (only shown at drill depth 0) */}
         <View
           testID="git-header"
-          class="border-b border-line bg-pane shrink-0"
+          class={`border-b border-line ${glassCard() ? "" : "bg-pane"} shrink-0`}
           style={{ paddingTop: safeArea().top }}
         >
           <View class="flex-row items-center gap-[4px] h-[48px] px-[4px]">

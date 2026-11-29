@@ -29,6 +29,7 @@ import { TicketDetail } from "./TicketDetail";
 import { TraceStepDetail } from "./TraceStepDetail";
 import { scrollViewToTop } from "./scroll-to-view";
 import { TicketLink } from "./ticket-parts";
+import { onGlassCard } from "../glass";
 
 /**
  * Beside the trace, what is picked in the job: a step of the app's own, with its call; a ticket,
@@ -75,6 +76,8 @@ export function JobInspector(props: {
   /** Where the spec lies over the trace (medium), the way to put it away. */
   onClose?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const job = props.job;
   // The spec's scroll and where it is, for 「待你确认」 to scroll to the proposed group.
@@ -121,7 +124,7 @@ export function JobInspector(props: {
   );
 
   return (
-    <View testID="job-inspector-inner" accessibilityLabel={props.view} class="flex-1 min-w-0 min-h-0 bg-pane">
+    <View testID="job-inspector-inner" accessibilityLabel={props.view} class={`flex-1 min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"}`}>
       <If when={props.view === "step" ? props.stepGroup : null}>
         {(group) => (
           <TraceStepDetail

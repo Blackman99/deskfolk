@@ -8,6 +8,7 @@ import { copy } from "../../runtime";
 import { Icon } from "../Icon";
 import { GitDiffViewer } from "./GitDiffViewer";
 import type { GitHost } from "./git-levels";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 export function GitDiffPager(props: {
   diff: GitDiffResponse | null;
@@ -24,13 +25,15 @@ export function GitDiffPager(props: {
   onLoadFull?: () => void;
   onBack?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const showPager = () => props.narrow === true && props.total > 1;
   const hasPrev = () => props.index > 0;
   const hasNext = () => props.index >= 0 && props.index < props.total - 1;
 
   return (
-    <View testID="git-diff-pager" class="flex-1 min-h-0 min-w-0 bg-pane">
+    <View testID="git-diff-pager" class={`flex-1 min-h-0 min-w-0 ${glassCard() ? "" : "bg-pane"}`}>
       <GitDiffViewer
         diff={props.diff}
         loading={props.loading}
@@ -45,7 +48,7 @@ export function GitDiffPager(props: {
       <If when={showPager()}>
         <View
           testID="git-diff-pager-bar"
-          class="flex-row items-center justify-between px-[8px] border-t border-line bg-sidebar-bg shrink-0"
+          class={`flex-row items-center justify-between px-[8px] border-t border-line ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"} shrink-0`}
           style={{
             minHeight: 44 + (props.host === "page" ? safeArea().bottom : 0),
             paddingBottom: props.host === "page" ? safeArea().bottom : 0,

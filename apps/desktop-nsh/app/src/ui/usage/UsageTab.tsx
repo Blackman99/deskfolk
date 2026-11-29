@@ -12,13 +12,16 @@ import { usageWidget } from "../../m/usage/usage-widget.svelte.ts";
 import { Button } from "../Button";
 import { UsageBoard, UsageBoardSkeleton } from "./UsageBoard";
 import { persistUsageWidget, useUsageFeed } from "./usage-session";
+import { onGlassCard } from "../glass";
 
 export function UsageTab() {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   persistUsageWidget();
   const { feed, client, locale } = useUsageFeed();
   const checked = () => (feed.agents ? usageCheckedTime(usageLatestCheck(feed.agents), locale()) : null);
   return (
-    <View testID="usage-tab" accessibilityLabel={copy().usage.title} class="flex-1 min-h-0 min-w-0 overflow-hidden bg-sidebar-bg">
+    <View testID="usage-tab" accessibilityLabel={copy().usage.title} class={`flex-1 min-h-0 min-w-0 overflow-hidden ${glassCard() ? "" : "bg-sidebar-bg"}`}>
       <View class="flex-row flex-wrap items-baseline gap-x-[12px] gap-y-[6px] pt-[18px] px-[24px] pb-[14px] border-b border-line shrink-0">
         <Text role="header" class="text-[18px] font-semibold text-ink">{copy().usage.title}</Text>
         <If when={checked()}>

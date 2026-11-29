@@ -8,6 +8,7 @@ import { Text, View } from "nsh";
 import { cssColor } from "../styles";
 import { clock, DAY_MAX_EVENTS, dayEvents, isSameDay, monthGrid, TOOLBAR, weekdayShort, type CalEvent, type CalLocale } from "./calendar-dates";
 import { botOfEvent, isPaused, SmallFace } from "./EventFace";
+import { onGlassCard } from "../glass";
 
 export function MonthGrid(props: {
   date: Date;
@@ -17,10 +18,12 @@ export function MonthGrid(props: {
   onOpen: (event: CalEvent) => void;
   onOpenDay: (day: Date) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const weeks = () => monthGrid(props.date);
   return (
     <View testID="calendar-month" class="flex-1 min-h-0">
-      <View class="flex-row border-b border-line bg-pane">
+      <View class={`flex-row border-b border-line ${glassCard() ? "" : "bg-pane"}`}>
         <Each of={(weeks()[0] ?? []).slice()} key={(day) => day.getTime()}>
           {(day) => (
             <View class="flex-1 min-w-0 items-center py-2">

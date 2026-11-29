@@ -6,12 +6,15 @@
 import { safeArea, Text, View } from "nsh";
 import { copy } from "../../runtime";
 import { Icon } from "../Icon";
+import { onGlassCard } from "../glass";
 
 export function GitPanePending(props: { host?: "pane" | "page"; onClose?: () => void }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   if (props.host !== "page") return <View class="flex-1 min-h-0" />;
   const t = () => copy();
   return (
-    <View testID="git-page-pending" class="flex-1 min-h-0 bg-pane">
+    <View testID="git-page-pending" class={`flex-1 min-h-0 ${glassCard() ? "" : "bg-pane"}`}>
       <View
         class="flex-row items-center px-[4px] border-b border-line shrink-0"
         style={{ paddingTop: safeArea().top, height: 48 + safeArea().top }}

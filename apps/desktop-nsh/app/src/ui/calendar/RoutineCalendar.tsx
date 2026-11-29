@@ -21,6 +21,7 @@ import { RosterFilter } from "./RosterFilter";
 import { RoutineDetail } from "./RoutineDetail";
 import { WeekGrid } from "./WeekGrid";
 import { navigate, TOOLBAR, viewRange, viewTitle, visibleDays, VIEWS, type CalEvent, type CalLocale, type CalSource, type CalView } from "./calendar-dates";
+import { onGlassCard } from "../glass";
 
 /** Narrower than this (a phone), the roster filter has a line of its own under the head. */
 const FILTER_IN_HEAD_AT = 480;
@@ -31,6 +32,8 @@ export function RoutineCalendar(props: {
   /** Back to the page it was opened from. Only a calendar shown as a page has one. */
   onClose?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const date = signal(new Date());
   const view = signal<CalView>("week");
@@ -102,10 +105,10 @@ export function RoutineCalendar(props: {
       testID="routine-calendar"
       role="region"
       accessibilityLabel={t().calendar.title}
-      class="flex-1 min-w-0 min-h-0 bg-pane"
+      class={`flex-1 min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"}`}
       onLayout={(e) => width.set(e.bounds.size.width)}
     >
-      <View testID="calendar-head" class="flex-row items-center gap-3 border-b border-line bg-pane h-[52px] px-4">
+      <View testID="calendar-head" class={`flex-row items-center gap-3 border-b border-line ${glassCard() ? "" : "bg-pane"} h-[52px] px-4`}>
         <If when={props.onClose}>
           <>
             <View

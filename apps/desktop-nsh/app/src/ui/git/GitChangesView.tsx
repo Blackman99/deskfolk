@@ -19,6 +19,7 @@ import { GitChangesTree } from "./GitChangesTree";
 import { GitDiffPager } from "./GitDiffPager";
 import { GitSplitHandle } from "./GitSplitHandle";
 import { drillIn, registerGitLevels, type GitHost } from "./git-levels";
+import { onGlassCard, SUNKEN_GLASS } from "../glass";
 
 const BASES: readonly GitDiffBase[] = ["working", "staged", "unstaged", "merge-base"];
 const REMOTE_DIFF_PREVIEW_BYTES = 200 * 1024;
@@ -40,6 +41,8 @@ export function GitChangesView(props: {
   onDrillDepthChange?: (depth: number) => void;
   onOpenPreview: (absPath: string) => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
   const t = () => copy();
   const isPage = () => props.host === "page";
   const localBase = signal<GitDiffBase>(props.base ?? "working");
@@ -222,7 +225,7 @@ export function GitChangesView(props: {
   const listPane = () => (
     <View
       testID="git-changes-list-pane"
-      class={`${props.narrow ? "flex-1" : "shrink-0"} min-h-0 bg-sidebar-bg`}
+      class={`${props.narrow ? "flex-1" : "shrink-0"} min-h-0 ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"}`}
       style={props.narrow ? undefined : { width: treeWidth() }}
     >
       <View class="px-[8px] pt-[8px] pb-[6px] gap-[6px] border-b border-line-subtle shrink-0">
