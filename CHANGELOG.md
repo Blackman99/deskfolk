@@ -8,7 +8,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ### Switching GitHub PRs and issues answers at once
 
-- In the Git pane's GitHub view, pressing a PR or issue now marks its row and shows its title, number, author and state right away; the body and discussion follow when GitHub answers. "Loading…" appears only when that takes a while, and a failed read says so instead of leaving the previous item on screen. An item you have opened before shows at once when pressed again, and resting the mouse on a row starts reading it before the click. On the phone's page, opening an item no longer shows the previous item's body until the new one arrives.
+- In the Git pane's GitHub view, pressing a PR or issue now marks its row and shows its title, number, author and state right away; the body and discussion follow when GitHub answers. "Loading…" appears only when that takes a while, and a failed read says so instead of leaving the previous item on screen. An item you have opened before shows at once when pressed again, and resting the mouse on a row starts reading it before the click. On the phone's page, opening an item no longer shows the previous item's body until the new one arrives, and over the remote link pressing another item drops the read still under way instead of queueing behind it.
 
 ### The Git pane's repo and worktree picker is a tree
 

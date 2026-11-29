@@ -105,15 +105,28 @@ export function GitHubView(props: {
 
   /**
    * Details read in this repository, by `kind:number`, so going back to one shows it at once (then
-   * refreshes it). Requests are not dropped when another row is pressed: the answer still fills
-   * this, and only the last press decides what is shown.
+   * refreshes it). On this Mac, requests are not dropped when another row is pressed: the answer
+   * still fills this, and only the last press decides what is shown. A remote link answers one
+   * request at a time (`remote/transport.ts`), so there a press drops the one before, reads nothing
+   * ahead and does not refresh a detail it already has.
    */
   const details = new Map<string, SelectedGitHubItem>();
   const inflight = new Map<string, Promise<SelectedGitHubItem | null>>();
   let scopeAc = new AbortController();
   let scopeKey: string | null = null;
   let prefetching = 0;
-  cleanup(() => scopeAc.abort());
+  /** On a remote link, the request of the last press, dropped when another row is pressed. */
+  let pressRead: { key: string; ac: AbortController } | null = null;
+  const dropPressRead = () => {
+    if (!pressRead) return;
+    pressRead.ac.abort();
+    inflight.delete(pressRead.key);
+    pressRead = null;
+  };
+  cleanup(() => {
+    scopeAc.abort();
+    pressRead?.ac.abort();
+  });
 
   // A new conversation, repository or worktree starts over; a forced refresh reads details anew.
   effect(() => {
@@ -127,6 +140,7 @@ export function GitHubView(props: {
       if (first) return;
       scopeAc.abort();
       scopeAc = new AbortController();
+      dropPressRead();
       inflight.clear();
       prefetching = 0;
       detailSeq++;
@@ -221,21 +235,24 @@ export function GitHubView(props: {
   };
 
   /** Reads one detail into `details`; a second ask for the same item joins the first. */
-  const readDetail = (kind: ItemKind, number: number): Promise<SelectedGitHubItem | null> => {
+  const readDetail = (
+    kind: ItemKind,
+    number: number,
+    signal: AbortSignal = scopeAc.signal,
+  ): Promise<SelectedGitHubItem | null> => {
     const key = `${kind}:${number}`;
     const running = inflight.get(key);
     if (running) return running;
     const api = runtime.client;
     if (!api) return Promise.resolve(null);
-    const ac = scopeAc;
     const opts = { repo: props.repo, worktree: props.worktree };
     const request: Promise<SelectedGitHubItem> =
       kind === "pr"
-        ? api.githubPrDetail(props.sessionId, number, opts, ac.signal).then((detail) => ({ kind: "pr", detail }))
-        : api.githubIssueDetail(props.sessionId, number, opts, ac.signal).then((detail) => ({ kind: "issue", detail }));
+        ? api.githubPrDetail(props.sessionId, number, opts, signal).then((detail) => ({ kind: "pr", detail }))
+        : api.githubIssueDetail(props.sessionId, number, opts, signal).then((detail) => ({ kind: "issue", detail }));
     const read = request
       .then((item) => {
-        if (ac.signal.aborted) return null;
+        if (signal.aborted) return null;
         details.set(key, item);
         return item;
       })
@@ -252,9 +269,11 @@ export function GitHubView(props: {
    */
   const openItem = (kind: ItemKind, number: number, summary: () => SelectedGitHubItem) => {
     const seq = ++detailSeq;
+    const key = `${kind}:${number}`;
+    const remote = props.isRemote === true;
+    if (remote && pressRead?.key !== key) dropPressRead();
     const branchPr = kind === "pr" && related()?.branch_pr?.number === number ? related()!.branch_pr! : null;
-    const known: SelectedGitHubItem | null =
-      details.get(`${kind}:${number}`) ?? (branchPr ? { kind: "pr", detail: branchPr } : null);
+    const known: SelectedGitHubItem | null = details.get(key) ?? (branchPr ? { kind: "pr", detail: branchPr } : null);
     batch(() => {
       picked.set({ kind, number });
       selected.set(known ?? summary());
@@ -264,7 +283,10 @@ export function GitHubView(props: {
     openDetailStep();
     // The branch's PR comes with `related` and is refreshed with it.
     if (branchPr) return;
-    readDetail(kind, number).then(
+    // A remote link keeps what it read: a refresh would hold up the next press.
+    if (remote && known) return;
+    if (remote) pressRead ??= { key, ac: new AbortController() };
+    readDetail(kind, number, remote ? pressRead!.ac.signal : undefined).then(
       (item) => {
         if (seq !== detailSeq || !item) return;
         batch(() => {
@@ -297,7 +319,7 @@ export function GitHubView(props: {
     cleanup(stop);
     return {
       onMouseEnter: () => {
-        if (props.narrow) return;
+        if (props.narrow || props.isRemote) return;
         stop();
         timer = setTimeout(() => {
           timer = null;

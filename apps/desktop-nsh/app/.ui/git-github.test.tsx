@@ -99,6 +99,30 @@ test("resting the mouse on a row reads its detail, and the press joins that read
   await app.waitUntil(() => has(app.texts(), "Body of #334"));
 });
 
+test("on a remote link a press drops the read before it, and reads nothing ahead or again", async () => {
+  const app = await openIssues({ remote: true });
+
+  // One request at a time: the earlier press's read leaves the line.
+  await app.press("id:git-gh-issue-339");
+  await app.press("id:git-gh-issue-334");
+  expect(app.texts()).toContain("pending 1 calls 2");
+  await app.press("id:gh-story-release");
+  await app.waitUntil(() => has(app.texts(), "Body of #334"));
+
+  // Resting the mouse reads nothing.
+  await app.hover("id:git-gh-issue-310");
+  await app.wait(300);
+  expect(app.texts()).toContain("pending 0 calls 2");
+
+  // An item read before shows as it was, without a refresh.
+  await app.press("id:git-gh-issue-339");
+  await app.press("id:gh-story-release");
+  await app.waitUntil(() => has(app.texts(), "Body of #339"));
+  await app.press("id:git-gh-issue-334");
+  expect(has(app.texts(), "Body of #334")).toBe(true);
+  expect(app.texts()).toContain("pending 0 calls 3");
+});
+
 test("on the phone's page a drill-in shows the pressed item, never the one read before", async () => {
   const app = await openIssues({ narrow: true }, 420);
 

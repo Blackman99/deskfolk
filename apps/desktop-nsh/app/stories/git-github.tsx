@@ -2,7 +2,8 @@
  * Standalone story for the Git pane's GitHub view (`GitHubView`), on a stubbed client. The detail
  * requests wait for the story's buttons: Release answers every waiting request newest first (so
  * an older answer lands last), Fail rejects them, and the readout counts them. `params.narrow`
- * gives the phone's one-column page; `params.instant` answers details at once. `params.dir` instead
+ * gives the phone's one-column page, `params.remote` a view on a remote link (one request at a
+ * time), and `params.instant` answers details at once. `params.dir` instead
  * makes a project session for that folder on the runtime the story runs on and shows its real
  * GitHub view, with nothing stubbed.
  */
@@ -90,7 +91,7 @@ const prDetail = (s: GitHubPrSummary): GitHubPrDetail => ({
 type Waiting = { resolve: () => void; reject: (err: Error) => void };
 
 export default function GitHubStory() {
-  const params = host.params as { narrow?: boolean; instant?: boolean; dir?: string };
+  const params = host.params as { narrow?: boolean; remote?: boolean; instant?: boolean; dir?: string };
   const narrow = params.narrow === true;
   const ready = signal(false);
   const sessionId = signal("story-git-github");
@@ -201,6 +202,7 @@ export default function GitHubStory() {
           worktree={null}
           host={narrow ? "page" : "pane"}
           narrow={narrow}
+          isRemote={params.remote === true}
           reloadToken={0}
           forceRefreshToken={0}
         />
