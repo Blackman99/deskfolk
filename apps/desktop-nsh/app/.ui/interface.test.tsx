@@ -195,7 +195,15 @@ test("the style layer reaches the theme, the shadows and the conversation's widt
   await app.waitUntil(() => line(app, "radius=") === "radius=15", { timeout: 8000 });
   expect(line(app, "style=")).toBe('style={"radius":"round","elevation":"flat","chat_width":"wide","font":"serif"} keeps=true');
   expect(line(app, "chatwidth=")).toBe("chatwidth=1040");
-  expect(line(app, "fontsans=")).toBe("fontsans=.AppleSystemUIFontSerif");
+  // The font is the system's own serif cut, which only Apple's platforms have; elsewhere (the CI's
+  // Linux and Windows) it stays the app's and the window says it did not take.
+  if (line(app, "fontsans=").endsWith("here=true")) {
+    expect(line(app, "fontsans=")).toBe("fontsans=.AppleSystemUIFontSerif here=true");
+    expect(line(app, "stylesnottaken=")).toBe("stylesnottaken=[]");
+  } else {
+    expect(line(app, "fontsans=")).toBe("fontsans=undefined here=false");
+    expect(line(app, "stylesnottaken=")).toBe('stylesnottaken=["style.font: serif (not on this platform)"]');
+  }
   // Flat: a menu's lift becomes a firm edge.
   expect(line(app, "shadow=")).toMatch(/^shadow=0 0 0 1px rgba/);
   // Off, the style goes with the tokens; the behaviour would hold.

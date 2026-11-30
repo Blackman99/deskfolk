@@ -17,7 +17,8 @@ import { shadow } from "../src/ui/styles";
 import { Button } from "../src/ui/Button";
 import { SendButton } from "../src/ui/chat/SendButton";
 import { floorCount } from "../src/ui/interface/floor";
-import { nshLook, tokensNotTaken, wireInterfaceHere } from "../src/ui/interface/look";
+import { nshLook, stylesNotTaken, tokensNotTaken, wireInterfaceHere } from "../src/ui/interface/look";
+import { styleFontsHere } from "../src/ui/interface/theme";
 import { reduceMotion } from "../src/ui/interface/motion";
 import { APP_THEME, roundTrip, themeOutcome } from "../src/ui/interface/theme";
 import { ToastHost } from "../src/ui/ToastHost";
@@ -97,7 +98,8 @@ export default function InterfaceStory() {
         {line("round-trip", () => `roundtrip=${roundTrip()}`)}
         {line("style", () => `style=${JSON.stringify(interfaceStyle())} keeps=${keepsStyle(runtime.snapshot.interface)}`)}
         {line("token-radius", () => `radius=${read("radius-md")}`)}
-        {line("token-font", () => `fontsans=${read("font-sans")}`)}
+        {line("token-font", () => `fontsans=${read("font-sans")} here=${styleFontsHere()}`)}
+        {line("styles-not-taken", () => `stylesnottaken=${JSON.stringify(stylesNotTaken(interfaceController.profile, interfaceController.lookOn))}`)}
         {line("chat-width", () => `chatwidth=${chatColumnWidth(800) ?? "full"}`)}
         {line("shadow", () => `shadow=${shadow("menu")}`)}
         {line("reports", () => `reports=${reports()}`)}
