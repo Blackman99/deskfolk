@@ -92,7 +92,7 @@ export const zh = {
     surfaces: { desktop: "桌面", tablet: "平板", phone: "手机" },
     applied: "已套用",
     notApplied: "没套用",
-    badTokens: "没生效的令牌",
+    badTokens: "没生效的令牌和样式",
     floor: "被挡住的：",
   },
   floors: {
@@ -214,7 +214,7 @@ export const en: CopyShape<typeof zh> = {
     surfaces: { desktop: "Desktop", tablet: "Tablet", phone: "Phone" },
     applied: "Applied",
     notApplied: "Not applied",
-    badTokens: "Tokens that did not take",
+    badTokens: "Tokens and styles that did not take",
     floor: "Hidden:",
   },
   floors: {

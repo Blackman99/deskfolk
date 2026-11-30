@@ -4,7 +4,7 @@
  * quoting, changing and taking back a line, earlier versions, copying, and the message's menu.
  * Their state lives here, not in the rows: the list recycles rows, and a row that remounts finds it again.
  */
-import { Clipboard, computed, effect, platform, signal, type Point } from "nsh";
+import { Clipboard, cleanup, computed, effect, platform, signal, type Point } from "nsh";
 import type { Annotation, Attachment, ControlOffer, Message, SessionSummary } from "@real-bot/protocol";
 import { canEditMessage, lastEditableLine } from "../../m/chat/message-edit.ts";
 import { extractAssociatedFiles } from "../../m/chat/message-context-menu.ts";
@@ -305,10 +305,15 @@ export function createStageActions(
   }
 
   // --- copying and the message's menu ---
+  // One timer, as the project session's (`ProjectChat`): a copy restarts it, and the stage going
+  // away stops it.
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(copyTimer));
   function copyMessageBody(id: string, text: string): void {
     void Clipboard.writeText(text).catch(() => {});
     copiedMessageId.set(id);
-    setTimeout(() => {
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
       if (copiedMessageId() === id) copiedMessageId.set(null);
     }, 1800);
   }

@@ -48,7 +48,7 @@
   - **共用逻辑（`apps/desktop-nsh/app/src/m`）：工具函数**
     - 本地存储：`storage.ts` 的 `readStored` / `writeStored` / `forgetStored`；记住拖动宽度的 `persistedWidth`。
     - 小工具：`is-record.ts`、`locale-tag.ts`、`spend-format.ts`。
-    - 界面方案（ADR 0106）：`interface/controller.svelte.ts` 的 `interfaceController`（每个窗口一个，套用、底线、回报），读用法用 `interface/behaviour.svelte.ts` 的 `interfaceBehaviour()`，改过的字走 `copy.ts` 的 `copyFor(locale, overrides)`；校验和打补丁在协议包的 `applyInterfacePatch`，两端共用。画代码的地方：代码配色取 `app/src/ui/code-colors.tsx`（`codeTheme(place)`、`codeSurface()`、`highlightCode`），不要自己挑主题。
+    - 界面方案（ADR 0106）：`interface/controller.svelte.ts` 的 `interfaceController`（每个窗口一个，套用、底线、回报），读用法用 `interface/behaviour.svelte.ts` 的 `interfaceBehaviour()`，改过的字走 `copy.ts` 的 `copyFor(locale, overrides)`；校验和打补丁在协议包的 `applyInterfacePatch`，两端共用。整体样式（ADR 0117 决定 7）读 `interface/style.svelte.ts` 的 `interfaceStyle()`：阴影一律经 `styles.ts` 的 `shadow()`（扁平样式在那里换成细边线），对话那一栏的宽度用 `app/src/ui/chat/chat-width.ts` 的 `chatColumnStyle(760 或 800)`，不要再写死 `max-w-[800px]`。画代码的地方：代码配色取 `app/src/ui/code-colors.tsx`（`codeTheme(place)`、`codeSurface()`、`highlightCode`），不要自己挑主题。
     - 从外面来的文件：两个消息框都用 `app/src/ui/chat/composer-drop.tsx`（`stageUris` 读访达拖入、粘贴的 `file:` 地址并暂存，`pickInto` 是回形针，`sayLeftOut` 说哪些没加上，`DropVeil` 是拖着经过时的提示）；文件树的拖入在 `ArtifactTree` 的 `onDropFiles`，拷贝走 `ArtifactTreeSource.importDropped`。中英文案里列几个名字用 `m/copy/name-list.ts`。
     - 发出去的一行从消息框飞进对话：`app/src/ui/chat/send-flight.tsx`（对话里 `createSendFlight` 加 `SendFlightLayer`，消息框在按下时 `arm`，你那一行用 `SendFlightOf` 认领），Bot 的对话和项目会话共用。
     - 交互：`pointer-drag.ts`（拖动改宽高）、`autosave.svelte.ts`（边输边存）、`keymap.ts` 的 `isPrimaryModifier`；平台这一侧的 `app/src/platform/`（`press.ts` 的 `onPressOutside`、`wheel.ts`、`lifecycle.ts`、`viewport.ts` 的 `widthAtMost`）。
@@ -78,7 +78,7 @@
 - 约 25 处 `JSON.parse(row.x)` 遇到坏数据会抛错。
 - 搬进 API 类的 9 个方法没带修订号。
 - `clip` / `oneLine` / `handleCorner` 有几份不完全相同的副本。
-- 「已复制」提示：设置里的三处一直亮着，聊天页（含项目会话）的 1.8 秒后复原，而且 Bot 聊天页卸载时没清计时器。
+- 「已复制」提示：设置里的三处一直亮着，聊天页（含项目会话）的 1.8 秒后复原。
 - 技能、记忆、日程三个编辑页：表单卡片间距仍有轻微差异（8 / 8 / 10px）。
 
 ## 纯搬迁怎么做、怎么证明

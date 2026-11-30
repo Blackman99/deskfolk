@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Copying two messages in a row keeps the second's mark
+
+- In a Bot conversation, copying one message and then another within two seconds cleared the second's "Copied" mark early, when the first one's timer ran out; and a closed conversation could still be written to by that timer. One timer now serves the conversation, as in project sessions, and stops with it.
+
 ### Style choices for the look as a whole
 
 - Settings › Interface has a Style page with four fixed choices: corners (sharper or rounder; pills and circles stay), shadows (flat turns them into hairline edges, keeping the current pane's lift, the drag shadow and focus rings), the conversation's width (narrow, wide or full on a wide pane; left out on a phone) and the font (the system's rounded or serif cut, on macOS and iOS only). Each shows at once in every window and pauses with the rest of your interface. A Bot sets them with `style` in `edit_interface` and is pointed there when it reaches for a token like `--font`. A runtime from before this says on the Style page that it needs an update (ADR 0117 decision 7).
