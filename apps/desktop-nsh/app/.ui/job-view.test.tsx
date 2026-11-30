@@ -83,7 +83,8 @@ test("the widen button gives the inspector the whole tab and brings the rail and
   await app.press("id:insp-expand");
   await app.waitFor("id:job-rail", { state: "hidden" }).catch(() => undefined);
   await app.press("id:insp-expand");
-  expect(app.shows("id:rail-row-tk-1")).toBe(true);
+  // The rail comes back on the next frames, not within the press.
+  await app.waitFor("id:rail-row-tk-1", { timeout: 3000 });
 });
 
 test("medium: the spec waits behind 要点 over the trace; a pick shows the ticket over it", async () => {
@@ -127,6 +128,6 @@ test("the rail's lane has a hint over each gap saying how long the job sat still
   const { app } = await job();
   expect(app.shows("id:rail-row-tk-1 >> id:rail-lane-gap")).toBe(true);
   await app.hover("id:rail-row-tk-1 >> id:rail-lane-gap");
-  await app.wait(600);
-  expect(app.texts()).toContain("停了 44 分钟");
+  // A tooltip shows after its delay, which a loaded machine stretches: wait for it, not a fixed time.
+  await app.waitUntil(() => app.texts().includes("停了 44 分钟"), { timeout: 4000 });
 });
