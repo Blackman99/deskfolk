@@ -33,6 +33,7 @@ async function backToDefaults(app: App): Promise<void> {
       line(app, "behaviour=") === "behaviour={}" &&
       line(app, "brand=") === `brand=${hex(APP.light.brand!)}` &&
       line(app, "words=") === `words=${t.composer.send}` &&
+      line(app, "style=") === "style={} keeps=true" &&
       line(app, "paused=") === "paused=none",
     { timeout: 8000 },
   );
@@ -181,6 +182,29 @@ test("a profile that hides Stop only in the dark look is caught when the window 
   await app.waitUntil(() => line(app, "paused=") === "paused=floor", { timeout: 6000 });
   expect(line(app, "floors=")).toBe("floors=stop");
   expect(line(app, "secondary=")).toBe(`secondary=${hex(APP.dark["btn-secondary-bg"]!)}`);
+});
+
+test("the style layer reaches the theme, the shadows and the conversation's width, and pauses with the look (ADR 0117 decision 7)", async () => {
+  const app = await story();
+  expect(line(app, "style=")).toBe("style={} keeps=true");
+  expect(line(app, "radius=")).toBe("radius=10");
+  expect(line(app, "chatwidth=")).toBe("chatwidth=800");
+  const before = line(app, "shadow=");
+  expect(before).toContain("12px 30px");
+  await press(app, "id:apply-style");
+  await app.waitUntil(() => line(app, "radius=") === "radius=15", { timeout: 8000 });
+  expect(line(app, "style=")).toBe('style={"radius":"round","elevation":"flat","chat_width":"wide","font":"serif"} keeps=true');
+  expect(line(app, "chatwidth=")).toBe("chatwidth=1040");
+  expect(line(app, "fontsans=")).toBe("fontsans=.AppleSystemUIFontSerif");
+  // Flat: a menu's lift becomes a firm edge.
+  expect(line(app, "shadow=")).toMatch(/^shadow=0 0 0 1px rgba/);
+  // Off, the style goes with the tokens; the behaviour would hold.
+  await press(app, "id:apply-off");
+  await app.waitUntil(() => line(app, "radius=") === "radius=10");
+  expect(line(app, "style=")).toBe("style={} keeps=true");
+  expect(line(app, "chatwidth=")).toBe("chatwidth=800");
+  expect(line(app, "shadow=")).toBe(before);
+  await backToDefaults(app);
 });
 
 test("switched off, the window shows the app's look and words; the behaviour holds", async () => {

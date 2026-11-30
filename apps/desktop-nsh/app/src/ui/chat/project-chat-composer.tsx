@@ -58,6 +58,7 @@ import type { ProjectState } from "./project-chat-state";
 import { settled } from "../workbench/drag-settle";
 import { phoneChips } from "../../m/chat/phone-chips";
 import { dockedComposerInsets, floatingComposerSafeEdges } from "../../platform/phone-device";
+import { chatColumnStyle } from "./chat-width";
 
 const NO_WAITING: HiddenWaiting = { items: [], above: false };
 
@@ -396,7 +397,7 @@ export function ProjectComposer(props: {
       style={footerStyle()}
       onLayout={(e) => width.set(e.bounds.size.width)}
     >
-      <View class={`w-full min-w-0 ${docked() ? "bg-pane border-t border-line" : "max-w-[800px]"}`}>
+      <View class={`w-full min-w-0 ${docked() ? "bg-pane border-t border-line" : ""}`} style={docked() ? undefined : chatColumnStyle(800)}>
         <WaitingJump hidden={props.hiddenWaiting ?? NO_WAITING} onJump={(id) => props.onJumpWaiting?.(id)} />
         <If when={suggestionsShown()}>
           <ComposerSuggestions suggestions={view().composerSuggestions.slice()} docked={docked()} onPickPrompt={pickSuggestion} />

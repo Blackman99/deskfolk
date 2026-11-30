@@ -38,6 +38,7 @@ import { externalLinkOpen } from "../workbench/external-link-open-store.svelte.t
 import { defaultAskedInUrl } from "./apply.ts";
 import type { FloorFailure } from "./floor.ts";
 import { setInterfaceBehaviour } from "./behaviour.svelte.ts";
+import { setInterfaceStyle } from "./style.svelte.ts";
 
 export type InterfaceApi = {
   patchInterface(body: { patch: InterfacePatch; reason?: string }): Promise<unknown>;
@@ -124,7 +125,7 @@ class InterfaceController {
     return this.profile.behaviour;
   }
 
-  /** Whether the look (tokens, stylesheet, words) is on in this window. */
+  /** Whether the look (tokens, style, words) is on in this window. */
   get lookOn(): boolean {
     return this.pausedBy === null && this.profile.enabled;
   }
@@ -267,6 +268,8 @@ class InterfaceController {
   apply(): void {
     this.applied += 1;
     setInterfaceBehaviour(this.behaviour);
+    // The style is part of the look: it pauses with the tokens (ADR 0117 decision 7).
+    setInterfaceStyle(this.lookOn ? (this.profile.style ?? {}) : {});
     if (!this.look) return;
     this.look.paint(this.profile, this.lookOn);
     this.schedule();

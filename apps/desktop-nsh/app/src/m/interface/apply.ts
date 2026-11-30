@@ -3,7 +3,7 @@
  * following a changed accent, the surface a window is, and whether the address asked for the app's
  * own look. The native app has no stylesheet to apply (ADR 0117).
  */
-import type { InterfaceSurface } from "@real-bot/protocol";
+import type { InterfaceState, InterfaceSurface } from "@real-bot/protocol";
 import { HOSTED_MESSENGER } from "../remote/mode.ts";
 
 /**
@@ -31,6 +31,14 @@ export function followingAccent(tokens: Record<string, string>, look: "light" | 
 export function defaultAskedInUrl(loc: { search: string } | undefined = typeof location === "undefined" ? undefined : location): boolean {
   if (!loc) return false;
   return new URLSearchParams(loc.search).get("ui") === "default";
+}
+
+/**
+ * Whether the daemon keeps the style layer (ADR 0117 decision 7): one older than it sends a profile
+ * without `style` and refuses a change naming it, so Settings asks for an update instead.
+ */
+export function keepsStyle(state: InterfaceState | null | undefined): boolean {
+  return !!state && "style" in state.profile;
 }
 
 export function surfaceOf(narrow: boolean, hosted = HOSTED_MESSENGER): InterfaceSurface {

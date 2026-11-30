@@ -3,6 +3,8 @@
  * over its defaults. Three layers, all in one profile every window and paired phone reads:
  *
  * - tokens: any design token (`--x`) the app defines, set for the light look, the dark look or both;
+ * - style: a fixed list of how the app looks as a whole (corners, shadows, the conversation's width,
+ *   the font), each a closed choice (ADR 0117 decision 7); it pauses with the tokens;
  * - behaviour: a fixed list of how the app works, each with the values it takes;
  * - copy: the app's own words, changed one at a time.
  *
@@ -138,6 +140,33 @@ export const INTERFACE_BEHAVIOUR_SPECS: Record<InterfaceBehaviourKey, { values: 
   external_link_open: { values: ["webview", "browser"], desktopOnly: true, zh: "会话输出里的外链在桌面上怎么打开：应用内 WebView（默认）或系统默认浏览器", en: "How external web links in conversation output open on the desktop: in-app WebView (default) or the system browser" },
 };
 
+/**
+ * How the app looks as a whole, from a fixed list (ADR 0117 decision 7): each key is absent until
+ * set, and absent is the app's default, so the default is never stored. Unlike the behaviour, the
+ * style is part of the look: it pauses with the tokens (the switch, ⌥⇧⌘U, a floor that failed).
+ */
+export type InterfaceStyle = {
+  /** The corners: the theme's radius tokens scaled down or up; pills and circles stay round. */
+  radius?: "sharp" | "round";
+  /** Shadows: flat draws an edge where a shadow lifted something, except where depth says which pane is current, what is dragged, or where focus is. */
+  elevation?: "flat";
+  /** How wide a conversation's messages and box may grow on a wide pane; a phone is as wide as it is. */
+  chat_width?: "narrow" | "wide" | "full";
+  /** The app's font: the system's, or its rounded or serif cut (Apple's platforms only; rounded changes Latin letters and digits). */
+  font?: "rounded" | "serif";
+};
+
+export const INTERFACE_STYLE_KEYS = ["radius", "elevation", "chat_width", "font"] as const;
+export type InterfaceStyleKey = (typeof INTERFACE_STYLE_KEYS)[number];
+
+/** Each style's values, the app's default first (setting it takes the key out), for Settings and a Bot. */
+export const INTERFACE_STYLE_SPECS: Record<InterfaceStyleKey, { values: readonly string[]; zh: string; en: string }> = {
+  radius: { values: ["default", "sharp", "round"], zh: "圆角：默认、更方或更圆；胶囊和圆形不变", en: "Corners: the default, sharper or rounder; pills and circles stay as they are" },
+  elevation: { values: ["default", "flat"], zh: "阴影：默认，或扁平（阴影换成细边线；当前窗格的抬起、拖动和焦点环照旧，它们表示状态）", en: "Shadows: the default, or flat (shadows become hairline edges; the current pane's lift, dragging and focus rings stay, as they show state)" },
+  chat_width: { values: ["default", "narrow", "wide", "full"], zh: "对话宽度：消息和输入框在宽窗格里最多多宽；手机上不起作用", en: "Conversation width: how wide messages and the message box may grow on a wide pane; no effect on a phone" },
+  font: { values: ["system", "rounded", "serif"], zh: "字体：系统字体、圆体（改英文字母和数字）或衬线体（中文用宋体类）；圆体和衬线体只在 macOS 和 iOS 上，别处窗口回报没生效", en: "Font: the system font, its rounded cut (Latin letters and digits) or its serif (Chinese in a Song face); rounded and serif are macOS and iOS only, and other windows report they did not take" },
+};
+
 /** Tokens you set, by look. A token set in both is two entries, one in each. */
 export type InterfaceTokens = { light: Record<string, string>; dark: Record<string, string> };
 
@@ -145,6 +174,11 @@ export type InterfaceProfile = {
   /** Off, every window shows the app's own look; the behaviour list still holds. */
   enabled: boolean;
   tokens: InterfaceTokens;
+  /**
+   * Absent from a daemon older than ADR 0117 decision 7 (its profiles and revisions have none):
+   * read it as `profile.style ?? {}`, and a window writes it only where the daemon keeps it.
+   */
+  style?: InterfaceStyle;
   behaviour: InterfaceBehaviour;
   css: string;
   /** The app's words you changed, by language, keyed by where they sit (`composer.send`). */
@@ -152,7 +186,7 @@ export type InterfaceProfile = {
 };
 
 export function emptyInterfaceProfile(): InterfaceProfile {
-  return { enabled: true, tokens: { light: {}, dark: {} }, behaviour: {}, css: "", copy: { zh: {}, en: {} } };
+  return { enabled: true, tokens: { light: {}, dark: {} }, style: {}, behaviour: {}, css: "", copy: { zh: {}, en: {} } };
 }
 
 /** What a revision keeps: the profile, and the theme and language beside it, which live in Settings. */
@@ -228,6 +262,8 @@ export type InterfaceResponse = InterfaceState & { reports: InterfaceWindowRepor
 export type InterfacePatch = {
   enabled?: boolean;
   tokens?: { light?: Record<string, string | null>; dark?: Record<string, string | null>; both?: Record<string, string | null> };
+  /** A style's value, or null (or its default) to put it back. */
+  style?: { [K in InterfaceStyleKey]?: string | null };
   behaviour?: { [K in Exclude<InterfaceBehaviourKey, "open_placement" | "code_theme">]?: InterfaceBehaviour[K] | null } & {
     open_placement?: Partial<Record<InterfaceOpenKind, InterfaceOpenPlacement | null>> | null;
     code_theme?: { light?: InterfaceCodeThemeLight | null; dark?: InterfaceCodeThemeDark | null } | null;
@@ -236,7 +272,7 @@ export type InterfacePatch = {
   css?: { set: "" };
   copy?: { zh?: Record<string, string | null>; en?: Record<string, string | null> };
   /** Parts put back to the app's own, before anything else in the patch applies. */
-  reset?: Array<"tokens" | "behaviour" | "css" | "copy">;
+  reset?: Array<"tokens" | "style" | "behaviour" | "css" | "copy">;
   theme?: Theme;
   locale?: Locale;
 };
@@ -252,7 +288,7 @@ export class InterfacePatchError extends Error {
 
 const TOKEN_NAME = /^--[a-z][a-z0-9-]{0,62}$/;
 const COPY_KEY = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+){0,6}$/;
-const PARTS = ["tokens", "behaviour", "css", "copy"] as const;
+const PARTS = ["tokens", "style", "behaviour", "css", "copy"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -339,6 +375,15 @@ function behaviourValue(key: InterfaceBehaviourKey, value: unknown): unknown {
   return value;
 }
 
+/** A style's checked value, or null for the default (which is not stored). */
+function styleValue(key: InterfaceStyleKey, value: unknown): string | null {
+  const values = INTERFACE_STYLE_SPECS[key].values;
+  if (value === null || value === values[0]) return null;
+  if (typeof value !== "string" || !values.includes(value)) {
+    throw new InterfacePatchError("invalid_args", `style.${key} must be one of ${values.join(", ")}`);
+  }
+  return value;
+}
 
 function copySide(raw: unknown, into: Record<string, string>, where: string): void {
   if (raw === undefined) return;
@@ -368,6 +413,15 @@ export function normalizeInterfaceProfile(raw: unknown): InterfaceProfile {
       if (TOKEN_NAME.test(name) && typeof value === "string" && !tokenValueProblem(value)) out.tokens[side][name] = value;
     }
   }
+  const style = isRecord(raw.style) ? raw.style : {};
+  for (const key of INTERFACE_STYLE_KEYS) {
+    try {
+      const value = styleValue(key, style[key] ?? null);
+      if (value !== null) (out.style as Record<string, string>)[key] = value;
+    } catch {
+      // A value this build does not know: the default.
+    }
+  }
   const behaviour = isRecord(raw.behaviour) ? raw.behaviour : {};
   for (const key of INTERFACE_BEHAVIOUR_KEYS) {
     if (behaviour[key] === undefined) continue;
@@ -395,11 +449,12 @@ export function normalizeInterfaceProfile(raw: unknown): InterfaceProfile {
  */
 export function applyInterfacePatch(current: InterfaceProfile, raw: unknown): InterfaceProfile {
   if (!isRecord(raw)) throw new InterfacePatchError("invalid_args", "the change must be an object");
-  const allowed = new Set(["enabled", "tokens", "behaviour", "css", "copy", "reset", "theme", "locale"]);
+  const allowed = new Set(["enabled", "tokens", "style", "behaviour", "css", "copy", "reset", "theme", "locale"]);
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) throw new InterfacePatchError("invalid_args", `${key} is not part of the interface`);
   }
   const next = JSON.parse(JSON.stringify(current)) as InterfaceProfile;
+  next.style ??= {};
   if (raw.reset !== undefined) {
     if (!Array.isArray(raw.reset) || raw.reset.some((part) => !(PARTS as readonly unknown[]).includes(part))) {
       throw new InterfacePatchError("invalid_args", `reset lists parts: ${PARTS.join(", ")}`);
@@ -420,6 +475,18 @@ export function applyInterfacePatch(current: InterfaceProfile, raw: unknown): In
     tokenSide(raw.tokens.both, next.tokens.dark, "both");
     tokenSide(raw.tokens.light, next.tokens.light, "light");
     tokenSide(raw.tokens.dark, next.tokens.dark, "dark");
+  }
+  if (raw.style !== undefined) {
+    if (!isRecord(raw.style)) throw new InterfacePatchError("invalid_args", "style must be an object");
+    const style = next.style as Record<string, string>;
+    for (const [key, value] of Object.entries(raw.style)) {
+      if (!(INTERFACE_STYLE_KEYS as readonly string[]).includes(key)) {
+        throw new InterfacePatchError("invalid_args", `style.${key} is not on the list (${INTERFACE_STYLE_KEYS.join(", ")})`);
+      }
+      const checked = styleValue(key as InterfaceStyleKey, value);
+      if (checked === null) delete style[key];
+      else style[key] = checked;
+    }
   }
   if (raw.behaviour !== undefined) {
     if (!isRecord(raw.behaviour)) throw new InterfacePatchError("invalid_args", "behaviour must be an object");
@@ -479,6 +546,10 @@ export function interfaceChanges(before: InterfaceRecord, after: InterfaceRecord
       const was = before.profile.tokens[side][name], now = after.profile.tokens[side][name];
       if (was !== now) out.push(now === undefined ? `${side} ${name}: default` : `${side} ${name}: ${now}`);
     }
+  }
+  for (const key of INTERFACE_STYLE_KEYS) {
+    const was = before.profile.style?.[key], now = after.profile.style?.[key];
+    if (was !== now) out.push(`style ${key}: ${now ?? "default"}`);
   }
   for (const key of INTERFACE_BEHAVIOUR_KEYS) {
     const was = JSON.stringify(before.profile.behaviour[key]), now = JSON.stringify(after.profile.behaviour[key]);

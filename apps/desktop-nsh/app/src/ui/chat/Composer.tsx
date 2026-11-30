@@ -54,6 +54,7 @@ import { deriveComposer, composerHintOf, lockedNoticeOf, mentionBotsOf, placehol
 import type { HiddenWaiting } from "./waiting-jump";
 import { settled } from "../workbench/drag-settle";
 import { dockedComposerInsets, floatingComposerSafeEdges } from "../../platform/phone-device";
+import { chatColumnStyle } from "./chat-width";
 
 /**
  * What the owner can do to the composer from outside: a quote reply or a starter chip lands the
@@ -410,7 +411,7 @@ export function Composer(props: {
         props.onHeight?.(Math.ceil(e.bounds.size.height));
       }}
     >
-      <View class={`w-full min-w-0 ${docked() ? "bg-pane border-t border-line" : "max-w-[760px]"}`}>
+      <View class={`w-full min-w-0 ${docked() ? "bg-pane border-t border-line" : ""}`} style={docked() ? undefined : chatColumnStyle(760)}>
         <WaitingJump hidden={props.hiddenWaiting ?? NO_WAITING} onJump={(id) => props.onJumpWaiting?.(id)} />
         <If when={d().canSuggest && view() && d().suggestionsShown}>
           <ComposerSuggestions suggestions={view()!.composerSuggestions.slice()} docked={docked()} onPickPrompt={props.onPickPrompt} onLayout={props.onSuggestionsLayout} />

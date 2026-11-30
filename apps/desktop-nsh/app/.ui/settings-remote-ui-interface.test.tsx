@@ -11,6 +11,7 @@ type Profile = {
   enabled: boolean;
   behaviour: Record<string, unknown>;
   tokens: { light: Record<string, string>; dark: Record<string, string> };
+  style?: Record<string, string>;
   copy: { zh: Record<string, string> };
   revisions: string[];
 };
@@ -55,7 +56,7 @@ async function pick(app: App, section: string) {
 test("the page opens on the behaviour with the switch over it, and one tab shows one part", async () => {
   const app = await page();
   await app.waitFor("id:interface-enabled-toggle");
-  for (const section of ["behaviour", "tokens", "copy", "history"]) expect(app.shows(`id:interface-tab-${section}`)).toBe(true);
+  for (const section of ["behaviour", "style", "tokens", "copy", "history"]) expect(app.shows(`id:interface-tab-${section}`)).toBe(true);
   expect(app.texts()).toContain(t.ui.enabled);
   expect(app.shows("id:interface-behaviour")).toBe(true);
   expect(app.shows("id:interface-tokens")).toBe(false);
@@ -70,6 +71,34 @@ test("the page opens on the behaviour with the switch over it, and one tab shows
   await app.waitFor("id:interface-history");
   expect(app.shows("id:interface-reports")).toBe(true);
   expect(app.shows("id:interface-enabled-toggle")).toBe(true);
+});
+
+test("the style choices change the profile the daemon keeps, the default takes one out, and the tab counts them", async () => {
+  const app = await page();
+  await pick(app, "style");
+  await app.waitFor("id:interface-style");
+  expect(app.shows("id:style-needs-update")).toBe(false);
+  for (const key of ["radius", "elevation", "chat_width", "font"]) expect(app.shows(`id:style-${key}`)).toBe(true);
+  expect(app.texts()).toContain(t.ui.style.font.hint);
+  await app.press("id:style-radius-round");
+  await until(app, (p) => p.style?.radius === "round");
+  await app.press("id:style-elevation-flat");
+  await app.press("id:style-chat_width-full");
+  await app.press("id:style-font-serif");
+  await until(app, (p) => JSON.stringify(p.style) === JSON.stringify({ radius: "round", elevation: "flat", chat_width: "full", font: "serif" }));
+  await app.waitUntil(() => app.texts().includes("4"));
+  await app.press("id:style-radius-default");
+  await until(app, (p) => p.style?.radius === undefined && p.style?.font === "serif");
+});
+
+test("putting everything back clears the style too", async () => {
+  const app = await page({}, ["id:seed-style"]);
+  expect((await read(app)).style).toEqual({ radius: "sharp" });
+  await pick(app, "history");
+  await app.waitFor("id:interface-reset");
+  await app.press("id:interface-reset");
+  await app.press("id:interface-reset-confirm");
+  await until(app, (p) => JSON.stringify(p.style) === "{}");
 });
 
 test("the enabled switch and the behaviour choices change the profile the daemon keeps", async () => {

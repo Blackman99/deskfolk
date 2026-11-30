@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Style choices for the look as a whole
+
+- Settings › Interface has a Style page with four fixed choices: corners (sharper or rounder; pills and circles stay), shadows (flat turns them into hairline edges, keeping the current pane's lift, the drag shadow and focus rings), the conversation's width (narrow, wide or full on a wide pane; left out on a phone) and the font (the system's rounded or serif cut, on macOS and iOS only). Each shows at once in every window and pauses with the rest of your interface. A Bot sets them with `style` in `edit_interface` and is pointed there when it reaches for a token like `--font`. A runtime from before this says on the Style page that it needs an update (ADR 0117 decision 7).
+
 ### Pictures in GitHub issues and PRs show
 
 - In the Git pane's GitHub view, pictures in an issue's or PR's body and comments (screenshots uploaded to GitHub, in `<img>` tags or `![]()`) now show, at column width with their proportions kept. Before, they never loaded and left a large empty box that pushed the rest of the text out of sight. The runtime reads them, so they show on the phone's page and over the remote link too. It reads only GitHub's own picture hosts and sends no sign-in; a picture from another site, or a private repository's picture that needs your sign-in, shows as a line saying it could not be shown, and pressing it opens it in the browser. Pressing a picture opens it in the browser too. Needs the runtime restarted once to take effect.

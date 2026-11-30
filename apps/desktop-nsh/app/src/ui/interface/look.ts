@@ -10,12 +10,15 @@
  * - what it found (ADR 0117): the profile's tokens that did not take, each with why; and from a
  *   desktop window the catalog, the tokens a profile can set here and the app's words, so a Bot's
  *   `describe_interface` reads what this app really takes. No stylesheet is applied, so nothing is
- *   ever unmatched or dropped.
+ *   ever unmatched or dropped. A style that cannot take here is said the same way: the rounded and
+ *   serif fonts are the system's own cuts, which only Apple's platforms have (`style.font: serif
+ *   (not on this platform)`).
  *
  * `wireInterfaceHere` is the shell's hook-up (`shell-state.ts`), and a story's: the mirror's
  * `wireInterface` with this look, plus the bindings that live with the component that calls it.
  */
-import { colorScheme, effect, keymap, untracked } from "nsh";
+import { colorScheme, effect, keymap, platform, untracked } from "nsh";
+import type { InterfaceProfile } from "@real-bot/protocol";
 import { COPY, copyLeaves } from "../../m/copy.ts";
 import type { InterfaceLook } from "../../m/interface/controller.svelte.ts";
 import { surfaceOf } from "../../m/interface/apply.ts";
@@ -23,7 +26,7 @@ import { wireInterface } from "../../m/interface/wire.svelte.ts";
 import { NARROW_MAX_WIDTH } from "../../m/workbench/surface.ts";
 import { widthAtMost } from "../../platform/viewport";
 import { floorsHiddenByProfile, onFloorsMoved } from "./floor";
-import { catalogTokens, paintProfile, themeOutcome } from "./theme";
+import { catalogTokens, paintProfile, styleFontsHere, themeOutcome } from "./theme";
 
 /**
  * The profile's tokens that did not take in the last paint, as `light:--font (not used here)`: a
@@ -35,6 +38,13 @@ export function tokensNotTaken(on: boolean): string[] {
   return [...outcome.notHere.map((key) => `${key} (not used here)`), ...outcome.unread.map((key) => `${key} (value not read)`)];
 }
 
+/** The styles that cannot take on this platform, worded as the tokens that did not take are. */
+export function stylesNotTaken(profile: InterfaceProfile, on: boolean, os: string = platform.os): string[] {
+  if (!on) return [];
+  const font = profile.style?.font;
+  return font && !styleFontsHere(os) ? [`style.font: ${font} (not on this platform)`] : [];
+}
+
 type Hooks = Parameters<InterfaceLook["start"]>[0];
 
 let hooks: Hooks | null = null;
@@ -44,7 +54,7 @@ const surfaceNow = () => surfaceOf(widthAtMost(NARROW_MAX_WIDTH));
 export const nshLook: InterfaceLook = {
   paint: (profile, on) => void paintProfile(profile, on),
   floorsHidden: () => floorsHiddenByProfile(),
-  found: (_profile, on) => ({ unmatched: [], dropped: 0, bad_tokens: tokensNotTaken(on) }),
+  found: (profile, on) => ({ unmatched: [], dropped: 0, bad_tokens: [...tokensNotTaken(on), ...stylesNotTaken(profile, on)] }),
   catalog: (appVersion) => ({ app_version: appVersion, tokens: catalogTokens(), copy: { zh: copyLeaves(COPY.zh), en: copyLeaves(COPY.en) } }),
   start(next) {
     hooks = next;

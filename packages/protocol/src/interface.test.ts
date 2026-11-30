@@ -117,13 +117,35 @@ describe("interface profile (ADR 0106)", () => {
 
   test("a stored profile is read leniently", () => {
     const read = normalizeInterfaceProfile({ enabled: false, tokens: { light: { "--accent": "red", nope: "x" } }, behaviour: { motion: "reduce", send_key: "space" }, css: "@import x;" });
-    expect(read).toEqual({ enabled: false, tokens: { light: { "--accent": "red" }, dark: {} }, behaviour: { motion: "reduce" }, css: "", copy: { zh: {}, en: {} } });
+    expect(read).toEqual({ enabled: false, tokens: { light: { "--accent": "red" }, dark: {} }, style: {}, behaviour: { motion: "reduce" }, css: "", copy: { zh: {}, en: {} } });
   });
 
   test("what changed reads in a few words", () => {
     const before = { profile: emptyInterfaceProfile(), theme: "system" as const, locale: "zh" as const };
     const after = { profile: applyInterfacePatch(before.profile, { tokens: { light: { "--accent": "red" } }, behaviour: { time_format: "12h" } }), theme: "dark" as const, locale: "zh" as const };
     expect(interfaceChanges(before, after)).toEqual(["theme: dark", "light --accent: red", "time_format: \"12h\""]);
+  });
+
+  test("a style is a closed choice; its default and null take it out (ADR 0117 decision 7)", () => {
+    let profile = applyInterfacePatch(emptyInterfaceProfile(), { style: { radius: "round", elevation: "flat", chat_width: "wide", font: "serif" } });
+    expect(profile.style).toEqual({ radius: "round", elevation: "flat", chat_width: "wide", font: "serif" });
+    profile = applyInterfacePatch(profile, { style: { radius: "default", font: null } });
+    expect(profile.style).toEqual({ elevation: "flat", chat_width: "wide" });
+    expect(patchError(() => applyInterfacePatch(profile, { style: { radius: "pill" } })).message).toContain("style.radius must be one of default, sharp, round");
+    expect(patchError(() => applyInterfacePatch(profile, { style: { density: "compact" } })).message).toContain("not on the list");
+    expect(patchError(() => applyInterfacePatch(profile, { style: "flat" })).code).toBe("invalid_args");
+    expect(applyInterfacePatch(profile, { reset: ["style"] }).style).toEqual({});
+  });
+
+  test("a profile from before the style layer reads, patches and compares as having none", () => {
+    const old = { enabled: true, tokens: { light: {}, dark: {} }, behaviour: {}, css: "", copy: { zh: {}, en: {} } };
+    expect(normalizeInterfaceProfile(old).style).toEqual({});
+    expect(normalizeInterfaceProfile({ ...old, style: { radius: "pill", font: "serif", chat_width: "default" } }).style).toEqual({ font: "serif" });
+    expect(applyInterfacePatch(old as never, { style: { chat_width: "full" } }).style).toEqual({ chat_width: "full" });
+    const before = { profile: old as never, theme: "system" as const, locale: "zh" as const };
+    const after = { profile: applyInterfacePatch(old as never, { style: { elevation: "flat" } }), theme: "system" as const, locale: "zh" as const };
+    expect(interfaceChanges(before, after)).toEqual(["style elevation: flat"]);
+    expect(interfaceChanges(after, before)).toEqual(["style elevation: default"]);
   });
 
   test("hooks and floors have unique names", () => {

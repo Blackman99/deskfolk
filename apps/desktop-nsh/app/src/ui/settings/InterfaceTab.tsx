@@ -20,6 +20,7 @@ import { Clipboard, Scroll, signal, Text, View, type JSX, type ScrollRef } from 
 import type { InterfaceBehaviour } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
 import { escapeKeyLabel, interfaceController } from "../../m/interface/controller.svelte.ts";
+import { keepsStyle } from "../../m/interface/apply.ts";
 import type { Snapshot } from "../../m/snapshot.ts";
 import { editInterfaceOrToast } from "../../m/settings/interface-edit.ts";
 import { Button } from "../Button";
@@ -31,6 +32,7 @@ import { InterfaceBehaviourCard } from "./InterfaceBehaviourCard";
 import { InterfaceCopyCard } from "./InterfaceCopyCard";
 import { InterfaceHistoryCard } from "./InterfaceHistoryCard";
 import { InterfaceReportsCard } from "./InterfaceReportsCard";
+import { InterfaceStyleCard } from "./InterfaceStyleCard";
 import { InterfaceTokensCard } from "./InterfaceTokensCard";
 import { revisionWhen, revisionWho } from "./interface-history";
 import { SettingsCard } from "./SettingsCard";
@@ -38,8 +40,8 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSectionList } from "./SettingsSectionList";
 import { SettingsSectionTabs } from "./SettingsSectionTabs";
 
-export type InterfaceSection = "behaviour" | "tokens" | "copy" | "history";
-const SECTIONS: readonly InterfaceSection[] = ["behaviour", "tokens", "copy", "history"];
+export type InterfaceSection = "behaviour" | "style" | "tokens" | "copy" | "history";
+const SECTIONS: readonly InterfaceSection[] = ["behaviour", "style", "tokens", "copy", "history"];
 
 export type InterfaceTabController = { sectionTitle(): string | null; backFromSection(): boolean };
 
@@ -91,7 +93,8 @@ export function InterfaceTab(props: {
     const state = iface();
     return state ? Object.keys(state.profile.copy[props.locale] ?? {}).length : 0;
   };
-  const count = (of: InterfaceSection) => (of === "tokens" ? tokenCount() : of === "copy" ? wordCount() : 0);
+  const styleCount = () => Object.keys(iface()?.profile.style ?? {}).length;
+  const count = (of: InterfaceSection) => (of === "tokens" ? tokenCount() : of === "copy" ? wordCount() : of === "style" ? styleCount() : 0);
   const changed = (n: number) => c().summary.changed.replace("{n}", String(n));
 
   /** What a part holds, under its name on the phone's list. */
@@ -102,6 +105,7 @@ export function InterfaceTab(props: {
       const n = behaviourChanged(state.profile.behaviour);
       return n === 0 ? c().summary.allDefault : changed(n);
     }
+    if (of === "style") return styleCount() === 0 ? c().summary.allDefault : changed(styleCount());
     if (of === "tokens") return tokenCount() === 0 ? c().tokens.empty : changed(tokenCount());
     if (of === "copy") return wordCount() === 0 ? c().copyWords.empty : changed(wordCount());
     const latest = state.recent[0];
@@ -127,12 +131,13 @@ export function InterfaceTab(props: {
 
   async function resetAll(): Promise<void> {
     confirmingReset.set(false);
-    await editInterfaceOrToast(runtime, { reset: ["tokens", "behaviour", "css", "copy"] });
+    // A runtime older than the style layer refuses a reset naming it.
+    await editInterfaceOrToast(runtime, { reset: keepsStyle(iface()) ? ["tokens", "style", "behaviour", "css", "copy"] : ["tokens", "behaviour", "css", "copy"] });
   }
 
   const icon = (of: InterfaceSection, size: number, active = false) => (
     <Icon
-      name={of === "behaviour" ? "pointer" : of === "tokens" ? "tag" : of === "copy" ? "type" : "history"}
+      name={of === "behaviour" ? "pointer" : of === "style" ? "layout" : of === "tokens" ? "tag" : of === "copy" ? "type" : "history"}
       size={size >= 18 ? 20 : 16}
       class={active ? "tint-brand" : "tint-ink-muted"}
     />
@@ -225,6 +230,9 @@ export function InterfaceTab(props: {
                 <If when={picked() === "behaviour"}>
                   <If when={!narrow()}>{intro()}</If>
                   <InterfaceBehaviourCard behaviour={iface()!.profile.behaviour} phone={props.phone ?? false} />
+                </If>
+                <If when={picked() === "style"}>
+                  <InterfaceStyleCard style={iface()!.profile.style} keeps={keepsStyle(iface())} phone={props.phone ?? false} />
                 </If>
                 <If when={picked() === "tokens"}>
                   <InterfaceTokensCard tokens={iface()!.profile.tokens} />

@@ -126,6 +126,39 @@ test("the Bot's change applies at once under auto, waits on a ui-edit card under
   expect((await runCollabTool(ctx, "describe_interface", {})).ok).toBe(true);
 });
 
+test("style is a layer of fixed choices a Bot reads and sets, and the card names what it changes (ADR 0117 decision 7)", async () => {
+  const { store, ctx } = setup();
+  const read = await runCollabTool(ctx, "describe_interface", {});
+  expect(read.data!.style).toEqual({});
+  const list = read.data!.style_list as Array<{ key: string; values: string[]; default: string }>;
+  expect(list.map((row) => row.key)).toEqual(["radius", "elevation", "chat_width", "font"]);
+  expect(list.find((row) => row.key === "font")).toMatchObject({ values: ["system", "rounded", "serif"], default: "system" });
+
+  const done = await runCollabTool(ctx, "edit_interface", { reason: "rounder and wider", style: { radius: "round", chat_width: "wide" } });
+  expect(done.ok).toBe(true);
+  expect(done.data!.changes).toEqual(["style radius: round", "style chat_width: wide"]);
+  expect(store.interfaceRecord().profile.style).toEqual({ radius: "round", chat_width: "wide" });
+  expect((await runCollabTool(ctx, "edit_interface", { reason: "again", style: { radius: "round" } })).error?.code).toBe("no_change");
+  expect((await runCollabTool(ctx, "edit_interface", { reason: "x", style: { radius: "pill" } })).error?.code).toBe("invalid_args");
+  // The default takes a choice out, as null does.
+  expect((await runCollabTool(ctx, "edit_interface", { reason: "default corners", style: { radius: "default" } })).ok).toBe(true);
+  expect(store.interfaceRecord().profile.style).toEqual({ chat_width: "wide" });
+
+  store.patchSettingsSync({ permission_mode: "ask_first" });
+  const asked = await runCollabTool(ctx, "edit_interface", { reason: "serif please", style: { font: "serif" } });
+  expect(asked.waitApproval!.summary.split("\n").slice(0, 3)).toEqual(["改界面", "理由：serif please", "- style font: serif"]);
+  expect((await asked.waitApproval!.run()).ok).toBe(true);
+  expect(store.interfaceRecord().profile.style).toEqual({ chat_width: "wide", font: "serif" });
+
+  // Reset takes the layer back; undo brings it again.
+  store.patchSettingsSync({ permission_mode: "auto" });
+  const reset = await runCollabTool(ctx, "edit_interface", { reason: "back to the app's own", reset: ["style"] });
+  expect(reset.ok).toBe(true);
+  expect(store.interfaceRecord().profile.style).toEqual({});
+  store.undoInterfaceRevision(store.listInterfaceRevisions()[0]!.id);
+  expect(store.interfaceRecord().profile.style).toEqual({ chat_width: "wide", font: "serif" });
+});
+
 test("describe_interface shows the lists, what windows found, and finds tokens and words", async () => {
   const { store, ctx } = setup();
   store.noteInterfaceWindow({
@@ -152,10 +185,12 @@ test("a token the app has no place for is said at once; a stylesheet saved befor
   const font = await runCollabTool(ctx, "edit_interface", { reason: "a serif font and a purple accent", tokens: { both: { "--font": "Georgia, serif", "--accent": "#7c3aed" } } });
   expect(font.ok).toBe(true);
   expect(font.data!.not_taken).toEqual(["--font"]);
+  expect(String(font.data!.style_instead)).toContain("style.font");
   expect(String(font.data!.warning)).toContain("--font");
   expect(String(font.data!.warning)).not.toContain("--accent");
   const accent = await runCollabTool(ctx, "edit_interface", { reason: "teal again", tokens: { both: { "--accent": "#0f766e" } } });
   expect(accent.data!.warning).toBeUndefined();
+  expect(accent.data!.style_instead).toBeUndefined();
 
   // As an earlier version left it: the profile row holds a stylesheet.
   const profile = { ...store.interfaceRecord().profile, css: "a { color: red; }" };

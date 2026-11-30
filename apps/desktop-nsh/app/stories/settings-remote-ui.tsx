@@ -77,8 +77,8 @@ export default function SettingsRemoteUi() {
     profileText.set("");
     const state = await runtime.client?.getInterface();
     if (!state) return;
-    const { css, behaviour, tokens, copy: words, enabled } = state.profile;
-    profileText.set(JSON.stringify({ css, behaviour, tokens, copy: words, enabled, revisions: state.recent.map((head) => head.id) }));
+    const { css, behaviour, tokens, copy: words, enabled, style } = state.profile;
+    profileText.set(JSON.stringify({ css, behaviour, tokens, style, copy: words, enabled, revisions: state.recent.map((head) => head.id) }));
   };
 
   async function connectRelay(): Promise<void> {
@@ -144,7 +144,8 @@ export default function SettingsRemoteUi() {
         <Chip id="mock-failed" label="failed" onPress={pairing({ phase: "failed", error: "expired" })} />
         <Chip id="mock-windows" label="windows" onPress={() => windows.set(!windows())} />
         <Chip id="mock-linux" label="linux" onPress={() => linux.set(!linux())} />
-        <Chip id="seed-reset" label="reset" onPress={edit({ reset: ["tokens", "behaviour", "css", "copy"], enabled: true })} />
+        <Chip id="seed-reset" label="reset" onPress={edit({ reset: ["tokens", "style", "behaviour", "css", "copy"], enabled: true })} />
+        <Chip id="seed-style" label="style" onPress={edit({ style: { radius: "sharp" } })} />
         <Chip id="seed-copy" label="copy" onPress={edit({ copy: { zh: { "composer.send": "发出去" } } })} />
         <Chip id="seed-motion" label="motion" onPress={edit({ behaviour: { motion: "reduce" }, tokens: { light: { "--accent": "red" } } })} />
         <Chip id="seed-css-refused" label="css" onPress={() => void edit({ css: { set: ".bot { color: blue }" } })().catch(() => {})} />

@@ -5,13 +5,34 @@
  * `--accent` is `brand` and `--muted` is `ink-muted` (NSH's own `accent` / `muted` mean other things).
  */
 import { colorScheme, platform, token, type ViewStyle } from "nsh";
+import { interfaceStyle } from "../m/interface/style.svelte.ts";
 import { SHADOWS } from "./shadows.generated";
 
 export type ShadowName = keyof (typeof SHADOWS)["light"];
 
-/** A shadow of the current look, for `style={{ boxShadow: shadow("menu") }}`. Reactive. */
+/**
+ * The shadows a flat style keeps (ADR 0117 decision 7): they say something, not just lift. The
+ * focus rings say where focus is, `drag` what is being dragged, and `pane` / `pane-flat` /
+ * `pane-lift` which workbench pane is the current one (its card stands up, the others lie flat).
+ */
+const STATE_SHADOWS: ReadonlySet<ShadowName> = new Set(["focus-ring", "field-focus-ring", "drag", "pane", "pane-flat", "pane-lift"]);
+/** What floats over the page (menus, dialogs, sheets, a focused float): a flat style gives them a firmer edge than what rests on it. */
+const FLOATING_SHADOWS: ReadonlySet<ShadowName> = new Set(["lg", "menu", "dialog", "sheet", "sheet-end"]);
+
+/** A shadow under the flat style: the hairline of a resting pane, a firmer one for what floats. */
+function flatShadow(look: "light" | "dark", name: ShadowName): string {
+  const hairline = SHADOWS[look]["pane-flat"];
+  return FLOATING_SHADOWS.has(name) ? hairline.replace(/0\.5px/, "1px") : hairline;
+}
+
+/**
+ * A shadow of the current look, for `style={{ boxShadow: shadow("menu") }}`. Under your interface's
+ * flat style it is an edge instead, except the shadows that show state. Reactive.
+ */
 export function shadow(name: ShadowName): string {
-  return SHADOWS[colorScheme() === "dark" ? "dark" : "light"][name];
+  const look = colorScheme() === "dark" ? "dark" : "light";
+  if (interfaceStyle().elevation === "flat" && !STATE_SHADOWS.has(name)) return flatShadow(look, name);
+  return SHADOWS[look][name];
 }
 
 /**

@@ -2,7 +2,7 @@ import "../../platform/install";
 import { afterEach, describe, expect, test } from "nsh/test";
 import { COPY, copyFor, copyLeaves, copyOverrideProblem, withCopyOverrides } from "../copy.ts";
 import { formatFullTimestamp, formatMessageTime } from "../chat/chat-view.ts";
-import { followingAccent, surfaceOf } from "./apply.ts";
+import { followingAccent, keepsStyle, surfaceOf } from "./apply.ts";
 import { interfaceBehaviour, setInterfaceBehaviour } from "./behaviour.svelte.ts";
 
 afterEach(() => {
@@ -14,6 +14,14 @@ describe("the profile's tokens (ADR 0106)", () => {
     expect(followingAccent({ "--bg": "#fff" }, "light")).toEqual({ "--bg": "#fff" });
     expect(followingAccent({ "--accent": "#0b7fc4" }, "light")).toEqual({ "--accent": "#0b7fc4", "--you": "var(--accent)", "--you-text": "var(--on-accent)" });
     expect(followingAccent({ "--accent": "#4db8ff", "--you": "#123456" }, "dark")).toEqual({ "--accent": "#4db8ff", "--you": "#123456" });
+  });
+
+  test("a daemon keeps the style layer when its profile has one (ADR 0117 decision 7)", () => {
+    const profile = { enabled: true, tokens: { light: {}, dark: {} }, behaviour: {}, css: "", copy: { zh: {}, en: {} } };
+    const state = { profile, revision: 0, revision_id: null, recent: [] };
+    expect(keepsStyle(null)).toBe(false);
+    expect(keepsStyle(state)).toBe(false);
+    expect(keepsStyle({ ...state, profile: { ...profile, style: {} } })).toBe(true);
   });
 
   test("the surface a stylesheet is told it is on", () => {

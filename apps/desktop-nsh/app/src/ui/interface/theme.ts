@@ -14,10 +14,14 @@
  * value, or drops the token and every class naming it — so each is read by the engine first, under
  * a name of its own, and left out when it does not come back as the kind the app's token is. Values
  * naming each other in a ring are left out too (NSH refuses the whole theme for one).
+ *
+ * The profile's style (ADR 0117 decision 7) goes in under the tokens: the corners scale the radius
+ * tokens and NSH's own `radius`, the font is the theme's `font-sans`. Its values are the app's own,
+ * known to read, so they are not probed; a token the profile sets by name still wins over them.
  */
-import { batch, colorScheme, signal, token, untracked } from "nsh";
+import { batch, colorScheme, platform, signal, token, untracked } from "nsh";
 import { setup } from "nsh:rt";
-import type { InterfaceProfile } from "@real-bot/protocol";
+import type { InterfaceProfile, InterfaceStyle } from "@real-bot/protocol";
 import { followingAccent } from "../../m/interface/apply.ts";
 import appTheme from "../../../theme.json";
 
@@ -86,7 +90,7 @@ function builtins(t: Vars): Vars {
  * Tokens `theme.json` carries that nothing in the native app reads (ADR 0117): the fonts, the type
  * sizes and the conversation's width come from `tokens.css`, but the views name sizes and widths in
  * their classes. Set, they would change nothing, so a profile's are reported as not here and the
- * catalog leaves them out.
+ * catalog leaves them out. The font as a whole is a style choice instead (`styleVars`).
  */
 const NOT_READ = /^(font|mono|text-(display|title|heading|body|small|caption|micro)|chat-max-width)$/;
 
@@ -123,15 +127,60 @@ export type ThemeOutcome = {
   unread: string[];
 };
 
-/** The theme `entries` make: the app's, the entries over it, NSH's own worked out again. */
-export function themeWith(entries: readonly Entry[]): ThemeFile {
+/**
+ * The corners of each radius choice, in px, by the theme's names (the app's own are `tokens.css`'s:
+ * xs 4 … xl 18). Pills (`radius-full`) and circles (`radius-ball`) stay as they are. Sharp keeps a
+ * corner on everything (2 px at least) so a box still reads as drawn on purpose.
+ */
+const RADII: Record<NonNullable<InterfaceStyle["radius"]>, Vars> = {
+  sharp: {
+    radius: "4px", "radius-xs": "2px", "radius-sm": "2px", "radius-control-xs": "2px", "radius-control-sm": "3px", "radius-control": "3px",
+    "radius-pill-group": "4px", "radius-md": "4px", "radius-card-sm": "5px", "radius-lg": "6px", "radius-bubble": "6px", "radius-xl": "7px",
+  },
+  round: {
+    radius: "15px", "radius-xs": "6px", "radius-sm": "9px", "radius-control-xs": "9px", "radius-control-sm": "10px", "radius-control": "12px",
+    "radius-pill-group": "14px", "radius-md": "15px", "radius-card-sm": "18px", "radius-lg": "21px", "radius-bubble": "24px", "radius-xl": "27px",
+  },
+};
+
+/**
+ * The theme's `font-sans` of each font choice: the system's rounded and serif cuts, by the names
+ * Apple's platforms give them. NSH's theme keeps only a list's first family, and drops a generic one
+ * (`serif`, `system-ui`) as the system font, so `serif` itself would change nothing; `ui-rounded` it
+ * keeps. Elsewhere neither cut exists: the font is left alone and the window says so (`look.ts`).
+ */
+const FONTS: Record<NonNullable<InterfaceStyle["font"]>, string> = {
+  rounded: "ui-rounded",
+  serif: ".AppleSystemUIFontSerif",
+};
+
+/** Whether the platform has the system's rounded and serif cuts the font choices name. */
+export function styleFontsHere(os: string = platform.os): boolean {
+  return os === "macos" || os === "ios";
+}
+
+/** What a style puts in the theme: NSH's own `radius` and the fonts beside the radius tokens (light; dark reads light's). */
+export function styleVars(style: InterfaceStyle | undefined, os: string = platform.os): { theme: Vars; light: Vars } {
+  const theme: Vars = {};
+  const light: Vars = {};
+  const radii = style?.radius ? RADII[style.radius] : undefined;
+  if (radii) {
+    for (const [name, value] of Object.entries(radii)) (name === "radius" ? theme : light)[name] = value;
+  }
+  if (style?.font && styleFontsHere(os)) theme["font-sans"] = FONTS[style.font];
+  return { theme, light };
+}
+
+/** The theme `entries` make: the app's, the style and the entries over it, NSH's own worked out again. */
+export function themeWith(entries: readonly Entry[], style?: InterfaceStyle): ThemeFile {
   const { theme, light: appLight, dark: appDark } = APP_THEME.cssVars;
-  const light: Vars = { ...appLight };
+  const styled = styleVars(style);
+  const light: Vars = { ...appLight, ...styled.light };
   const dark: Vars = { ...appDark };
   for (const entry of entries) (entry.look === "light" ? light : dark)[entry.name] = entry.value;
   return {
     cssVars: {
-      theme: { ...theme },
+      theme: { ...theme, ...styled.theme },
       light: { ...light, ...builtins(light) },
       dark: { ...dark, ...builtins({ ...light, ...dark }) },
     },
@@ -228,14 +277,14 @@ export function paintProfile(profile: InterfaceProfile | null, on = true): Theme
       const probed = entries.length > 0;
       const good = probed ? readable(entries) : [];
       // Rings: every name the profile sets, followed through its look's `var()`s (dark falls back to light).
-      const file = themeWith(good);
+      const file = themeWith(good, profile.style);
       const ringed = new Set<string>();
       for (const look of ["light", "dark"] as const) {
         const vars = look === "light" ? file.cssVars.light : { ...file.cssVars.light, ...file.cssVars.dark };
         for (const name of inRings(vars, good.filter((e) => e.look === look).map((e) => e.name))) ringed.add(`${look}:${name}`);
       }
       const kept = good.filter((e) => !ringed.has(`${e.look}:${e.name}`));
-      const json = JSON.stringify(kept.length === good.length ? file : themeWith(kept));
+      const json = JSON.stringify(kept.length === good.length ? file : themeWith(kept, profile.style));
       // After a probe the probe's theme is in force, so the real one goes in even when unchanged.
       if (probed || json !== current) put((current = json));
       // NSH refuses a whole theme it cannot read and keeps the last: the probes still answering means it did.

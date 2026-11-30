@@ -23,6 +23,7 @@ import { TranscriptUserGroup } from "./TranscriptUserGroup";
 import type { MessageMenuHandler } from "./transcript-parts";
 import type { StageContext } from "./stage-context";
 import type { StageRow } from "./stage-rows";
+import { chatColumnStyle } from "./chat-width";
 
 /** What the Bots asked of each other in a Bot↔Bot direct, and a retry when the thread did not load. */
 export function DelegationBlock(props: {
@@ -33,7 +34,7 @@ export function DelegationBlock(props: {
   const t = () => copy();
   const failed = () => Boolean(runtime.delegationLoadError[props.session.id]);
   return (
-    <View testID="delegations" class="w-full max-w-[800px] self-center">
+    <View testID="delegations" class="w-full self-center" style={chatColumnStyle(800)}>
       <DelegationRecords records={props.ctx.delegations()} botsById={props.ctx.botsById()} onOpenArtifact={props.onOpenArtifact} />
       <If when={failed()}>
         <View role="text" testID="delegation-load-error" class="flex-row items-center gap-2 my-2">
@@ -65,7 +66,7 @@ export function HistoryLoading() {
     <View class="rounded-(--radius-sm) bg-line" style={{ width: width as never, height, opacity: shimmer.opacity }} />
   );
   return (
-    <View testID="history-loading" role="text" class="w-full max-w-[800px] self-center gap-9 py-10 px-6">
+    <View testID="history-loading" role="text" class="w-full self-center gap-9 py-10 px-6" style={chatColumnStyle(800)}>
       <Each of={[0.9, 0.62]}>
         {(width: () => number) => (
           <View accessible={false} class="flex-row gap-3">
@@ -142,7 +143,7 @@ export function StageRowView(props: {
       </If>
       <If when={group()}>
         {(g: () => Extract<StageRow, { kind: "group" }>) => (
-          <View testID={`row-${g().id}`} class="w-full max-w-[800px] self-center">
+          <View testID={`row-${g().id}`} class="w-full self-center" style={chatColumnStyle(800)}>
             <If when={g().date}>{(at: () => string) => <DateDivider at={at()} locale={props.stage.locale} />}</If>
             <If when={g().fresh}>
               <NewDivider />

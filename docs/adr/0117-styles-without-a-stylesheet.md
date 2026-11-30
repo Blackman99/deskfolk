@@ -140,3 +140,27 @@ A Bot would say "done" and nothing changed, the opposite of the app holding work
   - NSH never calls `setAppVersion`, so the app version in reports, the catalog and revisions is still `null`;
   - the `ui()` hooks are still in place and do nothing;
   - `m/interface/floor.ts` still holds the floor check from the web page, which read the DOM.
+
+## 补记 2026-12-01：第二步做了 / Addendum 2026-12-01: step 2 built
+
+决定 7 的第一批四个样式选项做了。和决定写的不一样的地方，以及为什么：
+
+- **默认值不存。** 方案里多了 `style`；设成默认值和给 `null` 一样，是把那一项拿掉。协议里 `InterfaceProfile.style` 是可选的：旧版本的方案、修改记录和旧运行时发来的快照都没有它，读的时候当空的。
+- **圆角**按比例换主题的圆角令牌和 NSH 自己的 `radius`（sharp 约 0.4 倍、至少 2 px，round 约 1.5 倍）；`radius-full` 和 `radius-ball` 不动，胶囊和圆形还是圆的。样式先铺，你按名字设的圆角令牌叠在上面，所以照样优先。
+- **扁平阴影**改 `styles.ts` 的 `shadow()` 一处：阴影换成静止窗格那条细边线，浮在上面的（`lg`、菜单、弹窗、底部面板）边线是 1 pt。表示状态的不动：焦点环、拖动的阴影、工作台的 `pane` / `pane-flat` / `pane-lift`（当前窗格靠「抬起」认出来，见窗格焦点那一轮的决定）。
+- **对话宽度**接到 `Composer`、`project-chat-composer`、`ProjectChat` 和 `stage-parts` 的六处：窄少 120、宽多 240、铺满不设上限，原来的 760 / 800 不变。`ProjectPlanCard` 的 `READING_WIDTH`（760）没接：那是全屏看计划时的阅读宽度，不是对话的栏宽。手机上的设置页不列这一项。
+- **字体只在 macOS 和 iOS 上。** NSH 的主题只认 `font-sans` 列表里的第一个族名，而且把 `serif`、`system-ui` 这类通用名当成系统字体丢掉，所以写 `serif` 什么都不变。圆体用 `ui-rounded`（NSH 认它），衬线体用 `.AppleSystemUIFontSerif`（系统的 New York，中文回落到宋体类）。别的平台没有这两种切法：不写进主题，窗口回报 `style.font: serif (not on this platform)`，Bot 从 `describe_interface` 看得到。圆体只改拉丁字母和数字，中文还是苹方。
+- **等宽字体没做。** 各平台系统的等宽字体（SF Mono、Consolas、DejaVu Sans Mono）已经是那个平台上最合适的；另给的几种都是某个平台才装的，固定选项在多数平台上会没变化，违反「每个值都看得出变化」。
+- **旧运行时。** 新的界面对着旧运行时：快照里的方案没有 `style`，样式页只说要更新运行时，「全部恢复默认」不带 `style`（旧运行时会拒绝整个补丁）。
+- **Bot 走错路时指一下。** Bot 设 `--font`、`--mono`、`--chat-max-width`、`--shadow-*` 这类目录里没有的令牌，结果除了 `not_taken` 还带一句 `style_instead`。
+
+Decision 7's first four style choices are built. Where they differ from the decision, and why:
+
+- **The default is not stored.** The profile gains `style`; setting a choice to its default does what `null` does and takes it out. `InterfaceProfile.style` is optional in the protocol: older profiles, revisions, and snapshots from an older runtime have none, and it reads as empty.
+- **Corners** scale the theme's radius tokens and NSH's own `radius` (sharp about 0.4×, 2 px at least; round about 1.5×); `radius-full` and `radius-ball` stay, so pills and circles stay round. The style goes in first and a radius token you set by name goes over it, so it still wins.
+- **Flat shadows** change `shadow()` in `styles.ts`, one place: a shadow becomes the resting pane's hairline, and what floats (`lg`, menus, dialogs, sheets) gets a 1 pt edge. The shadows that show state stay: focus rings, the drag shadow, and the workbench's `pane` / `pane-flat` / `pane-lift` (the current pane is told by its lift, as the pane-focus round decided).
+- **The conversation's width** reaches the six places in `Composer`, `project-chat-composer`, `ProjectChat` and `stage-parts`: narrow takes 120 off, wide adds 240, full sets no limit, and the 760 / 800 stay the default. `ProjectPlanCard`'s `READING_WIDTH` (760) is left alone: it is the reading width of a plan shown full screen, not the conversation's column. The phone's Settings leave the choice out.
+- **The font is macOS and iOS only.** NSH's theme takes only the first family of `font-sans`, and drops a generic one (`serif`, `system-ui`) as the system font, so `serif` would change nothing. Rounded is `ui-rounded` (which NSH takes) and serif `.AppleSystemUIFontSerif` (the system's New York, Chinese falling back to a Song face). Other platforms have neither cut: nothing goes into their theme, and the window reports `style.font: serif (not on this platform)`, which a Bot reads in `describe_interface`. Rounded changes Latin letters and digits; Chinese stays in PingFang.
+- **No monospaced choice.** Each platform's own monospaced font (SF Mono, Consolas, DejaVu Sans Mono) is already its best; the alternatives are installed on one platform each, so a fixed choice would change nothing on most, against "every value visibly changes something".
+- **An older runtime.** The new app against an older runtime: its profile has no `style`, the Style page only says to update the runtime, and "Put everything back" leaves `style` out (the older runtime would refuse the whole patch).
+- **A Bot on the wrong road is pointed back.** A Bot setting a token the catalog lacks such as `--font`, `--mono`, `--chat-max-width` or `--shadow-*` gets `style_instead` beside `not_taken`.

@@ -12,6 +12,7 @@ import {
   INTERFACE_OPEN_KINDS,
   INTERFACE_OPEN_PLACEMENTS,
   INTERFACE_REASON_MAX,
+  INTERFACE_STYLE_SPECS,
   interfaceChanges,
   UI_FLOORS,
   type InterfacePatch,
@@ -26,7 +27,9 @@ import { changeVerdict } from "./guards";
 const FOUND_MAX = 30;
 const RECENT_SHOWN = 5;
 const SUMMARY_LINES = 40;
-const PATCH_KEYS = ["enabled", "tokens", "behaviour", "css", "copy", "reset", "theme", "locale"] as const;
+/** Tokens a Bot may reach for when what it wants is a style (ADR 0117 decision 7). */
+const STYLE_TOKENS = /^--(font|mono|chat-max-width|shadow)(-|$)/;
+const PATCH_KEYS = ["enabled", "tokens", "style", "behaviour", "css", "copy", "reset", "theme", "locale"] as const;
 
 function en(ctx: ToolCtx): boolean {
   return ctx.store.settingsCached().locale === "en";
@@ -58,6 +61,7 @@ export function describeInterface(ctx: ToolCtx, args: Record<string, unknown>): 
     theme: record.theme,
     locale: record.locale,
     tokens: profile.tokens,
+    style: profile.style ?? {},
     behaviour: profile.behaviour,
     copy: profile.copy,
     ...(profile.css ? {
@@ -65,6 +69,7 @@ export function describeInterface(ctx: ToolCtx, args: Record<string, unknown>): 
         ? `An earlier version saved ${profile.css.length} characters of custom CSS. The app does not apply it; reset: ["css"] clears it when the user wants.`
         : `旧版本存下了 ${profile.css.length} 个字的自定义 CSS，应用不会套用它；用户要时用 reset: ["css"] 清掉。`,
     } : {}),
+    style_list: Object.entries(INTERFACE_STYLE_SPECS).map(([key, spec]) => ({ key, values: spec.values, default: spec.values[0], what: english ? spec.en : spec.zh })),
     behaviour_list: Object.entries(INTERFACE_BEHAVIOUR_SPECS).map(([key, spec]) => ({
       key,
       values: spec.values === "per-kind"
@@ -149,7 +154,7 @@ export function editInterface(ctx: ToolCtx, args: Record<string, unknown>): Tool
   if (restore !== undefined && (typeof restore !== "string" || Object.keys(patch).length > 0)) {
     return fail("invalid_args", "restore takes a change's id, alone");
   }
-  if (restore === undefined && Object.keys(patch).length === 0) return fail("invalid_args", "say what to change: tokens, behaviour, copy, theme, locale, enabled, reset or restore");
+  if (restore === undefined && Object.keys(patch).length === 0) return fail("invalid_args", "say what to change: tokens, style, behaviour, copy, theme, locale, enabled, reset or restore");
   const current = ctx.store.interfaceRecord();
   let next: InterfaceRecord;
   try {
@@ -183,6 +188,8 @@ export function editInterface(ctx: ToolCtx, args: Record<string, unknown>): Tool
   const { catalog } = ctx.store.interfaceWindows();
   const known = new Set(catalog?.tokens.map((token) => token.name) ?? []);
   const unknown = catalog ? tokensSet(patch).filter((name) => !known.has(name)) : [];
+  // A font, a shadow or the conversation's width asked of a token is one of style's choices.
+  const styleInstead = unknown.some((name) => STYLE_TOKENS.test(name));
   const revived = typeof restore === "string" && result.state.profile.css !== "" && current.profile.css === "";
   return {
     ok: true,
@@ -197,6 +204,11 @@ export function editInterface(ctx: ToolCtx, args: Record<string, unknown>): Tool
         warning: english
           ? `The app has no token named ${unknown.join(", ")}: setting it changes nothing. Look the right one up with describe_interface's find, or tell the user this cannot be changed.`
           : `应用里没有 ${unknown.join("、")} 这个令牌，设了不会有变化。用 describe_interface 的 find 查对的令牌，或告诉用户这个改不了。`,
+        ...(styleInstead ? {
+          style_instead: english
+            ? "The font, shadows and the conversation's width as a whole are style's fixed choices: style.font, style.elevation, style.chat_width (see style_list in describe_interface)."
+            : "整体的字体、阴影和对话宽度是 style 的固定选项：style.font、style.elevation、style.chat_width（见 describe_interface 的 style_list）。",
+        } : {}),
       } : {}),
       ...(revived ? {
         note: english

@@ -52,6 +52,7 @@ import type { HiddenWaiting } from "./waiting-jump";
 import { settled } from "../workbench/drag-settle";
 import { PaneMenu } from "../workbench/pane-menu";
 import { onGlassCard } from "../glass";
+import { chatColumnStyle } from "./chat-width";
 
 export function ProjectChat(props: {
   selected: SessionSummary;
@@ -256,7 +257,7 @@ export function ProjectChat(props: {
                     onLoadMore={scroll.onLoadMore}
                   >
                     {(row) => (
-                      <View class="w-full max-w-[800px] self-center">
+                      <View class="w-full self-center" style={chatColumnStyle(800)}>
                         <If when={row().kind === "earlier"}>
                           <EarlierLine loading={Boolean(view().olderLoading)} />
                         </If>

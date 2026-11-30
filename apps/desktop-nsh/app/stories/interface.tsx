@@ -10,6 +10,10 @@ import type { InterfacePatch } from "@real-bot/protocol";
 import { copy, runtime } from "../src/runtime";
 import { formatMessageTime } from "../src/m/chat/chat-view.ts";
 import { interfaceBehaviour, interfaceController } from "../src/m/interface/controller.svelte.ts";
+import { interfaceStyle } from "../src/m/interface/style.svelte.ts";
+import { keepsStyle } from "../src/m/interface/apply.ts";
+import { chatColumnWidth } from "../src/ui/chat/chat-width";
+import { shadow } from "../src/ui/styles";
 import { Button } from "../src/ui/Button";
 import { SendButton } from "../src/ui/chat/SendButton";
 import { floorCount } from "../src/ui/interface/floor";
@@ -25,7 +29,10 @@ export const SAMPLE: InterfacePatch = {
   copy: { zh: { "composer.send": "发出去" } },
 };
 
-const RESET: InterfacePatch = { reset: ["tokens", "behaviour", "css", "copy"], enabled: true };
+const RESET: InterfacePatch = { reset: ["tokens", "style", "behaviour", "css", "copy"], enabled: true };
+
+/** Every style choice away from the app's own (ADR 0117 decision 7). */
+export const STYLED: InterfacePatch = { style: { radius: "round", elevation: "flat", chat_width: "wide", font: "serif" } };
 
 function Chip(props: { id: string; label: string; onPress: () => void }) {
   return (
@@ -65,6 +72,7 @@ export default function InterfaceStory() {
         <Chip id="apply-dark-break" label="hide Stop in dark" onPress={edit(RESET_THEN({ tokens: { dark: { "--btn-secondary-bg": APP_THEME.cssVars.dark.ink! } } }))} />
         <Chip id="apply-unreadable" label="unreadable" onPress={edit(RESET_THEN({ tokens: { light: { "--pane": "banana", "--accent": "#7040c0" } } }))} />
         <Chip id="apply-font" label="font" onPress={edit(RESET_THEN({ tokens: { both: { "--font": "Georgia, serif", "--accent": "#7040c0" } } }))} />
+        <Chip id="apply-style" label="style" onPress={edit(RESET_THEN(STYLED))} />
         <Chip id="apply-off" label="off" onPress={edit({ enabled: false })} />
         <Chip id="reset" label="reset" onPress={edit(RESET)} />
         <Chip id="read-reports" label="reports" onPress={() => void readReports()} />
@@ -87,6 +95,11 @@ export default function InterfaceStory() {
         {line("floor-why", () => `why=${interfaceController.floorFailed.map((failure) => failure.why).join(";")}`)}
         {line("outcome", () => `outcome=${JSON.stringify(themeOutcome())}`)}
         {line("round-trip", () => `roundtrip=${roundTrip()}`)}
+        {line("style", () => `style=${JSON.stringify(interfaceStyle())} keeps=${keepsStyle(runtime.snapshot.interface)}`)}
+        {line("token-radius", () => `radius=${read("radius-md")}`)}
+        {line("token-font", () => `fontsans=${read("font-sans")}`)}
+        {line("chat-width", () => `chatwidth=${chatColumnWidth(800) ?? "full"}`)}
+        {line("shadow", () => `shadow=${shadow("menu")}`)}
         {line("reports", () => `reports=${reports()}`)}
         {line("not-taken", () => {
           themeOutcome();
@@ -121,5 +134,5 @@ export default function InterfaceStory() {
 
 /** Each change starts from the defaults, so a sample never carries the last one's tokens. */
 function RESET_THEN(patch: InterfacePatch): InterfacePatch {
-  return { ...patch, reset: ["tokens", "behaviour", "css", "copy"], enabled: true };
+  return { ...patch, reset: ["tokens", "style", "behaviour", "css", "copy"], enabled: true };
 }
