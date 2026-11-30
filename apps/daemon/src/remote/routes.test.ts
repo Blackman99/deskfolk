@@ -408,6 +408,7 @@ test("project session Git & GitHub read-only routes are whitelisted with strict 
   ok({ method: "GET", path: `/v1/project-sessions/${id}/github/issues`, query: { filter: "open", q: "bug" } });
   ok({ method: "GET", path: `/v1/project-sessions/${id}/github/pulls/42`, query: { repo: "." } });
   ok({ method: "GET", path: `/v1/project-sessions/${id}/github/issues/7`, query: { worktree: "/Users/me/proj" } });
+  ok({ method: "GET", path: `/v1/project-sessions/${id}/github/image`, query: { url: "https://github.com/user-attachments/assets/57c7f0ca-03fb-43f2-8883-93192c8e13a0" } });
 
   // Rejected shapes: legacy worktrees route, missing required path, unknown keys, out-of-range bounds, mutations.
   bad({ method: "GET", path: `/v1/project-sessions/${id}/git/worktrees` });
@@ -420,6 +421,8 @@ test("project session Git & GitHub read-only routes are whitelisted with strict 
   bad({ method: "GET", path: `/v1/project-sessions/${id}/git/commits/not-a-sha` });
   bad({ method: "GET", path: `/v1/project-sessions/${id}/github/pulls`, query: { q: "x".repeat(257) } });
   bad({ method: "GET", path: `/v1/project-sessions/${id}/github/pulls/0` });
+  bad({ method: "GET", path: `/v1/project-sessions/${id}/github/image` });
+  bad({ method: "GET", path: `/v1/project-sessions/${id}/github/image`, query: { url: `https://github.com/${"a".repeat(4096)}` } });
   bad({ method: "POST", path: `/v1/project-sessions/${id}/git`, body: {} });
 
   // Bounded diff responses always fit inside one Noise logical message (MAX_LOGICAL_MESSAGE).

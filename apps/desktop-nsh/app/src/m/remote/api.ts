@@ -633,6 +633,10 @@ export class RemoteApi extends ApiBase<PendingRemote> {
     if (blob) return this.fromHere(blob, onProgress);
     return this.fileBlob(`/v1/attachments/${id}/content`, undefined, onProgress, options);
   }
+  /** A picture an issue's or PR's text shows, read by the Mac's runtime from GitHub's own hosts (ADR 0118). */
+  async githubImage(sessionId: string, url: string, signal?: AbortSignal): Promise<Blob> {
+    return this.fileBlob(`/v1/project-sessions/${encodeURIComponent(sessionId)}/github/image`, { url }, undefined, { background: true, signal });
+  }
   /** A file this page sent, read from here: those bytes already crossed the relay once. */
   private fromHere(blob: Blob, onProgress?: FileProgressHandler): Blob {
     onProgress?.({ loaded: blob.size, total: blob.size });

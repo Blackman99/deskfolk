@@ -11,6 +11,7 @@ import {
   fetchGitHubRelated,
   probeGitHubStatus,
 } from "../../github/graphql";
+import { fetchGitHubImage } from "../../github/image";
 import { jsonResponse, matchPath } from "../../http";
 import type { RouteCtx } from "../route-ctx";
 
@@ -72,6 +73,26 @@ export function projectGithubRoutes(ctx: RouteCtx): Response | Promise<Response>
     const q = url.searchParams.get("q") ?? "";
     return fetchGitHubIssues(project.dir, { filter: rawFilter as GitHubListFilter, q, repo, worktree, refresh }).then((list) =>
       jsonResponse(list, 200, null),
+    );
+  }
+
+  // A picture an issue's or PR's text shows, read from GitHub's own hosts (`github/image.ts`).
+  params = matchPath(path, "/v1/project-sessions/:id/github/image");
+  if (params) {
+    if (!store.projectOf(params.id!)) throw new HttpError(404, "not_found", "not a project session");
+    const target = url.searchParams.get("url");
+    if (!target || target.length > 4096) throw new HttpError(422, "invalid_args", "url is required");
+    return fetchGitHubImage(target, { signal: ctx.request.signal }).then(
+      ({ bytes, contentType }) =>
+        new Response(bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": contentType,
+            "Content-Length": String(bytes.byteLength),
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+          },
+        }),
     );
   }
 

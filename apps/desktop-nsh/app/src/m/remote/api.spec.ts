@@ -159,6 +159,25 @@ test("a chat picture yields to the file someone opens", async () => {
   api.close();
 });
 
+/** A picture in a GitHub issue, read by the Mac's runtime: its bytes come back typed, as `WebImage` needs. */
+test("a GitHub picture is asked of the Mac by URL and comes back as a typed blob", async () => {
+  const relay = fakeHost({ answer: () => null });
+  const api = new RemoteApi(hostEnrollment, { socketFactory: () => relay.socket as unknown as WebSocket });
+  await api.connect(() => undefined);
+  const url = "https://github.com/user-attachments/assets/57c7f0ca-03fb-43f2-8883-93192c8e13a0";
+  const picture = api.githubImage("01ARZ3NDEKTSV4RRFFQ69G5FAV", url);
+  const [asked] = relay.requests;
+  expect(asked!.method).toBe("GET");
+  expect(asked!.path).toBe("/v1/project-sessions/01ARZ3NDEKTSV4RRFFQ69G5FAV/github/image");
+  expect(asked!.query).toEqual({ url });
+  relay.respond({ v: 1, id: asked!.id, status: 200, body: null, headers: { contentType: "image/png" },
+    file: { streamId: 0, size: 3, bytes: base64url(new TextEncoder().encode("png")) } });
+  const blob = await picture;
+  expect(blob.type).toBe("image/png");
+  expect(await blob.text()).toBe("png");
+  api.close();
+});
+
 /** The Mac answers `size` with a scaled copy and says what the original weighs. */
 test("a scaled picture remembers the original's size", async () => {
   const calls: RemoteRequest[] = [];

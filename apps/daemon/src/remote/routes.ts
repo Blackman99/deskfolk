@@ -83,6 +83,8 @@ get("project-sessions/:id/github", { repo: gitRepoParam, worktree: gitWtParam, r
 get("project-sessions/:id/github/related", { repo: gitRepoParam, worktree: gitWtParam, refresh: one("1") });
 get("project-sessions/:id/github/(pulls|issues)", { filter: one(...GITHUB_LIST_FILTERS), q: boundedStr(256), repo: gitRepoParam, worktree: gitWtParam, refresh: one("1") });
 get("project-sessions/:id/github/(pulls|issues)/[1-9][0-9]{0,7}", { repo: gitRepoParam, worktree: gitWtParam, refresh: one("1") });
+// A picture in an issue's or PR's text, read from GitHub's own hosts (the daemon checks the host).
+get("project-sessions/:id/github/image", { url: (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 4096 }, ["url"]);
 // The consultant switch (ADR 0116 addendum 2026-11-23): at most CONSULT_MEMBERS_MAX members.
 const consultMember = object({ agent: one(...PROJECT_AGENTS), model: nullable(string), effort: nullable(effort), config_dir: nullable(string) }, ["agent"]);
 const consultSetting: Check = v => object({ on: bool, members: list(consultMember) }, ["on", "members"])(v) && (v as { members: unknown[] }).members.length <= CONSULT_MEMBERS_MAX;

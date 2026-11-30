@@ -33,8 +33,9 @@ import { openWebLink } from "./open-web-link";
 import { FileIcon } from "./overlays/FileIcon";
 import { cssColor } from "./styles";
 import { tip } from "./tip";
+import { WebImage, type WebImages } from "./WebImage";
 
-export type { RenderMarkdownOptions };
+export type { RenderMarkdownOptions, WebImages };
 
 const EXTENSIONS = [
   { name: "artifact", tag: "artifact" },
@@ -78,6 +79,12 @@ export function MarkdownBody(props: {
    * to the area's `onContextMenu` rather than NSH's Copy menu (`workbench/pane-menu.ts`).
    */
   selectable?: boolean;
+  /**
+   * Pictures from the web the text shows (`<img>`, `![]()`), read by the runtime (`WebImage`): the
+   * GitHub view's issues and PRs. Without it `TextView` loads them itself, which the app's network
+   * grant refuses for every host but this Mac's runtime. A press on one opens it in the browser.
+   */
+  webImages?: WebImages;
   testID?: string;
   children?: JSX.Element;
 }) {
@@ -138,6 +145,8 @@ export function MarkdownBody(props: {
       selectable={props.selectable !== false}
       codeBlockActions={[{ id: "copy", label: props.copyLabel }]}
       onLinkPress={(e) => onLink(e.url)}
+      renderImage={props.webImages ? (image) => <WebImage image={image} images={props.webImages!} /> : undefined}
+      onImagePress={props.webImages ? (e) => onLink(e.image.src) : undefined}
       renderCustom={(node) =>
         node.name === "artifact" ? (
           <ArtifactChip

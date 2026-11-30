@@ -3,7 +3,9 @@
  * requests wait for the story's buttons: Release answers every waiting request newest first (so
  * an older answer lands last), Fail rejects them, and the readout counts them. `params.narrow`
  * gives the phone's one-column page, `params.remote` a view on a remote link (one request at a
- * time), and `params.instant` answers details at once. `params.dir` instead
+ * time), and `params.instant` answers details at once. Issue #487's text shows a picture on
+ * GitHub, which the stub answers with a checkerboard, and one on another host, which it refuses
+ * as the runtime does; `images` counts the pictures asked for. `params.dir` instead
  * makes a project session for that folder on the runtime the story runs on and shows its real
  * GitHub view, with nothing stubbed.
  */
@@ -65,12 +67,28 @@ const pr = (number: number, title: string): GitHubPrSummary => ({
   source: "list",
 });
 
-const ISSUES = [issue(339, "Handle navbar item click dynamically"), issue(334, "More examples needed"), issue(310, "Code Block Component")];
+const ISSUES = [
+  issue(339, "Handle navbar item click dynamically"),
+  issue(334, "More examples needed"),
+  issue(310, "Code Block Component"),
+  issue(487, "On this page highlights one anchor"),
+];
 const PRS = [pr(486, "Version Packages")];
 const CLOSING = issue(12, "Closing issue of this branch");
 
+/** A GitHub upload as an issue's text writes it, and a picture on another host. */
+const PICTURE = "https://github.com/user-attachments/assets/57c7f0ca-03fb-43f2-8883-93192c8e13a0";
+const ELSEWHERE = "https://example.com/elsewhere.png";
+/** A 64×36 checkerboard, what the stubbed runtime answers for a picture on GitHub. */
+const CHECKERBOARD =
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkCAIAAAC2bqvFAAAAUklEQVR42u3WMQ0AIAwEwPrCHTZxgABGgoGy03BJxx9603+MudNrfaX3Wj4AAACKA6o8essDAABUB+gBAAAAW0iRAQDYQnoAAADAFlJkAABfAg4BDhQtDJEEOgAAAABJRU5ErkJggg==";
+
 const body = (number: number) =>
-  `Body of #${number}.\n\n\`\`\`\nBuild failed with 1 error:\n  at minifyCSS (node.js:32172:59)\n\`\`\`\n`;
+  number === 487
+    ? `Under this scenario, only the first title gets highlighted. See the screenshot.\n\n` +
+      `<img width="1682" height="1506" alt="image" src="${PICTURE}" />\n\n` +
+      `### Reproduction\n\nUse a small page with more than one anchor.\n\n![a chart](${ELSEWHERE})\n\nAfter the pictures.\n`
+    : `Body of #${number}.\n\n\`\`\`\nBuild failed with 1 error:\n  at minifyCSS (node.js:32172:59)\n\`\`\`\n`;
 
 const issueDetail = (s: GitHubIssueSummary): GitHubIssueDetail => ({
   ...s,
@@ -98,6 +116,7 @@ export default function GitHubStory() {
   const waiting: Waiting[] = [];
   const pending = signal(0);
   const calls = signal(0);
+  const images = signal(0);
 
   const answer = <T,>(make: () => T, signal?: AbortSignal): Promise<T> => {
     calls.set(calls() + 1);
@@ -138,6 +157,13 @@ export default function GitHubStory() {
       githubPulls: client.githubPulls.bind(client),
       githubIssueDetail: client.githubIssueDetail.bind(client),
       githubPrDetail: client.githubPrDetail.bind(client),
+      githubImage: client.githubImage.bind(client),
+    };
+    // The runtime reads pictures from GitHub's hosts only; any other it refuses.
+    client.githubImage = async (_sid, url) => {
+      images.set(images() + 1);
+      if (url !== PICTURE) throw new Error("url is not on GitHub");
+      return new Blob([Uint8Array.from(atob(CHECKERBOARD), (c) => c.charCodeAt(0))], { type: "image/png" });
     };
     client.githubRelated = async (): Promise<GitHubRelatedResponse> => ({
       status: STATUS,
@@ -192,6 +218,9 @@ export default function GitHubStory() {
         {button("gh-story-fail", "Fail", fail)}
         <Text testID="gh-story-pending" class="text-[11px] text-ink-muted">
           {`pending ${pending()} calls ${calls()}`}
+        </Text>
+        <Text testID="gh-story-images" class="text-[11px] text-ink-muted">
+          {`images ${images()}`}
         </Text>
       </View>
       <If when={ready()}>

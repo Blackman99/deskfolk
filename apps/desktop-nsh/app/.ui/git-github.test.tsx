@@ -123,6 +123,44 @@ test("on a remote link a press drops the read before it, and reads nothing ahead
   expect(app.texts()).toContain("pending 0 calls 3");
 });
 
+test("a picture on GitHub shows in the body, read by the runtime, with the text after it", async () => {
+  const app = await openIssues({ instant: true });
+
+  await app.press("id:git-gh-issue-487");
+  await app.waitFor("id:md-web-image");
+  expect(app.shows(`${DETAIL} >> id:md-web-image`)).toBe(true);
+  expect(has(app.texts(), "Reproduction")).toBe(true);
+  expect(has(app.texts(), "After the pictures.")).toBe(true);
+  // Both pictures were asked of the runtime; none was left loading.
+  await app.waitFor("id:md-web-image-failed");
+  expect(app.shows("id:md-web-image-loading")).toBe(false);
+  expect(app.texts()).toContain("images 2");
+});
+
+test("a picture the runtime will not read is a line that says so, not an empty box", async () => {
+  const app = await openIssues({ instant: true });
+
+  await app.press("id:git-gh-issue-487");
+  await app.waitFor("id:md-web-image-failed");
+  expect(app.shows("id:md-web-image-failed >> text:a chart · 图片未能显示，点按在浏览器中打开")).toBe(true);
+  expect(app.shows("id:md-web-image-loading")).toBe(false);
+});
+
+test("pictures read once show at once when the issue is opened again", async () => {
+  const app = await openIssues({ instant: true });
+
+  await app.press("id:git-gh-issue-487");
+  await app.waitFor("id:md-web-image");
+  await app.waitFor("id:md-web-image-failed");
+  const asked = app.texts().find((t) => t.startsWith("images "));
+  await app.press("id:git-gh-issue-339");
+  await app.waitUntil(() => has(app.texts(), "Body of #339"));
+  await app.press("id:git-gh-issue-487");
+  await app.waitFor("id:md-web-image");
+  // The GitHub picture comes from what was read; only the refused one is asked again.
+  expect(app.texts().find((t) => t.startsWith("images "))).toBe(`images ${Number(asked!.slice(7)) + 1}`);
+});
+
 test("on the phone's page a drill-in shows the pressed item, never the one read before", async () => {
   const app = await openIssues({ narrow: true }, 420);
 

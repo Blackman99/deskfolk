@@ -505,6 +505,19 @@ export class LocalApi extends ApiBase<PendingRequest> {
     return blob;
   }
 
+  /** A picture an issue's or PR's text shows, read by the runtime from GitHub's own hosts (ADR 0118). */
+  async githubImage(sessionId: string, url: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(
+      `${this.endpoint.origin}/v1/project-sessions/${encodeURIComponent(sessionId)}/github/image?url=${encodeURIComponent(url)}`,
+      { method: "GET", headers: { Authorization: `Bearer ${this.endpoint.token}` }, signal },
+    );
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as ErrorBody | null;
+      throw new ApiError(res.status, json?.error?.code ?? "failed", json?.error?.message ?? "failed to fetch picture");
+    }
+    return res.blob();
+  }
+
   async mcpServers(): Promise<McpServer[]> {
     const page = await this.get<ListPage<McpServer>>("/v1/mcp-servers");
     return page.items;

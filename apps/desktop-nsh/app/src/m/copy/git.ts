@@ -146,6 +146,7 @@ export const zh = {
     commentsHead: (n: number) => `讨论（${n}）`,
     commentsTruncated: "仅展示最近的部分讨论，完整内容请在 GitHub 查看。",
     noBody: "（无正文说明）",
+    imageUnavailable: "图片未能显示，点按在浏览器中打开",
     detailFailed: "读取详情失败，稍后再试",
     staleBanner: (at: string) => `网络或接口暂不可用，当前显示缓存数据（${at}）`,
     degraded: {
@@ -307,6 +308,7 @@ export const en: CopyShape<typeof zh> = {
     commentsHead: (n: number) => `Comments (${n})`,
     commentsTruncated: "Showing the latest comments; open on GitHub for the full thread.",
     noBody: "(No description)",
+    imageUnavailable: "Picture not shown; press to open it in the browser",
     detailFailed: "Could not load the details; try again later",
     staleBanner: (at: string) => `GitHub is temporarily unreachable; showing cached data (${at})`,
     degraded: {

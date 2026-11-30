@@ -11,6 +11,7 @@ import { Button } from "../Button";
 import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
 import { MarkdownBody } from "../lazy-views";
+import type { WebImages } from "../WebImage";
 import type { GitHost } from "./git-levels";
 import { formatRelativeIso } from "./git-ui-helpers";
 import { onGlassCard, SUNKEN_GLASS } from "../glass";
@@ -30,12 +31,22 @@ export function GitHubDetail(props: {
   failed?: boolean;
   host?: GitHost;
   narrow?: boolean;
+  /** A picture the body or a comment shows, read by the runtime from GitHub (`WebImage`). */
+  loadImage?: (url: string) => Promise<Blob>;
   onQuote: (number: number, title: string, url: string) => void;
   onBack?: () => void;
 }) {
   /** On a glass card (`glass.ts`) this leaves its ground to the card. */
   const glassCard = onGlassCard();
   const t = () => copy();
+  const webImages: WebImages | undefined = props.loadImage
+    ? {
+        load: (url) => props.loadImage!(url),
+        get failedLabel() {
+          return t().git.github.imageUnavailable;
+        },
+      }
+    : undefined;
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
   const isMobilePage = () => props.host === "page" && props.narrow === true;
 
@@ -214,7 +225,7 @@ export function GitHubDetail(props: {
                     when={d().body.trim().length > 0}
                     else={<Text class="text-[12px] text-ink-muted">{t().git.github.noBody}</Text>}
                   >
-                    <MarkdownBody source={d().body} copyLabel={t().pane.copy} />
+                    <MarkdownBody source={d().body} copyLabel={t().pane.copy} webImages={webImages} />
                   </If>
 
                   <If when={pr()?.checks && pr()!.checks!.items.length > 0}>
@@ -253,7 +264,7 @@ export function GitHubDetail(props: {
                               <Text class="text-[12px] font-semibold text-ink">{c().author}</Text>
                               <Text class="text-[11px] text-ink-muted">{formatRelativeIso(c().created_at, locale())}</Text>
                             </View>
-                            <MarkdownBody source={c().body} copyLabel={t().pane.copy} />
+                            <MarkdownBody source={c().body} copyLabel={t().pane.copy} webImages={webImages} />
                           </View>
                         )}
                       </Each>

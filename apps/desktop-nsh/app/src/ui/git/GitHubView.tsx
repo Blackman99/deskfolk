@@ -350,6 +350,12 @@ export function GitHubView(props: {
     }
   };
 
+  /** A picture in a body or comment, read by the runtime: neither the window nor the phone's page loads it from GitHub itself. */
+  const loadImage = (url: string): Promise<Blob> => {
+    const api = runtime.client;
+    return api ? api.githubImage(props.sessionId, url) : Promise.reject(new Error("API unavailable"));
+  };
+
   const filterLabel = (f: GitHubListFilter) => {
     const g = t().git.github;
     if (f === "open") return g.filterOpen;
@@ -633,6 +639,7 @@ export function GitHubView(props: {
               failed={detailFailed()}
               host={props.host}
               narrow={props.narrow}
+              loadImage={loadImage}
               onQuote={quoteToComposer}
               onBack={props.narrow ? () => narrowDetail.set(false) : undefined}
             />

@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Pictures in GitHub issues and PRs show
+
+- In the Git pane's GitHub view, pictures in an issue's or PR's body and comments (screenshots uploaded to GitHub, in `<img>` tags or `![]()`) now show, at column width with their proportions kept. Before, they never loaded and left a large empty box that pushed the rest of the text out of sight. The runtime reads them, so they show on the phone's page and over the remote link too. It reads only GitHub's own picture hosts and sends no sign-in; a picture from another site, or a private repository's picture that needs your sign-in, shows as a line saying it could not be shown, and pressing it opens it in the browser. Pressing a picture opens it in the browser too. Needs the runtime restarted once to take effect.
+
 ### Switching GitHub PRs and issues answers at once
 
 - In the Git pane's GitHub view, pressing a PR or issue now marks its row and shows its title, number, author and state right away; the body and discussion follow when GitHub answers. "Loading…" appears only when that takes a while, and a failed read says so instead of leaving the previous item on screen. An item you have opened before shows at once when pressed again, and resting the mouse on a row starts reading it before the click. On the phone's page, opening an item no longer shows the previous item's body until the new one arrives, and over the remote link pressing another item drops the read still under way instead of queueing behind it.
