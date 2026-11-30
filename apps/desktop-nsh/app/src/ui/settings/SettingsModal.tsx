@@ -69,6 +69,7 @@ import { stepIn } from "../../platform/page-route";
 import { revealOnEntry } from "../../platform/reveal-on-entry";
 import { viewportSize } from "../../platform/viewport";
 import { WheelLayer } from "../../platform/wheel-layer";
+import { copiedMark } from "../copied-mark";
 
 /** What the shell calls on the window: its Back, and the endpoint editor's. */
 export type SettingsModalHandle = {
@@ -374,7 +375,7 @@ export function SettingsModal(props: {
   };
 
   const workspaceSaving = signal(false);
-  const pairingCopied = signal(false);
+  const pairingCopied = copiedMark();
   const emptyRelay = { origin: "", relayId: "", bootstrap: "" };
   const relayForm = signal({ ...emptyRelay });
   const relayInvalid = signal<HostRelayField | null>(null);
@@ -605,8 +606,8 @@ export function SettingsModal(props: {
           <RemoteTab
             locale={locale()}
             relativeTimeNow={relativeTimeNow()}
-            pairingCopied={pairingCopied()}
-            onPairingCopiedChange={(copied) => pairingCopied.set(copied)}
+            pairingCopied={pairingCopied.shown() !== null}
+            onPairingCopiedChange={(copied) => (copied ? pairingCopied.mark(true) : pairingCopied.clear())}
             relayForm={relayForm()}
             onRelayFormChange={(form) => relayForm.set(form)}
             relayInvalid={relayInvalid()}

@@ -14,6 +14,7 @@ import { openExternalLink } from "../../m/open-link.ts";
 import { RELAY_GUIDE_COMMANDS, relayGuideUrl, type RelayGuideStep } from "../../m/settings/relay-guide.ts";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
+import { copiedMark } from "../copied-mark";
 
 type Step = { text: string; command?: RelayGuideStep; note?: string };
 
@@ -21,7 +22,7 @@ export function RelayGuide(props: { locale: "zh" | "en" }) {
   const t = () => copy();
   const open = signal(false);
   /** The block whose button last copied. */
-  const copied = signal<RelayGuideStep | null>(null);
+  const copied = copiedMark<RelayGuideStep>();
   /** Step 4 is the form above, so it has words and no command. */
   const steps = (): Step[] => [
     { text: t().remote.relayGuidePrepare, command: "prepare" },
@@ -66,10 +67,10 @@ export function RelayGuide(props: { locale: "zh" | "en" }) {
                           testID={`relay-guide-copy-${command()}`}
                           onPress={() => {
                             void Clipboard.writeText(RELAY_GUIDE_COMMANDS[command()]).catch(() => {});
-                            copied.set(command());
+                            copied.mark(command());
                           }}
                         >
-                          {copied() === command() ? t().chat.copied : t().remote.relayGuideCopy}
+                          {copied.shown() === command() ? t().chat.copied : t().remote.relayGuideCopy}
                         </Button>
                       </View>
                     )}

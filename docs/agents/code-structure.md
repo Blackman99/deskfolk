@@ -53,7 +53,7 @@
     - 发出去的一行从消息框飞进对话：`app/src/ui/chat/send-flight.tsx`（对话里 `createSendFlight` 加 `SendFlightLayer`，消息框在按下时 `arm`，你那一行用 `SendFlightOf` 认领），Bot 的对话和项目会话共用。
     - 交互：`pointer-drag.ts`（拖动改宽高）、`autosave.svelte.ts`（边输边存）、`keymap.ts` 的 `isPrimaryModifier`；平台这一侧的 `app/src/platform/`（`press.ts` 的 `onPressOutside`、`wheel.ts`、`lifecycle.ts`、`viewport.ts` 的 `widthAtMost`）。
   - **界面组件（`apps/desktop-nsh/app/src/ui`，NSH TSX，写法见 `apps/desktop-nsh/PORTING.md`）**
-    - `Button.tsx`、`IconButton.tsx`、`Icon.tsx`（图标表在 `m/icons.ts`）；右上角提示 `m/toast.svelte.ts` 的 `showToast`（`ToastHost.tsx` 外壳挂一个）。
+    - `Button.tsx`、`IconButton.tsx`、`Icon.tsx`（图标表在 `m/icons.ts`）；右上角提示 `m/toast.svelte.ts` 的 `showToast`（`ToastHost.tsx` 外壳挂一个）；按钮上一会儿就复原的「已复制」用 `copied-mark.ts` 的 `copiedMark()`。
     - `styles.ts` 的 `shadow()`（含 `dialog` / `drag` / `menu` 阴影）、`MENU_SURFACE`、`MENU_ITEM`（仅管桌面弹出菜单外观，不管关闭规则）；语义圆角令牌在 `assets/tokens.css`（`--radius-control-xs/sm`、`--radius-control`、`--radius-pill-group`、`--radius-card-sm`、`--radius-bubble`、`--radius-ball`）。
     - `Switch.tsx`、`Checkbox.tsx`、`Select.tsx`、`MultiSelect.tsx`、`Modal.tsx`（含共享断点 `narrowWindow()`）、`EmptyState.tsx`（含行内空提示 `EmptyInline`）。
     - 对话流共用小件：`chat/transcript-parts.tsx` 的 `StreamingCursor`（Bot 对话与项目会话共用）。
@@ -78,7 +78,6 @@
 - 约 25 处 `JSON.parse(row.x)` 遇到坏数据会抛错。
 - 搬进 API 类的 9 个方法没带修订号。
 - `clip` / `oneLine` / `handleCorner` 有几份不完全相同的副本。
-- 「已复制」提示：设置里的三处一直亮着，聊天页（含项目会话）的 1.8 秒后复原。
 - 技能、记忆、日程三个编辑页：表单卡片间距仍有轻微差异（8 / 8 / 10px）。
 
 ## 纯搬迁怎么做、怎么证明

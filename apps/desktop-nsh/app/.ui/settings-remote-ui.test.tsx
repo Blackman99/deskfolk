@@ -76,6 +76,9 @@ test("the relay guide opens on its summary, copies a command, and links the full
   await app.press("id:relay-guide-copy-up");
   await app.waitUntil(() => app.clipboard() === RELAY_GUIDE_COMMANDS.up);
   await app.waitUntil(() => app.texts().includes(t.chat.copied));
+  // The mark goes again after a moment, as a conversation's copy does.
+  await app.waitUntil(() => !app.texts().includes(t.chat.copied), { timeout: 5000 });
+  expect(app.texts()).toContain(t.remote.relayGuideCopy);
   await app.press("id:relay-guide-full");
   await app.waitUntil(() => app.openedUrls().length > 0);
   expect(app.openedUrls()[0]).toMatch(/^https:/);

@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### "Copied" in Settings goes again after a moment
+
+- The copy buttons in Settings (the pairing code, the relay guide's commands, a prompt's own text) kept saying "Copied" until you left the page, so a second copy looked the same as none. They now go back after 1.8 seconds, as copying in a conversation does.
+
 ### Copying two messages in a row keeps the second's mark
 
 - In a Bot conversation, copying one message and then another within two seconds cleared the second's "Copied" mark early, when the first one's timer ran out; and a closed conversation could still be written to by that timer. One timer now serves the conversation, as in project sessions, and stops with it.

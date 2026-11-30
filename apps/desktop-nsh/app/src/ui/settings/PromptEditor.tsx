@@ -26,6 +26,7 @@ import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
 import { tip } from "../tip";
 import { PromptDiff } from "./PromptDiff";
+import { copiedMark } from "../copied-mark";
 
 const SAVE_AFTER_MS = 1000;
 /** One sitting in this editor: your saves in it fold into one change in the history. */
@@ -81,7 +82,7 @@ export function PromptEditor(props: {
   const status = signal<"idle" | "saving" | "saved" | "unsaved">("idle");
   const problem = signal<string | null>(null);
   const stale = signal<string | null>(null);
-  const copied = signal(false);
+  const copied = copiedMark();
   const showFormat = signal(false);
   const showConflict = signal(false);
   const confirmingReset = signal(false);
@@ -206,9 +207,9 @@ export function PromptEditor(props: {
     if (mine === null) return;
     try {
       await Clipboard.writeText(mine);
-      copied.set(true);
+      copied.mark(true);
     } catch {
-      copied.set(false);
+      copied.clear();
     }
   }
 
@@ -353,7 +354,7 @@ export function PromptEditor(props: {
                   <>
                     <Text class="text-[12px] leading-[1.45] text-warn-text">{c().changedElsewhere}</Text>
                     <View role="button" class="cursor-pointer select-none" testID="prompt-copy-mine" onPress={() => void copyStale()}>
-                      <Text class="text-[12px] text-brand">{copied() ? c().copied : c().copyMine}</Text>
+                      <Text class="text-[12px] text-brand">{copied.shown() ? c().copied : c().copyMine}</Text>
                     </View>
                   </>,
                 )}
