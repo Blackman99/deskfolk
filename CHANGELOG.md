@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### The Windows window has a name again
+
+- On Windows the app's window had an empty title, so it went by no name in Alt+Tab, on the taskbar's hover and in Task Manager's window list. It is "Deskfolk" again ("Deskfolk Dev" for a development build). The release smoke now checks it.
+
 ### "Copied" in Settings goes again after a moment
 
 - The copy buttons in Settings (the pairing code, the relay guide's commands, a prompt's own text) kept saying "Copied" until you left the page, so a second copy looked the same as none. They now go back after 1.8 seconds, as copying in a conversation does.

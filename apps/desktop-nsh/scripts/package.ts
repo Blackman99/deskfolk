@@ -1068,6 +1068,8 @@ async function smokeWindows(setup: string, upgradeFrom?: string) {
   console.log(`smoke: NSH's windows, in the order nsh_window() meets them: ${JSON.stringify(shownWindows)}`);
   const appWindow = shownWindows[0];
   if (!appWindow?.visible) throw new Error("smoke: nsh_window() would find a window that is not the one on screen (the tray's Show would show the wrong one)");
+  // The app names its window (`platform/window-title.ts`); unnamed, it had no name in Alt+Tab or Task Manager.
+  if (appWindow.title !== "Deskfolk") throw new Error(`smoke: the window on screen is titled ${JSON.stringify(appWindow.title)}, not "Deskfolk"`);
 
   process.kill(descriptor.pid);
   let again = 0;

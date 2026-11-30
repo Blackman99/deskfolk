@@ -23,6 +23,7 @@
  */
 import { computed, platform, signal, windowSize, type Accessor, type Size } from "nsh";
 import { currentWindow, type WindowRef } from "nsh/desktop";
+import { titleAppWindow } from "./window-title";
 
 /** The window the app renders in (`keepAppWindow`), whose state says its size on Windows and Linux. */
 const appWindow = signal<WindowRef | null>(null);
@@ -34,7 +35,9 @@ const appWindow = signal<WindowRef | null>(null);
  */
 export function keepAppWindow(): void {
   if (platform.os !== "macos" && platform.os !== "windows" && platform.os !== "linux") return;
-  appWindow.set(currentWindow());
+  const window = currentWindow();
+  appWindow.set(window);
+  titleAppWindow(window);
 }
 
 /** The window's content size as the platform reports it, where that is the size to read. */
