@@ -40,7 +40,7 @@ test("a turn recovers a large MCP image through the saved JSON without asking th
         expect(latest.full_result_saved).toBe(true);
         expect(latest.full_result_path).toBeTruthy();
         expect(JSON.parse(readFileSync(join(root, latest.full_result_path), "utf8"))).toEqual({ ok: true, data: output });
-        const script = `const fs=require('fs'); const r=JSON.parse(fs.readFileSync(${JSON.stringify(latest.full_result_path)},'utf8')); fs.writeFileSync('recovered.png',Buffer.from(r.data.content[0].data,'base64')); console.log(fs.statSync('recovered.png').size);`;
+        const script = `const fs=require('fs'); const r=JSON.parse(fs.readFileSync(${JSON.stringify(latest.full_result_path)},'utf8')); fs.writeFileSync('recovered.png',Buffer.from(r.data.content[0].data,'base64')); console.log(String(fs.statSync('recovered.png').size));`;
         return call("write_file", { path: "recover.js", content: script });
       }
       // `full_result_path` and write_file are both workspace-root relative; the shell is not.
