@@ -168,6 +168,19 @@ test("a pane left with no tabs goes, and the tree closes up behind it", () => {
   assertInvariants(healed);
 });
 
+test("healing out a dead pane hands its space to an immediate neighbour, not a distant side pane", () => {
+  const layout = layoutOf(makeBranch("r", "row", [
+    makeLeaf("a", [chatTab("t1", "deleted")]),
+    makeLeaf("b", [chatTab("t2", "s1")]),
+    makeLeaf("usage", [{ id: "t3", kind: "workspace", params: {} }]),
+  ], [0.4, 0.4, 0.2]), "b");
+  const healed = healLayout(layout, live(), viewport, floatMin, "fresh");
+  const branch = healed.root as { children: { id: string }[]; weights: number[] };
+  expect(branch.children.map((child) => child.id)).toEqual(["b", "usage"]);
+  expect(branch.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.8, 0.2]);
+  assertInvariants(healed);
+});
+
 test("everything going leaves one empty pane rather than nothing", () => {
   const layout = layoutOf(makeLeaf("a", [chatTab("t1", "deleted")]));
   const healed = healLayout(layout, live(), viewport, floatMin, "fresh");

@@ -120,6 +120,37 @@ export function renormalise(weights: readonly number[]): number[] {
 }
 
 /**
+ * Hand each removed child's share to an immediate surviving neighbour rather than scaling every
+ * remaining pane proportionally. At an edge there is only one neighbour; in the middle the wider
+ * surviving neighbour takes it (left on a tie), so a narrow side pane keeps its exact width.
+ */
+export function weightsAfterRemoval(weights: readonly number[], kept: readonly boolean[]): number[] {
+  const base = renormalise(weights);
+  const next = new Map<number, number>();
+  for (let i = 0; i < base.length; i++) {
+    if (kept[i]) next.set(i, base[i]!);
+  }
+  if (next.size === 0) return [];
+  if (next.size === 1) return [1];
+
+  for (let i = 0; i < base.length; i++) {
+    if (kept[i]) continue;
+    let left = i - 1;
+    while (left >= 0 && !kept[left]) left--;
+    let right = i + 1;
+    while (right < base.length && !kept[right]) right++;
+    const recipient =
+      left < 0 ? right
+      : right >= base.length ? left
+      : base[right]! > base[left]! + 1e-9 ? right
+      : left;
+    next.set(recipient, (next.get(recipient) ?? 0) + base[i]!);
+  }
+
+  return renormalise(kept.flatMap((keep, i) => (keep ? [next.get(i)!] : [])));
+}
+
+/**
  * Collapse what a split or a close left behind: branches with one child disappear into it, and a
  * branch inside a branch of the same axis is spliced in. Returns null when nothing is left.
  */
@@ -273,10 +304,9 @@ export function closeLeaf(layout: WorkbenchLayout, leafId: NodeId, fallbackId: N
   const parent = nodeAt(layout.root, parentPath);
   if (!parent || isLeaf(parent)) return layout;
   const children = parent.children.filter((_, i) => i !== index);
-  // Dropping the entry and renormalising is a proportional hand-back: the survivors keep their
-  // relative sizes. Giving it all to one neighbour would drift the layout that way over time.
-  const weights = parent.weights.filter((_, i) => i !== index);
-  const pruned = replaceAt(layout.root, parentPath, { ...parent, children, weights: renormalise(weights) });
+  const rawWeights = parent.children.map((_, i) => parent.weights[i] ?? 1 / parent.children.length);
+  const kept = parent.children.map((_, i) => i !== index);
+  const pruned = replaceAt(layout.root, parentPath, { ...parent, children, weights: weightsAfterRemoval(rawWeights, kept) });
   return repairFocus(withRoot(layout, normalise(pruned), fallbackId));
 }
 

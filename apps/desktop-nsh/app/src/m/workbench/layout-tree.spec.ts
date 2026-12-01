@@ -22,6 +22,7 @@ import {
   splitLeaf,
   tabsClosedBy,
   tiledLeaves,
+  weightsAfterRemoval,
 } from "./layout-tree.ts";
 
 let counter = 0;
@@ -126,14 +127,61 @@ test("normalise is idempotent", () => {
   expect(twice).toEqual(once);
 });
 
-test("closing a pane hands its space back to its siblings in proportion", () => {
-  const root = makeBranch("br", "row", [makeLeaf("a"), makeLeaf("b"), makeLeaf("c")], [0.2, 0.3, 0.5]);
-  const next = closeLeaf(layoutOf(root, "a"), "b", "fresh");
-  const branch = next.root as { children: LayoutNode[]; weights: number[] };
-  expect(branch.children.map((child) => child.id)).toEqual(["a", "c"]);
-  // 0.2 : 0.5 was the ratio before and is the ratio after.
-  expect(branch.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.286, 0.714]);
-  assertInvariants(next);
+test("closing an edge pane hands its space to its sole neighbour, leaving other panes alone", () => {
+  const rightSide = makeBranch("br", "row", [makeLeaf("a"), makeLeaf("b"), makeLeaf("usage")], [0.4, 0.4, 0.2]);
+  const closedLeft = closeLeaf(layoutOf(rightSide, "a"), "a", "fresh");
+  const rightBranch = closedLeft.root as { children: LayoutNode[]; weights: number[] };
+  expect(rightBranch.children.map((child) => child.id)).toEqual(["b", "usage"]);
+  expect(rightBranch.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.8, 0.2]);
+  assertInvariants(closedLeft);
+
+  const leftSide = makeBranch("br", "row", [makeLeaf("usage"), makeLeaf("a"), makeLeaf("b")], [0.2, 0.4, 0.4]);
+  const closedRight = closeLeaf(layoutOf(leftSide, "b"), "b", "fresh");
+  const leftBranch = closedRight.root as { children: LayoutNode[]; weights: number[] };
+  expect(leftBranch.children.map((child) => child.id)).toEqual(["usage", "a"]);
+  expect(leftBranch.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.2, 0.8]);
+  assertInvariants(closedRight);
+});
+
+test("closing a middle pane hands its space to the wider neighbour, breaking ties to the left", () => {
+  // Wider on the right: C takes B's share, leaving narrow A untouched.
+  const rightWider = makeBranch("br", "row", [makeLeaf("a"), makeLeaf("b"), makeLeaf("c")], [0.2, 0.3, 0.5]);
+  const nextRight = closeLeaf(layoutOf(rightWider, "a"), "b", "fresh");
+  const branchRight = nextRight.root as { children: LayoutNode[]; weights: number[] };
+  expect(branchRight.children.map((child) => child.id)).toEqual(["a", "c"]);
+  expect(branchRight.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.2, 0.8]);
+  assertInvariants(nextRight);
+
+  // Wider on the left: A takes B's share, leaving narrow C untouched.
+  const leftWider = makeBranch("br", "row", [makeLeaf("a"), makeLeaf("b"), makeLeaf("c")], [0.4, 0.4, 0.2]);
+  const nextLeft = closeLeaf(layoutOf(leftWider, "a"), "b", "fresh");
+  const branchLeft = nextLeft.root as { children: LayoutNode[]; weights: number[] };
+  expect(branchLeft.children.map((child) => child.id)).toEqual(["a", "c"]);
+  expect(branchLeft.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.8, 0.2]);
+  assertInvariants(nextLeft);
+
+  // Equal neighbours: tie goes to the left neighbour (the inverse of splitting right).
+  const tied = makeBranch("br", "row", [makeLeaf("a"), makeLeaf("b"), makeLeaf("c")], [1, 1, 1]);
+  const nextTied = closeLeaf(layoutOf(tied, "a"), "b", "fresh");
+  const branchTied = nextTied.root as { children: LayoutNode[]; weights: number[] };
+  expect(branchTied.children.map((child) => child.id)).toEqual(["a", "c"]);
+  expect(branchTied.weights.map((w) => Number(w.toFixed(3)))).toEqual([0.667, 0.333]);
+  assertInvariants(nextTied);
+});
+
+test("splitting and closing a pane leaves an unrelated narrow side pane unchanged", () => {
+  const start = layoutOf(makeBranch("br", "row", [makeLeaf("main", [aTab("t1")]), makeLeaf("usage", [aTab("t2")])], [0.8, 0.2]), "main");
+  const split = splitLeaf(start, "main", "row", "before", [aTab("t3")], { leaf: "extra", branch: "b2" });
+  const back = closeLeaf(split, "extra", "fresh");
+  expect((back.root as { weights: number[] }).weights.map((w) => Number(w.toFixed(3)))).toEqual([0.8, 0.2]);
+  assertInvariants(back);
+});
+
+test("weightsAfterRemoval hands multiple removed slots to their wider surviving neighbour", () => {
+  expect(weightsAfterRemoval([0.2, 0.2, 0.2, 0.4], [true, false, false, true]).map((w) => Number(w.toFixed(3)))).toEqual([0.2, 0.8]);
+  expect(weightsAfterRemoval([0.2, 0.2, 0.2, 0.2, 0.2], [true, false, true, false, true]).map((w) => Number(w.toFixed(3)))).toEqual([0.4, 0.4, 0.2]);
+  expect(weightsAfterRemoval([0.5, 0.5], [false, false])).toEqual([]);
+  expect(weightsAfterRemoval([0.5, 0.5], [false, true])).toEqual([1]);
 });
 
 test("closing the second-to-last pane dissolves the branch", () => {

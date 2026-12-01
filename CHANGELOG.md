@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Closing a split pane keeps unrelated panes at their width
+
+- Closing a pane in a multi-pane split used to redistribute its space across every remaining pane in the row or column, so closing a pane on the left widened a narrow side pane (such as Usage) on the right. Its space now goes to an immediate neighbour — the sole neighbour at an edge, or the wider neighbour in the middle (left on a tie) — leaving unrelated panes untouched.
+
 ### The Windows window has a name again
 
 - On Windows the app's window had an empty title, so it went by no name in Alt+Tab, on the taskbar's hover and in Task Manager's window list. It is "Deskfolk" again ("Deskfolk Dev" for a development build). The release smoke now checks it.

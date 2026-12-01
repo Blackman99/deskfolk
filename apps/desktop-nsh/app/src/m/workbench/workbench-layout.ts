@@ -19,7 +19,16 @@ import type {
   WorkbenchTab,
 } from "./layout-types.ts";
 import { WORKBENCH_LAYOUT_VERSION } from "./layout-types.ts";
-import { emptyLayout, isLeaf, makeLeaf, normalise, pickActiveAfterClose, renormalise, tiledLeaves } from "./layout-tree.ts";
+import {
+  emptyLayout,
+  isLeaf,
+  makeLeaf,
+  normalise,
+  pickActiveAfterClose,
+  renormalise,
+  tiledLeaves,
+  weightsAfterRemoval,
+} from "./layout-tree.ts";
 import { clampFrame, isFrame } from "./float-frame.ts";
 import type { PaneMin } from "./layout-types.ts";
 import { forgetStored, readStored, writeStored } from "../storage.ts";
@@ -194,16 +203,12 @@ function healLeaf(leaf: LeafNode, live: LiveRefs): LeafNode | null {
 
 function healNode(node: LayoutNode, live: LiveRefs): LayoutNode | null {
   if (isLeaf(node)) return healLeaf(node, live);
-  const children: LayoutNode[] = [];
-  const weights: number[] = [];
-  node.children.forEach((child, index) => {
-    const healed = healNode(child, live);
-    if (!healed) return;
-    children.push(healed);
-    weights.push(node.weights[index] ?? 1 / node.children.length);
-  });
+  const healed = node.children.map((child) => healNode(child, live));
+  const kept = healed.map((child) => child !== null);
+  const children = healed.filter((child): child is LayoutNode => child !== null);
   if (children.length === 0) return null;
-  return { ...node, children, weights: renormalise(weights) };
+  const rawWeights = node.children.map((_, i) => node.weights[i] ?? 1 / node.children.length);
+  return { ...node, children, weights: weightsAfterRemoval(rawWeights, kept) };
 }
 
 /**
