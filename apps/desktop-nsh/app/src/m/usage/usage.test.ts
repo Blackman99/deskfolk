@@ -8,6 +8,7 @@ import {
   usageAccountName,
   usageAccountNote,
   usageAccountWaiting,
+  usageCheckedAgo,
   usageCreditsText,
   usageFromLegacy,
   usageLevel,
@@ -74,6 +75,24 @@ test("a window resets in so long within a day, on a weekday and time after that"
   expect(usageResetText("2026-10-10T12:20:00.000Z", now, t, "zh-CN")).toBe("4 小时 20 分后重置");
   expect(usageResetText("2026-10-13T08:00:00.000Z", now, en, "en-US")).toMatch(/^Resets \w+,? \d\d:\d\d$/);
   expect(usageResetText(null, now, t, "zh-CN")).toBeNull();
+});
+
+test("when usage was checked reads as relative time, from just now to minutes, hours and days", () => {
+  const now = Date.parse("2026-10-10T08:05:00.000Z");
+  expect(usageCheckedAgo(null, now, t)).toBeNull();
+  expect(usageCheckedAgo("not-a-date", now, t)).toBeNull();
+  // Minor clock skew or within the first minute reads as just now.
+  expect(usageCheckedAgo("2026-10-10T08:05:10.000Z", now, t)).toBe("刚刚");
+  expect(usageCheckedAgo("2026-10-10T08:04:01.000Z", now, t)).toBe("刚刚");
+  expect(usageCheckedAgo("2026-10-10T08:00:00.000Z", now, t)).toBe("5 分钟前");
+  expect(usageCheckedAgo("2026-10-10T06:00:00.000Z", now, t)).toBe("2 小时前");
+  expect(usageCheckedAgo("2026-10-08T08:00:00.000Z", now, t)).toBe("2 天前");
+  expect(t.usage.checkedAt(usageCheckedAgo("2026-10-10T08:04:30.000Z", now, t)!)).toBe("刚刚查的");
+  expect(t.usage.checkedAt(usageCheckedAgo("2026-10-10T08:00:00.000Z", now, t)!)).toBe("5 分钟前查的");
+  expect(t.usage.stale(usageCheckedAgo("2026-10-10T08:00:00.000Z", now, t)!)).toBe("这次没查到，显示的是5 分钟前的数据");
+  expect(en.usage.checkedAt(usageCheckedAgo("2026-10-10T08:04:30.000Z", now, en)!)).toBe("Checked just now");
+  expect(en.usage.checkedAt(usageCheckedAgo("2026-10-10T08:00:00.000Z", now, en)!)).toBe("Checked 5 min ago");
+  expect(en.usage.stale(usageCheckedAgo("2026-10-10T08:00:00.000Z", now, en)!)).toBe("Could not check this time; showing what it said 5 min ago");
 });
 
 test("an account is named by its agent and plan, then which account where that tells it apart", () => {

@@ -19,7 +19,7 @@ import { UsageTab } from "../src/ui/usage/UsageTab";
 import { UsageWidget } from "../src/ui/usage/UsageWidget";
 import { paneResize } from "../src/ui/workbench/drag-settle";
 
-const checked_at = "2026-10-10T08:00:00.000Z";
+const checked_at = () => new Date(Date.now() - 5 * 60_000).toISOString();
 const inAnHour = () => new Date(Date.now() + 65 * 60_000).toISOString();
 
 const account = (dir: string | null, email: string | null, plan: string, windows: Array<[number, string | null, number]>, patch: Partial<UsageAccount> = {}): UsageAccount => ({
@@ -29,7 +29,7 @@ const account = (dir: string | null, email: string | null, plan: string, windows
   reason: null,
   plan,
   credits: null,
-  checked_at,
+  checked_at: checked_at(),
   error: null,
   windows: windows.map(([minutes, model, percent]) => ({ minutes, model, percent, resets_at: percent < 50 ? inAnHour() : null })),
   ...patch,

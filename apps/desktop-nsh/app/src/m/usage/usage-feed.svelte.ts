@@ -91,6 +91,7 @@ export class UsageFeed {
     const text = JSON.stringify(answer.agents);
     if (this.agents && text === this.#shown) return;
     this.#shown = text;
+    this.now = Date.now();
     this.agents = answer.agents;
   }
 
@@ -142,7 +143,7 @@ export class UsageFeed {
     };
     // Read and written here: tracked by the effect that starts this, every answer would ask again.
     untrack(tick);
-    const timer = setInterval(tick, 60_000);
+    const timer = setInterval(tick, 30_000);
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);

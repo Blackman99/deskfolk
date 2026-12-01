@@ -113,6 +113,18 @@ export function usageCheckedTime(checkedAt: string | null, locale: string): stri
   return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
 }
 
+/** How long ago an answer was checked: just now within a minute, then minutes, hours, days. */
+export function usageCheckedAgo(checkedAt: string | null, now: number, t: Copy): string | null {
+  if (!checkedAt) return null;
+  const at = Date.parse(checkedAt);
+  if (Number.isNaN(at)) return null;
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  if (seconds < 60) return t.usage.ago.now;
+  if (seconds < 3600) return t.usage.ago.minute(Math.floor(seconds / 60));
+  if (seconds < 86_400) return t.usage.ago.hour(Math.floor(seconds / 3600));
+  return t.usage.ago.day(Math.floor(seconds / 86_400));
+}
+
 /** When the newest of the answers came; null when none ever did. */
 export function usageLatestCheck(agents: ReadonlyArray<UsageAgent>): string | null {
   let latest: string | null = null;

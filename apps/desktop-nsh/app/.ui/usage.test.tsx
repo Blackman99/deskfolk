@@ -29,6 +29,11 @@ test("the tab lays out a card per account, each window a bar, today-only agents 
   expect(app.texts()).toContain("今天 12 轮 · 340k token");
   expect(app.texts()).toContain("今天 31 轮 · 1.2M token");
   expect(app.shows("id:usage-checked")).toBe(true);
+  const texts = app.texts();
+  expect(texts).toContain("5 分钟前查的");
+  expect(texts.indexOf("用量")).toBeLessThan(texts.indexOf("用量挂件"));
+  expect(texts.indexOf("用量挂件")).toBeLessThan(texts.indexOf("5 分钟前查的"));
+  expect(texts.indexOf("5 分钟前查的")).toBeLessThan(texts.indexOf("刷新"));
 });
 
 test("each card loads on its own: placeholders before any answer, then a spinner per account until its own answer", async () => {

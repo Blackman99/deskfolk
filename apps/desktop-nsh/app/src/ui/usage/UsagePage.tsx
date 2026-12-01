@@ -7,7 +7,7 @@
  */
 import { safeArea, Scroll, Text, View } from "nsh";
 import { copy } from "../../runtime";
-import { usageCheckedTime, usageLatestCheck } from "../../m/usage/usage.ts";
+import { usageCheckedAgo, usageLatestCheck } from "../../m/usage/usage.ts";
 import { Button } from "../Button";
 import { IconButton } from "../IconButton";
 import { UsageBoard, UsageBoardSkeleton } from "./UsageBoard";
@@ -15,7 +15,7 @@ import { useUsageFeed } from "./usage-session";
 
 export function UsagePage(props: { onBack: () => void }) {
   const { feed, client, locale } = useUsageFeed();
-  const checked = () => (feed.agents ? usageCheckedTime(usageLatestCheck(feed.agents), locale()) : null);
+  const checked = () => (feed.agents ? usageCheckedAgo(usageLatestCheck(feed.agents), feed.now, copy()) : null);
   return (
     <View class="flex-1 min-h-0 bg-sidebar-bg">
       <View
@@ -38,7 +38,7 @@ export function UsagePage(props: { onBack: () => void }) {
         {/* There from the start, like the tab's bar: Refresh is never hidden behind the first answer. */}
         <If when={feed.agents === null || feed.agents.length > 0}>
           <View class="flex-row items-center justify-between gap-[12px] mt-[20px] pt-[14px] border-t border-line">
-            <Text testID="usage-checked" class="text-[12px] text-ink-muted">
+            <Text testID="usage-checked" class="flex-1 min-w-0 text-[12px] text-ink-muted">
               {checked() ? (feed.failed ? copy().usage.stale(checked()!) : copy().usage.checkedAt(checked()!)) : ""}
             </Text>
             <Button

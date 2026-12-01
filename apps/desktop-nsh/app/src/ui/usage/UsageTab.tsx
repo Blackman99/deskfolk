@@ -6,10 +6,11 @@
  */
 import { Scroll, Text, View } from "nsh";
 import { copy } from "../../runtime";
-import { usageCheckedTime, usageLatestCheck } from "../../m/usage/usage.ts";
+import { usageCheckedAgo, usageCheckedTime, usageLatestCheck } from "../../m/usage/usage.ts";
 import { usageWidget } from "../../m/usage/usage-widget.svelte.ts";
 import { Button } from "../Button";
 import { Switch } from "../Switch";
+import { tip } from "../tip";
 import { UsageBoard, UsageBoardSkeleton } from "./UsageBoard";
 import { persistUsageWidget, useUsageFeed } from "./usage-session";
 import { onGlassCard } from "../glass";
@@ -19,19 +20,14 @@ export function UsageTab() {
   const glassCard = onGlassCard();
   persistUsageWidget();
   const { feed, client, locale } = useUsageFeed();
-  const checked = () => (feed.agents ? usageCheckedTime(usageLatestCheck(feed.agents), locale()) : null);
+  const latest = () => (feed.agents ? usageLatestCheck(feed.agents) : null);
+  const checked = () => usageCheckedAgo(latest(), feed.now, copy());
+  const checkedExact = () => usageCheckedTime(latest(), locale());
   return (
     <View testID="usage-tab" accessibilityLabel={copy().usage.title} class={`flex-1 min-h-0 min-w-0 overflow-hidden ${glassCard() ? "" : "bg-sidebar-bg"}`}>
-      <View class="flex-row flex-wrap items-baseline gap-x-[12px] gap-y-[6px] pt-[18px] px-[24px] pb-[14px] border-b border-line shrink-0">
+      <View class="flex-row flex-wrap items-center gap-x-[12px] gap-y-[6px] pt-[18px] px-[24px] pb-[14px] border-b border-line shrink-0">
         <Text role="header" class="text-[18px] font-semibold text-ink">{copy().usage.title}</Text>
-        <If when={checked()}>
-          {(time) => (
-            <Text testID="usage-checked" class="text-[12px] text-ink-muted">
-              {feed.failed ? copy().usage.stale(time()) : copy().usage.checkedAt(time())}
-            </Text>
-          )}
-        </If>
-        <View class="flex-row items-center gap-[12px] ml-auto self-center">
+        <View class="flex-row flex-wrap items-center gap-x-[16px] gap-y-[6px] ml-auto">
           <Switch
             testID="usage-tab-widget"
             label={copy().usage.widget}
@@ -41,16 +37,25 @@ export function UsageTab() {
           >
             <Text class="text-[13px] text-ink-secondary">{copy().usage.widget}</Text>
           </Switch>
-          <Button
-            testID="usage-refresh"
-            disabled={feed.busy || !client()}
-            onPress={() => {
-              const api = client();
-              if (api) void feed.load(api, true);
-            }}
-          >
-            {feed.busy ? copy().usage.refreshing : copy().usage.refresh}
-          </Button>
+          <View class="flex-row items-center gap-[8px]">
+            <If when={checked()}>
+              {(time) => (
+                <Text testID="usage-checked" tooltip={checkedExact() ? tip(checkedExact()!) : undefined} class="text-[12px] text-ink-muted">
+                  {feed.failed ? copy().usage.stale(time()) : copy().usage.checkedAt(time())}
+                </Text>
+              )}
+            </If>
+            <Button
+              testID="usage-refresh"
+              disabled={feed.busy || !client()}
+              onPress={() => {
+                const api = client();
+                if (api) void feed.load(api, true);
+              }}
+            >
+              {feed.busy ? copy().usage.refreshing : copy().usage.refresh}
+            </Button>
+          </View>
         </View>
       </View>
       <Scroll class="flex-1 min-h-0" contentClass="pt-[20px] px-[24px] pb-[32px]">

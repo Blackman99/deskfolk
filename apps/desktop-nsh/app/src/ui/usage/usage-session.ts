@@ -12,7 +12,7 @@ import { USAGE_WIDGET_DEFAULT, usageWidget, type UsageWidgetPlace } from "../../
 
 const KEY = "real-bot-usage-widget";
 
-/** Asks now, then every minute moves the clock on and, after the poll time, asks again. Returns the stop. */
+/** Asks now, then every 30 seconds moves the clock on and, after the poll time, asks again. Returns the stop. */
 export function watchUsage(feed: UsageFeed, api: UsageApi): () => void {
   let last = Date.now();
   untracked(() => void feed.load(api));
@@ -21,7 +21,7 @@ export function watchUsage(feed: UsageFeed, api: UsageApi): () => void {
     if (feed.now - last < USAGE_POLL_MS) return;
     last = feed.now;
     void feed.load(api);
-  }, 60_000);
+  }, 30_000);
   return () => clearInterval(timer);
 }
 

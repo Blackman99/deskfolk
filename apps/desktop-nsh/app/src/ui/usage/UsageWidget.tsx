@@ -14,7 +14,7 @@ import { Canvas, cleanup, effect, Overlay, PanResponder, Path2D, Scroll, signal,
 import { viewportSize } from "../../platform/viewport";
 import type { UsageAgent } from "@real-bot/protocol";
 import { copy } from "../../runtime";
-import { usageCheckedTime, usageLatestCheck, usageLevel, usageTightest, usageUsed, usageUsedText } from "../../m/usage/usage.ts";
+import { usageCheckedAgo, usageCheckedTime, usageLatestCheck, usageLevel, usageTightest, usageUsed, usageUsedText } from "../../m/usage/usage.ts";
 import { usageDrop, usageWidget } from "../../m/usage/usage-widget.svelte.ts";
 import { MENU_SURFACE, shadow } from "../styles";
 import { AgentLogo } from "../settings/AgentLogo";
@@ -50,7 +50,9 @@ export function UsageWidget() {
   const worst = () => agents().reduce((most, agent) => Math.max(most, tightestOf(agent)?.percent ?? 0), 0);
   const anyWindow = () => agents().some((agent) => tightestOf(agent) !== null);
   const visible = () => !usageWidget.hidden && agents().length > 0;
-  const checked = () => usageCheckedTime(usageLatestCheck(agents()), locale());
+  const latest = () => usageLatestCheck(agents());
+  const checked = () => usageCheckedAgo(latest(), feed.now, copy());
+  const checkedExact = () => usageCheckedTime(latest(), locale());
   const viewW = () => viewportSize().width;
   const viewH = () => viewportSize().height;
 
@@ -346,7 +348,7 @@ export function UsageWidget() {
                         <Text testID="usage-card-note" class="text-[12px] leading-[18px] text-ink-muted">{copy().usage.todayOnlyHint}</Text>
                       </If>
                       <View class="flex-row items-center gap-[6px] pt-[10px] border-t border-line">
-                        <Text testID="usage-card-checked" class="flex-1 min-w-0 text-[11px] text-ink-muted line-clamp-1">
+                        <Text testID="usage-card-checked" tooltip={checkedExact() ? tip(checkedExact()!) : undefined} class="flex-1 min-w-0 text-[11px] text-ink-muted line-clamp-1">
                           {checked() ? (feed.failed ? copy().usage.stale(checked()!) : copy().usage.checkedAt(checked()!)) : ""}
                         </Text>
                         <View

@@ -29,8 +29,14 @@ export const zh = {
   todayOnly: "只有本应用今天的记录",
   todayOnlyHint: "这些 Agent 不报套餐额度，这里只列本应用今天记下的轮数和 token。",
   credits: (amount: string) => `余额 ${amount}`,
-  checkedAt: (time: string) => `${time} 查的`,
-  stale: (time: string) => `这次没查到，显示的是 ${time} 的数据`,
+  checkedAt: (time: string) => `${time}查的`,
+  stale: (time: string) => `这次没查到，显示的是${time}的数据`,
+  ago: {
+    now: "刚刚",
+    minute: (n: number) => `${n} 分钟前`,
+    hour: (n: number) => `${n} 小时前`,
+    day: (n: number) => `${n} 天前`
+  },
   refresh: "刷新",
   refreshing: "刷新中…",
   /** An account still being asked: its card's spinner and what it says before the first answer. */
@@ -71,7 +77,13 @@ export const en: CopyShape<typeof zh> = {
   todayOnlyHint: "These agents report no plan limits; this lists the turns and tokens this app recorded today.",
   credits: (amount: string) => `${amount} credits`,
   checkedAt: (time: string) => `Checked ${time}`,
-  stale: (time: string) => `Could not check this time; showing what it said at ${time}`,
+  stale: (time: string) => `Could not check this time; showing what it said ${time}`,
+  ago: {
+    now: "just now",
+    minute: (n: number) => `${n} min ago`,
+    hour: (n: number) => `${n} h ago`,
+    day: (n: number) => `${n} d ago`
+  },
   refresh: "Refresh",
   refreshing: "Refreshing…",
   loading: "Checking usage…",
