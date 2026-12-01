@@ -636,10 +636,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       });
       if (decision.kind === "deny") return deny(decision.reason);
       let context: string | undefined;
-      // What steps of your own look at (ADR 0105): its files as Claude Code names them, a Bash command, an MCP tool's.
+      // What steps of your own look at (ADR 0105): its files as Claude Code names them, a Bash command & cwd, an MCP tool's.
       const input = (raw.tool_input ?? {}) as Record<string, unknown>;
       const written = writtenPathOf(input);
-      const call: EffectCall = { ...(raw.tool_name === "Bash" && typeof input.command === "string" ? { command: input.command } : {}),
+      const call: EffectCall = { ...(raw.tool_name === "Bash" && typeof input.command === "string" ? { command: input.command, cwd: raw.cwd || cwd } : {}),
         paths: written ? [written] : [], mcp: raw.tool_name.startsWith("mcp__") };
       if (decision.effect) {
         const before = live.workDir;

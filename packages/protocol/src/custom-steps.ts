@@ -51,6 +51,10 @@ export const CUSTOM_STEP_COMMAND_MAX = 1000;
 export const CUSTOM_STEP_PROMPT_MAX = 4000;
 export const CUSTOM_STEP_PATHS_MAX = 10;
 export const CUSTOM_STEP_PATH_MAX = 300;
+export const CUSTOM_STEP_REGEX_MAX = 300;
+export const CUSTOM_STEP_COMMAND_REGEX_MAX = CUSTOM_STEP_REGEX_MAX;
+/** Maximum characters of a command string inspected by `command_regex` on the main thread. */
+export const CUSTOM_STEP_COMMAND_MATCH_MAX = 4000;
 
 /**
  * How long a command may run, in seconds. Around a call it holds the Bot's next step, so it is
@@ -61,11 +65,18 @@ export function customStepTimeout(at: CustomStepAt): { min: number; max: number;
 }
 
 /**
- * Which calls or files a step looks at; absent, every one at its moment. `tools` only around a call.
- * `paths` are globs relative to the workspace: around a call its paths (a shell's has none), as a turn
- * ends the files it wrote, on a hand-in or after it the files handed in.
+ * Which calls, commands or files a step looks at; absent, every one at its moment.
+ * - `tools` and `command_regex` only apply around a call (`before_effect` / `after_effect`).
+ * - `paths` are globs relative to the workspace: around a call its target paths (plus best-effort
+ *   paths parsed from a `shell` command inside the workspace), as a turn ends the files it wrote,
+ *   on a hand-in or after it the files handed in.
  */
-export type CustomStepMatch = { tools?: CustomStepTool[]; paths?: string[] };
+export type CustomStepMatch = {
+  tools?: CustomStepTool[];
+  paths?: string[];
+  /** Regular expression tested against a call's command string (`shell` / `mcp`), never user prose. */
+  command_regex?: string;
+};
 
 export type CustomStepRun =
   | { kind: "rule" }
@@ -116,6 +127,59 @@ function pathOk(glob: string): boolean {
   return !glob.split(/[\\/]/).includes("..");
 }
 
+/** Rejects nested quantifiers (including multi-level `((a+))+`) and quantified alternations (`(a|a)+`) that can stall JS RegExp. */
+function hasUnsafeQuantifier(pattern: string): boolean {
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [{ hasQuantifier: false, hasAlternation: false }];
+  let inCharClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === "|") {
+      stack[stack.length - 1]!.hasAlternation = true;
+      continue;
+    }
+    if (ch === ")") {
+      if (stack.length === 1) continue;
+      const group = stack.pop()!;
+      const next = pattern[i + 1];
+      const quantified = next === "+" || next === "*" || next === "{";
+      if (quantified && (group.hasQuantifier || group.hasAlternation)) return true;
+      if (quantified || group.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true;
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      stack[stack.length - 1]!.hasQuantifier = true;
+    }
+  }
+  return false;
+}
+
+export function validCommandRegex(pattern: string): boolean {
+  if (!pattern.trim() || codePoints(pattern) > CUSTOM_STEP_REGEX_MAX) return false;
+  if (hasUnsafeQuantifier(pattern)) return false;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The steps as the API takes them: each whole and in range, its "no" one its moment allows, a rule
  * only with something to match, ids unique. `fail` throws with what is wrong.
@@ -144,7 +208,7 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
     const step: CustomStep = { id: id as string, name: (name as string).trim(), on: on as boolean, at: moment, run: { kind: "rule" }, then: then as CustomStepThen };
     if (match !== undefined) {
       if (!match || typeof match !== "object" || Array.isArray(match)) fail(`${where}.match must be an object`);
-      const { tools, paths, ...other } = match as Record<string, unknown>;
+      const { tools, paths, command_regex, ...other } = match as Record<string, unknown>;
       if (Object.keys(other).length > 0) fail(`${where}.match: unknown field ${Object.keys(other)[0]}`);
       const kept: CustomStepMatch = {};
       if (tools !== undefined) {
@@ -165,14 +229,22 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
         });
         if (globs.length > 0) kept.paths = [...new Set(globs)];
       }
-      if (kept.tools || kept.paths) step.match = kept;
+      if (command_regex !== undefined) {
+        if (!CUSTOM_STEP_CALL_ATS.includes(moment)) fail(`${where}.match.command_regex only applies before or after a call`);
+        if (typeof command_regex !== "string" || !command_regex.trim()) fail(`${where}.match.command_regex must be text`);
+        const trimmed = command_regex.trim();
+        if (codePoints(trimmed) > CUSTOM_STEP_REGEX_MAX) fail(`${where}.match.command_regex is at most ${CUSTOM_STEP_REGEX_MAX} characters`);
+        if (!validCommandRegex(trimmed)) fail(`${where}.match.command_regex is not a valid regular expression`);
+        kept.command_regex = trimmed;
+      }
+      if (kept.tools || kept.paths || kept.command_regex) step.match = kept;
     }
     if (!run || typeof run !== "object" || Array.isArray(run)) fail(`${where}.run must be an object`);
     const { kind, command, cwd, timeout_s, prompt, ...more } = run as Record<string, unknown>;
     if (Object.keys(more).length > 0) fail(`${where}.run: unknown field ${Object.keys(more)[0]}`);
     if (kind === "rule") {
       if (command !== undefined || cwd !== undefined || timeout_s !== undefined || prompt !== undefined) fail(`${where}.run: a rule runs nothing`);
-      if (!step.match) fail(`${where}: a rule needs something to match (tools or paths)`);
+      if (!step.match) fail(`${where}: a rule needs something to match (tools, paths or command_regex)`);
       step.run = { kind: "rule" };
     } else if (kind === "command") {
       if (prompt !== undefined) fail(`${where}.run: a command takes no prompt`);
@@ -210,6 +282,7 @@ export function compactCustomSteps(steps: readonly CustomStep[]): CustomStep[] {
       ? {
         ...(step.match.tools?.length ? { tools: CUSTOM_STEP_TOOLS.filter((tool) => step.match!.tools!.includes(tool)) } : {}),
         ...(step.match.paths?.length ? { paths: [...step.match.paths] } : {}),
+        ...(step.match.command_regex?.trim() ? { command_regex: step.match.command_regex.trim() } : {}),
       }
       : undefined;
     const run: CustomStepRun = step.run.kind === "command"
@@ -220,7 +293,7 @@ export function compactCustomSteps(steps: readonly CustomStep[]): CustomStep[] {
       name: step.name,
       on: step.on,
       at: step.at,
-      ...(match && (match.tools || match.paths) ? { match } : {}),
+      ...(match && (match.tools || match.paths || match.command_regex) ? { match } : {}),
       run,
       then: step.then,
     };

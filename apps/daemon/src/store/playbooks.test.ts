@@ -1,10 +1,18 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { builtinPlaybook, type ClientEvent, type CustomStep } from "@real-bot/protocol";
 import { promptPage, savePromptText, turnPromptTextsIn } from "../prompts/book";
+import { shellWorkspacePaths } from "../workspace-paths";
 import { Store } from ".";
 
 const stores: Store[] = [];
-afterEach(() => { for (const store of stores.splice(0)) store.close(); });
+const dirs: string[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function fixture() {
   const store = new Store();
@@ -150,6 +158,20 @@ describe("steps of your own (ADR 0105)", () => {
     run: { kind: "command", command: "pnpm -s eslint $DESKFOLK_PATHS" }, then: "note" };
   const gate: CustomStep = { id: "u_ffprobe0001", name: "量一下视频", on: true, at: "handed_in", match: { paths: ["**/*.mp4"] },
     run: { kind: "command", command: "ffprobe -v error x.mp4" }, then: "gate" };
+
+  test("shellWorkspacePaths catches visible relative, quoted and redirected workspace paths (and documents known heuristic gaps)", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "rb-shell-paths-")));
+    dirs.push(dir);
+    expect(shellWorkspacePaths(dir, "rm .env")).toEqual([".env"]);
+    expect(shellWorkspacePaths(dir, "echo SECRET=1 >> .env.local")).toEqual([".env.local"]);
+    expect(shellWorkspacePaths(dir, "cat ./sub/.env")).toEqual(["sub/.env"]);
+    expect(shellWorkspacePaths(dir, "cat '.env'", "sub")).toEqual(["sub/.env"]);
+    expect(shellWorkspacePaths(dir, "touch src/index.ts")).toEqual(["src/index.ts"]);
+    // Known heuristic limits (best-effort, not a shell evaluator): globs, subshells, inline scripts are not expanded.
+    expect(shellWorkspacePaths(dir, "rm .env*")).not.toContain(".env");
+    expect(shellWorkspacePaths(dir, "cat $(echo .env)")).not.toContain(".env");
+    expect(shellWorkspacePaths(dir, `python -c "open('.env')"`)).not.toContain(".env");
+  });
 
   test("kept with the engine, saved the same twice as one revision, copied into an engine made from it", () => {
     const { store, direct } = fixture();

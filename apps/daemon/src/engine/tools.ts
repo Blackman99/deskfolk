@@ -639,11 +639,12 @@ export function createTools(deps: ToolsDeps): Tools {
     return args.reason === undefined && !store.jobsRunIn(turn.session_id);
   }
 
-  /** What steps of your own look at in one of the app's own calls (ADR 0105): its files, as named, and a shell's command. */
+  /** What steps of your own look at in one of the app's own calls (ADR 0105): its files, as named, and a shell's command & cwd. */
   function effectCallOf(live: Live, name: string, args: Record<string, unknown>): EffectCall {
     const path = typeof args.path === "string" ? args.path : null;
+    const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : (live.workDir ?? live.planDir ?? null);
     return {
-      ...(name === "shell" && typeof args.command === "string" ? { command: args.command } : {}),
+      ...(name === "shell" && typeof args.command === "string" ? { command: args.command, cwd } : {}),
       paths: (name === "write_file" || name === "delete_file") && path ? [path] : [],
       mcp: live.mcpTools.has(name),
     };

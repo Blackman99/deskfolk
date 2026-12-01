@@ -295,7 +295,7 @@ export async function runExternalSession(input: {
   });
 
   /** What steps of your own look at in a call (ADR 0105); this agent names no MCP tool of its own apart. */
-  const stepCallOf = (action: AppAction): EffectCall => ({ ...(action.appName === "shell" && action.command ? { command: action.command } : {}),
+  const stepCallOf = (action: AppAction): EffectCall => ({ ...(action.appName === "shell" && action.command ? { command: action.command, cwd: action.cwd } : {}),
     paths: action.paths.map((path) => absolute(action.cwd, path)), mcp: false });
 
   /** What the app decides about one call before it runs: the same rules and card as Claude Agent's. */

@@ -105,6 +105,59 @@ function commandStaysInside(workspace: string, command: string, cwdAbs: string, 
   return true;
 }
 
+/** Bare file-like token in `cwd` (e.g. `.env`, `.env.local`, `package.json`, `>.env`), excluding flags and commands. */
+const BARE_FILE_TOKEN = /^(?:\.[A-Za-z0-9_.-]+|[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)$/;
+
+/**
+ * Best-effort workspace-relative file paths a `shell` command visibly names inside `workspace`:
+ * both slash paths (`src/a.ts`, `./.env`) and bare filenames/redirections in `cwd` (`rm .env`,
+ * `echo x >> .env`). This is a heuristic, not a sandbox boundary — it does not expand shell globs
+ * (`rm .env*`), command substitutions (`$(echo .env)`), or inline scripts (`python -c "open('.env')"`).
+ */
+export function shellWorkspacePaths(
+  workspace: string,
+  command: string,
+  cwd = ".",
+  host: PathHost = nodePathHost,
+): string[] {
+  let cwdClass: ClassifiedPath;
+  try {
+    cwdClass = classifyPath(workspace, cwd, host);
+  } catch {
+    return [];
+  }
+  const baseAbs = cwdClass.zone === "inside" ? cwdClass.abs : workspace;
+  const rawCandidates = new Set<string>(visiblePathTokens(command));
+  const tokens = shellTokens(command);
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i]!;
+    // Strip leading redirection operators like `>.env`, `>>.env`, `2>.env`.
+    const stripped = bareToken(raw.replace(/^[0-9]*(?:>>?|<<?)/, ""));
+    if (!stripped || stripped.startsWith("-")) continue;
+    // Skip the command verb at index 0 unless raw had a redirection prefix.
+    if (i === 0 && stripped === bareToken(raw) && !stripped.includes("/")) continue;
+    if (BARE_FILE_TOKEN.test(stripped)) rawCandidates.add(stripped);
+  }
+  const out: string[] = [];
+  for (const token of rawCandidates) {
+    if (isExecutablePrefix(token, host.platform) || isHarmlessDevice(token, host.platform) || namesNoRootEntry(token, host)) {
+      continue;
+    }
+    const candidate = isAbsoluteHostPath(token, host.platform) || token.startsWith("~")
+      ? token
+      : host.platform === "win32" ? winJoin(baseAbs, token) : joinRaw(baseAbs, token);
+    try {
+      const classified = classifyPath(workspace, candidate, host);
+      if (classified.zone === "inside" && classified.rel && classified.rel !== "." && !out.includes(classified.rel)) {
+        out.push(classified.rel);
+      }
+    } catch {
+      // ignore unparseable tokens
+    }
+  }
+  return out;
+}
+
 /**
  * An absolute path whose first name is not an entry of `/` on this machine: an HTML closing tag
  * in a script's string (`</h1>`), a `//` comment, a regex such as `/\s+/g`. Reading it fails,

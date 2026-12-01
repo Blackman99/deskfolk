@@ -6,6 +6,7 @@ import {
   CUSTOM_STEPS_MAX,
   customStepRuns,
   customStepTimeout,
+  validCommandRegex,
   type CustomStep,
 } from "./custom-steps.ts";
 import {
@@ -107,4 +108,23 @@ test("a step about hand-overs does not run where there are no jobs, and keeps wh
     const withSteps = resolvePlaybook(id, { v: 1, steps: {}, custom_steps: [noEnv] });
     for (const step of PLAYBOOK_STEP_IDS) expect(withSteps[step]).toEqual(builtinPlaybook(id)[step]);
   }
+});
+
+test("command_regex validates call-only patterns and rejects nested quantifiers or repeated alternations", () => {
+  expect(validCommandRegex("\\bgit\\s+push\\s+--force\\b")).toBe(true);
+  expect(validCommandRegex("\\b(rm|mv)\\s+-rf\\b")).toBe(true);
+  expect(validCommandRegex("^(?:npm|pnpm)\\s+(?:run\\s+)?deploy\\b")).toBe(true);
+  expect(validCommandRegex("(a+)+")).toBe(false);
+  expect(validCommandRegex("((a+))+$")).toBe(false);
+  expect(validCommandRegex("(a|a)+")).toBe(false);
+  expect(validCommandRegex("[unclosed")).toBe(false);
+
+  const ok = validatePlaybookDiff({
+    steps: {},
+    custom_steps: [{ ...noEnv, id: "u_noforcepush1", match: { tools: ["shell"], command_regex: " \\bgit\\s+push\\s+--force\\b " } }],
+  }, "general");
+  expect(ok.custom_steps![0]!.match).toEqual({ tools: ["shell"], command_regex: "\\bgit\\s+push\\s+--force\\b" });
+
+  expect(refusal({ steps: {}, custom_steps: [{ ...ffprobe, match: { command_regex: "ffmpeg" } }] })).toContain("match.command_regex only applies before or after a call");
+  expect(refusal({ steps: {}, custom_steps: [{ ...noEnv, match: { command_regex: "((a+))+$" } }] })).toContain("not a valid regular expression");
 });

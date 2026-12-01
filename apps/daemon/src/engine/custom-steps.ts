@@ -7,14 +7,25 @@
  * judgement, drawn on the flow with the step's name. A step that cannot judge lets things through.
  */
 import { existsSync, statSync } from "node:fs";
-import { CUSTOM_STEP_CALL_ATS, customStepTimeout, type CustomStep, type CustomStepAt, type CustomStepSample, type CustomStepTool, type CustomStepTry, type Message, type Turn } from "@real-bot/protocol";
+import {
+  CUSTOM_STEP_CALL_ATS,
+  CUSTOM_STEP_COMMAND_MATCH_MAX,
+  customStepTimeout,
+  type CustomStep,
+  type CustomStepAt,
+  type CustomStepSample,
+  type CustomStepTool,
+  type CustomStepTry,
+  type Message,
+  type Turn,
+} from "@real-bot/protocol";
 import { checkEnv, normalizeOutput, spawnCommand } from "../acceptance-eval";
 import type { ClaudeJudge } from "../claude-code/reading";
 import type { CompletionsClient } from "../completions";
 import { promptPage } from "../prompts/book";
 import { customStepPayload, parseCustomStepAnswer } from "../prompts/custom-step";
 import type { Store } from "../store";
-import { classifyPath, classifyShell } from "../workspace-paths";
+import { classifyPath, classifyShell, shellWorkspacePaths } from "../workspace-paths";
 import { recordSideSpend, runOn, sideJudge, spentOf, type BuiltinTarget } from "./builtin-models";
 import type { SpendTracker } from "./spend";
 
@@ -69,8 +80,8 @@ export type CustomStepsDeps = {
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
 };
 
-/** A call as a runner sees it: its files as named (relative to the workspace or absolute), its command, whether it is an MCP tool's. */
-export type EffectCall = { command?: string | null; paths?: readonly string[]; mcp?: boolean };
+/** A call as a runner sees it: its files as named (relative to the workspace or absolute), its command and cwd, whether it is an MCP tool's. */
+export type EffectCall = { command?: string | null; cwd?: string | null; paths?: readonly string[]; mcp?: boolean };
 
 export type CustomSteps = {
   /** The steps here at a moment that look at this scene, judged in order; `stop` ends the run at a fail it says to stop at. */
@@ -121,8 +132,8 @@ function globMatches(glob: string, path: string): boolean {
   }
 }
 
-/** What made a step look, or null when it does not look at this scene: the tool or the first file it names. */
-export function stepHit(step: CustomStep, scene: StepScene): { tool: string | null; file: string | null } | null {
+/** What made a step look, or null when it does not look at this scene: tool, file, or matched command. */
+export function stepHit(step: CustomStep, scene: StepScene): { tool: string | null; file: string | null; command: string | null } | null {
   const match = step.match;
   let tool: string | null = null;
   if (match?.tools?.length) {
@@ -130,12 +141,24 @@ export function stepHit(step: CustomStep, scene: StepScene): { tool: string | nu
     if (!kind || !match.tools.includes(kind)) return null;
     tool = kind;
   }
+  let command: string | null = null;
+  if (match?.command_regex) {
+    const rawCmd = scene.call?.command ?? null;
+    if (!rawCmd) return null;
+    const bounded = rawCmd.length > CUSTOM_STEP_COMMAND_MATCH_MAX ? rawCmd.slice(0, CUSTOM_STEP_COMMAND_MATCH_MAX) : rawCmd;
+    try {
+      if (!new RegExp(match.command_regex).test(bounded)) return null;
+      command = bounded;
+    } catch {
+      return null;
+    }
+  }
   let file: string | null = null;
   if (match?.paths?.length) {
     file = scene.files.find((path) => match.paths!.some((glob) => globMatches(glob, path))) ?? null;
     if (!file) return null;
   }
-  return { tool, file };
+  return { tool, file, command };
 }
 
 /** The kind of call a step can name, by the app's tool name; null for any other call. */
@@ -153,6 +176,15 @@ export function workspaceRelative(root: string | null, path: string): string {
   } catch {
     return path;
   }
+}
+
+/** Collects explicit call paths plus best-effort workspace-relative paths referenced by a shell command. */
+export function collectCallPaths(root: string | null, call: { command?: string | null; cwd?: string | null; paths?: readonly string[] }): string[] {
+  const explicit = (call.paths ?? []).filter((path) => path.trim()).map((path) => workspaceRelative(root, path));
+  const fromShell = root && call.command?.trim()
+    ? shellWorkspacePaths(root, call.command, call.cwd ?? ".")
+    : [];
+  return [...new Set([...explicit, ...fromShell])];
 }
 
 /** What a command reads on stdin and a model is shown: the moment and what happened, nothing of the daemon's own. */
@@ -180,7 +212,7 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
 
   function rule(step: CustomStep, scene: StepScene): Judged {
     const hit = stepHit(step, scene);
-    const what = hit?.file ?? hit?.tool ?? "";
+    const what = hit?.file ?? hit?.command ?? hit?.tool ?? "";
     return { step, outcome: "fail", reason: say(`碰到了「${step.name}」管的 ${what}`, `it touches ${what}, which "${step.name}" holds`), exitCode: null, output: null, record: {}, ms: 0 };
   }
 
@@ -321,12 +353,13 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
     return out;
   }
 
-  /** A call's scene: its kind, command and files, relative to the workspace. */
+  /** A call's scene: its kind, command and files (plus best-effort paths parsed from shell commands). */
   function callScene(turn: Turn, tool: string, call: EffectCall): StepScene | null {
     const kind = stepToolKind(tool, call.mcp === true);
     if (!kind) return null;
     const root = store.workspacePath();
-    const paths = [...new Set((call.paths ?? []).filter((path) => path.trim()).map((path) => workspaceRelative(root, path)))];
+    const fallbackCwd = call.cwd ?? store.turnWorkDir(turn.id) ?? store.turnPlanDir(turn.id) ?? ".";
+    const paths = collectCallPaths(root, { ...call, cwd: fallbackCwd });
     return { sessionId: turn.session_id, botId: turn.bot_id, turnId: turn.id, taskId: turn.task_id, ticketId: turn.ticket_id,
       call: { tool, kind, command: call.command ?? null, paths }, files: paths };
   }
@@ -449,7 +482,7 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
     async tryStep(step, sample) {
       const used: CustomStepSample = { ...sample };
       if (CUSTOM_STEP_CALL_ATS.includes(step.at)) {
-        used.tool ??= step.match?.tools?.[0] ?? (step.match?.paths?.length ? "write_file" : "shell");
+        used.tool ??= step.match?.tools?.[0] ?? (step.match?.paths?.length && !step.match?.command_regex ? "write_file" : "shell");
         if (used.tool === "shell" && used.command === undefined) {
           used.command = store.db.query<{ command: string }, []>("SELECT command FROM turn_runs WHERE tool = 'shell' ORDER BY rowid DESC LIMIT 1").get()?.command ?? "";
         }
@@ -468,8 +501,10 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
         })();
       }
       const root = store.workspacePath();
-      const paths = (used.paths ?? []).map((path) => workspaceRelative(root, path));
       const kind = used.tool ?? null;
+      const paths = kind
+        ? collectCallPaths(root, { command: used.command ?? null, paths: used.paths ?? [] })
+        : (used.paths ?? []).map((path) => workspaceRelative(root, path));
       const scene: StepScene = { sessionId: "", botId: null, turnId: null, files: paths,
         ...(kind ? { call: { tool: kind, kind, command: used.command ?? null, paths } } : {}),
         ...(step.at === "turn_end" ? { reply: used.reply ?? "" } : {}) };
