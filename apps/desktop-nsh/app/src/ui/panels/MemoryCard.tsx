@@ -23,7 +23,6 @@ import {
   type MemoryFieldErrors,
 } from "../../m/panels/memory-form";
 import { copy, runtime } from "../../runtime";
-import { Checkbox } from "../Checkbox";
 import { Icon } from "../Icon";
 import { Modal, ModalAction, narrowWindow } from "../Modal";
 import { Switch } from "../Switch";
@@ -221,11 +220,12 @@ export function MemoryCard(props: {
                         }
                       >
                         <View class="flex-row items-center gap-1 shrink-0">
-                          <Checkbox
+                          <Switch
                             testID={`memory-enabled-${memory().id}`}
-                            class="pr-1"
+                            size="sm"
+                            class="mr-1"
                             checked={memory().enabled}
-                            accessibilityLabel={`${t().sidebar.memoryEnabled}: ${memory().subject}`}
+                            label={`${t().sidebar.memoryEnabled}: ${memory().subject}`}
                             onChange={(checked) => setEnabled(memory(), checked)}
                           />
                           <View

@@ -1,15 +1,15 @@
 /**
  * The workbench's usage tab (ADR 0080), opened from Tools and the menu bar where the settings
- * say: a bar with when it was checked and Refresh, then the board. A hidden ball is brought
- * back from the bar, since Tools no longer opens it (`UsageTab.svelte`). The bar is there from
- * the start; the board's placeholders stand in until the first answer, then each card fills as
- * its own account answers.
+ * say: a bar with when it was checked, a switch for the floating usage widget and Refresh, then
+ * the board. The bar is there from the start; the board's placeholders stand in until the first
+ * answer, then each card fills as its own account answers.
  */
 import { Scroll, Text, View } from "nsh";
 import { copy } from "../../runtime";
 import { usageCheckedTime, usageLatestCheck } from "../../m/usage/usage.ts";
 import { usageWidget } from "../../m/usage/usage-widget.svelte.ts";
 import { Button } from "../Button";
+import { Switch } from "../Switch";
 import { UsageBoard, UsageBoardSkeleton } from "./UsageBoard";
 import { persistUsageWidget, useUsageFeed } from "./usage-session";
 import { onGlassCard } from "../glass";
@@ -31,10 +31,16 @@ export function UsageTab() {
             </Text>
           )}
         </If>
-        <View class="flex-row gap-[8px] ml-auto self-center">
-          <If when={usageWidget.hidden}>
-            <Button testID="usage-tab-widget" onPress={() => usageWidget.unhide()}>{copy().usage.showWidget}</Button>
-          </If>
+        <View class="flex-row items-center gap-[12px] ml-auto self-center">
+          <Switch
+            testID="usage-tab-widget"
+            label={copy().usage.widget}
+            checked={!usageWidget.hidden}
+            onChange={(show) => (show ? usageWidget.unhide() : usageWidget.hide())}
+            class="flex-row-reverse rounded-(--radius-sm)"
+          >
+            <Text class="text-[13px] text-ink-secondary">{copy().usage.widget}</Text>
+          </Switch>
           <Button
             testID="usage-refresh"
             disabled={feed.busy || !client()}

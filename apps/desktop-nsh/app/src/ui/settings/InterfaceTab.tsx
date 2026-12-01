@@ -25,7 +25,6 @@ import type { Snapshot } from "../../m/snapshot.ts";
 import { editInterfaceOrToast } from "../../m/settings/interface-edit.ts";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
-import { floor } from "../interface/floor";
 import { narrowWindow } from "../Modal";
 import { Switch } from "../Switch";
 import { InterfaceBehaviourCard } from "./InterfaceBehaviourCard";
@@ -177,14 +176,13 @@ export function InterfaceTab(props: {
 
   /** The switch for the whole of it is one of the floor (ADR 0108): its thumb on its track. */
   const enabledSwitch = () => (
-    <View ref={floor("interface-pause", () => ({ ink: "switch-thumb", ground: ["pane", (iface()?.profile.enabled ?? true) ? "brand" : "line"] }))}>
-      <Switch
-        testID="interface-enabled-toggle"
-        label={c().enabled}
-        checked={iface()?.profile.enabled ?? true}
-        onChange={(enabled) => void editInterfaceOrToast(runtime, { enabled })}
-      />
-    </View>
+    <Switch
+      testID="interface-enabled-toggle"
+      label={c().enabled}
+      floor="interface-pause"
+      checked={iface()?.profile.enabled ?? true}
+      onChange={(enabled) => void editInterfaceOrToast(runtime, { enabled })}
+    />
   );
 
   const intro = () => (

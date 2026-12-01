@@ -111,24 +111,29 @@ test("the cards go to more or fewer columns as the width moves under a divider i
   expect(codexRows()).toBe(1);
 });
 
-test("Refresh asks again and the bar brings a hidden ball back", async () => {
+test("Refresh asks again and the bar switches the floating ball off and on", async () => {
   const app = await open();
   await app.press("id:place-default");
   await app.press("id:usage-refresh");
   await app.waitFor("text:正在刷新…", { timeout: 2000 }).catch(() => {});
   await app.waitUntil(() => app.enabled("id:usage-refresh"));
-  // Hide the ball from its context menu; the tab then offers to show it.
-  expect(app.shows("id:usage-tab-widget")).toBe(false);
+  // The widget switch stays in the header and toggles the ball directly.
+  expect(app.shows("id:usage-tab-widget")).toBe(true);
   await app.waitFor("id:usage-ball");
+  await app.press("id:usage-tab-widget");
+  await app.waitFor("id:usage-ball", { state: "gone" });
+  expect(app.texts().some((t) => t.includes('"hidden":true'))).toBe(true);
+  expect(app.storage()["real-bot-usage-widget"]).toContain('"hidden":true');
+  await app.press("id:usage-tab-widget");
+  await app.waitFor("id:usage-ball");
+  expect(app.storage()["real-bot-usage-widget"]).toContain('"hidden":false');
+  // Hiding the ball from its context menu syncs with the switch so pressing it brings the ball back.
   await app.rightClick("id:usage-ball");
   await app.waitFor("id:usage-menu-hide");
   await app.press("id:usage-menu-hide");
   await app.waitFor("id:usage-ball", { state: "gone" });
-  await app.waitFor("id:usage-tab-widget");
-  expect(app.texts().some((t) => t.includes('"hidden":true'))).toBe(true);
   expect(app.storage()["real-bot-usage-widget"]).toContain('"hidden":true');
   await app.press("id:usage-tab-widget");
-  await app.waitFor("id:usage-tab-widget", { state: "gone" });
   await app.waitFor("id:usage-ball");
 });
 
@@ -176,7 +181,8 @@ test("a press pins the card open, Escape folds everything", async () => {
   await app.waitFor("id:usage-card-claude_code:");
   await app.press("id:usage-card-hide");
   await app.waitFor("id:usage-ball", { state: "gone" });
-  await app.waitFor("id:usage-tab-widget");
+  expect(app.storage()["real-bot-usage-widget"]).toContain('"hidden":true');
+  expect(app.shows("id:usage-tab-widget")).toBe(true);
 });
 
 test("dragged by a side it docks there, dragged inward it floats free, and the place is remembered", async () => {

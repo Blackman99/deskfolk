@@ -15,7 +15,7 @@ test("the skills list shows each skill, its badges and its count", async () => {
   expect(app.texts()).toContain("已停用");
 });
 
-test("the enabled box turns a skill off and on", async () => {
+test("the enabled switch turns a skill off and on", async () => {
   const app = await open();
   await app.press("id:skill-enabled-sk-2");
   await app.waitUntil(() => app.texts().filter((t) => t === "已停用").length === 0);
@@ -93,10 +93,27 @@ test("a shared skill asks before sharing, and an update shows what it would shar
   await app.waitFor("id:share-review-sk-1", { state: "gone" });
   await app.press("id:share-unshare-sk-2");
   await app.waitFor("id:share-sk-2");
-  // What other Bots share with this one lists below, and turns off.
   expect(app.texts()).toContain("proofread");
+});
+
+test("shared skill switches turn both own and other Bots' shared skills off and on", async () => {
+  const app = await open();
+  await app.waitFor("id:shared-from-sh-2");
+  const shared = () => app.texts().find((t) => t.startsWith("shared=")) ?? "";
+  const dim = () => app.viewStyle("id:shared-from-sh-2")?.opacity ?? 1;
+
+  expect(shared()).toContain("sh-1:on");
+  expect(shared()).toContain("sh-2:on");
+
+  await app.press("id:share-toggle-sk-1");
+  await app.waitUntil(() => shared().includes("sh-1:off") && app.texts().includes("已共享 · 停用中") && app.enabled("id:share-toggle-sk-1"));
+  await app.press("id:share-toggle-sk-1");
+  await app.waitUntil(() => shared().includes("sh-1:on") && !app.texts().includes("已共享 · 停用中") && app.enabled("id:shared-toggle-sh-2"));
+
   await app.press("id:shared-toggle-sh-2");
-  await app.waitUntil(() => app.texts().includes("打开") || app.texts().some((t) => t.includes("启用")));
+  await app.waitUntil(() => shared().includes("sh-2:off") && dim() < 1 && app.enabled("id:shared-toggle-sh-2"));
+  await app.press("id:shared-toggle-sh-2");
+  await app.waitUntil(() => shared().includes("sh-2:on") && dim() === 1);
 });
 
 test("the Bot's tabs report the section pressed and show counts and errors", async () => {

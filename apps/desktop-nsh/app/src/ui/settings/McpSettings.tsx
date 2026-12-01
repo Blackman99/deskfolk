@@ -35,6 +35,7 @@ import { EmptyState } from "../EmptyState";
 import { Modal, ModalAction, narrowWindow } from "../Modal";
 import { DangerDialog } from "../overlays/DangerDialog";
 import { Select } from "../Select";
+import { Switch } from "../Switch";
 import { tip } from "../tip";
 import { AutosaveState } from "./AutosaveState";
 import { Field, FieldError, FieldHint, TextField } from "./provider-fields";
@@ -315,13 +316,13 @@ export function McpSettings(props: { closeSettings?: () => void; registerBack?: 
                   </Text>
                 </View>
               </View>
-              <Checkbox
+              <Switch
                 testID={`mcp-enable-${server().id}`}
-                class="shrink-0"
-                label={t().mcpEnabled}
-                accessibilityLabel={`${t().mcpEnabled}: ${server().name}`}
+                size={narrowWindow() ? "md" : "sm"}
+                class="shrink-0 mr-1"
+                label={`${t().mcpEnabled}: ${server().name}`}
                 checked={server().enabled}
-                disabled={toggling().includes(server().id)}
+                busy={toggling().includes(server().id)}
                 onChange={() => void toggleEnabled(server())}
               />
             </View>

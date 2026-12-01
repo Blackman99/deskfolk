@@ -16,8 +16,7 @@ export const zh = {
   confirmUpdate: "确认更新",
   sharedOff: "已共享 · 停用中",
   unshare: "停止共享",
-  turnOff: "停用",
-  turnOn: "启用",
+  switchLabel: (name: string) => `共享技能：${name}`,
   from: (name: string) => `来自 ${name}`,
   fromGone: "来自已删除的 Bot",
   failed: "没改成，再试一次"
@@ -39,8 +38,7 @@ export const en: CopyShape<typeof zh> = {
   confirmUpdate: "Update it",
   sharedOff: "Shared · off",
   unshare: "Stop sharing",
-  turnOff: "Turn off",
-  turnOn: "Turn on",
+  switchLabel: (name: string) => `Shared skill: ${name}`,
   from: (name: string) => `from ${name}`,
   fromGone: "from a deleted Bot",
   failed: "Not changed; try again"

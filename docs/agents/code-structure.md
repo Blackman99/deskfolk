@@ -55,7 +55,7 @@
   - **界面组件（`apps/desktop-nsh/app/src/ui`，NSH TSX，写法见 `apps/desktop-nsh/PORTING.md`）**
     - `Button.tsx`、`IconButton.tsx`、`Icon.tsx`（图标表在 `m/icons.ts`）；右上角提示 `m/toast.svelte.ts` 的 `showToast`（`ToastHost.tsx` 外壳挂一个）；按钮上一会儿就复原的「已复制」用 `copied-mark.ts` 的 `copiedMark()`。
     - `styles.ts` 的 `shadow()`（含 `dialog` / `drag` / `menu` 阴影）、`MENU_SURFACE`、`MENU_ITEM`（仅管桌面弹出菜单外观，不管关闭规则）；语义圆角令牌在 `assets/tokens.css`（`--radius-control-xs/sm`、`--radius-control`、`--radius-pill-group`、`--radius-card-sm`、`--radius-bubble`、`--radius-ball`）。
-    - `Switch.tsx`、`Checkbox.tsx`、`Select.tsx`、`MultiSelect.tsx`、`Modal.tsx`（含共享断点 `narrowWindow()`）、`EmptyState.tsx`（含行内空提示 `EmptyInline`）。
+    - `Switch.tsx`（全应用唯一的带动效开关，支持 `size`、`busy`、`floor` 和 `children`，即时生效的启用/停用都用它，不要直接从 `nsh/base` 导入）、`Checkbox.tsx`、`Select.tsx`、`MultiSelect.tsx`、`Modal.tsx`（含共享断点 `narrowWindow()`）、`EmptyState.tsx`（含行内空提示 `EmptyInline`）。
     - 对话流共用小件：`chat/transcript-parts.tsx` 的 `StreamingCursor`（Bot 对话与项目会话共用）。
     - 手机上的下拉：`BottomSheet.tsx`（从底部升起的面板；一层层往下选的面板给 `onBack`；行用同文件的 `SheetItem`、`SheetSeparator`）；桌面弹出、手机底部弹出的选择器是 `Select`、`ModelPicker`。
     - 设置页：`settings/SettingsRow`、`SettingsCard`、`SettingsCardHeader`、`SettingsSubpageButton`、`AutosaveState`；分块标签和手机列表 `SettingsSectionTabs`、`SettingsSectionList`。
@@ -101,7 +101,7 @@
   - `apps/daemon/src/compiled-daemon.test.ts` 按 `packages/protocol/src/constants.ts` 改写端口。改漏了，编出来的测试 daemon 会连上真的 17890。
   - `copy-platform.spec.ts` 要清掉 `copy/` 模块的 `require.cache` 才能换平台重载。
   - `remote/isolation.spec.ts` 和 `remote/xss.spec.ts` 直接 grep 组件源码。
-  - `apps/desktop-nsh/scripts/` 下的 `press-cursor.test.ts`、`list-content.test.ts`、`line-menu.test.ts`、`file-chip-menu.test.ts` 读界面源码查写法，搬界面文件后路径要跟着改。
+  - `apps/desktop-nsh/scripts/` 下的 `press-cursor.test.ts`、`switch-single-owner.test.ts`、`list-content.test.ts`、`line-menu.test.ts`、`file-chip-menu.test.ts` 读界面源码查写法，搬界面文件后路径要跟着改。
 - store 里有几条循环导入能跑，是因为互相调用都发生在函数里面。新文件不要在模块顶层读循环另一头的值，拆完要真起一次 daemon 看看。
 - 全套测试的基线要在干净的 worktree 里跑。在正在改的 worktree 里跑，一跑好几分钟，中途会读到改了一半的文件。
 

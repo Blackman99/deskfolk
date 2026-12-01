@@ -15,10 +15,10 @@
  * is a switch, its track at the end, so a thumb anywhere on it flips it.
  */
 import { signal, Text, View, type JSX } from "nsh";
-import { Switch as BaseSwitch } from "nsh/base";
 import { copy } from "../../runtime";
 import { BottomSheet } from "../BottomSheet";
 import { Icon, type IconName } from "../Icon";
+import { Switch } from "../Switch";
 
 export function ComposerPlus(props: {
   testID: string;
@@ -64,15 +64,13 @@ export function PlusSwitch(props: {
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <BaseSwitch
+    <Switch
       testID={props.testID}
       checked={props.checked}
       disabled={props.disabled}
-      accessibilityLabel={props.label}
-      onChange={(e) => props.onChange(e.checked)}
-      class="cursor-pointer select-none disabled:cursor-default flex-row-reverse items-center gap-3 w-full min-h-[48px] px-3 py-[10px] rounded-(--radius-md) active:bg-line-subtle disabled:opacity-[0.45]"
-      trackClass="shrink-0 w-[40px] h-[22px] rounded-full bg-line checked:bg-brand justify-center px-[2px]"
-      thumbClass="w-[18px] h-[18px] rounded-full bg-switch-thumb checked:translate-x-[18px]"
+      label={props.label}
+      onChange={props.onChange}
+      class="flex-row-reverse gap-3 w-full min-h-[48px] px-3 py-[10px] rounded-(--radius-md) active:bg-line-subtle focus-visible:-outline-offset-2"
     >
       <View class="flex-1 min-w-0 flex-row items-center gap-3">
         <Icon name={props.icon} size={20} class={props.checked ? "tint-brand" : "tint-ink"} />
@@ -81,7 +79,7 @@ export function PlusSwitch(props: {
           <If when={props.detail}>{(detail) => <Text class="text-[12px] text-ink-muted line-clamp-2">{detail()}</Text>}</If>
         </View>
       </View>
-    </BaseSwitch>
+    </Switch>
   );
 }
 

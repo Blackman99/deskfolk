@@ -166,3 +166,17 @@ test("the independent-runtime confirmation confirms, cancels, and while draining
   await app.waitUntil(() => app.texts().includes("log:force"));
   await app.waitFor("text:确认关闭独立运行时", { state: "gone" });
 });
+
+test("unified Switch supports sm, inline children, and busy locking without dimming", async () => {
+  const app = await openStory("settings-base");
+  await app.waitFor("id:switch-variants", { timeout: 10_000 });
+  expect(app.texts()).toContain("sm:true|inline:false|busy:true");
+  await app.press("id:switch-sm");
+  await app.waitUntil(() => app.texts().includes("sm:false|inline:false|busy:true"));
+  await app.press("id:switch-inline");
+  await app.waitUntil(() => app.texts().includes("sm:false|inline:true|busy:true"));
+  expect(app.enabled("id:switch-busy")).toBe(false);
+  expect(app.enabled("id:switch-disabled")).toBe(false);
+  expect(app.viewStyle("id:switch-busy")?.opacity ?? 1).toBe(1);
+  expect(app.viewStyle("id:switch-disabled")?.opacity ?? 1).toBeLessThan(1);
+});

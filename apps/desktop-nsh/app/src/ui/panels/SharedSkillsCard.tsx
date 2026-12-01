@@ -6,6 +6,8 @@
 import { Scroll, Text, View, effect, signal } from "nsh";
 import type { SharedSkill, Skill } from "@real-bot/protocol";
 import { copy } from "../../runtime";
+import { narrowWindow } from "../Modal";
+import { Switch } from "../Switch";
 import { tip } from "../tip";
 import { FIELD_ERROR, PANEL_CARD, PANEL_CARD_BODY, PANEL_CARD_HEAD, PANEL_CARD_TITLE, PANEL_SECTION } from "./panel-card";
 
@@ -139,13 +141,15 @@ export function SharedSkillsCard(props: {
                             <If when={row().source_changed && reviewing() !== skill().id}>
                               <Pill testID={`share-update-${skill().id}`} disabled={!idle()} onPress={() => reviewing.set(skill().id)}>{t().update}</Pill>
                             </If>
-                            <Pill
+                            <Switch
                               testID={`share-toggle-${skill().id}`}
-                              disabled={!idle()}
-                              onPress={() => void act(row().id, () => props.api!.setSharedSkillEnabled(row().id, !row().enabled))}
-                            >
-                              {row().enabled ? t().turnOff : t().turnOn}
-                            </Pill>
+                              size={narrowWindow() ? "md" : "sm"}
+                              class="shrink-0"
+                              label={t().switchLabel(skill().name)}
+                              checked={row().enabled}
+                              busy={!idle()}
+                              onChange={(next) => void act(row().id, () => props.api!.setSharedSkillEnabled(row().id, next))}
+                            />
                             <Pill testID={`share-unshare-${skill().id}`} disabled={!idle()} onPress={() => void act(row().id, () => props.api!.unshareSkill(row().id))}>
                               {t().unshare}
                             </Pill>
@@ -191,13 +195,15 @@ export function SharedSkillsCard(props: {
                   >
                     <Text tooltip={tip(row().description)} class="flex-1 min-w-[140px] text-[13px] text-ink line-clamp-1">{row().name}</Text>
                     <Text class="text-[11px] text-ink-muted">{row().source_bot_name ? t().from(row().source_bot_name!) : t().fromGone}</Text>
-                    <Pill
+                    <Switch
                       testID={`shared-toggle-${row().id}`}
-                      disabled={!idle()}
-                      onPress={() => void act(row().id, () => props.api!.setSharedSkillEnabled(row().id, !row().enabled))}
-                    >
-                      {row().enabled ? t().turnOff : t().turnOn}
-                    </Pill>
+                      size={narrowWindow() ? "md" : "sm"}
+                      class="shrink-0"
+                      label={t().switchLabel(row().name)}
+                      checked={row().enabled}
+                      busy={!idle()}
+                      onChange={(next) => void act(row().id, () => props.api!.setSharedSkillEnabled(row().id, next))}
+                    />
                     <Pill testID={`shared-unshare-${row().id}`} disabled={!idle()} onPress={() => void act(row().id, () => props.api!.unshareSkill(row().id))}>
                       {t().unshare}
                     </Pill>

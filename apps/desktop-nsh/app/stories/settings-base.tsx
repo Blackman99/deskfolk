@@ -35,6 +35,9 @@ const hostApi = {
 
 export default function SettingsBase() {
   const dark = signal(false);
+  const smallOn = signal(true);
+  const inlineOn = signal(false);
+  const busyOn = signal(true);
   const active = signal<Section>("providers");
   const picked = signal("");
   const saving = signal(false);
@@ -132,6 +135,17 @@ export default function SettingsBase() {
         <View role="button" testID="ask-drain" onPress={() => { runtime.settingsOpen = true; status.set({ ...status(), drain: { phase: "draining", remaining: [], forced: false }, error: "busy" }); confirm.set("disable"); }} class="px-2 py-1 border border-line rounded-(--radius-sm)"><Text class="text-[12px]">drain</Text></View>
         <Text testID="log" class="text-[12px] text-ink-muted">{`log:${log()}`}</Text>
       </View>
+      <SettingsCard testID="switch-variants">
+        <View class="flex-row flex-wrap items-center gap-4 px-4 py-3">
+          <Switch testID="switch-sm" size="sm" label="小号开关" checked={smallOn()} onChange={(v) => smallOn.set(v)} />
+          <Switch testID="switch-inline" label="行内开关" checked={inlineOn()} onChange={(v) => inlineOn.set(v)} class="flex-row-reverse rounded-(--radius-sm)">
+            <Text class="text-[13px] text-ink-secondary">行内开关</Text>
+          </Switch>
+          <Switch testID="switch-busy" label="保存中开关" checked={busyOn()} busy onChange={(v) => busyOn.set(v)} />
+          <Switch testID="switch-disabled" label="禁用开关" checked={true} disabled onChange={() => {}} />
+          <Text testID="switch-variants-state" class="text-[12px] text-ink-muted">{`sm:${smallOn()}|inline:${inlineOn()}|busy:${busyOn()}`}</Text>
+        </View>
+      </SettingsCard>
       <IndependentConfirm
         independent={status()}
         independentConfirm={confirm()}

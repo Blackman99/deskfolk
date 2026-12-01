@@ -66,7 +66,7 @@
 | `src/ui/Icon` | `name`、`size`、`filled`、颜色只用 `class="tint-…"`；`iconUri()` 给 `Image` 用 |
 | `src/ui/Button` | `variant`（primary / secondary / ghost / danger / danger-soft）、`size`、`icon`、`trailingIcon`、`onPress` |
 | `src/ui/IconButton` | `icon`、`label`（必填，也是提示）、`size`（xs/sm/md/lg）、`pressed` |
-| `src/ui/Switch` | `checked` + `onChange` |
+| `src/ui/Switch` | 全应用唯一的带动效开关入口：`checked` + `onChange`，支持 `size`（md / sm）、`busy`、`floor`、`children`（行内标签或整行开关）；不要直接从 `nsh/base` 导入 `Switch` |
 | `src/ui/tip` | `tooltip={tip("…", options?)}` 或可控的 `<Tip label={…} open={…} onOpenChange={…} />`（自动限制宽高和行数，空文案不弹出） |
 | `src/ui/Select` | `value`、`options`（字符串或 `{ value, label, hint, group, disabled }`）、`onChange`；桌面弹出、手机底部弹出 |
 | `src/ui/MultiSelect` | 多选，选中的成小标签 |

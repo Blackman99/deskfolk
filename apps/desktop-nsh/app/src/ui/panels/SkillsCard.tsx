@@ -1,13 +1,12 @@
 /**
  * The skills tab's list (`SkillsCard.svelte`). The editor's state lives in ProfilePane: its sheet
- * sits outside the pane. A row opens the editor; the desktop row also carries an enabled box and
- * edit and delete buttons, the phone row a switch.
+ * sits outside the pane. A row opens the editor; the desktop row also carries a small switch and
+ * edit and delete buttons, the phone row a regular switch.
  */
 import { Text, View } from "nsh";
 import type { Skill } from "@real-bot/protocol";
 import { copy } from "../../runtime";
 import { Button } from "../Button";
-import { Checkbox } from "../Checkbox";
 import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
 import { Switch } from "../Switch";
@@ -124,12 +123,12 @@ export function SkillsCard(props: {
                   }
                 >
                   <View class="flex-row items-center gap-[6px] shrink-0">
-                    <Checkbox
+                    <Switch
                       testID={`skill-enabled-${skill().id}`}
-                      class="pr-1"
+                      size="sm"
+                      class="mr-1"
                       checked={skill().enabled}
-                      label={copy().sidebar.skillEnabled}
-                      accessibilityLabel={label(copy().sidebar.skillEnabled)}
+                      label={label(copy().sidebar.skillEnabled)}
                       onChange={() => void props.toggleSkillEnabled(skill().id, !skill().enabled)}
                     />
                     <View

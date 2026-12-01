@@ -47,6 +47,7 @@ function fakeSharedApi(skills: () => readonly Skill[]) {
     },
   ]);
   return {
+    rows,
     listSharedSkills: async () => ({ items: rows(), available: true }),
     shareSkill: async (skillId: string) => {
       const own = skills().find((s) => s.id === skillId)!;
@@ -163,6 +164,7 @@ export default function PanelsA() {
             )}
           </If>
           <Text testID="panels-log" class="text-[12px] text-ink-muted">{`back=${nestedBack()} close=${closed()} tab=${tab()} log=${log()}`}</Text>
+          <Text testID="shared-log" class="text-[12px] text-ink-muted">{`shared=${sharing.rows().map((r) => `${r.id}:${r.enabled ? "on" : "off"}`).join(",")}`}</Text>
           <View class="p-4 rounded-(--radius-md) bg-pane border border-line gap-3">
             <Text class="text-[13px] font-semibold text-ink">标题 <RequiredStar /></Text>
             <EditorOwnerBadge name="Writer" title="所属 Bot: Writer" />

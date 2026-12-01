@@ -6,6 +6,14 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Always-available Usage widget switch in the Usage tab bar
+
+- The Usage tab's header used to show a "Show the usage widget" button only after the floating widget was hidden, so you could bring it back from there but not hide it. It now always shows a "Usage widget" switch that hides or restores the floating widget and stays in sync when you hide it from the widget's own menu.
+
+### One animated switch across the app
+
+- Toggle switches used to jump directly between off and on, and several immediate enable/disable controls still used checkboxes or text buttons. Every switch now shares one animated control: the thumb slides and the track fades on value changes, and the thumb presses in slightly while held. Already-on switches do not slide when a page or sheet opens, nor do tracks lag behind theme changes, and motion stops under reduced motion (system or interface profile). Desktop memory and skill rows, MCP server rows, and both sections of the Project skills card now use the same switch.
+
 ### Closing a split pane keeps unrelated panes at their width
 
 - Closing a pane in a multi-pane split used to redistribute its space across every remaining pane in the row or column, so closing a pane on the left widened a narrow side pane (such as Usage) on the right. Its space now goes to an immediate neighbour — the sole neighbour at an edge, or the wider neighbour in the middle (left on a tie) — leaving unrelated panes untouched.

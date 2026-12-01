@@ -454,7 +454,7 @@ test("MCP: adding a server asks twice, lists it, and a rename saves itself witho
   }
 });
 
-test("MCP: an HTTP server asks for an address, search narrows the list, the box turns it off, delete removes it", async () => {
+test("MCP: an HTTP server asks for an address, search narrows the list, the switch turns it off, delete removes it", async () => {
   const { app, api } = await opened();
   try {
     await app.press("id:mcp-add");
@@ -480,10 +480,10 @@ test("MCP: an HTTP server asks for an address, search narrows the list, the box 
     expect(app.texts()).toContain("没有匹配的 MCP 服务器。");
     await app.press("id:mcp-search-clear");
     await app.waitFor("text:T-web");
-    // The enable box turns it off, saved at once.
+    // The enable switch turns it off, saved at once.
     const card = app.texts().includes("T-web");
     expect(card).toBe(true);
-    await app.press("text:启用");
+    await app.press("label:启用: T-web");
     await app.waitUntil(async () => (await api()).mcp.find((row) => row.name === "T-web")?.enabled === false, { timeout: 15_000 });
     await app.press("text:T-web");
     await app.waitFor("id:mcp-delete");

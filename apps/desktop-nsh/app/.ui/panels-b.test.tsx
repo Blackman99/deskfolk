@@ -288,7 +288,7 @@ test("a memory says how old it is, where it was formed and what the Bot has lear
   expect(app.texts()).toContain("已停用");
 });
 
-test("the enabled box switches a memory off without opening it", async () => {
+test("the enabled switch turns a memory off without opening it", async () => {
   const app = await open();
   await app.waitFor("id:memory-enabled-fake-4", { timeout: 10_000 });
   const off = () => app.texts().filter((t) => t === "已停用").length;
