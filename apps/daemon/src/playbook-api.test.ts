@@ -94,10 +94,30 @@ test("a step of your own tried from the panel over the local API: judged on a sa
   // A step a save would refuse is refused here too; an unknown engine is not found.
   const bad = await call<{ error: { message: string } }>(h, "POST", "/v1/playbooks/general/custom-steps/try", { step: { ...rule, then: "gate" } });
   expect(bad.status).toBe(422);
-  expect(bad.data.error.message).toContain("step.then must be one of refuse, note at before_effect");
+  expect(bad.data.error.message).toContain("step.then must be one of refuse, note, ask_approval at before_effect");
   expect((await call(h, "POST", "/v1/playbooks/01AAAAAAAAAAAAAAAAAAAAAAAA/custom-steps/try", { step: rule })).status).toBe(404);
   // Nothing kept: no revision, no call record.
   expect(await revisions()).toBe(before);
   expect(h.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM call_runs").get()!.n).toBe(0);
   rmSync(root, { recursive: true, force: true });
+});
+
+test("engine system_append and one-click undo over the local API", async () => {
+  const h = await startLocalApi();
+  const saved = await call<Playbook>(
+    h, "PUT", "/v1/playbooks/general",
+    { diff: { v: 1, steps: {}, system_append: { zh: "只改必要文件" } } },
+  );
+  expect(saved.status).toBe(200);
+  expect(saved.data.diff.system_append?.zh).toBe("只改必要文件");
+  const sys = await call<{ text: string; own: string | null; append: string | null }>(h, "GET", "/v1/playbooks/general/system?locale=zh");
+  expect(sys.status).toBe(200);
+  expect(sys.data.append).toBe("只改必要文件");
+  const undone = await call<Playbook>(
+    h, "POST", "/v1/playbooks/general/undo", { if_revision: saved.data.revision_id },
+  );
+  expect(undone.status).toBe(200);
+  expect(undone.data.diff.system_append).toBeUndefined();
+  const revs = await call<{ items: PlaybookRevision[] }>(h, "GET", "/v1/playbooks/general/revisions");
+  expect(revs.data.items[0]?.op).toBe("undo");
 });
