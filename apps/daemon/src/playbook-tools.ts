@@ -90,7 +90,9 @@ function describeStepForCard(step: CustomStep, en: boolean): string {
   if (step.match?.command_regex) parts.push(`regex=/${step.match.command_regex}/`);
   if (step.max_retries !== undefined) parts.push(`max_retries=${step.max_retries}`);
   if (step.run.kind === "model") {
-    const snippet = step.run.prompt.length > 200 ? `${step.run.prompt.slice(0, 199)}…` : step.run.prompt;
+    const snippet = step.run.prompt.length > 200
+      ? `${step.run.prompt.slice(0, 199)}… (${en ? `${step.run.prompt.length} chars total` : `共 ${step.run.prompt.length} 字`})`
+      : step.run.prompt;
     parts.push(`${en ? "prompt" : "规则"}="${snippet}"`);
   }
   return `${step.name} (${parts.join(", ")})`;
@@ -108,7 +110,9 @@ function cardDetailLines(before: PlaybookDiff, after: PlaybookDiff, en: boolean)
   if (after.system_append && JSON.stringify(before.system_append ?? null) !== JSON.stringify(after.system_append)) {
     for (const [loc, text] of Object.entries(after.system_append)) {
       if (!text) continue;
-      const snippet = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+      const snippet = text.length > 240
+        ? `${text.slice(0, 239)}… (${en ? `${text.length} chars total` : `共 ${text.length} 字`})`
+        : text;
       details.push(`  ${en ? "system_append" : "追加守则"}[${loc}]: ${snippet}`);
     }
   }

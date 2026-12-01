@@ -376,7 +376,10 @@ test("engines from the phone: read, change, reset, make, rename and remove one, 
     ok({ method: "GET", path: `/v1/playbooks/${engine}/revisions` });
     ok({ method: "PUT", path: `/v1/playbooks/${engine}`, body: { diff: { v: 1, steps: { scribe: { on: false } } }, if_revision: null } });
     ok({ method: "POST", path: `/v1/playbooks/${engine}/reset`, body: { step: "scribe", if_revision: null } });
+    ok({ method: "POST", path: `/v1/playbooks/${engine}/undo`, body: { if_revision: null } });
+    ok({ method: "POST", path: `/v1/playbooks/${engine}/undo`, body: {} });
   }
+  bad({ method: "POST", path: "/v1/playbooks/video/undo", body: { extra: 1 } });
   bad({ method: "GET", path: "/v1/playbooks/anything" });
   bad({ method: "PUT", path: "/v1/playbooks/video", body: { diff: [] } });
   ok({ method: "POST", path: "/v1/playbooks", body: { from: "video", name: "MV 专用" } });

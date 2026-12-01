@@ -6,6 +6,13 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Finer custom steps, engine append instructions, revision undo, and Bot edit proposals
+
+- Custom steps on an engine now support matching shell commands by regex (`command_regex`, matched against the command line with nested-quantifier and length guards) and best-effort shell workspace path extraction, choosing a model per model step, independent per-step retry budgets at turn end (`max_retries`, 1–5, separate from the built-in end contract), once-only `ask_approval` cards before a call (never escalating a Bot's permission mode), and command-only `autofix` after a call or at turn end.
+- On Roles › A Bot's turn, an engine can now append extra instructions (`system_append`) onto the active System section without replacing the whole prompt; disabling tool groups (`tools_off`) also strips those sections when the global `turn.system` prompt has been edited.
+- Engine history now shows per-field change summaries and supports one-click undo (`POST /v1/playbooks/:id/undo`, including from the phone over remote access).
+- Bots can inspect engines with `list_playbooks` / `describe_playbook` and propose changes with `propose_playbook_edit` behind a setup approval card showing the proposed diff and step details (adding or editing `command` steps is refused per ADR 0105). Needs the runtime restarted once to take effect.
+
 ### Always-available Usage widget switch in the Usage tab bar
 
 - The Usage tab's header used to show a "Show the usage widget" button only after the floating widget was hidden, so you could bring it back from there but not hide it. It now always shows a "Usage widget" switch that hides or restores the floating widget and stays in sync when you hide it from the widget's own menu.
