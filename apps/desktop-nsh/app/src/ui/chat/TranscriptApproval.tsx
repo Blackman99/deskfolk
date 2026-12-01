@@ -7,7 +7,7 @@
  */
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { modeAllowing, type ResolveApprovalAction } from "@real-bot/protocol";
+import { allowsFromNow, modeAllowing, type ResolveApprovalAction } from "@real-bot/protocol";
 import {
   approvalForMessage,
   approvalNeedsSecret,
@@ -186,16 +186,20 @@ export function TranscriptApproval(props: { group: TranscriptGroup; stage: Trans
                                   {t().stream.allowOnce}
                                 </Button>
                                 {/* Allowed from now on (ADR 0092): this Bot moves to the mode in which this kind no longer asks. */}
-                                <Button testID="approval-allow-from-now" floor="approval" variant="secondary" onPress={() => void resolveApprovalCard(open(), "allow_from_now")}>
-                                  {t().permissions.allowFromNow}
-                                </Button>
+                                <If when={allowsFromNow(open().kind_key)}>
+                                  <Button testID="approval-allow-from-now" floor="approval" variant="secondary" onPress={() => void resolveApprovalCard(open(), "allow_from_now")}>
+                                    {t().permissions.allowFromNow}
+                                  </Button>
+                                </If>
                                 <Button testID="approval-deny" floor="approval" variant="ghost" onPress={() => void resolveApprovalCard(open(), "deny")}>
                                   {t().stream.deny}
                                 </Button>
                               </View>
-                              <Text testID="approval-allow-note" class="mt-[8px] text-[12px] leading-[1.45] text-ink-muted">
-                                {t().permissions.allowFromNowCovers(stage().who(msg()), t().permissions.modes[nextMode()], t().permissions.descriptions[nextMode()])}
-                              </Text>
+                              <If when={allowsFromNow(open().kind_key)}>
+                                <Text testID="approval-allow-note" class="mt-[8px] text-[12px] leading-[1.45] text-ink-muted">
+                                  {t().permissions.allowFromNowCovers(stage().who(msg()), t().permissions.modes[nextMode()], t().permissions.descriptions[nextMode()])}
+                                </Text>
+                              </If>
                             </>
                           );
                         }}

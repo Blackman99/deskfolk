@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { builtinPlaybook, PLAYBOOK_STEP_IDS } from "@real-bot/protocol";
+import { cleanStep, stepProblem, thensAt, withCommandRegex, withMoment, withRunKind } from "./custom-step-form.ts";
 import { hookOfMoment, layPlaybookFlow, PLAYBOOK_ORDER, PLAYBOOK_ROUNDS, playbookOrder, stepDiffers, stepLocked, stepOfRole, stepRole, STEP_W } from "./playbook-flow.ts";
 
 test("every step is in one round, under the thing that sets it off, and ↑ ↓ walk the turn before its steps", () => {
@@ -122,4 +123,40 @@ test("↑ and ↓ walk the steps of your own after their round's built-in ones",
   // The call a step of your own makes belongs to no built-in step; its node is not a built-in's.
   expect(stepOfRole("custom_step")).toBeNull();
   expect(stepRole("u_aaaaaaaa")).toBeNull();
+});
+
+test("custom-step-form validates command_regex, max_retries, ask_approval, autofix and strips defaults cleanly", () => {
+  const base = {
+    id: "u_guard0001",
+    name: "禁强推",
+    on: true,
+    at: "before_effect" as const,
+    run: { kind: "rule" as const },
+    then: "ask_approval" as const,
+  };
+  expect(stepProblem(base)).toBe("rule_empty");
+  const withRegex = withCommandRegex(base, "  \\bgit\\s+push\\s+--force\\b  ");
+  expect(stepProblem(withRegex)).toBeNull();
+  expect(cleanStep(withRegex).match).toEqual({ command_regex: "\\bgit\\s+push\\s+--force\\b" });
+
+  expect(stepProblem(withCommandRegex(base, "[unclosed"))).toBe("regex_bad");
+  expect(stepProblem(withCommandRegex(base, "((a+))+$"))).toBe("regex_bad");
+
+  const turnStep = {
+    id: "u_autofix01",
+    name: "自动修格式",
+    on: true,
+    at: "turn_end" as const,
+    run: { kind: "command" as const, command: "pnpm prettier --write ." },
+    then: "autofix" as const,
+    max_retries: 4,
+  };
+  expect(stepProblem(turnStep)).toBeNull();
+  expect(cleanStep(turnStep).max_retries).toBe(4);
+  expect(cleanStep({ ...turnStep, max_retries: 2 }).max_retries).toBeUndefined();
+  expect(stepProblem({ ...turnStep, max_retries: 9 })).toBe("retries");
+  expect(withMoment(turnStep, "handed_in").max_retries).toBeUndefined();
+  expect(thensAt("after_effect", "rule")).toEqual(["note"]);
+  expect(thensAt("after_effect", "command")).toEqual(["note", "autofix"]);
+  expect(withRunKind(turnStep, "model", { command: "", prompt: "check" }).then).toBe("send_back");
 });

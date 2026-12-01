@@ -448,7 +448,8 @@ export function createTurnEngine(options: TurnEngineOptions): TurnEngine {
     completions,
     claudeJudge: builtinClaude,
     spend,
-    target: async () => (await builtinTarget("custom_step").catch(() => null)) ?? (await chosenOrDefault("judge").catch(() => null)),
+    target: async (opts) =>
+      (await builtinTarget("custom_step", opts).catch(() => null)) ?? (await chosenOrDefault("judge").catch(() => null)),
     publishMessage: core.publishMessage,
     exclusive: (fn) => checks.exclusive(fn),
   });

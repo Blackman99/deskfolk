@@ -80,10 +80,12 @@ function zhVerdict(verdict: CallRunVerdict): string {
           : verdict.outcome === "error" ? "没判断成，放行"
             : !verdict.applied ? "没过"
               : verdict.then === "refuse" ? "没过，拒掉了这次调用"
-                : verdict.then === "send_back" ? "没过，退回接着做"
-                  : verdict.then === "gate" ? "没过，交付退回"
-                    : verdict.then === "tell" ? "没过，告诉了你"
-                      : "没过，附给了 Bot";
+                : verdict.then === "ask_approval" ? "命中守卫，请求你批准"
+                  : verdict.then === "autofix" ? "自动修复没过，退给 Bot"
+                    : verdict.then === "send_back" ? "没过，退回接着做"
+                      : verdict.then === "gate" ? "没过，交付退回"
+                        : verdict.then === "tell" ? "没过，告诉了你"
+                          : "没过，附给了 Bot";
       return verdict.reason ? `${said}：${verdict.reason}` : said;
     }
   }
@@ -151,10 +153,12 @@ function enVerdict(verdict: CallRunVerdict): string {
           : verdict.outcome === "error" ? "Could not judge; let through"
             : !verdict.applied ? "Did not pass"
               : verdict.then === "refuse" ? "Did not pass; the call was refused"
-                : verdict.then === "send_back" ? "Did not pass; sent back to go on"
-                  : verdict.then === "gate" ? "Did not pass; the hand-over went back"
-                    : verdict.then === "tell" ? "Did not pass; you were told"
-                      : "Did not pass; shown to the Bot";
+                : verdict.then === "ask_approval" ? "Matched guard; asked your approval"
+                  : verdict.then === "autofix" ? "Auto-fix failed; returned to Bot"
+                    : verdict.then === "send_back" ? "Did not pass; sent back to go on"
+                      : verdict.then === "gate" ? "Did not pass; the hand-over went back"
+                        : verdict.then === "tell" ? "Did not pass; you were told"
+                          : "Did not pass; shown to the Bot";
       return verdict.reason ? `${said}: ${verdict.reason}` : said;
     }
   }

@@ -72,7 +72,7 @@ test("steps of your own are kept whole, in one order, and saving the same steps 
 });
 
 test("a step is refused when its no does not fit its moment, a rule has nothing to match, or a field is out of range", () => {
-  expect(refusal({ steps: {}, custom_steps: [{ ...lint, then: "refuse" }] })).toContain("then must be one of note at after_effect");
+  expect(refusal({ steps: {}, custom_steps: [{ ...lint, then: "refuse" }] })).toContain("then must be one of note, autofix at after_effect");
   expect(refusal({ steps: {}, custom_steps: [{ ...noEnv, match: undefined }] })).toContain("a rule needs something to match");
   expect(refusal({ steps: {}, custom_steps: [{ ...ffprobe, match: { tools: ["shell"] } }] })).toContain("match.tools only applies before or after a call");
   expect(refusal({ steps: {}, custom_steps: [{ ...lint, id: "lint" }] })).toContain(".id must be u_");
@@ -127,4 +127,23 @@ test("command_regex validates call-only patterns and rejects nested quantifiers 
 
   expect(refusal({ steps: {}, custom_steps: [{ ...ffprobe, match: { command_regex: "ffmpeg" } }] })).toContain("match.command_regex only applies before or after a call");
   expect(refusal({ steps: {}, custom_steps: [{ ...noEnv, match: { command_regex: "((a+))+$" } }] })).toContain("not a valid regular expression");
+});
+
+test("ask_approval, autofix, per-step max_retries, and per-step run.model validate cleanly", () => {
+  const diff = validatePlaybookDiff({
+    steps: {},
+    custom_steps: [
+      { id: "u_askpush01", name: "强推需批准", on: true, at: "before_effect", match: { tools: ["shell"], command_regex: "\\bgit\\s+push\\s+--force\\b" }, run: { kind: "rule" }, then: "ask_approval" },
+      { id: "u_autofix01", name: "自动修格式", on: true, at: "after_effect", match: { tools: ["write_file"], paths: ["**/*.ts"] }, run: { kind: "command", command: "pnpm prettier --write $DESKFOLK_PATHS" }, then: "autofix" },
+      { id: "u_check0001", name: "单步模型审校", on: true, at: "turn_end", run: { kind: "model", prompt: "必须给出验证命令", model: { provider_id: "p1", model: "gpt-4o-mini" } }, then: "send_back", max_retries: 4 },
+    ],
+  }, "general");
+  expect(diff.custom_steps).toHaveLength(3);
+  expect(diff.custom_steps![2]!.max_retries).toBe(4);
+  expect(diff.custom_steps![2]!.run).toEqual({ kind: "model", prompt: "必须给出验证命令", model: { provider_id: "p1", model: "gpt-4o-mini" } });
+
+  // autofix requires a command runner; max_retries only applies to turn_end send_back/autofix.
+  expect(refusal({ steps: {}, custom_steps: [{ ...noEnv, at: "after_effect", then: "autofix" }] })).toContain("autofix requires a command step");
+  expect(refusal({ steps: {}, custom_steps: [{ ...noEnv, max_retries: 3 }] })).toContain("max_retries only applies at turn_end");
+  expect(refusal({ steps: {}, custom_steps: [{ ...lint, at: "turn_end", then: "send_back", match: undefined, max_retries: 9 }] })).toContain("from 1 to 5");
 });

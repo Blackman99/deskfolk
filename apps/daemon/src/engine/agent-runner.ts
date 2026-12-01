@@ -641,6 +641,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const written = writtenPathOf(input);
       const call: EffectCall = { ...(raw.tool_name === "Bash" && typeof input.command === "string" ? { command: input.command, cwd: raw.cwd || cwd } : {}),
         paths: written ? [written] : [], mcp: raw.tool_name.startsWith("mcp__") };
+      let stepApproval: { kind_key: string; target: string; summary: string } | undefined;
       if (decision.effect) {
         const before = live.workDir;
         const gate = await deps.beforeEffect(current, live, decision.appName, id, call);
@@ -653,6 +654,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
           return deny(gate.result.error?.message ?? (en ? "refused" : "被拒绝"));
         }
         current = gate.turn;
+        stepApproval = gate.approval;
         if (live.workDir && live.workDir !== before) {
           const abs = classifyPath(root, live.workDir);
           if (abs.zone === "inside") {
@@ -669,12 +671,13 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         if (gate.notes?.length) context = [context, ...gate.notes].filter(Boolean).join("\n\n");
       }
       const snapshot = raw.tool_name === "Bash" && live.workDir ? snapshotWorkDir(root, live.workDir) : null;
+      const approval = decision.kind === "ask" ? decision.approval : stepApproval;
       pending.set(id, { appName: decision.appName, effect: decision.effect, snapshot, startedAt: Date.now(), call,
         ...(raw.tool_name === "Bash" && typeof (raw.tool_input as { command?: unknown } | undefined)?.command === "string"
           ? { command: (raw.tool_input as { command: string }).command } : {}),
-        ...(decision.kind === "ask" ? { approval: decision.approval } : {}) });
-      if (decision.kind === "ask") {
-        return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: decision.approval.summary, ...(context ? { additionalContext: context } : {}) } };
+        ...(approval ? { approval } : {}) });
+      if (approval) {
+        return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: approval.summary, ...(context ? { additionalContext: context } : {}) } };
       }
       if (decision.effect && !beginEffect(id, decision.appName)) return deny(en ? "this work is held or no longer yours to do" : "这件事被停住了，或者已经不归你做");
       startFrame(id, raw.tool_name, (raw.tool_input ?? {}) as Record<string, unknown>, decision.appName);

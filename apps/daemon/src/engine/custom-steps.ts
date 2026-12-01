@@ -17,6 +17,7 @@ import {
   type CustomStepTool,
   type CustomStepTry,
   type Message,
+  type ReaderModel,
   type Turn,
 } from "@real-bot/protocol";
 import { checkEnv, normalizeOutput, spawnCommand } from "../acceptance-eval";
@@ -61,6 +62,14 @@ export type StepVerdict = {
   output: string | null;
 };
 
+export type StepApprovalRequest = {
+  kind_key: string;
+  target: string;
+  summary: string;
+};
+
+export const STEP_APPROVAL_KIND = "step-approval";
+
 /** Code points of a command's output a verdict keeps, and of the part a reason quotes. */
 const OUTPUT_KEEP = 2000;
 const REASON_KEEP = 600;
@@ -73,8 +82,8 @@ export type CustomStepsDeps = {
   completions: CompletionsClient;
   claudeJudge?: ClaudeJudge | null;
   spend: SpendTracker;
-  /** The model a step that reads your words runs on: its own when chosen, else the checks'. */
-  target: () => Promise<BuiltinTarget | null>;
+  /** The model a step that reads your words runs on: step's own -> global `custom_step` -> checks'. */
+  target: (opts?: { modelOverride?: ReaderModel | null }) => Promise<BuiltinTarget | null>;
   publishMessage: (message: Message) => void;
   /** The lane command checks run in one at a time, which a hand-in's steps share. */
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -87,15 +96,20 @@ export type CustomSteps = {
   /** The steps here at a moment that look at this scene, judged in order; `stop` ends the run at a fail it says to stop at. */
   run: (at: CustomStepAt, scene: StepScene, opts?: RunOptions) => Promise<StepVerdict[]>;
   /**
-   * Before a call with an effect: a refusal the Bot hears instead of the call, or the notes it hears
-   * beside it. Only the calls a step can name are looked at (files, a shell, an MCP tool's).
+   * Before a call with an effect: a refusal, an approval request (`ask_approval`), or the notes the
+   * Bot hears beside it. Only the calls a step can name are looked at (files, a shell, an MCP tool's).
    */
-  beforeCall: (turn: Turn, tool: string, call: EffectCall, signal?: AbortSignal) => Promise<{ refusal: string | null; notes: string[] }>;
-  /** After one: the notes the Bot hears beside its result. */
+  beforeCall: (
+    turn: Turn,
+    tool: string,
+    call: EffectCall,
+    signal?: AbortSignal,
+  ) => Promise<{ refusal: string | null; approval?: StepApprovalRequest | null; notes: string[] }>;
+  /** After one: the notes (or autofix failure feedback) the Bot hears beside its result. */
   afterCall: (turn: Turn, tool: string, call: EffectCall, result: { ok: boolean; output: string }, signal?: AbortSignal) => Promise<string[]>;
   /**
-   * As a turn ends having done its work: a send-back the Bot hears instead of ending (null when none,
-   * or none left — the end contract's two per segment), and the lines that go to you.
+   * As a turn ends having done its work: a send-back (or failed autofix) the Bot hears instead of
+   * ending (counted independently per step against `max_retries`), and the lines that go to you.
    */
   atTurnEnd: (turn: Turn, input: { reply: string | null; files: readonly string[] }, signal?: AbortSignal) => Promise<{ bounce: string | null; tell: string[] }>;
   /** A hand-in's steps, judged and kept for its settle to read beside its checks. */
@@ -252,7 +266,7 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
 
   async function model(step: CustomStep, run: Extract<CustomStep["run"], { kind: "model" }>, scene: StepScene, signal?: AbortSignal): Promise<Judged> {
     const started = Date.now();
-    const target = await deps.target().catch(() => null);
+    const target = await deps.target({ modelOverride: run.model ?? null }).catch(() => null);
     if (!target) {
       return { step, outcome: "error", reason: say("没有可用的模型", "no model to judge with"), exitCode: null, output: null, record: {}, ms: Date.now() - started };
     }
@@ -367,6 +381,8 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
   const said = (verdict: StepVerdict) => verdict.reason ? say(`：${verdict.reason}`, `: ${verdict.reason}`) : "";
   const noteOf = (verdict: StepVerdict) => say(`（应用）你的引擎里「${verdict.step.name}」这一步看了这次调用，没过${said(verdict)}`,
     `(app) The step "${verdict.step.name}" of this conversation's engine looked at this call and it did not pass${said(verdict)}`);
+  const autofixNoteOf = (verdict: StepVerdict) => say(`（应用）你的引擎里「${verdict.step.name}」自动修复/检查没通过${said(verdict)}`,
+    `(app) The auto-fix step "${verdict.step.name}" of this conversation's engine did not pass${said(verdict)}`);
 
   /** Posts a line to you in a conversation, hidden from Bots, after what it is about. */
   function tellYou(sessionId: string, botId: string, body: string): void {
@@ -405,48 +421,82 @@ export function createCustomSteps(deps: CustomStepsDeps): CustomSteps {
     run,
     async beforeCall(turn, tool, call, signal) {
       const scene = callScene(turn, tool, call);
-      if (!scene) return { refusal: null, notes: [] };
-      const verdicts = await run("before_effect", scene, { ...(signal ? { signal } : {}), stopAt: (step) => step.then === "refuse" });
+      if (!scene) return { refusal: null, approval: null, notes: [] };
+      const verdicts = await run("before_effect", scene, {
+        ...(signal ? { signal } : {}),
+        stopAt: (step) => step.then === "refuse" || step.then === "ask_approval",
+      });
       const refused = verdicts.find((verdict) => verdict.outcome === "fail" && verdict.step.then === "refuse");
       if (refused) {
         return {
           refusal: say(`你的引擎里「${refused.step.name}」这一步拒掉了这次调用${said(refused)}。换一个不碰它的做法，做不了就在回复里说明。`,
             `The step "${refused.step.name}" of this conversation's engine refused this call${said(refused)}. Do it another way that keeps to it, or say in your reply what you could not do.`),
+          approval: null,
           notes: [],
         };
       }
-      return { refusal: null, notes: verdicts.filter((verdict) => verdict.outcome === "fail" && verdict.step.then === "note").map(noteOf) };
+      const notes = verdicts.filter((verdict) => verdict.outcome === "fail" && verdict.step.then === "note").map(noteOf);
+      const asked = verdicts.find((verdict) => verdict.outcome === "fail" && verdict.step.then === "ask_approval");
+      if (asked) {
+        const target = scene.files[0] ?? scene.call?.command ?? tool;
+        return {
+          refusal: null,
+          approval: {
+            kind_key: STEP_APPROVAL_KIND,
+            target: clip(target, 200),
+            summary: say(
+              `引擎守卫「${asked.step.name}」要求你确认这次调用${said(asked)}`,
+              `Engine step "${asked.step.name}" requires your approval for this call${said(asked)}`,
+            ),
+          },
+          notes,
+        };
+      }
+      return { refusal: null, approval: null, notes };
     },
     async afterCall(turn, tool, call, result, signal) {
       const scene = callScene(turn, tool, call);
       if (!scene) return [];
       const verdicts = await run("after_effect", { ...scene, result }, signal ? { signal } : {});
-      return verdicts.filter((verdict) => verdict.outcome === "fail" && verdict.step.then === "note").map(noteOf);
+      const out: string[] = [];
+      for (const verdict of verdicts) {
+        if (verdict.outcome !== "fail") continue;
+        if (verdict.step.then === "note") out.push(noteOf(verdict));
+        else if (verdict.step.then === "autofix") out.push(autofixNoteOf(verdict));
+      }
+      return out;
     },
     async atTurnEnd(turn, input, signal) {
       if (turn.mode === "readonly") return { bounce: null, tell: [] };
       const root = store.workspacePath();
       const files = [...new Set(input.files.map((path) => workspaceRelative(root, path)))];
-      const left = store.endBounceLeft(turn.id);
-      const verdicts = await run("turn_end", { sessionId: turn.session_id, botId: turn.bot_id, turnId: turn.id, taskId: turn.task_id, ticketId: turn.ticket_id,
-        reply: input.reply, files }, { ...(signal ? { signal } : {}), applies: (step) => step.then !== "send_back" || left });
-      const back = verdicts.filter((verdict) => verdict.outcome === "fail" && verdict.step.then === "send_back");
+      const bouncesStep = (step: CustomStep) => step.then === "send_back" || step.then === "autofix";
+      const verdicts = await run(
+        "turn_end",
+        { sessionId: turn.session_id, botId: turn.bot_id, turnId: turn.id, taskId: turn.task_id, ticketId: turn.ticket_id, reply: input.reply, files },
+        { ...(signal ? { signal } : {}), applies: (step) => !bouncesStep(step) || store.stepBounceLeft(turn.id, step) },
+      );
+      const back = verdicts.filter((verdict) => verdict.outcome === "fail" && bouncesStep(verdict.step));
       const tell = verdicts.filter((verdict) => verdict.outcome === "fail" && verdict.step.then === "tell")
         .map((verdict) => say(`「${verdict.step.name}」没过${said(verdict)}`, `"${verdict.step.name}" did not pass${said(verdict)}`));
       if (back.length === 0) return { bounce: null, tell };
-      if (left && store.bounceForSteps(turn.id, back.map((verdict) => verdict.step.id))) {
-        const lines = back.map((verdict) => say(`「${verdict.step.name}」${said(verdict) || "：没过"}`, `"${verdict.step.name}"${said(verdict) || ": did not pass"}`));
+      const withBudget = back.filter((verdict) => store.stepBounceLeft(turn.id, verdict.step));
+      const exhausted = back.filter((verdict) => !withBudget.includes(verdict));
+      const exhaustedLines = exhausted.map((verdict) => say(
+        `「${verdict.step.name}」还是没过${said(verdict)}。这一段能退回的次数用完了，照常收尾。`,
+        `"${verdict.step.name}" still did not pass${said(verdict)}. This segment has no send-backs left, so it ended as it would.`,
+      ));
+      if (withBudget.length > 0 && store.bounceForSteps(turn.id, withBudget.map((verdict) => verdict.step))) {
+        const lines = withBudget.map((verdict) => say(`「${verdict.step.name}」${said(verdict) || "：没过"}`, `"${verdict.step.name}"${said(verdict) || ": did not pass"}`));
         return {
           bounce: say(`（应用）你的引擎里有一步在这一轮收尾前没过，先别收尾，接着改：${lines.join("；")}。改好了再收尾；改不了就说明卡在哪。`,
             `(app) A step of this conversation's engine did not pass as this turn was ending, so it goes on: ${lines.join("; ")}. Fix it, then end; if you cannot, say what blocks you.`),
-          tell,
+          tell: [...tell, ...exhaustedLines],
         };
       }
-      // None left: the turn ends as it would, and you hear what did not pass.
       return {
         bounce: null,
-        tell: [...tell, ...back.map((verdict) => say(`「${verdict.step.name}」还是没过${said(verdict)}。这一段能退回的次数用完了，照常收尾。`,
-          `"${verdict.step.name}" still did not pass${said(verdict)}. This segment has no send-backs left, so it ended as it would.`))],
+        tell: [...tell, ...exhaustedLines],
       };
     },
     async onHandedIn(submission) {

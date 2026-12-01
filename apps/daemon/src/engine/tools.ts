@@ -31,7 +31,7 @@ import type { WakeWatch } from "../wake";
 import { classifyPath } from "../workspace-paths";
 import { isWorkspaceTool, runWorkspaceTool, type ShellStream } from "../workspace-tools";
 import type { Closing } from "./closing";
-import type { CustomSteps, EffectCall } from "./custom-steps";
+import type { CustomSteps, EffectCall, StepApprovalRequest } from "./custom-steps";
 import { HELD_CALL, mayAct } from "./control";
 import type { Participation } from "./participation";
 import type { Submissions } from "./submissions";
@@ -173,7 +173,7 @@ export type Tools = {
     name: string,
     callId?: string,
     call?: EffectCall,
-  ) => Promise<{ ok: true; turn: Turn; notes?: string[] } | { ok: false; result: ToolResult }>;
+  ) => Promise<{ ok: true; turn: Turn; notes?: string[]; approval?: StepApprovalRequest } | { ok: false; result: ToolResult }>;
   /** After a call with an effect: what steps of your own say of it, for the Bot to hear with its result (ADR 0105). */
   afterEffect: (turn: Turn, live: Live, name: string, call: EffectCall, result: { ok: boolean; output: string }) => Promise<string[]>;
 };
@@ -620,14 +620,27 @@ export function createTools(deps: ToolsDeps): Tools {
     const gate = await beforeEffect(turn, live, name, callId, call);
     if (!gate.ok) return gate.result;
     turn = gate.turn;
-    // Level 5 (ADR 0046): a hand-over and a review are the engine's, which hashes, cites and runs checks.
-    if ((name === "submit" || name === "review") && submissions) {
-      return name === "submit" ? submissions().submit(turn.id, args) : submissions().review(turn.id, args);
+    const executeBody = async (): Promise<ToolResult> => {
+      // Level 5 (ADR 0046): a hand-over and a review are the engine's, which hashes, cites and runs checks.
+      if ((name === "submit" || name === "review") && submissions) {
+        return name === "submit" ? submissions().submit(turn.id, args) : submissions().review(turn.id, args);
+      }
+      const result = await dispatchAfterGate(turn, live, name, args, callId);
+      if (!deps.customSteps || !hasEffect(live, name) || result.waitApproval || result.waitAsk) return withNotes(result, gate.notes ?? []);
+      const after = await afterEffect(turn, live, name, call, { ok: result.ok, output: resultText(result) });
+      return withNotes(result, [...(gate.notes ?? []), ...after]);
+    };
+    if (gate.approval) {
+      return {
+        ok: false,
+        waitApproval: {
+          ...gate.approval,
+          run: () => executeBody(),
+        },
+        emitted: [],
+      };
     }
-    const result = await dispatchAfterGate(turn, live, name, args, callId);
-    if (!deps.customSteps || !hasEffect(live, name) || result.waitApproval || result.waitAsk) return withNotes(result, gate.notes ?? []);
-    const after = await afterEffect(turn, live, name, call, { ok: result.ok, output: resultText(result) });
-    return withNotes(result, [...(gate.notes ?? []), ...after]);
+    return executeBody();
   }
 
   /**
@@ -730,6 +743,7 @@ export function createTools(deps: ToolsDeps): Tools {
     live.planDir = store.turnPlanDir(turn.id);
     live.workDir = store.turnWorkDir(turn.id);
     let notes: string[] = [];
+    let approval: StepApprovalRequest | undefined;
     if (hasEffect(live, name) && name !== "work_on" && name !== "send_message" && name !== "ask_user") {
       // Binding may have changed which hold applies; check the target immediately before acting.
       if (!mayAct(store, turn.id)) return { ok: false, result: toolFail("held", HELD_CALL) };
@@ -739,6 +753,7 @@ export function createTools(deps: ToolsDeps): Tools {
         try {
           const said = await deps.customSteps.beforeCall(turn, name, call, live.abort.signal);
           if (said.refusal) return { ok: false, result: toolFail("step_refused", said.refusal) };
+          if (said.approval) approval = said.approval;
           notes = said.notes;
         } catch (error) {
           console.error(`[turn ${turn.id}] steps before ${name} failed`, error);
@@ -750,7 +765,7 @@ export function createTools(deps: ToolsDeps): Tools {
         store.recordNewPlanEffectStarted({ turnId: turn.id, tool: name, toolCallId: callId });
       }
     }
-    return { ok: true, turn, ...(notes.length > 0 ? { notes } : {}) };
+    return { ok: true, turn, ...(notes.length > 0 ? { notes } : {}), ...(approval ? { approval } : {}) };
   }
 
   /** The rest of `dispatchTool`, once `beforeEffect` let the call through. */

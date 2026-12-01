@@ -9,23 +9,31 @@
  * start, or its answer could not be read — lets things through and shows as an error on the flow.
  */
 
+import { isBotRunner, type BotRunner } from "./bots.ts";
+import type { ReaderModel } from "./models.ts";
+
 /** The moments a step can hang on, in the order a turn meets them. */
 export const CUSTOM_STEP_ATS = ["before_effect", "after_effect", "turn_end", "handed_in", "accepted", "overturned"] as const;
 export type CustomStepAt = (typeof CUSTOM_STEP_ATS)[number];
 
-/** What a "no" can do. */
-export const CUSTOM_STEP_THENS = ["refuse", "note", "send_back", "tell", "gate"] as const;
+/** What a "no" (or an autofix / approval gate) can do. */
+export const CUSTOM_STEP_THENS = ["refuse", "note", "ask_approval", "autofix", "send_back", "tell", "gate"] as const;
 export type CustomStepThen = (typeof CUSTOM_STEP_THENS)[number];
 
 /**
- * What a "no" may do at each moment. Before a call: refuse it, or let it through with the output
- * beside it. After one: the output beside its result. As a turn ends: send it back to go on, or tell
- * you. On a hand-in: hold it as a failed check would. Once you have accepted or overturned: tell you.
+ * What a "no" may do at each moment:
+ * - `before_effect`: refuse the call, let it through with a note, or ask you on an approval card.
+ * - `after_effect`: attach output beside the result (`note`), or run a quiet command (`autofix`)
+ *   that stays silent on exit 0 and attaches errors otherwise.
+ * - `turn_end`: send the turn back to fix (`send_back`), run an autofix first and bounce only if it
+ *   fails (`autofix`), or tell you (`tell`).
+ * - `handed_in`: hold the hand-over back as a failed check (`gate`).
+ * - `accepted` / `overturned`: tell you in a system line hidden from Bots (`tell`).
  */
 export const CUSTOM_STEP_THENS_AT: Record<CustomStepAt, readonly CustomStepThen[]> = {
-  before_effect: ["refuse", "note"],
-  after_effect: ["note"],
-  turn_end: ["send_back", "tell"],
+  before_effect: ["refuse", "note", "ask_approval"],
+  after_effect: ["note", "autofix"],
+  turn_end: ["send_back", "autofix", "tell"],
   handed_in: ["gate"],
   accepted: ["tell"],
   overturned: ["tell"],
@@ -55,6 +63,11 @@ export const CUSTOM_STEP_REGEX_MAX = 300;
 export const CUSTOM_STEP_COMMAND_REGEX_MAX = CUSTOM_STEP_REGEX_MAX;
 /** Maximum characters of a command string inspected by `command_regex` on the main thread. */
 export const CUSTOM_STEP_COMMAND_MATCH_MAX = 4000;
+export const CUSTOM_STEP_RETRIES_MIN = 1;
+export const CUSTOM_STEP_RETRIES_MAX = 5;
+export const CUSTOM_STEP_MAX_RETRIES_MIN = CUSTOM_STEP_RETRIES_MIN;
+export const CUSTOM_STEP_MAX_RETRIES_MAX = CUSTOM_STEP_RETRIES_MAX;
+export const CUSTOM_STEP_RETRIES_DEFAULT = 2;
 
 /**
  * How long a command may run, in seconds. Around a call it holds the Bot's next step, so it is
@@ -82,8 +95,8 @@ export type CustomStepRun =
   | { kind: "rule" }
   /** Exit 0 is a yes; anything else a no, its output's tail the reason. `cwd` is workspace-relative, the root when absent. */
   | { kind: "command"; command: string; cwd?: string; timeout_s?: number }
-  /** Your words: the model is asked whether what happened keeps them, and why not. */
-  | { kind: "model"; prompt: string };
+  /** Your words: the model is asked whether what happened keeps them, and why not. `model` overrides the default `custom_step` model. */
+  | { kind: "model"; prompt: string; model?: ReaderModel };
 
 export type CustomStep = {
   /** `u_` and letters or digits: never one of the app's own step ids. */
@@ -94,6 +107,8 @@ export type CustomStep = {
   match?: CustomStepMatch;
   run: CustomStepRun;
   then: CustomStepThen;
+  /** Independent retry cap at `turn_end` when `then` is `send_back` or `autofix` (1..5, default 2). */
+  max_retries?: number;
 };
 
 /** A step as the API shows an engine's: whether it runs there, which a moment about jobs does not where there are none. */
@@ -125,6 +140,35 @@ function codePoints(text: string): number {
 function pathOk(glob: string): boolean {
   if (!glob.trim() || glob.startsWith("/") || glob.startsWith("~") || /^[A-Za-z]:[\\/]/.test(glob)) return false;
   return !glob.split(/[\\/]/).includes("..");
+}
+
+/** Validates a `ReaderModel` reference (`{ provider_id, model }` or `{ runner, model, config_dir, custom_id }`). */
+export function validateReaderModelRef(raw: unknown, where: string, fail: (message: string) => never): ReaderModel {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail(`${where} must be an object`);
+  const obj = raw as Record<string, unknown>;
+  if ("runner" in obj) {
+    const { runner, model, config_dir, custom_id, ...rest } = obj;
+    if (Object.keys(rest).length > 0) fail(`${where}: unknown field ${Object.keys(rest)[0]}`);
+    if (!isBotRunner(runner)) fail(`${where}.runner is invalid`);
+    if (typeof model !== "string" || !model.trim() || model.length > 200) fail(`${where}.model must be text`);
+    if (config_dir !== null && config_dir !== undefined && (typeof config_dir !== "string" || config_dir.length > 500)) {
+      fail(`${where}.config_dir must be text or null`);
+    }
+    if (custom_id !== undefined && custom_id !== null && (typeof custom_id !== "string" || custom_id.length > 100)) {
+      fail(`${where}.custom_id must be text or null`);
+    }
+    return {
+      runner: runner as BotRunner,
+      model: model.trim(),
+      config_dir: typeof config_dir === "string" && config_dir.trim() ? config_dir.trim() : null,
+      ...(typeof custom_id === "string" && custom_id.trim() ? { custom_id: custom_id.trim() } : {}),
+    };
+  }
+  const { provider_id, model, ...rest } = obj;
+  if (Object.keys(rest).length > 0) fail(`${where}: unknown field ${Object.keys(rest)[0]}`);
+  if (typeof provider_id !== "string" || !provider_id.trim() || provider_id.length > 100) fail(`${where}.provider_id must be text`);
+  if (typeof model !== "string" || !model.trim() || model.length > 200) fail(`${where}.model must be text`);
+  return { provider_id: provider_id.trim(), model: model.trim() };
 }
 
 /** Rejects nested quantifiers (including multi-level `((a+))+`) and quantified alternations (`(a|a)+`) that can stall JS RegExp. */
@@ -192,7 +236,7 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
   return list.map((raw, index) => {
     const where = `diff.custom_steps[${index}]`;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail(`${where} must be an object`);
-    const { id, name, on, at, match, run, then, ...rest } = raw as Record<string, unknown>;
+    const { id, name, on, at, match, run, then, max_retries, ...rest } = raw as Record<string, unknown>;
     if (Object.keys(rest).length > 0) fail(`${where}: unknown field ${Object.keys(rest)[0]}`);
     if (!isCustomStepId(id)) fail(`${where}.id must be u_ and 8 to 32 letters or digits`);
     if (seen.has(id as string)) fail(`${where}.id ${id as string} is used twice`);
@@ -205,7 +249,17 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
     if (typeof then !== "string" || !CUSTOM_STEP_THENS_AT[moment].includes(then as CustomStepThen)) {
       fail(`${where}.then must be one of ${CUSTOM_STEP_THENS_AT[moment].join(", ")} at ${moment}`);
     }
-    const step: CustomStep = { id: id as string, name: (name as string).trim(), on: on as boolean, at: moment, run: { kind: "rule" }, then: then as CustomStepThen };
+    const chosenThen = then as CustomStepThen;
+    const step: CustomStep = { id: id as string, name: (name as string).trim(), on: on as boolean, at: moment, run: { kind: "rule" }, then: chosenThen };
+    if (max_retries !== undefined) {
+      if (moment !== "turn_end" || (chosenThen !== "send_back" && chosenThen !== "autofix")) {
+        fail(`${where}.max_retries only applies at turn_end when sending back or running autofix`);
+      }
+      if (typeof max_retries !== "number" || !Number.isInteger(max_retries) || max_retries < CUSTOM_STEP_RETRIES_MIN || max_retries > CUSTOM_STEP_RETRIES_MAX) {
+        fail(`${where}.max_retries must be a whole number from ${CUSTOM_STEP_RETRIES_MIN} to ${CUSTOM_STEP_RETRIES_MAX}`);
+      }
+      if (max_retries !== CUSTOM_STEP_RETRIES_DEFAULT) step.max_retries = max_retries;
+    }
     if (match !== undefined) {
       if (!match || typeof match !== "object" || Array.isArray(match)) fail(`${where}.match must be an object`);
       const { tools, paths, command_regex, ...other } = match as Record<string, unknown>;
@@ -240,14 +294,15 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
       if (kept.tools || kept.paths || kept.command_regex) step.match = kept;
     }
     if (!run || typeof run !== "object" || Array.isArray(run)) fail(`${where}.run must be an object`);
-    const { kind, command, cwd, timeout_s, prompt, ...more } = run as Record<string, unknown>;
+    const { kind, command, cwd, timeout_s, prompt, model, ...more } = run as Record<string, unknown>;
     if (Object.keys(more).length > 0) fail(`${where}.run: unknown field ${Object.keys(more)[0]}`);
+    if (chosenThen === "autofix" && kind !== "command") fail(`${where}: autofix requires a command step`);
     if (kind === "rule") {
-      if (command !== undefined || cwd !== undefined || timeout_s !== undefined || prompt !== undefined) fail(`${where}.run: a rule runs nothing`);
+      if (command !== undefined || cwd !== undefined || timeout_s !== undefined || prompt !== undefined || model !== undefined) fail(`${where}.run: a rule runs nothing`);
       if (!step.match) fail(`${where}: a rule needs something to match (tools, paths or command_regex)`);
       step.run = { kind: "rule" };
     } else if (kind === "command") {
-      if (prompt !== undefined) fail(`${where}.run: a command takes no prompt`);
+      if (prompt !== undefined || model !== undefined) fail(`${where}.run: a command takes no prompt or model`);
       if (typeof command !== "string" || !command.trim()) fail(`${where}.run.command must be text`);
       if (codePoints(command as string) > CUSTOM_STEP_COMMAND_MAX) fail(`${where}.run.command is at most ${CUSTOM_STEP_COMMAND_MAX} characters`);
       const out: Extract<CustomStepRun, { kind: "command" }> = { kind: "command", command: (command as string).trim() };
@@ -267,7 +322,8 @@ export function validateCustomSteps(value: unknown, fail: (message: string) => n
       if (command !== undefined || cwd !== undefined || timeout_s !== undefined) fail(`${where}.run: a model step runs no command`);
       if (typeof prompt !== "string" || !prompt.trim()) fail(`${where}.run.prompt must be text`);
       if (codePoints(prompt as string) > CUSTOM_STEP_PROMPT_MAX) fail(`${where}.run.prompt is at most ${CUSTOM_STEP_PROMPT_MAX} characters`);
-      step.run = { kind: "model", prompt: (prompt as string).trim() };
+      const modelRef = model !== undefined && model !== null ? validateReaderModelRef(model, `${where}.run.model`, fail) : undefined;
+      step.run = { kind: "model", prompt: (prompt as string).trim(), ...(modelRef ? { model: modelRef } : {}) };
     } else {
       fail(`${where}.run.kind must be one of ${CUSTOM_STEP_RUN_KINDS.join(", ")}`);
     }
@@ -287,7 +343,9 @@ export function compactCustomSteps(steps: readonly CustomStep[]): CustomStep[] {
       : undefined;
     const run: CustomStepRun = step.run.kind === "command"
       ? { kind: "command", command: step.run.command, ...(step.run.cwd ? { cwd: step.run.cwd } : {}), ...(step.run.timeout_s !== undefined ? { timeout_s: step.run.timeout_s } : {}) }
-      : step.run.kind === "model" ? { kind: "model", prompt: step.run.prompt } : { kind: "rule" };
+      : step.run.kind === "model"
+        ? { kind: "model", prompt: step.run.prompt, ...(step.run.model ? { model: step.run.model } : {}) }
+        : { kind: "rule" };
     return {
       id: step.id,
       name: step.name,
@@ -296,6 +354,7 @@ export function compactCustomSteps(steps: readonly CustomStep[]): CustomStep[] {
       ...(match && (match.tools || match.paths || match.command_regex) ? { match } : {}),
       run,
       then: step.then,
+      ...(step.max_retries !== undefined && step.max_retries !== CUSTOM_STEP_RETRIES_DEFAULT ? { max_retries: step.max_retries } : {}),
     };
   });
 }

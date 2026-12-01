@@ -44,6 +44,13 @@ export function permissionVerdict(mode: PermissionMode, kind: PermissionClass): 
 /** Approval kinds about the app's own setup; every other kind is a `change`. */
 export const SETUP_APPROVAL_KINDS = ["mcp-add", "mcp-edit", "endpoint-add", "endpoint-edit", "prompt-edit"] as const;
 
+/** Approval kinds that only decide this one call and never offer "allow from now on" mode escalation. */
+export const ONCE_ONLY_APPROVAL_KINDS = ["step-approval"] as const;
+
+export function allowsFromNow(kindKey: string | null | undefined): boolean {
+  return kindKey == null || !(ONCE_ONLY_APPROVAL_KINDS as readonly string[]).includes(kindKey);
+}
+
 export function permissionClassOf(kindKey: string | null | undefined): PermissionClass {
   return kindKey != null && (SETUP_APPROVAL_KINDS as readonly string[]).includes(kindKey) ? "setup" : "change";
 }

@@ -283,9 +283,15 @@ function persistEnd(ctx: StoreContext, turn: Actor, base: Pick<FinishWorkResult,
   return result;
 }
 
+function contractRejectCount(ctx: StoreContext, turnId: string): number {
+  return ctx.db.query<{ n: number }, [string]>(
+    "SELECT COUNT(*) AS n FROM work_events WHERE turn_id = ? AND kind = 'end.rejected' AND COALESCE(json_extract(payload, '$.code'), '') <> 'custom_step'",
+  ).get(turnId)!.n;
+}
+
 function rejectEnd(ctx: StoreContext, turn: Actor, base: Pick<FinishWorkResult, "obligations" | "dispositions" | "unacknowledgedInbox" | "replies" | "implicitSubmission">,
   opts: FinishWorkOptions, code: string, bounce: string): FinishWorkResult {
-  const count = ctx.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM work_events WHERE turn_id = ? AND kind = 'end.rejected'").get(turn.id)!.n;
+  const count = contractRejectCount(ctx, turn.id);
   const filing = ctx.db.query<{ filing_bounces: number }, [string]>("SELECT filing_bounces FROM turns WHERE id = ?").get(turn.id)!.filing_bounces;
   if (Math.max(opts.contractBounces ?? 0, count + filing) >= 2) {
     return persistEnd(ctx, turn, base, "needs_attention", "needs_attention", 0, { code: "contract_budget" });
@@ -425,32 +431,59 @@ function saidNothingNotice(ctx: StoreContext, turn: Actor): string {
   return saidNothingNoticeBody(locale, { bot });
 }
 
-/** Whether the contract may still send this ending back, or has used its two bounces and would end it needing attention. */
+/** Whether the built-in end contract may still send this ending back (decoupled from custom steps). */
 function bounceLeft(ctx: StoreContext, turnId: string, opts: FinishWorkOptions): boolean {
-  const count = ctx.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM work_events WHERE turn_id = ? AND kind = 'end.rejected'").get(turnId)!.n;
+  const count = contractRejectCount(ctx, turnId);
   const filing = ctx.db.query<{ filing_bounces: number }, [string]>("SELECT filing_bounces FROM turns WHERE id = ?").get(turnId)!.filing_bounces;
   return Math.max(opts.contractBounces ?? 0, count + filing) < 2;
 }
 
-/**
- * Whether an ending of this segment may still be sent back (ADR 0105): the end contract's two per
- * segment, which a step of your own shares, so no rule of yours can keep a Bot going round for good.
- */
+/** Whether the built-in end contract still has a bounce left on this segment. */
 export function endBounceLeft(ctx: StoreContext, turnId: string): boolean {
   return Boolean(ctx.db.query("SELECT 1 FROM turns WHERE id = ?").get(turnId)) && bounceLeft(ctx, turnId, {});
 }
 
+/** How many times a specific custom step has bounced this segment. */
+function stepBounceCount(ctx: StoreContext, turnId: string, stepId: string): number {
+  const rows = ctx.db.query<{ payload: string }, [string]>(
+    "SELECT payload FROM work_events WHERE turn_id = ? AND kind = 'end.rejected' AND json_extract(payload, '$.code') = 'custom_step'",
+  ).all(turnId);
+  let count = 0;
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.payload) as { steps?: unknown };
+      if (Array.isArray(parsed.steps) && parsed.steps.includes(stepId)) count += 1;
+    } catch {
+      // ignore malformed payload
+    }
+  }
+  return count;
+}
+
+/** Whether a specific `turn_end` custom step still has send-back budget left on this segment (independent of built-in bounces). */
+export function stepBounceLeft(ctx: StoreContext, turnId: string, step: { id: string; max_retries?: number }): boolean {
+  if (!ctx.db.query("SELECT 1 FROM turns WHERE id = ?").get(turnId)) return false;
+  const limit = Math.max(1, Math.min(5, step.max_retries ?? 2));
+  return stepBounceCount(ctx, turnId, step.id) < limit;
+}
+
 /**
- * Steps of your own send this ending back (ADR 0105), as the contract's own rules do: one of the
- * segment's two send-backs, logged the same way. False, and nothing logged, when none is left or the
- * segment is no longer running.
+ * Steps of your own send this ending back, counted independently per step id up to each step's
+ * `max_retries` (default 2, max 5) without consuming the built-in end-contract bounce budget.
  */
-export function bounceForSteps(ctx: StoreContext, turnId: string, stepIds: readonly string[]): boolean {
+export function bounceForSteps(
+  ctx: StoreContext,
+  turnId: string,
+  steps: ReadonlyArray<string | { id: string; max_retries?: number }>,
+): boolean {
   return ctx.commit(() => {
     const turn = ctx.db.query<Actor, [string]>("SELECT * FROM turns WHERE id = ?").get(turnId);
-    if (!turn || turn.status !== "running" || !bounceLeft(ctx, turnId, {})) return false;
+    if (!turn || turn.status !== "running") return false;
+    const normalized = steps.map((entry) => (typeof entry === "string" ? { id: entry, max_retries: 2 } : entry));
+    const active = normalized.filter((step) => stepBounceLeft(ctx, turnId, step));
+    if (active.length === 0) return false;
     recordWorkEvent(ctx, { kind: "end.rejected", actor: "app", botId: turn.bot_id, taskId: turn.task_id,
-      ticketId: turn.ticket_id, turnId: turn.id, sessionId: turn.session_id, payload: { work_item_id: turn.work_item_id, code: "custom_step", steps: [...stepIds] } });
+      ticketId: turn.ticket_id, turnId: turn.id, sessionId: turn.session_id, payload: { work_item_id: turn.work_item_id, code: "custom_step", steps: active.map((step) => step.id) } });
     return true;
   });
 }

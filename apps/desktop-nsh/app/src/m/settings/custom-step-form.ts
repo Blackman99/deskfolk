@@ -1,11 +1,13 @@
 /**
- * The pure side of the panel for a step of your own (ADR 0105): what changing a field does to the
- * others, the checks that catch the obvious before a save, and the engine's difference with a step
- * added, replaced or removed. The daemon checks again and has the last word.
+ * The pure side of the panel for a step of your own (ADR 0105): field transitions, pre-save checks
+ * (including `command_regex`, `autofix`, and `max_retries`), and PlaybookDiff assembly.
  */
 import {
   CUSTOM_STEP_CALL_ATS,
   CUSTOM_STEP_COMMAND_MAX,
+  CUSTOM_STEP_COMMAND_REGEX_MAX,
+  CUSTOM_STEP_MAX_RETRIES_MAX,
+  CUSTOM_STEP_MAX_RETRIES_MIN,
   CUSTOM_STEP_NAME_MAX,
   CUSTOM_STEP_PATHS_MAX,
   CUSTOM_STEP_PATH_MAX,
@@ -14,6 +16,7 @@ import {
   CUSTOM_STEP_TOOLS,
   CUSTOM_STEPS_MAX,
   customStepTimeout,
+  validCommandRegex,
   type CustomStep,
   type CustomStepAt,
   type CustomStepRunKind,
@@ -29,16 +32,18 @@ export function plainStep(step: CustomStep | CustomStepView): CustomStep {
   return rest;
 }
 
-/** Another moment: its "no" is the first it allows if the old one is not allowed there, and a tool list means nothing off a call. */
+/** Another moment: its "no" is the first it allows if the old one is not allowed there, and call-only filters drop off non-call moments. */
 export function withMoment(step: CustomStep, at: CustomStepAt): CustomStep {
   const next: CustomStep = { ...step, at };
   if (!CUSTOM_STEP_THENS_AT[at].includes(step.then)) next.then = CUSTOM_STEP_THENS_AT[at][0]!;
-  if (!CUSTOM_STEP_CALL_ATS.includes(at) && next.match?.tools) {
-    const { tools: _tools, ...rest } = next.match;
+  if (!CUSTOM_STEP_CALL_ATS.includes(at) && (next.match?.tools || next.match?.command_regex)) {
+    const { tools: _tools, command_regex: _regex, ...rest } = next.match;
     if (rest.paths?.length) next.match = rest;
     else delete next.match;
   }
-  // A command's time is held to the moment's range.
+  if (at !== "turn_end" && next.max_retries !== undefined) {
+    delete next.max_retries;
+  }
   if (next.run.kind === "command" && next.run.timeout_s !== undefined) {
     const range = customStepTimeout(at);
     next.run = { ...next.run, timeout_s: Math.min(range.max, Math.max(range.min, next.run.timeout_s)) };
@@ -48,9 +53,16 @@ export function withMoment(step: CustomStep, at: CustomStepAt): CustomStep {
 
 /** Another way to judge, keeping what was written for the ways that remain open. */
 export function withRunKind(step: CustomStep, kind: CustomStepRunKind, kept: { command: string; prompt: string }): CustomStep {
-  if (kind === "rule") return { ...step, run: { kind: "rule" } };
-  if (kind === "command") return { ...step, run: { kind: "command", command: kept.command, ...(step.run.kind === "command" && step.run.cwd ? { cwd: step.run.cwd } : {}) } };
-  return { ...step, run: { kind: "model", prompt: kept.prompt } };
+  const next: CustomStep =
+    kind === "rule"
+      ? { ...step, run: { kind: "rule" } }
+      : kind === "command"
+        ? { ...step, run: { kind: "command", command: kept.command, ...(step.run.kind === "command" && step.run.cwd ? { cwd: step.run.cwd } : {}) } }
+        : { ...step, run: { kind: "model", prompt: kept.prompt, ...(step.run.kind === "model" && step.run.model ? { model: step.run.model } : {}) } };
+  if (next.then === "autofix" && kind !== "command") {
+    next.then = CUSTOM_STEP_THENS_AT[next.at][0]!;
+  }
+  return next;
 }
 
 export function withTool(step: CustomStep, tool: CustomStepTool, on: boolean): CustomStep {
@@ -69,23 +81,44 @@ export function withPaths(step: CustomStep, text: string): CustomStep {
   return withMatch(step, { paths: pathLines(text) });
 }
 
-function withMatch(step: CustomStep, change: { tools?: CustomStepTool[]; paths?: string[] }): CustomStep {
+export function withCommandRegex(step: CustomStep, regexText: string): CustomStep {
+  return withMatch(step, { command_regex: regexText });
+}
+
+function withMatch(step: CustomStep, change: { tools?: CustomStepTool[]; paths?: string[]; command_regex?: string }): CustomStep {
   const tools = change.tools ?? step.match?.tools ?? [];
   const paths = change.paths ?? step.match?.paths ?? [];
+  const commandRegex = (change.command_regex !== undefined ? change.command_regex : (step.match?.command_regex ?? "")).trim();
   const { match: _match, ...rest } = step;
-  if (tools.length === 0 && paths.length === 0) return rest;
-  return { ...rest, match: { ...(tools.length > 0 ? { tools } : {}), ...(paths.length > 0 ? { paths } : {}) } };
+  if (tools.length === 0 && paths.length === 0 && !commandRegex) return rest;
+  return {
+    ...rest,
+    match: {
+      ...(tools.length > 0 ? { tools } : {}),
+      ...(paths.length > 0 ? { paths } : {}),
+      ...(commandRegex ? { command_regex: commandRegex } : {}),
+    },
+  };
 }
 
 /** The step as it is to be saved: names and commands trimmed, an empty folder left out, nothing the API does not take. */
 export function cleanStep(step: CustomStep): CustomStep {
   const out: CustomStep = { ...plainStep(step), name: step.name.trim() };
+  if (out.match?.command_regex !== undefined) {
+    const trimmed = out.match.command_regex.trim();
+    const { command_regex: _before, ...restMatch } = out.match;
+    out.match = trimmed ? { ...restMatch, command_regex: trimmed } : restMatch;
+    if (!out.match.tools?.length && !out.match.paths?.length && !out.match.command_regex) delete out.match;
+  }
+  if (out.at !== "turn_end" || (out.then !== "send_back" && out.then !== "autofix") || out.max_retries === 2) {
+    delete out.max_retries;
+  }
   if (out.run.kind === "command") {
     const { cwd, ...run } = out.run;
     const folder = cwd?.trim() ?? "";
     out.run = { ...run, command: run.command.trim(), ...(folder && folder !== "." ? { cwd: folder } : {}) };
   } else if (out.run.kind === "model") {
-    out.run = { kind: "model", prompt: out.run.prompt.trim() };
+    out.run = { kind: "model", prompt: out.run.prompt.trim(), ...(out.run.model ? { model: out.run.model } : {}) };
   }
   return out;
 }
@@ -101,8 +134,10 @@ export type StepProblem =
   | "paths_many"
   | "path_bad"
   | "path_long"
+  | "regex_bad"
   | "folder_bad"
   | "timeout"
+  | "retries"
   | "too_many";
 
 const codePoints = (text: string): number => [...text].length;
@@ -114,6 +149,15 @@ function globOk(glob: string): boolean {
 
 /** What is plainly wrong with a step before it is sent, the first thing; null when nothing is. */
 export function stepProblem(step: CustomStep): StepProblem | null {
+  const rawRegex = step.match?.command_regex?.trim() ?? "";
+  if (rawRegex && (codePoints(rawRegex) > CUSTOM_STEP_COMMAND_REGEX_MAX || !validCommandRegex(rawRegex))) {
+    return "regex_bad";
+  }
+  if (step.max_retries !== undefined) {
+    if (!Number.isInteger(step.max_retries) || step.max_retries < CUSTOM_STEP_MAX_RETRIES_MIN || step.max_retries > CUSTOM_STEP_MAX_RETRIES_MAX) {
+      return "retries";
+    }
+  }
   const s = cleanStep(step);
   if (!s.name) return "name";
   if (codePoints(s.name) > CUSTOM_STEP_NAME_MAX) return "name_long";
@@ -175,7 +219,8 @@ export function sameStep(a: CustomStep, b: CustomStep): boolean {
   return JSON.stringify(cleanStep(a)) === JSON.stringify(cleanStep(b));
 }
 
-/** The moment's "no" kinds, for the select. */
-export function thensAt(at: CustomStepAt): readonly string[] {
-  return CUSTOM_STEP_THENS_AT[at];
+/** The moment's "no" kinds, for the select (autofix only offered for command steps). */
+export function thensAt(at: CustomStepAt, kind?: CustomStepRunKind): readonly string[] {
+  const all = CUSTOM_STEP_THENS_AT[at];
+  return kind && kind !== "command" ? all.filter((then) => then !== "autofix") : all;
 }

@@ -19,10 +19,10 @@ import {
   CUSTOM_STEP_ATS,
   CUSTOM_STEP_CALL_ATS,
   CUSTOM_STEP_COMMAND_MAX,
+  CUSTOM_STEP_COMMAND_REGEX_MAX,
   CUSTOM_STEP_NAME_MAX,
   CUSTOM_STEP_PROMPT_MAX,
   CUSTOM_STEP_RUN_KINDS,
-  CUSTOM_STEP_THENS_AT,
   CUSTOM_STEP_TOOLS,
   customStepTimeout,
   type CustomStep,
@@ -38,7 +38,20 @@ import { effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 import { copy } from "../../runtime";
 import type { MessengerApi } from "../../m/messenger-api.ts";
-import { cleanStep, diffWithStep, diffWithout, plainStep, sampleOf, stepProblem, withMoment, withPaths, withRunKind, withTool } from "../../m/settings/custom-step-form.ts";
+import {
+  cleanStep,
+  diffWithStep,
+  diffWithout,
+  plainStep,
+  sampleOf,
+  stepProblem,
+  thensAt,
+  withCommandRegex,
+  withMoment,
+  withPaths,
+  withRunKind,
+  withTool,
+} from "../../m/settings/custom-step-form.ts";
 import type { PlaybookSaveError } from "../../m/settings/playbooks.svelte.ts";
 import { Button } from "../Button";
 import { Checkbox } from "../Checkbox";
@@ -84,7 +97,9 @@ export function CustomStepDetail(props: {
   const commandText = signal(props.step.run.kind === "command" ? props.step.run.command : "");
   const promptText = signal(props.step.run.kind === "model" ? props.step.run.prompt : "");
   const pathsText = signal((props.step.match?.paths ?? []).join("\n"));
+  const regexText = signal(props.step.match?.command_regex ?? "");
   const timeoutText = signal("");
+  const retriesText = signal(String(props.step.max_retries ?? 2));
   const tried = signal(false);
   const problem = signal<string | null>(null);
   const confirming = signal(false);
@@ -107,6 +122,8 @@ export function CustomStepDetail(props: {
       commandText.set(step.run.kind === "command" ? step.run.command : "");
       promptText.set(step.run.kind === "model" ? step.run.prompt : "");
       pathsText.set((step.match?.paths ?? []).join("\n"));
+      regexText.set(step.match?.command_regex ?? "");
+      retriesText.set(String(step.max_retries ?? 2));
       tried.set(false);
       problem.set(null);
       confirming.set(false);
@@ -120,6 +137,7 @@ export function CustomStepDetail(props: {
   });
 
   const atCall = () => CUSTOM_STEP_CALL_ATS.includes(form().at);
+  const hasRetries = () => form().at === "turn_end" && (form().then === "send_back" || form().then === "autofix");
   const range = () => customStepTimeout(form().at);
   const kind = (): CustomStepRunKind => form().run.kind;
   const commandRun = () => {
@@ -128,6 +146,7 @@ export function CustomStepDetail(props: {
   };
   // The timeout field shows the step's own, or the range's default; kept as typed until it is left.
   effect(() => timeoutText.set(String(commandRun()?.timeout_s ?? range().default)));
+  effect(() => retriesText.set(String(form().max_retries ?? 2)));
 
   const shown = () => {
     const found = problem();
@@ -140,7 +159,7 @@ export function CustomStepDetail(props: {
   };
 
   const atOptions = () => CUSTOM_STEP_ATS.map((at) => ({ value: at as string, label: c().moments[at] }));
-  const thenOptions = () => CUSTOM_STEP_THENS_AT[form().at].map((then) => ({ value: then as string, label: c().thens[then] }));
+  const thenOptions = () => thensAt(form().at, kind()).map((then) => ({ value: then, label: c().thens[then as CustomStepThen] }));
   const toolOptions = () => [{ value: ANY, label: c().tryAny }, ...CUSTOM_STEP_TOOLS.map((tool) => ({ value: tool as string, label: c().toolNames[tool] }))];
 
   function setMoment(at: string): void {
@@ -159,7 +178,10 @@ export function CustomStepDetail(props: {
 
   function setPrompt(text: string): void {
     promptText.set(text);
-    if (form().run.kind === "model") form.set({ ...form(), run: { kind: "model", prompt: text } });
+    const currentRun = form().run;
+    if (currentRun.kind === "model") {
+      form.set({ ...form(), run: { kind: "model", prompt: text, ...(currentRun.model ? { model: currentRun.model } : {}) } });
+    }
   }
 
   function setFolder(text: string): void {
@@ -177,9 +199,20 @@ export function CustomStepDetail(props: {
     form.set({ ...form(), run: raw.trim() === "" || !Number.isFinite(value) ? run : { ...run, timeout_s: value } });
   }
 
+  function setMaxRetries(raw: string): void {
+    const { max_retries: _r, ...rest } = form();
+    const value = Math.round(Number(raw));
+    form.set(raw.trim() === "" || !Number.isFinite(value) ? rest : { ...rest, max_retries: value });
+  }
+
   function setPaths(text: string): void {
     pathsText.set(text);
     form.set(withPaths(form(), text));
+  }
+
+  function setCommandRegex(text: string): void {
+    regexText.set(text);
+    form.set(withCommandRegex(form(), text));
   }
 
   /** A saved step's switch is saved at once, as a built-in's is; a draft's waits for Save. */
@@ -323,6 +356,11 @@ export function CustomStepDetail(props: {
               </View>,
               () => c().toolsHint,
             )}
+            {field(
+              c().commandRegex,
+              line("custom-command-regex", c().commandRegex, regexText, setCommandRegex, { mono: true, maxLength: CUSTOM_STEP_COMMAND_REGEX_MAX * 2 }),
+              () => c().commandRegexHint,
+            )}
           </If>
           {field(c().paths, area("custom-paths", c().paths, 3, pathsText, setPaths), () => `${c().pathsHint} ${c().pathsAt[form().at]}`)}
         </View>
@@ -379,6 +417,24 @@ export function CustomStepDetail(props: {
 
         <View testID="custom-part-then" class={PART}>
           {field(c().thenTitle, <Select testID="custom-then" value={form().then} options={thenOptions()} ariaLabel={c().thenTitle} onChange={setThen} />, () => c().thenHints[form().then], "custom-then-hint")}
+          <If when={hasRetries()}>
+            <View class="flex-row items-center justify-between gap-[10px]">
+              <View class="flex-1 min-w-0 gap-[2px]">
+                <Text class={LABEL}>{c().maxRetries}</Text>
+                <Text class={NOTE}>{c().maxRetriesHint}</Text>
+              </View>
+              <Input
+                testID="custom-max-retries"
+                keyboardType="numeric"
+                accessibilityLabel={c().maxRetries}
+                value={retriesText()}
+                onChange={(e) => retriesText.set(e.value)}
+                onSubmit={() => setMaxRetries(retriesText())}
+                onBlur={() => setMaxRetries(retriesText())}
+                class={`${FIELD} w-[64px] text-right`}
+              />
+            </View>
+          </If>
         </View>
 
         <View testID="custom-part-try" class={PART}>

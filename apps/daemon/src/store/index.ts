@@ -688,6 +688,7 @@ export class Store {
   readonly markWorkDirectoryUsed = this.bind(desk.markWorkDirectoryUsed);
   readonly finishWork = this.bind(endContract.finishWork);
   readonly endBounceLeft = this.bind(endContract.endBounceLeft);
+  readonly stepBounceLeft = this.bind(endContract.stepBounceLeft);
   readonly bounceForSteps = this.bind(endContract.bounceForSteps);
   readonly segmentLastWord = this.bind(endContract.segmentLastWord);
   readonly segmentAnswering = this.bind(endContract.segmentAnswering);

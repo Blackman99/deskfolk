@@ -305,6 +305,7 @@ export async function runExternalSession(input: {
     const decision = decideAction(action, policyContext());
     if (decision.kind === "deny") return { kind: "deny", reason: decision.reason };
     const call = stepCallOf(action);
+    let stepApproval: { kind_key: string; target: string; summary: string } | undefined;
     if (decision.effect) {
       const before = live.workDir;
       const gated = await deps.beforeEffect(current, live, decision.appName, callId, call);
@@ -317,6 +318,7 @@ export async function runExternalSession(input: {
         return { kind: "deny", reason: gated.result.error?.message ?? (en ? "refused" : "被拒绝") };
       }
       current = gated.turn;
+      stepApproval = gated.approval;
       if (live.workDir && live.workDir !== before) {
         const abs = classifyPath(root, live.workDir);
         if (abs.zone === "inside") {
@@ -332,9 +334,10 @@ export async function runExternalSession(input: {
       }
       if (gated.notes?.length) state.pendingNote = [state.pendingNote, ...gated.notes].filter(Boolean).join("\n\n");
     }
-    if (decision.kind === "ask") {
+    const approval = decision.kind === "ask" ? decision.approval : stepApproval;
+    if (approval) {
       // One card at a time, and never beside a question or another of the app's tools (ADR 0061 decision 5).
-      const resolved = await serial(() => deps.openApprovalCard(current, live, { ...decision.approval, run: async () => ({ ok: true, emitted: [] }) }, callId));
+      const resolved = await serial(() => deps.openApprovalCard(current, live, { ...approval, run: async () => ({ ok: true, emitted: [] }) }, callId));
       if (resolved === null || !active(turnId, live)) return { kind: "deny", reason: en ? "the turn stopped" : "这一轮停了" };
       if (!resolved.ok) {
         const held = resolved.error?.code === "held";

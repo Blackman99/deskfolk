@@ -173,6 +173,24 @@ describe("steps of your own (ADR 0105)", () => {
     expect(shellWorkspacePaths(dir, `python -c "open('.env')"`)).not.toContain(".env");
   });
 
+  test("per-step bounce budget is decoupled from built-in end-contract bounces, and step-approval never escalates Bot permission mode", () => {
+    const { store, director, direct } = fixture();
+    store.patchSettingsSync({ permission_mode: "ask_first" });
+    const line = store.postMessage(direct.id, { body: "开始" });
+    const turn = store.createTurn({ sessionId: direct.id, botId: director.id, triggerMessageId: line.id });
+    expect(store.stepBounceLeft(turn.id, { id: "u_step1", max_retries: 3 })).toBe(true);
+    store.bounceForSteps(turn.id, [{ id: "u_step1", max_retries: 1 }]);
+    expect(store.stepBounceLeft(turn.id, { id: "u_step1", max_retries: 1 })).toBe(false);
+    expect(store.stepBounceLeft(turn.id, { id: "u_step2", max_retries: 2 })).toBe(true);
+    // Built-in end-contract bounce budget is untouched by custom-step bounces.
+    expect(store.endBounceLeft(turn.id)).toBe(true);
+    // step-approval is once-only: even an explicit allow_from_now API call never moves the Bot to auto.
+    const approval = store.insertApproval({ turnId: turn.id, messageId: null, kind_key: "step-approval", target: "git push --force", summary: "guard" });
+    store.resolveApproval(approval.id, "allow_from_now");
+    expect(store.permissionModeFor(director.id)).toBe("ask_first");
+    expect(store.getBot(director.id).permission_mode).toBeNull();
+  });
+
   test("kept with the engine, saved the same twice as one revision, copied into an engine made from it", () => {
     const { store, direct } = fixture();
     const saved = store.savePlaybook("general", { diff: { steps: {}, custom_steps: [{ ...lint, name: " 写完 TS 跑 lint " }, gate] } });

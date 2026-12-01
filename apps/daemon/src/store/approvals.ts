@@ -1,4 +1,4 @@
-import { modeAllowing, permissionClassOf, permissionVerdict, type Approval, type ResolveApprovalAction } from "@real-bot/protocol";
+import { allowsFromNow, modeAllowing, permissionClassOf, permissionVerdict, type Approval, type ResolveApprovalAction } from "@real-bot/protocol";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import {
@@ -91,8 +91,8 @@ export function resolveApproval(ctx: StoreContext, id: string, action: ResolveAp
       throw new HttpError(409, "conflict", "approval is no longer pending");
     }
     // Allowed from now on (ADR 0092): its Bot moves to the mode in which this kind no longer asks,
-    // unless you already moved it to one meanwhile.
-    if (action === "allow_from_now") {
+    // unless you already moved it to one meanwhile, or this kind only decides one call (`step-approval`).
+    if (action === "allow_from_now" && allowsFromNow(row.kind_key)) {
       const botId = ctx.db
         .query<{ bot_id: string }, [string]>("SELECT bot_id FROM turns WHERE id = ?")
         .get(row.turn_id)?.bot_id;

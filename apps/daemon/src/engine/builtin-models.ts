@@ -10,7 +10,7 @@
  * retrospective. A call that sends pictures runs on an endpoint's model only when its catalog says
  * it takes them; every Claude model does, and gets them as image blocks.
  */
-import { AGENT_KINDS, isReaderAgentModel, type BuiltinModelRole, type ClaudeEffort, type Spend, type SpendKind, type SpendPurpose, type ThinkingLevel } from "@real-bot/protocol";
+import { AGENT_KINDS, isReaderAgentModel, type BuiltinModelRole, type ClaudeEffort, type ReaderModel, type Spend, type SpendKind, type SpendPurpose, type ThinkingLevel } from "@real-bot/protocol";
 import type { ClaudeJudge, ClaudePromptBlock, ClaudeReadingUsage, LocalAgentTarget } from "../claude-code/reading";
 import type { ChatMessage, CompletionsClient, JudgeRequest, JudgeResult, MappedUsage } from "../completions";
 import type { Store } from "../store";
@@ -68,8 +68,13 @@ export type BuiltinTargetDeps = {
   credentials: () => Promise<Creds | null>;
 };
 
-/** `pictures`: the call is about to send frames, which needs a model that sees them. */
-export type BuiltinTargetOf = (role: BuiltinModelRole, opts?: { pictures?: boolean }) => Promise<BuiltinTarget | null>;
+/** `pictures`: the call sends frames; `modelOverride`: explicit per-step model override. */
+export type BuiltinTargetOpts = {
+  pictures?: boolean;
+  modelOverride?: ReaderModel | null;
+};
+
+export type BuiltinTargetOf = (role: BuiltinModelRole, opts?: BuiltinTargetOpts) => Promise<BuiltinTarget | null>;
 
 /**
  * The model chosen for a call, ready to run; null when none is chosen or the chosen one cannot run
@@ -79,7 +84,7 @@ export type BuiltinTargetOf = (role: BuiltinModelRole, opts?: { pictures?: boole
 export function createBuiltinTargets(deps: BuiltinTargetDeps): BuiltinTargetOf {
   const { store } = deps;
   return async (role, opts = {}) => {
-    const chosen = store.settingsCached().builtin_models?.[role] ?? null;
+    const chosen = opts.modelOverride ?? store.settingsCached().builtin_models?.[role] ?? null;
     if (!chosen) return null;
     const effort = EFFORT[role];
     if (isReaderAgentModel(chosen)) {
