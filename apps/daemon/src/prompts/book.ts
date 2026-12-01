@@ -76,8 +76,8 @@ export function turnPromptTexts(page: PromptPage): TurnPromptTexts & { preface?:
 /**
  * The System section an engine's Bots read when the engine says nothing of its own (ADR 0103): one
  * with no jobs reads the one written for that, which takes the place of your edit too (it was written
- * for the jobs and names their tools). Otherwise your edit, as you wrote it, else what the app ships,
- * saying what this engine changes: nobody waiting on your word, tools it leaves out.
+ * for the jobs and names their tools). Otherwise your edit (still with `tools_off` stripped), else
+ * what the app ships, saying what this engine changes: nobody waiting on your word, tools it leaves out.
  */
 export function engineSystemDefault(store: PromptSource, engine: { resolved: PlaybookResolved; diff: PlaybookDiff }, locale: Locale, shell: ToolShellKind = toolShell().kind): string {
   const level = store.capabilities().engine_level;
@@ -85,7 +85,7 @@ export function engineSystemDefault(store: PromptSource, engine: { resolved: Pla
   // Below work items there is only the way that level runs (`jobsRunIn`).
   if (level >= ENGINE_LEVELS.work_items && !engine.resolved.jobs.on) return withoutToolKinds(plainSystemText(locale, shell), off, locale);
   const edited = promptPage(store, locale).edited("turn.system");
-  if (edited !== undefined) return edited;
+  if (edited !== undefined) return withoutToolKinds(edited, off, locale);
   const [from, to] = NO_WAIT_EDITS[locale];
   const shipped = systemText(locale, shell, level);
   return withoutToolKinds(engine.resolved.wait_word.on ? shipped : shipped.replace(from, to), off, locale);

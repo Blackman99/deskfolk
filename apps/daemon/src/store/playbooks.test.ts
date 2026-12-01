@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { builtinPlaybook, type ClientEvent, type CustomStep } from "@real-bot/protocol";
+import { promptPage, savePromptText, turnPromptTextsIn } from "../prompts/book";
 import { Store } from ".";
 
 const stores: Store[] = [];
@@ -131,6 +132,16 @@ describe("engines", () => {
     expect(events.filter((event) => event.event === "playbook.changed")).toEqual([
       { event: "playbook.changed", occurred_at: expect.any(String), id: "coding", default_id: "general" },
     ]);
+  });
+
+  test("tools_off strips disabled tool sections even when global turn.system is edited", () => {
+    const { store, direct } = fixture();
+    const baseText = promptPage(store, "zh").resolve("turn.system").text;
+    savePromptText(store, { id: "turn.system", locale: "zh", text: `${baseText}\n保持简洁。`, actor: "user" });
+    store.savePlaybook("general", { diff: { steps: {}, tools_off: ["routines"] } });
+    const texts = turnPromptTextsIn(store, "zh", direct.id);
+    expect(texts.system).toContain("保持简洁。");
+    expect(texts.system).not.toContain("create_routine");
   });
 });
 
