@@ -120,16 +120,24 @@ test("an Antigravity session: your own agy in its directory with the app's consu
   expect(h.sent(1, "session/new")).toEqual([]);
 });
 
-test("the model, level and plan mode reach agy's session; the account is refused", async () => {
+test("the model and plan mode reach agy's session; effort and account are refused, and a legacy stored effort reads as null", async () => {
   const h = start([{ prompts: [[{ say: "ok" }]] }]);
   const id = await h.open();
-  expect((await h.call("PATCH", `/v1/project-sessions/${id}`, { model: "gemini-3.8-flash-low", effort: "medium", mode: "plan" })).status).toBe(200);
+  expect((await h.call("PATCH", `/v1/project-sessions/${id}`, { model: "gemini-3.8-flash-low", mode: "plan" })).status).toBe(200);
+  const badEffort = await h.call<{ error?: { message?: string } }>("PATCH", `/v1/project-sessions/${id}`, { effort: "medium" });
+  expect(badEffort.status).toBe(422);
+  expect(badEffort.body.error?.message).toContain("takes no effort level");
+  expect((await h.call("PATCH", `/v1/project-sessions/${id}`, { effort: null })).status).toBe(200);
   expect((await h.call("PATCH", `/v1/project-sessions/${id}`, { config_dir: "/x" })).status).toBe(422);
+  // A row saved before Antigravity dropped separate efforts still reads cleanly as null.
+  h.store.db.run("UPDATE sessions SET project_effort = 'high' WHERE id = ?", [id]);
+  expect(h.store.projectOf(id)?.effort).toBeNull();
+  expect(h.store.getSession(id).project_effort).toBeNull();
+  expect(h.store.listSessions().find((s) => s.id === id)?.project_effort).toBeNull();
   await h.say(id, "plan something");
   await h.settled(id);
   expect(h.sent(0, "session/set_model")).toEqual([{ sessionId: "agy-session-1", modelId: "gemini-3.8-flash-low" }]);
   expect(h.sent(0, "session/set_config_option")).toEqual([
-    { sessionId: "agy-session-1", configId: "thought_level", value: "medium" },
     { sessionId: "agy-session-1", configId: "mode", value: "plan" },
   ]);
 });

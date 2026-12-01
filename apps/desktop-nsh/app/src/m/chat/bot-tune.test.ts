@@ -76,6 +76,13 @@ test("an agent's models carry the levels it takes, and none falls back to Claude
   ]);
   const opencode = agentTuneModels(status({ runner: "opencode", default_model: "anthropic/sonnet" }), "opencode", "", "默认模型");
   expect(opencode.map((row) => [row.value, row.efforts])).toEqual([["default", []], ["anthropic/sonnet", []]]);
+  const antigravity = agentTuneModels(
+    status({ runner: "antigravity", models: [{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", efforts: [] }] }),
+    "antigravity",
+    "gemini-4-neon-low",
+    "默认模型",
+  );
+  expect(antigravity.map((row) => [row.value, row.efforts])).toEqual([["default", []], ["gemini-4-neon-high", []], ["gemini-4-neon-low", []]]);
   expect(agentTuneModels(null, "codex", "", "默认模型").map((row) => row.value)).toEqual(["default"]);
 });
 

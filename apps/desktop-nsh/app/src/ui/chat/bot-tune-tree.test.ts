@@ -45,6 +45,7 @@ const agents: AgentsStatusResponse = {
   items: [
     agent("claude_code"),
     agent("codex", { models: [{ id: "gpt-5.6", name: "GPT-5.6", efforts: ["low", "high"] }, { id: "gpt-5.6-mini", name: "GPT-5.6 mini", efforts: [] }] }),
+    agent("antigravity", { models: [{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", efforts: [] }, { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", efforts: [] }] }),
     agent("grok", { path: null }),
     agent("custom", { custom_id: "a1", label: "Mine" }),
     agent("custom", { custom_id: "a2", label: "Other" }),
@@ -209,4 +210,22 @@ test("the closed picker reads what runs the Bot by its mark, then its model", ()
   const codex = botTuneLabels(picker(aBot({ runner: "codex", agent_model: "gpt-5.6", agent_effort: "high" })).source);
   expect(codex.mark).toEqual({ kind: "agent", runner: "codex", name: "Codex" });
   expect(codex.value).toBe("GPT-5.6");
+});
+
+test("Antigravity models carry their own level: no thinking-level column, no chevron, and direct model commit", () => {
+  const { tree, picks, source } = picker(aBot({ runner: "antigravity", agent_model: null, agent_effort: null }));
+  const start = tree.start();
+  expect(keys(tree, start)).toEqual([RUNNER_LEVEL, "model"]);
+  expect(tree.opensMore("model", "", start)).toBe(false);
+  expect(tree.opensMore("model", "gemini-4-neon-high", start)).toBe(false);
+  expect(botTuneLabels(source)).toMatchObject({ value: t.project.modelDefault, level: null });
+  tree.commit("model", walk(tree, [["model", "gemini-4-neon-high"]]));
+  expect(picks).toEqual([{ agent_model: "gemini-4-neon-high" }]);
+
+  // Moving from another runner onto Antigravity commits directly at the model level with null effort.
+  const moving = picker(aBot({ runner: "codex", agent_model: "gpt-5.6", agent_effort: "high" }));
+  const onAgy = walk(moving.tree, [[RUNNER_LEVEL, "antigravity"], ["model", "gemini-4-neon-low"]]);
+  expect(keys(moving.tree, onAgy)).toEqual([RUNNER_LEVEL, "model"]);
+  moving.tree.commit("model", onAgy);
+  expect(moving.picks).toEqual([{ runner: "antigravity", agent_model: "gemini-4-neon-low", agent_effort: null, agent_config_dir: null }]);
 });

@@ -8,6 +8,8 @@ import {
   type SessionSummary,
   type SessionWaitingOnYou,
   type Turn,
+  isAgentEffort,
+  isProjectAgent,
   parseConsultSetting,
   parseProjectContext,
 } from "@real-bot/protocol";
@@ -155,6 +157,7 @@ export function listSessions(ctx: StoreContext): SessionSummary[] {
     })
     .map((s) => ({
       ...s,
+      project_effort: storedProjectEffort(s),
       project_consult: parseConsultSetting(s.project_consult),
       project_context: parseProjectContext(s.project_context),
       last_read_at: s.last_read_at ?? null,
@@ -187,6 +190,12 @@ function waitingOnYouBySession(ctx: StoreContext): Map<string, SessionWaitingOnY
   return new Map(rows.map((row) => [row.session_id, row.approval ? "approval" : "ask"]));
 }
 
+function storedProjectEffort(row: Pick<SessionRow, "kind" | "project_agent" | "project_effort">): string | null {
+  if (row.kind !== "project") return row.project_effort ?? null;
+  const agent = isProjectAgent(row.project_agent) ? row.project_agent : "claude_code";
+  return isAgentEffort(agent, row.project_effort) ? row.project_effort : null;
+}
+
 /** `messageLimit` sizes the first page of history; a phone asks for fewer and pages back as it scrolls. */
 export function getSession(ctx: StoreContext, id: string, opts: { messageLimit?: number } = {}): SessionDetail {
   const session = sessionRow(ctx, id);
@@ -202,6 +211,7 @@ export function getSession(ctx: StoreContext, id: string, opts: { messageLimit?:
     .map(toTurn);
   return {
     ...session,
+    project_effort: storedProjectEffort(session),
     project_consult: parseConsultSetting(session.project_consult),
     project_context: parseProjectContext(session.project_context),
     last_read_at: session.last_read_at ?? null,

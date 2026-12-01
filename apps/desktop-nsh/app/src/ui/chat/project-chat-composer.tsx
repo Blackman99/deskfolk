@@ -53,7 +53,9 @@ import { VoiceButton } from "./VoiceButton";
 import { VoiceStatus } from "./VoiceStatus";
 import { WaitingJump } from "./WaitingJump";
 import type { HiddenWaiting } from "./waiting-jump";
-import { agentModels, agentsStatus, claudeStatus } from "../../m/chat/project-agent-options.svelte";
+import { agentTuneModels } from "../../m/chat/bot-tune";
+import { agentsStatus, claudeStatus } from "../../m/chat/project-agent-options.svelte";
+import { agentStatusOf } from "../../m/runner-choice";
 import type { ProjectState } from "./project-chat-state";
 import { settled } from "../workbench/drag-settle";
 import { phoneChips } from "../../m/chat/phone-chips";
@@ -349,7 +351,7 @@ export function ProjectComposer(props: {
       testID="project-tune"
       agent={s().agent()}
       agentName={s().agentName()}
-      models={s().claudeSession() ? undefined : agentModels(s().agent())}
+      models={s().claudeSession() ? undefined : agentTuneModels(agentStatusOf(agentsStatus(), s().agent()), s().agent(), props.selected.project_model ?? "", t().project.modelDefault)}
       tune={{ account: s().account(), model: props.selected.project_model ?? "", effort: props.selected.project_effort ?? "" }}
       accounts={s().accountShown() ? s().accountOptions() : null}
       accountLocked={s().live()}

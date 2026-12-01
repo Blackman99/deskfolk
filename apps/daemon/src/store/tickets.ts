@@ -6,7 +6,7 @@
  * a turn filed under it do ({@link observeTicketWork}). Bots see them in the situation block and
  * work in the ticket dir their turn was filed under.
  */
-import { isBotRunner, isTicketAgentModel, type Ticket, type TicketModel, type TicketStatus } from "@real-bot/protocol";
+import { isAgentEffort, isBotRunner, isTicketAgentModel, type Ticket, type TicketModel, type TicketStatus } from "@real-bot/protocol";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { recordWorkEvent } from "./work-events";
@@ -45,7 +45,7 @@ export function ticketModel(raw: string | null | undefined): TicketModel | null 
     if ("runner" in parsed) {
       if (!isBotRunner(parsed.runner)) return null;
       const customId = typeof parsed.custom_id === "string" ? parsed.custom_id : null;
-      return { runner: parsed.runner, model: parsed.model, effort: typeof parsed.effort === "string" ? parsed.effort : null,
+      return { runner: parsed.runner, model: parsed.model, effort: isAgentEffort(parsed.runner, parsed.effort) ? parsed.effort : null,
         config_dir: typeof parsed.config_dir === "string" ? parsed.config_dir : null, ...(customId ? { custom_id: customId } : {}) };
     }
     return typeof parsed.provider_id === "string" ? { provider_id: parsed.provider_id, model: parsed.model } : null;

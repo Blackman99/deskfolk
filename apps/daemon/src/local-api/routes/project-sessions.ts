@@ -324,7 +324,10 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
     }
     if (body.effort !== undefined) {
       if (body.effort !== null && !isAgentEffort(project.agent, body.effort)) {
-        throw new HttpError(422, "invalid_args", `effort must be ${AGENT_KINDS[project.agent].efforts.join(", ")} or null`);
+        const kind = AGENT_KINDS[project.agent];
+        throw new HttpError(422, "invalid_args", kind.efforts.length > 0
+          ? `effort must be ${kind.efforts.join(", ")} or null`
+          : `${kind.label} takes no effort level: effort must be null`);
       }
       change.effort = body.effort;
     }

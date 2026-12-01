@@ -101,7 +101,7 @@ type Live = {
   idle: boolean;
   /** What each background command printed, as `agy` last reported it. */
   outputs: Map<string, string>;
-  /** Its select options as `agy` last gave them (model, thinking level, mode). */
+  /** Its select options as `agy` last gave them (model, mode). */
   configOptions: Array<Record<string, unknown>>;
   models: string[];
   mode: "default" | "plan";
@@ -288,7 +288,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
   };
   const locale = () => store.settingsCached().locale;
   /** A live run's way to set the model, level or mode on `agy`'s session now. */
-  const tuning = new Map<string, (change: { model?: string | null; effort?: string | null; mode?: "plan" | null }) => Promise<void>>();
+  const tuning = new Map<string, (change: { model?: string | null; mode?: "plan" | null }) => Promise<void>>();
 
 
   function heard(message: Message): void {
@@ -618,8 +618,8 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       const answer = await rpc.request<{ configOptions?: Array<Record<string, unknown>> }>("session/set_config_option", { sessionId: live.acpSession, configId: option.id, value }, REQUEST_TIMEOUT_MS).catch(() => null);
       if (Array.isArray(answer?.configOptions) && answer.configOptions.length > 0) live.configOptions = answer.configOptions;
     };
-    /** The session's model, level and mode as they are now, set on `agy`'s session; a run going now takes them at its next step. */
-    const configure = async (change: { model?: string | null; effort?: string | null; mode?: "plan" | null }) => {
+    /** The session's model and mode as they are now, set on `agy`'s session; a run going now takes them at its next step. */
+    const configure = async (change: { model?: string | null; mode?: "plan" | null }) => {
       if (change.model) {
         const option = byCategory("model");
         if (option && offers(option, change.model) === change.model) await setOption(option, change.model);
@@ -627,11 +627,6 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
         else if (live.models.includes(change.model) && live.acpSession) await rpc.request("session/set_model", { sessionId: live.acpSession, modelId: change.model }, REQUEST_TIMEOUT_MS).catch(() => null);
         else if (option) await setOption(option, change.model);
         model = change.model;
-      }
-      if (change.effort) {
-        const option = byCategory("thought_level");
-        const value = option ? offers(option, change.effort) : null;
-        if (value) await setOption(option, value);
       }
       if (change.mode !== undefined) {
         const wanted = change.mode === "plan" ? "plan" : "default";
@@ -676,7 +671,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       const optionModel = byCategory("model")?.currentValue;
       model = project.model ?? opened?.models?.currentModelId ?? (typeof optionModel === "string" ? optionModel : null);
       live.mode = opened?.modes?.currentModeId === "plan" ? "plan" : "default";
-      await configure({ model: project.model, effort: project.effort, mode: project.mode === "plan" ? "plan" : null });
+      await configure({ model: project.model, mode: project.mode === "plan" ? "plan" : null });
 
       /** One prompt: its reply posted, a plan put on a card. False when the run ends here. */
       const prompt = async (line: Queued): Promise<boolean> => {
@@ -906,7 +901,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       const live = lives.get(sessionId);
       if (!live || live.stopped || live.closing) return;
       // Asked of `agy` at once, mid-prompt too: it takes the change at its next step (measured 2026-11-17).
-      void tuning.get(live.runId)?.({ ...(change.model !== undefined ? { model: change.model } : {}), ...(change.effort !== undefined ? { effort: change.effort } : {}), ...(change.mode !== undefined ? { mode: change.mode } : {}) });
+      void tuning.get(live.runId)?.({ ...(change.model !== undefined ? { model: change.model } : {}), ...(change.mode !== undefined ? { mode: change.mode } : {}) });
     },
     // `agy` offers no way to end one background command: Stop ends them all with the run.
     stopTask(runId) {

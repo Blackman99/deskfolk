@@ -159,7 +159,6 @@ async function seenWhen(h: { seen: () => Entry[] }, found: (entry: Entry) => boo
 
 test("an Antigravity Bot's turn runs on agy acp: sandboxed, the app's tools over stdio, the model as agy lists it, agy's own mode put back to default, and the tokens it reports spent", async () => {
   const h = await harness([[{ say: "这是" }, { say: "答复。" }]], {
-    effort: "medium",
     usage: { inputTokens: 100, cachedReadTokens: 40, cachedWriteTokens: 0, outputTokens: 20, thoughtTokens: 5, totalTokens: 165 },
   });
   await h.post("帮我看看这个项目");
@@ -178,7 +177,7 @@ test("an Antigravity Bot's turn runs on agy acp: sandboxed, the app's tools over
   // `gemini-3.8-flash-high` is in agy's model list, not its select: set as a model, not an option.
   expect(h.asked("session/set_model")).toEqual([{ sessionId: "fake-session-1", modelId: "gemini-3.8-flash-high" }]);
   const options = h.asked("session/set_config_option").map((params) => [params.configId, params.value]);
-  expect(options).toEqual([["thought_level", "medium"], ["mode", "default"]]);
+  expect(options).toEqual([["mode", "default"]]);
 
   const [prompt] = h.asked("session/prompt") as Array<{ prompt: Array<{ text?: string }> }>;
   expect(prompt!.prompt[0]!.text).toContain("这一轮由用户自己的 Antigravity 运行");
@@ -192,12 +191,12 @@ test("an Antigravity Bot's turn runs on agy acp: sandboxed, the app's tools over
   expect(route?.reason_code).toBe("agent_antigravity");
 }, 30_000);
 
-test("a model agy's select names is set there, and a level that model does not offer is left to agy", async () => {
+test("a model agy's select names is set there, and an effort level on Antigravity is refused", async () => {
   const h = await harness([[{ say: "好" }]], {
-    model: "claude-opus-4-6-thinking", effort: "high",
-    // Claude Opus offers no thinking level; the session is already in agy's default mode.
+    model: "claude-opus-4-6-thinking",
     session: { ...AGY_SESSION, modes: { currentModeId: "default" }, configOptions: [MODEL_SELECT, MODE_SELECT("default")] },
   });
+  expect(() => h.store.patchBot(h.bot.bot.id, { agent_effort: "high" })).toThrow("takes no effort level");
   await h.post("hi");
   expect(h.lines("bot")).toEqual(["好"]);
   expect(h.asked("session/set_model")).toEqual([]);

@@ -1,8 +1,7 @@
 import { deep } from "../../lib/reactive";
-import { isClaudeEffort, type AgentsStatusResponse, type BotRunner, type ClaudeCodeModel, type ClaudeCodeStatus } from "@real-bot/protocol";
+import type { AgentsStatusResponse, ClaudeCodeStatus } from "@real-bot/protocol";
 import type { MessengerApi } from "../messenger-api.ts";
 import { forgetClaudeModels, reloadClaudeModels, type Choice } from "../claude-models.svelte.ts";
-import { agentStatusOf } from "../runner-choice.ts";
 
 /**
  * What a composer's model picker offers besides Claude Code's models (`claude-models.svelte.ts`,
@@ -107,17 +106,6 @@ export function loadAgentsStatus(api: Pick<MessengerApi, "agents"> | null): void
 /** Your local agents once they came; null while asking, or when they could not be had. */
 export function agentsStatus(): AgentsStatusResponse | null {
   return agents.list;
-}
-
-/**
- * An agent's own models as the composer's picker reads them (Codex, ADR 0099, and every agent but
- * Claude Code, whose list is its own): each with the levels it takes. Empty until they came, or
- * when the agent lists none: the picker then offers only what your settings for it say.
- */
-export function agentModels(runner: BotRunner): ClaudeCodeModel[] {
-  return (agentStatusOf(agents.list, runner)?.models ?? []).map((model) => ({
-    value: model.id, display_name: model.name, description: "", resolved_model: null, efforts: model.efforts.filter(isClaudeEffort),
-  }));
 }
 
 /** Forgets every list and status asked for: another Mac, or a test starting clean. */

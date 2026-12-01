@@ -80,8 +80,8 @@ test("shows an account level for agents with multiple accounts, and omits it for
   expect(keys(tree, onCodex)).toEqual([CONSULT_AGENT_LEVEL, "account", "model", "effort"]);
   expect(tree.rows("account", onCodex).map((row) => row.value)).toEqual(["", "/Users/me/.codex-work"]);
 
-  // Antigravity has no accounts; Grok here has only one.
-  expect(keys(tree, walk(tree, [[CONSULT_AGENT_LEVEL, "antigravity"]]))).toEqual([CONSULT_AGENT_LEVEL, "model", "effort"]);
+  // Antigravity has no accounts and no separate thinking levels; Grok here has only one account.
+  expect(keys(tree, walk(tree, [[CONSULT_AGENT_LEVEL, "antigravity"]]))).toEqual([CONSULT_AGENT_LEVEL, "model"]);
   expect(keys(tree, walk(tree, [[CONSULT_AGENT_LEVEL, "grok"]]))).toEqual([CONSULT_AGENT_LEVEL, "model", "effort"]);
 });
 
@@ -99,6 +99,7 @@ test("picking a non-default account emits config_dir; picking the default accoun
   tree.commit("effort", walk(tree, [[CONSULT_AGENT_LEVEL, "claude_code"], ["account", "/Users/me/.claude-work"], ["model", "opus"], ["effort", "high"]]));
   tree.commit("effort", walk(tree, [[CONSULT_AGENT_LEVEL, "claude_code"], ["account", ""], ["model", "opus"], ["effort", "high"]]));
   tree.commit("model", walk(tree, [[CONSULT_AGENT_LEVEL, "codex"], ["account", "/Users/me/.codex-work"], ["model", "gpt-5.6-mini"]]));
+  tree.commit("model", walk(tree, [[CONSULT_AGENT_LEVEL, "antigravity"], ["model", "agy-pro"]]));
   // Committing at agent or account level does nothing.
   tree.commit("account", walk(tree, [[CONSULT_AGENT_LEVEL, "codex"], ["account", "/Users/me/.codex-work"]]));
 
@@ -107,6 +108,7 @@ test("picking a non-default account emits config_dir; picking the default accoun
     { agent: "claude_code", model: "opus", effort: "high", config_dir: "/Users/me/.claude-work" },
     { agent: "claude_code", model: "opus", effort: "high" },
     { agent: "codex", model: "gpt-5.6-mini", effort: null, config_dir: "/Users/me/.codex-work" },
+    { agent: "antigravity", model: "agy-pro", effort: null },
   ]);
   expect(asked).toContain("/Users/me/.claude-work");
 });

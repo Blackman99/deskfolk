@@ -434,6 +434,10 @@ test("the consultant switch is stored as sent, checked, and off with no members 
   const four = Array.from({ length: 4 }, () => ({ agent: "grok", model: null, effort: null }));
   expect((await patch({ on: true, members: four })).status).toBe(422);
   expect((await patch({ on: true, members: [{ agent: "gemini", model: null, effort: null }] })).status).toBe(422);
+  // Antigravity models carry their own level, so any effort on an Antigravity member normalizes to null.
+  const agy = await patch({ on: true, members: [{ agent: "antigravity", model: "gemini-4-neon-high", effort: "high" }] });
+  expect(agy.status).toBe(200);
+  expect(agy.body.project_consult).toEqual({ on: true, members: [{ agent: "antigravity", model: "gemini-4-neon-high", effort: null }] });
   expect((await patch(null)).body.project_consult).toBeNull();
 });
 

@@ -72,3 +72,15 @@ test("a rung may be a Claude model of yours (ADR 0076): a valid name and effort,
   store.setModelLadder(rungs.slice(1, 2));
   expect(store.setClaudeCodeConfigDirs([])).toEqual([]);
 });
+
+test("an Antigravity rung takes no effort, and a legacy stored effort on it normalizes to null", () => {
+  const store = fixture();
+  expect(() => store.setModelLadder([{ runner: "antigravity", model: "gemini-4-neon-high", effort: "high", config_dir: null }])).toThrow("takes no effort");
+  const rung = { runner: "antigravity" as const, model: "gemini-4-neon-high", effort: null, config_dir: null };
+  expect(store.setModelLadder([rung])).toEqual([rung]);
+  // Legacy row saved when Antigravity accepted an effort stays on the ladder with effort: null.
+  store.db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('model_ladder', ?)`, [
+    JSON.stringify([{ runner: "antigravity", model: "gemini-4-neon-high", effort: "high", config_dir: null }]),
+  ]);
+  expect(store.modelLadder()).toEqual([rung]);
+});

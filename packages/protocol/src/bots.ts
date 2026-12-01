@@ -54,7 +54,7 @@ export const AGENT_KINDS: Record<BotRunner, AgentKindInfo> = {
   opencode: { runner: "opencode", label: "OpenCode", protocol: "acp", command: "opencode",
     efforts: [], modelAliases: [], configDirVar: null, planUsage: false, appTools: true },
   antigravity: { runner: "antigravity", label: "Antigravity", protocol: "acp", command: "agy",
-    efforts: ["low", "medium", "high"], modelAliases: [], configDirVar: null, planUsage: true, appTools: true },
+    efforts: [], modelAliases: [], configDirVar: null, planUsage: true, appTools: true },
   zcode: { runner: "zcode", label: "ZCode", protocol: "acp", command: "zcode-acp",
     efforts: [], modelAliases: [], configDirVar: null, planUsage: false, appTools: true },
   custom: { runner: "custom", label: "ACP Agent", protocol: "acp", command: null,

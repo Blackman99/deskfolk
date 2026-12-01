@@ -386,11 +386,11 @@ test("in a Claude Code session the consultant menu offers another agent's own mo
   // Its own list, asked for as the menu opened (nothing had asked before): not only the default.
   await app.waitFor("id:tune-row-model-story-agy-alpha", { timeout: 10_000 });
   expect(app.shows("id:tune-row-model-story-agy-beta")).toBe(true);
+  expect(app.shows("id:tune-column-effort")).toBe(false);
   await app.press("id:tune-row-model-story-agy-alpha");
-  await app.waitUntil(() => app.shows("id:consult-member-0") || app.shows("id:tune-row-effort-high"), { timeout: 5_000 });
-  if (app.shows("id:tune-row-effort-high")) await app.press("id:tune-row-effort-high");
   await app.waitFor("id:consult-member-0", { timeout: 5_000 });
-  expect(said(app)).toContain('"agent":"antigravity","model":"story-agy-alpha"');
+  expect(app.shows("id:tune-column-effort")).toBe(false);
+  expect(said(app)).toContain('"agent":"antigravity","model":"story-agy-alpha","effort":null');
 });
 
 test("when an agent has multiple accounts, adding a consultant lets you pick the account and shows it on the member row", async () => {

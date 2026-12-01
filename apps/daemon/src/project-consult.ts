@@ -18,6 +18,7 @@
 import {
   CONSULT_TASK_PREFIX,
   consultTaskParts,
+  isAgentEffort,
   isConsultTask,
   isProjectAgent,
   PROJECT_AGENT_CAPS,
@@ -80,7 +81,7 @@ export const CONSULT_TOOL_SPEC: AgentTool = {
       agent: { type: "string", enum: [...PROJECT_AGENTS], description: "Which agent to ask: claude_code, codex, antigravity or grok. Leave it out when going on with `consultant`." },
       config_dir: { type: "string", description: "The account config directory to run it on, when the user asks for a specific account of that agent. Leave it out for that agent's default account." },
       model: { type: "string", description: "The model it runs on, as that agent names it (Claude Code: opus, sonnet, haiku or a full id; Codex: for example gpt-5.6-terra). Leave it out for that agent's default." },
-      effort: { type: "string", description: "Its thinking level, as that agent names it (low, medium, high). Leave it out for its default." },
+      effort: { type: "string", description: "Its thinking level, as that agent names it (low, medium, high). Not used for Antigravity (its models name their own level). Leave it out for its default." },
       message: { type: "string", description: "What you say to it: the question, the plan and the context it needs, or your answer to its question. Leave it out only to keep waiting for an answer still coming." },
       consultant: { type: "string", description: "The id of a consultant asked before in this session, to go on with it." },
     },
@@ -316,8 +317,9 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
         configDir = listed;
       }
       const parentName = store.getSession(sessionId).name;
+      const rawEffort = text("effort");
       const created = store.createConsultantSession({
-        parentId: sessionId, agent, configDir, model: text("model") || null, effort: text("effort") || null,
+        parentId: sessionId, agent, configDir, model: text("model") || null, effort: rawEffort && isAgentEffort(agent, rawEffort) ? rawEffort : null,
         name: `${zh ? "参谋" : "Consultant"} · ${AGENT_NAMES[agent]}${parentName ? ` — ${parentName}` : ""}`.slice(0, 120),
       });
       consultant = created.id;

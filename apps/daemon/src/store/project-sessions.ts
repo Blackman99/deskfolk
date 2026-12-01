@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { isConsultTask, isProjectAgent, parseConsultSetting, parseProjectContext, type ProjectConsultSetting, type ProjectContextUsage, isProjectAgentMode, PROJECT_AGENT_AUTHOR, USER_MEMBER, type AgentRun, type AskAnswer, type AskSpec, type AgentRunApproval, type AgentRunStatus, type AgentRunTask, type AgentTask, type Message, type PermissionMode, type ProjectAgent, type ProjectAgentMode, type SessionDetail } from "@real-bot/protocol";
+import { isAgentEffort, isConsultTask, isProjectAgent, parseConsultSetting, parseProjectContext, type ProjectConsultSetting, type ProjectContextUsage, isProjectAgentMode, PROJECT_AGENT_AUTHOR, USER_MEMBER, type AgentRun, type AskAnswer, type AskSpec, type AgentRunApproval, type AgentRunStatus, type AgentRunTask, type AgentTask, type Message, type PermissionMode, type ProjectAgent, type ProjectAgentMode, type SessionDetail } from "@real-bot/protocol";
 import type { ImportedSession } from "../agents/agent-sessions";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
@@ -108,9 +108,11 @@ export function projectOf(ctx: StoreContext, sessionId: string): ProjectOf | nul
     )
     .get(sessionId);
   if (!row || row.kind !== "project" || !row.project_dir) return null;
-  return { dir: row.project_dir, agent: isProjectAgent(row.project_agent) ? row.project_agent : "claude_code", configDir: row.project_config_dir,
+  const agent = isProjectAgent(row.project_agent) ? row.project_agent : "claude_code";
+  return { dir: row.project_dir, agent, configDir: row.project_config_dir,
     agentSession: row.project_agent_session, source: row.project_source, model: row.project_model,
-    effort: row.project_effort, mode: isProjectAgentMode(row.project_mode) ? row.project_mode : null, parentId: row.project_parent_id,
+    effort: isAgentEffort(agent, row.project_effort) ? row.project_effort : null,
+    mode: isProjectAgentMode(row.project_mode) ? row.project_mode : null, parentId: row.project_parent_id,
     consult: parseConsultSetting(row.project_consult), context: parseProjectContext(row.project_context) };
 }
 

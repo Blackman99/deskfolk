@@ -37,6 +37,7 @@ test("an agent's status, its name and its efforts come from the daemon's list an
   expect(agentLabelOf("custom", "gone", agents)).toBe(AGENT_KINDS.custom.label);
   expect(agentEffortsOf("grok")).toEqual(["low", "medium", "high", "xhigh"]);
   expect(agentEffortsOf("opencode")).toEqual([]);
+  expect(agentEffortsOf("antigravity")).toEqual([]);
   // The app's own loop reads the agent fields as Claude's.
   expect(agentEffortsOf(null)).toEqual(AGENT_KINDS.claude_code.efforts);
 });

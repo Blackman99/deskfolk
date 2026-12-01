@@ -1,7 +1,7 @@
 /**
  * Your Antigravity CLI (`agy acp`, ADR 0079 addendum of 2026-11-12): the Agent Client Protocol it
  * serves from 1.5.0, run as any ACP agent is (`acp.ts`): the app's tools reach it as the `deskfolk`
- * stdio MCP server, a Bot's model and effort are set over the protocol, Stop and insert-now cut its
+ * stdio MCP server, a Bot's model is set over the protocol, Stop and insert-now cut its
  * step, and it sees pictures. It runs under `agy`'s own terminal sandbox (`--sandbox`, its
  * commands' reads kept out of `~/.ssh` and the like) and in its `default` mode, which asks before
  * edits and commands as your `agy` settings say; the app never changes those settings, and

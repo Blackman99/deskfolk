@@ -5,7 +5,7 @@
  * reference price is set on the models, so the app cannot tell which is stronger on its own. A rung
  * may also be a Claude model of yours run through Claude Code (ADR 0076), as Agent settings offer it.
  */
-import { AGENT_KINDS, isAgentEffort, isAgentModelName, isBotRunner, isClaudeEffort, isClaudeModelName, isLadderAgentRung, MODEL_LADDER_MAX, sameLadderRung, type ModelLadderRung } from "@real-bot/protocol";
+import { AGENT_KINDS, isAgentEffort, isAgentModelName, isBotRunner, isClaudeEffort, isClaudeModelName, isLadderAgentRung, MODEL_LADDER_MAX, sameLadderRung, type ModelLadderAgentRung, type ModelLadderRung } from "@real-bot/protocol";
 import { HttpError } from "../errors";
 import { catalogNames, parseStoredCatalog } from "../models";
 import { listedConfigDir } from "./claude-code";
@@ -23,12 +23,25 @@ export function providerListsModel(ctx: StoreContext, providerId: string, model:
 function parseLadder(raw: string | null | undefined): ModelLadderRung[] {
   try {
     const parsed = JSON.parse(raw ?? "[]") as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((rung): rung is ModelLadderRung => Boolean(rung) && typeof rung.model === "string"
-        && (rung.runner === "claude_code" ? (rung.effort === null || isClaudeEffort(rung.effort))
-          : isBotRunner(rung.runner) ? (rung.effort === null || rung.effort === undefined || isAgentEffort(rung.runner, rung.effort))
-          : typeof rung.provider_id === "string"))
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const out: ModelLadderRung[] = [];
+    for (const item of parsed as unknown[]) {
+      if (!item || typeof item !== "object") continue;
+      const rung = item as Record<string, unknown>;
+      if (typeof rung.model !== "string") continue;
+      if (rung.runner === "claude_code") {
+        if (rung.effort === null || isClaudeEffort(rung.effort)) out.push(rung as ModelLadderRung);
+      } else if (isBotRunner(rung.runner)) {
+        if (rung.effort === null || rung.effort === undefined || isAgentEffort(rung.runner, rung.effort)) {
+          out.push(rung as ModelLadderRung);
+        } else if (AGENT_KINDS[rung.runner].efforts.length === 0) {
+          out.push({ ...(rung as ModelLadderAgentRung), effort: null });
+        }
+      } else if (typeof rung.provider_id === "string") {
+        out.push(rung as ModelLadderRung);
+      }
+    }
+    return out;
   } catch {
     return [];
   }

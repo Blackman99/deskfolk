@@ -3,7 +3,7 @@
  * apps, with no Bot. The app keeps permissions, the model, the thinking level and Stop; each run
  * of the agent is an `AgentRun`.
  */
-import type { ClaudeCodeSessionListing, ClaudeEffort } from "./bots.ts";
+import { isAgentEffort, type ClaudeCodeSessionListing, type ClaudeEffort } from "./bots.ts";
 
 /** The agents a project session can run, in the order a new session offers them (ADR 0095, ADR 0099, ADR 0111, ADR 0115). */
 export const PROJECT_AGENTS = ["claude_code", "codex", "antigravity", "grok"] as const;
@@ -222,10 +222,11 @@ export function parseConsultSetting(value: unknown): ProjectConsultSetting | nul
     if (config_dir !== undefined && config_dir !== null && (typeof config_dir !== "string" || !config_dir.trim())) return null;
     const cleanDir = typeof config_dir === "string" ? config_dir.trim() : null;
     if (cleanDir !== null && !PROJECT_AGENT_CAPS[agent].accounts) return null;
+    const rawEffort = typeof effort === "string" ? effort.trim() : null;
     const next: ConsultMember = {
       agent,
       model: typeof model === "string" ? model.trim() : null,
-      effort: typeof effort === "string" ? effort.trim() : null,
+      effort: rawEffort && isAgentEffort(agent, rawEffort) ? rawEffort : null,
       ...(cleanDir !== null ? { config_dir: cleanDir } : {}),
     };
     // The same agent, account, model and level twice is one consultant.
