@@ -63,6 +63,8 @@ const NO_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   "list_annotations",
   "list_prompts",
   "read_prompt",
+  "list_playbooks",
+  "describe_playbook",
   "describe_data",
   "query_data",
   "read_data_log",
@@ -703,7 +705,7 @@ export function createTools(deps: ToolsDeps): Tools {
     name: string,
     callId?: string,
     call?: EffectCall,
-  ): Promise<{ ok: true; turn: Turn; notes?: string[] } | { ok: false; result: ToolResult }> {
+  ): Promise<{ ok: true; turn: Turn; notes?: string[]; approval?: StepApprovalRequest } | { ok: false; result: ToolResult }> {
     // Desk segments may read and reply, but choosing a job precedes the first effect — unless your
     // line was read as something done where it was asked (ADR 0057).
     turn = store.getTurn(turn.id);

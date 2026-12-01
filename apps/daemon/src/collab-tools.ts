@@ -12,6 +12,7 @@ import { createSkill, deleteSkill, listSkills, readSkill, updateSkill } from "./
 import { describeData, queryData, readDataLog } from "./data-tools";
 import { HttpError } from "./errors";
 import type { LoopPicture } from "./loop-pictures";
+import { describePlaybookTool, listPlaybooksTool, proposePlaybookEditTool } from "./playbook-tools";
 import { editPrompt, listPrompts, readPrompt, resetPrompt } from "./prompt-tools";
 import type { TurnAdmission } from "./quiesce";
 import type { Store } from "./store";
@@ -202,6 +203,13 @@ export async function runCollabTool(
         return editPrompt(ctx, args);
       case "reset_prompt":
         return resetPrompt(ctx, args);
+      // Workflow engines (Playbook): reading is free; proposing an edit waits for your setup approval card.
+      case "list_playbooks":
+        return listPlaybooksTool(ctx);
+      case "describe_playbook":
+        return describePlaybookTool(ctx, args);
+      case "propose_playbook_edit":
+        return proposePlaybookEditTool(ctx, args);
       // Your interface (ADR 0106): reading is free; a change applies at once unless the Bot asks first.
       case "describe_interface":
         return describeInterface(ctx, args);

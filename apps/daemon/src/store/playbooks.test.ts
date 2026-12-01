@@ -3,7 +3,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
-import { builtinPlaybook, type ClientEvent, type CustomStep } from "@real-bot/protocol";
+import { builtinPlaybook, permissionClassOf, type ClientEvent, type CustomStep } from "@real-bot/protocol";
+import { describePlaybookTool, listPlaybooksTool, proposePlaybookEditTool } from "../playbook-tools";
 import { promptPage, savePromptText, turnPromptTextsIn } from "../prompts/book";
 import { shellWorkspacePaths } from "../workspace-paths";
 import { migratePlaybookRevisionOps } from "./playbook-migration";
@@ -235,6 +236,57 @@ describe("steps of your own (ADR 0105)", () => {
     store.resolveApproval(approval.id, "allow_from_now");
     expect(store.permissionModeFor(director.id)).toBe("ask_first");
     expect(store.getBot(director.id).permission_mode).toBeNull();
+  });
+
+  test("Bot collaboration tools: list, describe, reject command steps, and gate rule/model edits on setup approval card", async () => {
+    const { store, director, direct } = fixture();
+    const line = store.postMessage(direct.id, { body: "检查引擎" });
+    const turn = store.createTurn({ sessionId: direct.id, botId: director.id, triggerMessageId: line.id });
+    const ctx = { store, sessionId: direct.id, botId: director.id, turnId: turn.id, parentId: null, occurred: () => new Date().toISOString() };
+
+    expect(permissionClassOf("playbook-edit")).toBe("setup");
+    expect(listPlaybooksTool(ctx).ok).toBe(true);
+    expect(describePlaybookTool(ctx, { id: "coding" })).toMatchObject({ ok: true, data: { playbook: { id: "coding" } } });
+
+    // ADR 0105 decision 11: Bots cannot propose shell command steps.
+    const refused = proposePlaybookEditTool(ctx, {
+      id: "coding",
+      reason: "跑命令检查",
+      diff: { custom_steps: [lint] },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.error?.code).toBe("command_step_forbidden");
+    expect(refused.waitApproval).toBeUndefined();
+
+    // Non-command steps (rule / model) + system_append go through a playbook-edit setup approval card with full details.
+    const guardRule: CustomStep = {
+      id: "u_noforcepush1",
+      name: "禁强推",
+      on: true,
+      at: "before_effect",
+      match: { tools: ["shell"], command_regex: "\\bgit\\s+push\\s+--force\\b" },
+      run: { kind: "rule" },
+      then: "ask_approval",
+    };
+    const gated = proposePlaybookEditTool(ctx, {
+      id: "coding",
+      reason: "强推前确认并追加测试守则",
+      diff: { custom_steps: [guardRule], system_append: { zh: "改完先跑单测。" } },
+    });
+    expect(gated.ok).toBe(false);
+    if (!gated.ok && gated.waitApproval) {
+      expect(gated.waitApproval.kind_key).toBe("playbook-edit");
+      expect(gated.waitApproval.summary).toContain("ask_approval");
+      expect(gated.waitApproval.summary).toContain("\\bgit\\s+push\\s+--force\\b");
+      expect(gated.waitApproval.summary).toContain("改完先跑单测。");
+      const applied = await gated.waitApproval.run({ approval_id: "ap_test", message_id: line.id });
+      expect(applied.ok).toBe(true);
+    } else {
+      throw new Error("expected waitApproval");
+    }
+    expect(store.getPlaybook("coding").diff.custom_steps).toEqual([guardRule]);
+    expect(store.getPlaybook("coding").diff.system_append).toEqual({ zh: "改完先跑单测。" });
+    expect(store.listPlaybookRevisions("coding")[0]).toMatchObject({ actor: "bot", bot_id: director.id, reason: "强推前确认并追加测试守则" });
   });
 
   test("kept with the engine, saved the same twice as one revision, copied into an engine made from it", () => {
