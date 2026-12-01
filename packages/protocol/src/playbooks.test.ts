@@ -3,6 +3,7 @@ import {
   BUILTIN_PLAYBOOK_IDS,
   builtinPlaybook,
   compactPlaybookDiff,
+  PLAYBOOK_APPEND_MAX,
   PLAYBOOK_STEP_IDS,
   PLAYBOOK_STEPS,
   playbookDefaults,
@@ -10,6 +11,7 @@ import {
   resolvePlaybook,
   stepsRequiring,
   stoppedBy,
+  summarizePlaybookDiff,
   validatePlaybookDiff,
 } from "./playbooks.ts";
 
@@ -110,4 +112,22 @@ test("a diff is refused when it names what is not there or a number out of range
   expect(() => validatePlaybookDiff({ steps: { composer: { on: false } } }, "general")).toThrow("cannot be switched off");
   expect(() => validatePlaybookDiff({ steps: { ceiling: { params: { streak: 2.5 } } } }, "general")).toThrow("whole number");
   expect(() => validatePlaybookDiff({ steps: { ceiling: { mood: 1 } } }, "general")).toThrow("unknown field mood");
+  expect(() => validatePlaybookDiff({ steps: {}, unknown_top: 1 }, "general")).toThrow("unknown field unknown_top");
+});
+
+test("system_append validates and summarizes cleanly alongside step and custom-step diffs", () => {
+  const diff = validatePlaybookDiff({
+    steps: { scribe: { on: true } },
+    system_append: { en: "Run pnpm test before ending.", zh: "收尾前跑 pnpm test。" },
+  }, "general");
+  expect(Object.keys(diff.system_append!)).toEqual(["zh", "en"]);
+  expect(() => validatePlaybookDiff({ steps: {}, system_append: { zh: "x".repeat(PLAYBOOK_APPEND_MAX + 1) } }, "general")).toThrow(`at most ${PLAYBOOK_APPEND_MAX}`);
+
+  const linesZh = summarizePlaybookDiff(
+    { name: null, diff: { v: 1, steps: {} } },
+    { name: null, diff },
+    "zh",
+  );
+  expect(linesZh.some((line) => line.includes("scribe"))).toBe(true);
+  expect(linesZh.some((line) => line.includes("追加系统守则"))).toBe(true);
 });

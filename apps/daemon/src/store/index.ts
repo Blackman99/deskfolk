@@ -569,6 +569,7 @@ export class Store {
   readonly playbookImpact = this.bind(playbooks.playbookImpact);
   readonly savePlaybook = this.bind(playbooks.savePlaybook);
   readonly resetPlaybook = this.bind(playbooks.resetPlaybook);
+  readonly undoPlaybook = this.bind(playbooks.undoPlaybook);
   readonly createPlaybook = this.bind(playbooks.createPlaybook);
   readonly renamePlaybook = this.bind(playbooks.renamePlaybook);
   readonly deletePlaybook = this.bind(playbooks.deletePlaybook);

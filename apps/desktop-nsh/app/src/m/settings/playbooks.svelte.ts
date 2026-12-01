@@ -89,6 +89,12 @@ export class Playbooks {
     return this.change((api) => api.resetPlaybook(id, step, revision));
   }
 
+  /** Undoes the latest revision on an engine. */
+  undo(id: string): Promise<Playbook | null> {
+    const revision = this.find(id)?.revision_id ?? null;
+    return this.change((api) => api.undoPlaybook(id, revision));
+  }
+
   create(from: string, name: string): Promise<Playbook | null> {
     return this.change((api) => api.createPlaybook(from, name));
   }

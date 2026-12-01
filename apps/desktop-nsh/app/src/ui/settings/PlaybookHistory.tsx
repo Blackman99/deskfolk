@@ -17,13 +17,24 @@ import { shadow } from "../styles";
 export function PlaybookHistory(props: { playbooks: Playbooks; playbook: Playbook; name: string; onclose: () => void }) {
   const c = () => copy().playbooks;
   const rows = signal<PlaybookRevision[] | null>(null);
-  effect(() => {
-    const id = props.playbook.id;
-    void props.playbook.revision;
+
+  function refresh(id: string): void {
     void props.playbooks.revisions(id).then((read) => {
       if (props.playbook.id === id) rows.set(read);
     });
+  }
+
+  effect(() => {
+    const id = props.playbook.id;
+    void props.playbook.revision;
+    refresh(id);
   });
+
+  async function undoLatest(): Promise<void> {
+    const id = props.playbook.id;
+    const done = await props.playbooks.undo(id);
+    if (done) refresh(id);
+  }
 
   return (
     <View
@@ -44,11 +55,30 @@ export function PlaybookHistory(props: { playbooks: Playbooks; playbook: Playboo
               <Text class="text-[12px] text-ink-muted">{c().historyEmpty}</Text>
             ) : (
               (rows() ?? []).map((row, index) => (
-                <View class={`flex-row flex-wrap gap-x-[10px] gap-y-1 ${index > 0 ? "pt-[6px] border-t border-line-subtle" : ""}`}>
-                  <Text class="text-[12px] font-semibold text-ink">{c().historyOp[row.op]}</Text>
-                  <Text class="text-[12px] text-ink">{c().historyBy(row.actor)}</Text>
-                  <Text class="text-[12px] font-mono text-ink-muted">{formatFullTimestamp(row.created_at)}</Text>
-                  <Text class="text-[12px] text-ink-muted">{c().revision(row.revision)}</Text>
+                <View class={`gap-[2px] ${index > 0 ? "pt-[6px] border-t border-line-subtle" : ""}`}>
+                  <View class="flex-row flex-wrap items-center gap-x-[10px] gap-y-1">
+                    <Text class="text-[12px] font-semibold text-ink">{c().historyOp[row.op]}</Text>
+                    <Text class="text-[12px] text-ink">{c().historyBy(row.actor)}</Text>
+                    <Text class="text-[12px] font-mono text-ink-muted">{formatFullTimestamp(row.created_at)}</Text>
+                    <Text class="text-[12px] text-ink-muted">{c().revision(row.revision)}</Text>
+                    <If when={row.undoable}>
+                      <View
+                        role="button"
+                        testID="playbook-history-undo"
+                        disabled={props.playbooks.saving}
+                        onPress={() => void undoLatest()}
+                        class="cursor-pointer select-none group disabled:opacity-[0.5]"
+                      >
+                        <Text class="text-[12px] text-brand group-hover:underline">{c().undo}</Text>
+                      </View>
+                    </If>
+                  </View>
+                  <If when={row.reason}>
+                    <Text class="text-[11px] text-ink-secondary">{row.reason}</Text>
+                  </If>
+                  <If when={(row.changes ?? []).length > 0}>
+                    <Text class="text-[11px] font-mono text-ink-muted">{(row.changes ?? []).join(" · ")}</Text>
+                  </If>
                 </View>
               ))
             )

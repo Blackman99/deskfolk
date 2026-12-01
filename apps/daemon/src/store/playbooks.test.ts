@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { builtinPlaybook, type ClientEvent, type CustomStep } from "@real-bot/protocol";
 import { promptPage, savePromptText, turnPromptTextsIn } from "../prompts/book";
 import { shellWorkspacePaths } from "../workspace-paths";
+import { migratePlaybookRevisionOps } from "./playbook-migration";
 import { Store } from ".";
 
 const stores: Store[] = [];
@@ -142,14 +144,58 @@ describe("engines", () => {
     ]);
   });
 
-  test("tools_off strips disabled tool sections even when global turn.system is edited", () => {
+  test("tools_off strips disabled tool sections even when global turn.system is edited, and system_append appends cleanly", () => {
     const { store, direct } = fixture();
     const baseText = promptPage(store, "zh").resolve("turn.system").text;
     savePromptText(store, { id: "turn.system", locale: "zh", text: `${baseText}\n保持简洁。`, actor: "user" });
-    store.savePlaybook("general", { diff: { steps: {}, tools_off: ["routines"] } });
+    store.savePlaybook("general", { diff: { steps: {}, tools_off: ["routines"], system_append: { zh: "改完代码先跑测试。" } } });
     const texts = turnPromptTextsIn(store, "zh", direct.id);
     expect(texts.system).toContain("保持简洁。");
     expect(texts.system).not.toContain("create_routine");
+    expect(texts.system).toContain("改完代码先跑测试。");
+  });
+
+  test("revision summaries, one-click undo, and widening legacy playbook_revisions CHECK work cleanly", () => {
+    const { store } = fixture();
+    const first = store.savePlaybook("video", { diff: { v: 1, steps: { settle: { params: { quiet_s: 120 } }, scribe: { on: false } } } });
+    const reset = store.resetPlaybook("video", { step: "scribe", ifRevision: first.revision_id });
+    const revs = store.listPlaybookRevisions("video");
+    expect(revs.map((r) => [r.revision, r.op, r.undoable])).toEqual([
+      [2, "reset", true],
+      [1, "edit", false],
+    ]);
+    expect(revs[0]!.changes?.length).toBeGreaterThan(0);
+
+    const undone = store.undoPlaybook("video", { ifRevision: reset.revision_id });
+    expect(undone).toMatchObject({ revision: 3, diff: { steps: { settle: { params: { quiet_s: 120 } }, scribe: { on: false } } } });
+    expect(store.listPlaybookRevisions("video")[0]).toMatchObject({ revision: 3, op: "undo", undoable: true });
+
+    // Legacy table without `'undo'` in CHECK is rebuilt in place without losing rows.
+    const legacyDb = new Database(":memory:");
+    try {
+      legacyDb.run(`CREATE TABLE playbook_revisions (
+        id TEXT PRIMARY KEY,
+        playbook_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('create', 'edit', 'reset', 'rename', 'delete')),
+        actor TEXT NOT NULL,
+        bot_id TEXT,
+        turn_id TEXT,
+        approval_id TEXT,
+        message_id TEXT,
+        reason TEXT,
+        before TEXT,
+        after TEXT,
+        created_at TEXT NOT NULL
+      )`);
+      legacyDb.run(`INSERT INTO playbook_revisions (id, playbook_id, revision, op, actor, created_at) VALUES ('r1', 'general', 1, 'edit', 'user', '2026-11-01T00:00:00Z')`);
+      migratePlaybookRevisionOps(legacyDb);
+      legacyDb.run(`INSERT INTO playbook_revisions (id, playbook_id, revision, op, actor, created_at) VALUES ('r2', 'general', 2, 'undo', 'user', '2026-11-01T00:01:00Z')`);
+      const rows = legacyDb.query<{ id: string; op: string }, []>("SELECT id, op FROM playbook_revisions ORDER BY revision").all();
+      expect(rows).toEqual([{ id: "r1", op: "edit" }, { id: "r2", op: "undo" }]);
+    } finally {
+      legacyDb.close();
+    }
   });
 });
 

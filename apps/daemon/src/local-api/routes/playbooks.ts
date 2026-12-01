@@ -88,11 +88,20 @@ export function playbookRoutes(ctx: RouteCtx): Response | Promise<Response> | nu
     const locale = url.searchParams.get("locale");
     if (locale !== "zh" && locale !== "en") throw new HttpError(422, "invalid_args", "locale must be zh or en");
     const engine = store.getPlaybook(params.id!);
-    return jsonResponse({ text: engineSystemDefault(store, engine, locale as Locale), own: engine.diff.system?.[locale as Locale] ?? null }, 200, null);
+    return jsonResponse({
+      text: engineSystemDefault(store, engine, locale as Locale),
+      own: engine.diff.system?.[locale as Locale] ?? null,
+      append: engine.diff.system_append?.[locale as Locale] ?? null,
+    }, 200, null);
   }
 
   params = matchPath(path, "/v1/playbooks/:id/revisions");
   if (params && method === "GET") return jsonResponse({ items: store.listPlaybookRevisions(params.id!) }, 200, null);
+
+  params = matchPath(path, "/v1/playbooks/:id/undo");
+  if (params && method === "POST") {
+    return jsonResponse(store.undoPlaybook(params.id!, { ifRevision: revisionGuard(body.if_revision), actor: "user" }), 200, null);
+  }
 
   // A step of your own judged on a sample (ADR 0105): the step as drafted, refused, sent back,
   // recorded nowhere. Not a write, and it may run a while, so it carries no receipt.

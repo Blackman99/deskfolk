@@ -138,6 +138,8 @@ export function isEngineToolKind(value: unknown): value is EngineToolKind {
 
 /** The longest System section of its own an engine takes, in characters (the prompts' own check is tighter). */
 export const PLAYBOOK_SYSTEM_MAX = 50_000;
+/** The longest appended engine rules block, in characters. */
+export const PLAYBOOK_APPEND_MAX = 10_000;
 
 /**
  * The most a whole difference may hold, as JSON characters: two System sections at their longest and
@@ -152,6 +154,8 @@ export type PlaybookDiff = {
   steps: Partial<Record<PlaybookStepId, PlaybookStepDiff>>;
   /** Its own System section, by language: whole, yours, and no update touches it. */
   system?: Partial<Record<Locale, string>>;
+  /** Appended after the System section, by language, preserved across built-in updates. */
+  system_append?: Partial<Record<Locale, string>>;
   /** The groups of tools its Bots are not offered. */
   tools_off?: EngineToolKind[];
   /** Steps of your own (ADR 0105), in the order you made them; no built-in has any. */
@@ -267,13 +271,29 @@ export function stoppedBy(id: PlaybookStepId, resolved: PlaybookResolved): Playb
 
 export class PlaybookDiffError extends Error {}
 
+function validateLocalizedMap(raw: unknown, where: string, maxChars: number): Partial<Record<Locale, string>> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new PlaybookDiffError(`${where} must be an object`);
+  const texts: Partial<Record<Locale, string>> = {};
+  for (const [locale, text] of Object.entries(raw as Record<string, unknown>)) {
+    if (locale !== "zh" && locale !== "en") throw new PlaybookDiffError(`${where}: unknown language ${locale}`);
+    if (typeof text !== "string" || !text.trim()) throw new PlaybookDiffError(`${where}.${locale} must be text`);
+    if (text.length > maxChars) throw new PlaybookDiffError(`${where}.${locale} is at most ${maxChars} characters`);
+    texts[locale] = text;
+  }
+  return texts;
+}
+
 /**
  * A diff as the API takes it: known steps only, `on` only on a step that can be switched off, known
  * numbers only, each an integer in its range. Throws {@link PlaybookDiffError} with what is wrong.
  */
 export function validatePlaybookDiff(value: unknown, base: BuiltinPlaybookId): PlaybookDiff {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new PlaybookDiffError("diff must be an object");
-  const raw = value as { v?: unknown; steps?: unknown; system?: unknown; tools_off?: unknown; custom_steps?: unknown };
+  const raw = value as Record<string, unknown>;
+  const allowedKeys = new Set(["v", "steps", "system", "system_append", "tools_off", "custom_steps"]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) throw new PlaybookDiffError(`diff: unknown field ${key}`);
+  }
   if (raw.v !== undefined && raw.v !== 1) throw new PlaybookDiffError("diff.v must be 1");
   const steps = raw.steps ?? {};
   if (!steps || typeof steps !== "object" || Array.isArray(steps)) throw new PlaybookDiffError("diff.steps must be an object");
@@ -306,15 +326,10 @@ export function validatePlaybookDiff(value: unknown, base: BuiltinPlaybookId): P
     if (kept.on !== undefined || kept.params) out.steps[id] = kept;
   }
   if (raw.system !== undefined) {
-    if (!raw.system || typeof raw.system !== "object" || Array.isArray(raw.system)) throw new PlaybookDiffError("diff.system must be an object");
-    const texts: Partial<Record<Locale, string>> = {};
-    for (const [locale, text] of Object.entries(raw.system as Record<string, unknown>)) {
-      if (locale !== "zh" && locale !== "en") throw new PlaybookDiffError(`diff.system: unknown language ${locale}`);
-      if (typeof text !== "string" || !text.trim()) throw new PlaybookDiffError(`diff.system.${locale} must be text`);
-      if (text.length > PLAYBOOK_SYSTEM_MAX) throw new PlaybookDiffError(`diff.system.${locale} is at most ${PLAYBOOK_SYSTEM_MAX} characters`);
-      texts[locale] = text;
-    }
-    out.system = texts;
+    out.system = validateLocalizedMap(raw.system, "diff.system", PLAYBOOK_SYSTEM_MAX);
+  }
+  if (raw.system_append !== undefined) {
+    out.system_append = validateLocalizedMap(raw.system_append, "diff.system_append", PLAYBOOK_APPEND_MAX);
   }
   if (raw.tools_off !== undefined) {
     if (!Array.isArray(raw.tools_off)) throw new PlaybookDiffError("diff.tools_off must be a list");
@@ -337,6 +352,12 @@ export function validatePlaybookDiff(value: unknown, base: BuiltinPlaybookId): P
   return compact;
 }
 
+function orderLocales(map?: Partial<Record<Locale, string>>): Partial<Record<Locale, string>> | undefined {
+  if (!map) return undefined;
+  const out = { ...(map.zh ? { zh: map.zh } : {}), ...(map.en ? { en: map.en } : {}) };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** A diff with only what differs from the built-in left in it. */
 export function compactPlaybookDiff(base: BuiltinPlaybookId, diff: PlaybookDiff): PlaybookDiff {
   const builtin = builtinSettings(base);
@@ -350,14 +371,64 @@ export function compactPlaybookDiff(base: BuiltinPlaybookId, diff: PlaybookDiff)
     if (Object.keys(params).length > 0) kept.params = params;
     if (kept.on !== undefined || kept.params) out.steps[step.id] = kept;
   }
-  // No built-in has either of these: whatever is set differs. In one order, so the same choice reads the same.
-  if (diff.system && Object.keys(diff.system).length > 0) {
-    out.system = { ...(diff.system.zh ? { zh: diff.system.zh } : {}), ...(diff.system.en ? { en: diff.system.en } : {}) };
-  }
+  // No built-in has any of these: whatever is set differs. In one order, so the same choice reads the same.
+  const system = orderLocales(diff.system);
+  if (system) out.system = system;
+  const append = orderLocales(diff.system_append);
+  if (append) out.system_append = append;
   const off = ENGINE_TOOL_KINDS.filter((kind) => diff.tools_off?.includes(kind));
   if (off.length > 0) out.tools_off = off;
   if (diff.custom_steps && diff.custom_steps.length > 0) out.custom_steps = compactCustomSteps(diff.custom_steps);
   return out;
+}
+
+/** Human-readable change lines between two engine snapshots, for history and Bot approval cards. */
+export function summarizePlaybookDiff(
+  before: { name: string | null; diff: PlaybookDiff } | null,
+  after: { name: string | null; diff: PlaybookDiff } | null,
+  locale: Locale = "zh",
+): string[] {
+  const en = locale === "en";
+  if (!before && after) return [en ? `Created${after.name ? ` "${after.name}"` : ""}` : `新建${after.name ? `「${after.name}」` : ""}`];
+  if (before && !after) return [en ? `Removed${before.name ? ` "${before.name}"` : ""}` : `删除${before.name ? `「${before.name}」` : ""}`];
+  if (!before || !after) return [];
+  const lines: string[] = [];
+  if (before.name !== after.name && after.name) {
+    lines.push(en ? `Name: ${before.name ?? "—"} → ${after.name}` : `名称：${before.name ?? "—"} → ${after.name}`);
+  }
+  for (const id of PLAYBOOK_STEP_IDS) {
+    const a = before.diff.steps[id];
+    const b = after.diff.steps[id];
+    if (JSON.stringify(a ?? null) === JSON.stringify(b ?? null)) continue;
+    const parts: string[] = [];
+    if (a?.on !== b?.on && b?.on !== undefined) parts.push(b.on ? (en ? "on" : "开") : (en ? "off" : "关"));
+    else if (a?.on !== undefined && b?.on === undefined) parts.push(en ? "reset switch" : "恢复默认开关");
+    const paramKeys = new Set([...Object.keys(a?.params ?? {}), ...Object.keys(b?.params ?? {})]);
+    for (const k of paramKeys) {
+      if (a?.params?.[k] !== b?.params?.[k]) parts.push(`${k}=${b?.params?.[k] ?? (en ? "default" : "默认")}`);
+    }
+    lines.push(`${id}: ${parts.join(", ") || (en ? "reset" : "恢复默认")}`);
+  }
+  if (JSON.stringify(before.diff.system ?? null) !== JSON.stringify(after.diff.system ?? null)) {
+    lines.push(en ? (after.diff.system ? "Updated System section" : "Restored built-in System section") : (after.diff.system ? "修改了专属系统指令" : "恢复内置系统指令"));
+  }
+  if (JSON.stringify(before.diff.system_append ?? null) !== JSON.stringify(after.diff.system_append ?? null)) {
+    lines.push(en ? (after.diff.system_append ? "Updated appended System rules" : "Cleared appended System rules") : (after.diff.system_append ? "修改了追加系统守则" : "清空了追加系统守则"));
+  }
+  if (JSON.stringify(before.diff.tools_off ?? null) !== JSON.stringify(after.diff.tools_off ?? null)) {
+    lines.push(en ? `Tools off: ${(after.diff.tools_off ?? []).join(", ") || "none"}` : `停用工具组：${(after.diff.tools_off ?? []).join("、") || "无"}`);
+  }
+  const oldSteps = new Map((before.diff.custom_steps ?? []).map((s) => [s.id, s]));
+  const newSteps = new Map((after.diff.custom_steps ?? []).map((s) => [s.id, s]));
+  for (const [id, step] of newSteps) {
+    const prev = oldSteps.get(id);
+    if (!prev) lines.push(en ? `+ Custom step "${step.name}" (${step.at})` : `+ 新增环节「${step.name}」（${step.at}）`);
+    else if (JSON.stringify(prev) !== JSON.stringify(step)) lines.push(en ? `~ Custom step "${step.name}"` : `~ 修改环节「${step.name}」`);
+  }
+  for (const [id, step] of oldSteps) {
+    if (!newSteps.has(id)) lines.push(en ? `- Removed step "${step.name}"` : `- 删除环节「${step.name}」`);
+  }
+  return lines;
 }
 
 /** An engine's steps of your own as the API shows them: each with whether it runs there. */
@@ -387,7 +458,7 @@ export type Playbook = {
   updated_at: string | null;
 };
 
-export type PlaybookRevisionOp = "create" | "edit" | "reset" | "rename" | "delete";
+export type PlaybookRevisionOp = "create" | "edit" | "reset" | "rename" | "delete" | "undo";
 
 /** One change to an engine, kept for its history; never rewritten. */
 export type PlaybookRevision = {
@@ -404,6 +475,10 @@ export type PlaybookRevision = {
   reason: string | null;
   before: { name: string | null; diff: PlaybookDiff } | null;
   after: { name: string | null; diff: PlaybookDiff } | null;
+  /** Human-readable field diff summary (computed on read). */
+  changes?: string[];
+  /** True when this is the latest revision and can be undone in one click. */
+  undoable?: boolean;
   created_at: string;
 };
 

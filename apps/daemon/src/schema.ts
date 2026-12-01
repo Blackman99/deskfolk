@@ -1288,7 +1288,7 @@ CREATE TABLE IF NOT EXISTS playbook_revisions (
   id TEXT PRIMARY KEY,
   playbook_id TEXT NOT NULL,
   revision INTEGER NOT NULL,
-  op TEXT NOT NULL CHECK (op IN ('create', 'edit', 'reset', 'rename', 'delete')),
+  op TEXT NOT NULL CHECK (op IN ('create', 'edit', 'reset', 'rename', 'delete', 'undo')),
   actor TEXT NOT NULL,
   bot_id TEXT,
   turn_id TEXT,

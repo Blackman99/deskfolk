@@ -99,7 +99,9 @@ export function engineSystemDefault(store: PromptSource, engine: { resolved: Pla
 export function turnPromptTextsIn(store: PromptSource & Pick<Store, "jobsRunIn" | "playbookFor">, locale: Locale, sessionId: string, shell: ToolShellKind = toolShell().kind): TurnPromptTexts & { preface?: string } {
   const { preface, ...texts } = turnPromptTexts(promptPage(store, locale));
   const engine = store.playbookFor({ sessionId });
-  const system = engine.diff.system?.[locale] ?? engineSystemDefault(store, engine, locale, shell);
+  const baseSystem = engine.diff.system?.[locale] ?? engineSystemDefault(store, engine, locale, shell);
+  const append = engine.diff.system_append?.[locale]?.trim();
+  const system = append ? `${baseSystem}\n\n${append}` : baseSystem;
   return store.jobsRunIn(sessionId) ? { ...texts, preface, system } : { ...texts, system };
 }
 

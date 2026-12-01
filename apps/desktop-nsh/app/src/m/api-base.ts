@@ -425,8 +425,8 @@ export abstract class ApiBase<Row extends PendingRow> {
   }
 
   /** The System section an engine's Bots read when it says nothing of its own, and the one it has. */
-  async playbookSystem(id: string, locale: Locale): Promise<{ text: string; own: string | null }> {
-    return this.get<{ text: string; own: string | null }>(`/v1/playbooks/${encodeURIComponent(id)}/system?locale=${locale}`);
+  async playbookSystem(id: string, locale: Locale): Promise<{ text: string; own: string | null; append?: string | null }> {
+    return this.get<{ text: string; own: string | null; append?: string | null }>(`/v1/playbooks/${encodeURIComponent(id)}/system?locale=${locale}`);
   }
 
   /** What moving to an engine with no jobs would leave standing: one conversation, or every one following the default. */
@@ -447,6 +447,11 @@ export abstract class ApiBase<Row extends PendingRow> {
   /** One step of an engine back to its built-in, or the whole engine when `step` is null. */
   async resetPlaybook(id: string, step: PlaybookStepId | null, ifRevision: string | null): Promise<Playbook> {
     return this.post<Playbook>(`/v1/playbooks/${encodeURIComponent(id)}/reset`, { step, if_revision: ifRevision });
+  }
+
+  /** Undoes the latest change to an engine using its recorded snapshot. */
+  async undoPlaybook(id: string, ifRevision: string | null): Promise<Playbook> {
+    return this.post<Playbook>(`/v1/playbooks/${encodeURIComponent(id)}/undo`, { if_revision: ifRevision });
   }
 
   /** A new engine of your own, starting from another's changes. */

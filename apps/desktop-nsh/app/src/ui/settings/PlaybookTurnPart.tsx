@@ -1,14 +1,14 @@
 /**
- * What a Bot's turn is given in an engine (`settings/PlaybookTurnPart.svelte`, ADR 0103): the System
- * section, as built in or written for this engine alone, and which groups of the app's tools it is
- * offered. Each change is saved as the engine's new difference from its built-in, so it has a
- * revision like any other. A text of your own stays as you wrote it: no update touches it.
+ * What a Bot's turn is given in an engine (`settings/PlaybookTurnPart.svelte`, ADR 0103):
+ * appended engine-specific System rules (recommended, preserved across built-in updates), full System
+ * replacement (advanced), and which groups of the app's tools it is offered.
  *
  * Props: `playbook`; `locale`; `api` (reads the built-in text); `onsave(diff)`; `saving`; `error`.
- * Test ids: `engine-system-write`, `engine-system-restore`, `engine-system`, `engine-system-save`,
- * `engine-system-cancel`, `engine-tool-<kind>` (the Svelte's `data-engine-*`).
+ * Test ids: `engine-append-part`, `engine-append-write`, `engine-append-clear`, `engine-append`,
+ * `engine-append-save`, `engine-append-cancel`, `engine-system-write`, `engine-system-restore`,
+ * `engine-system`, `engine-system-save`, `engine-system-cancel`, `engine-tool-<kind>`.
  */
-import { ENGINE_TOOL_KINDS, type EngineToolKind, type Locale, type Playbook, type PlaybookDiff } from "@real-bot/protocol";
+import { ENGINE_TOOL_KINDS, PLAYBOOK_APPEND_MAX, type EngineToolKind, type Locale, type Playbook, type PlaybookDiff } from "@real-bot/protocol";
 import { effect, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { copy } from "../../runtime";
@@ -27,8 +27,11 @@ export function PlaybookTurnPart(props: {
 }) {
   const c = () => copy().playbooks.turn;
   const own = () => props.playbook.diff.system?.[props.locale] ?? null;
-  /** The text being written; null while it is closed. */
+  const ownAppend = () => props.playbook.diff.system_append?.[props.locale] ?? null;
+  /** The full System text being written; null while closed. */
   const draft = signal<string | null>(null);
+  /** The appended System rules being written; null while closed. */
+  const appendDraft = signal<string | null>(null);
   const loadFailed = signal(false);
 
   // Another engine shown: what is open was about the one before.
@@ -36,9 +39,34 @@ export function PlaybookTurnPart(props: {
     void props.playbook.id;
     untracked(() => {
       draft.set(null);
+      appendDraft.set(null);
       loadFailed.set(false);
     });
   });
+
+  function writeAppend(): void {
+    appendDraft.set(ownAppend() ?? "");
+  }
+
+  function withAppend(text: string | null): PlaybookDiff {
+    const { [props.locale]: _gone, ...others } = props.playbook.diff.system_append ?? {};
+    const system_append = text === null ? others : { ...others, [props.locale]: text };
+    const { system_append: _before, ...diff } = props.playbook.diff;
+    return Object.keys(system_append).length > 0 ? { ...diff, system_append } : diff;
+  }
+
+  async function saveAppend(): Promise<void> {
+    const text = appendDraft();
+    if (text === null) return;
+    const trimmed = text.trim();
+    await props.onsave(withAppend(trimmed ? trimmed : null));
+    appendDraft.set(null);
+  }
+
+  async function clearAppend(): Promise<void> {
+    await props.onsave(withAppend(null));
+    appendDraft.set(null);
+  }
 
   async function write(): Promise<void> {
     loadFailed.set(false);
@@ -86,6 +114,51 @@ export function PlaybookTurnPart(props: {
 
   return (
     <>
+      <View testID="engine-append-part" class={partClass}>
+        <Text role="header" class={titleClass}>{c().append}</Text>
+        <Text class={hintClass}>{ownAppend() === null ? c().appendNone : c().appendOwn}</Text>
+        <If
+          when={appendDraft() === null}
+          else={
+            <>
+              <Input
+                testID="engine-append"
+                multiline
+                submitBehavior="newline"
+                maxLength={PLAYBOOK_APPEND_MAX}
+                placeholder={c().appendPlaceholder}
+                accessibilityLabel={c().append}
+                value={appendDraft() ?? ""}
+                onChange={(e) => appendDraft.set(e.value)}
+                class="w-full min-h-[96px] px-2 py-[6px] text-[12px] text-ink bg-input-bg border border-line rounded-(--radius-sm) focus:border-field-focus-border"
+              />
+              <View class="flex-row flex-wrap gap-2">
+                <Button testID="engine-append-save" size="sm" variant="primary" disabled={props.saving || !(appendDraft() ?? "").trim()} onPress={() => void saveAppend()}>
+                  {c().save}
+                </Button>
+                <Button testID="engine-append-cancel" size="sm" variant="ghost" disabled={props.saving} onPress={() => appendDraft.set(null)}>
+                  {copy().playbooks.cancel}
+                </Button>
+              </View>
+            </>
+          }
+        >
+          <If when={ownAppend() !== null}>
+            <Text class="px-2 py-1 text-[11px] leading-[1.5] font-mono text-ink bg-chip border border-line rounded-(--radius-sm)">{ownAppend()}</Text>
+          </If>
+          <View class="flex-row flex-wrap gap-2">
+            <Button testID="engine-append-write" size="sm" disabled={props.saving} onPress={writeAppend}>
+              {ownAppend() === null ? c().appendWrite : c().appendEdit}
+            </Button>
+            <If when={ownAppend() !== null}>
+              <Button testID="engine-append-clear" size="sm" variant="ghost" disabled={props.saving} onPress={() => void clearAppend()}>
+                {c().appendClear}
+              </Button>
+            </If>
+          </View>
+        </If>
+      </View>
+
       <View testID="engine-system-part" class={partClass}>
         <Text role="header" class={titleClass}>{c().system}</Text>
         <Text class={hintClass}>{own() === null ? c().systemBuiltin : c().systemOwn}</Text>

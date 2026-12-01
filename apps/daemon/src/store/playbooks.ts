@@ -20,6 +20,7 @@ import {
   PlaybookDiffError,
   playbookStep,
   resolvePlaybook,
+  summarizePlaybookDiff,
   validateCustomSteps,
   validatePlaybookDiff,
   type BuiltinPlaybookId,
@@ -39,6 +40,7 @@ import {
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { ENGINE_LEVELS, readEngineLevel } from "./schema-gate";
+import { settingsCached } from "./settings";
 import { planStageSql, setSetting, type StoreContext } from "./shared";
 
 /** How long a custom engine's name may be. */
@@ -57,7 +59,7 @@ type PlaybookRow = {
   deleted_at: string | null;
 };
 
-type RevisionRow = Omit<PlaybookRevision, "before" | "after"> & { before: string | null; after: string | null };
+type RevisionRow = Omit<PlaybookRevision, "before" | "after" | "changes" | "undoable"> & { before: string | null; after: string | null };
 
 /** Who changed an engine, and from where: you, the app, or a Bot whose proposal you let through. */
 export type PlaybookActor = {
@@ -96,6 +98,7 @@ function withoutRetired(stored: PlaybookDiff): PlaybookDiff {
     if (kept.on !== undefined || kept.params) out.steps[id] = kept;
   }
   if (stored.system && Object.keys(stored.system).length > 0) out.system = stored.system;
+  if (stored.system_append && Object.keys(stored.system_append).length > 0) out.system_append = stored.system_append;
   const off = (stored.tools_off ?? []).filter(isEngineToolKind);
   if (off.length > 0) out.tools_off = off;
   const steps = storedCustomSteps(stored.custom_steps);
@@ -385,6 +388,26 @@ export function resetPlaybook(ctx: StoreContext, id: string, input: { step?: Pla
   return writeDiff(ctx, id, { diff, op: "reset", by: input, ifRevision: input.ifRevision });
 }
 
+/** Undoes the latest change to an engine using the snapshot recorded in `playbook_revisions`. */
+export function undoPlaybook(ctx: StoreContext, id: string, input: { ifRevision?: string | null } & PlaybookActor = {}): Playbook {
+  return ctx.commit(() => {
+    const current = getPlaybook(ctx, id);
+    checkRevision(ctx, id, input.ifRevision);
+    const latest = ctx.db.query<RevisionRow, [string]>("SELECT * FROM playbook_revisions WHERE playbook_id = ? ORDER BY revision DESC, rowid DESC LIMIT 1").get(id);
+    if (!latest || !latest.before) {
+      throw new HttpError(422, "no_change", "there is no earlier revision to undo to");
+    }
+    const before = JSON.parse(latest.before) as { name: string | null; diff: PlaybookDiff };
+    const restoredDiff = withoutRetired(before.diff);
+    return writeDiff(ctx, id, {
+      diff: restoredDiff,
+      name: current.builtin ? null : (before.name ?? current.name),
+      op: "undo",
+      by: { ...input, reason: input.reason ?? `undo revision ${latest.revision}` },
+    });
+  });
+}
+
 function engineName(value: unknown): string {
   const name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   if (!name) throw new HttpError(422, "invalid_args", "name is required");
@@ -392,16 +415,25 @@ function engineName(value: unknown): string {
   return name;
 }
 
-/** A new engine based on another (a built-in, or a copy of a custom one's changes). */
-export function createPlaybook(ctx: StoreContext, input: { from: string; name: unknown } & PlaybookActor): Playbook {
+/** A new engine based on another (a built-in, or a copy of a custom one's changes), optionally with an explicit initial diff. */
+export function createPlaybook(ctx: StoreContext, input: { from: string; name: unknown; diff?: unknown } & PlaybookActor): Playbook {
   return ctx.commit(() => {
     const from = getPlaybook(ctx, input.from);
     const name = engineName(input.name);
+    let initialDiff = from.diff;
+    if (input.diff !== undefined) {
+      try {
+        initialDiff = validatePlaybookDiff(input.diff, from.base_id);
+      } catch (error) {
+        if (error instanceof PlaybookDiffError) throw new HttpError(422, "invalid_args", error.message);
+        throw error;
+      }
+    }
     const id = ulid();
     const now = isoNow();
     ctx.db.run("INSERT INTO playbooks (id, base_id, name, diff, revision, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
-      [id, from.base_id, name, JSON.stringify(from.diff), now, now]);
-    writeRevision(ctx, { id, revision: 1, op: "create", by: { ...input, reason: input.reason ?? `from ${from.id}` }, before: null, after: { name, diff: from.diff }, now });
+      [id, from.base_id, name, JSON.stringify(initialDiff), now, now]);
+    writeRevision(ctx, { id, revision: 1, op: "create", by: { ...input, reason: input.reason ?? `from ${from.id}` }, before: null, after: { name, diff: initialDiff }, now });
     return getPlaybook(ctx, id);
   });
 }
@@ -426,11 +458,22 @@ export function deletePlaybook(ctx: StoreContext, id: string, by: PlaybookActor 
   });
 }
 
-/** An engine's changes, newest first. */
+/** An engine's changes, newest first, annotated with human-readable `changes` and `undoable`. */
 export function listPlaybookRevisions(ctx: StoreContext, id: string): PlaybookRevision[] {
   if (!isBuiltinPlaybookId(id) && !row(ctx, id)) throw new HttpError(404, "not_found", "no such engine");
+  const locale = settingsCached(ctx).locale === "en" ? "en" : "zh";
   return ctx.db.query<RevisionRow, [string]>("SELECT * FROM playbook_revisions WHERE playbook_id = ? ORDER BY revision DESC, rowid DESC").all(id)
-    .map((found) => ({ ...found, before: found.before ? JSON.parse(found.before) : null, after: found.after ? JSON.parse(found.after) : null }));
+    .map((found, index) => {
+      const before = found.before ? (JSON.parse(found.before) as { name: string | null; diff: PlaybookDiff }) : null;
+      const after = found.after ? (JSON.parse(found.after) as { name: string | null; diff: PlaybookDiff }) : null;
+      return {
+        ...found,
+        before,
+        after,
+        changes: summarizePlaybookDiff(before, after, locale),
+        undoable: index === 0 && before !== null && found.op !== "delete",
+      };
+    });
 }
 
 /** An engine named for a new conversation: an existing engine's id, or null to follow the default. */
