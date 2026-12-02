@@ -529,6 +529,8 @@ export class MessengerRuntime {
   set notificationPolicy(value: NotificationPolicy | null) { this.notificationCenter.notificationPolicy = value; }
   get notificationDevice(): NotificationDevice | null { return this.notificationCenter.notificationDevice; }
   set notificationDevice(value: NotificationDevice | null) { this.notificationCenter.notificationDevice = value; }
+  get gotifyConfig() { return this.notificationCenter.gotifyConfig; }
+  set gotifyConfig(value) { this.notificationCenter.gotifyConfig = value; }
   get notificationCapabilities(): NotificationCapabilities { return this.notificationCenter.notificationCapabilities; }
   set notificationCapabilities(value: NotificationCapabilities) { this.notificationCenter.notificationCapabilities = value; }
   get nativeCapabilities(): NativeNotificationCapabilities { return this.notificationCenter.nativeCapabilities; }
@@ -1035,6 +1037,18 @@ export class MessengerRuntime {
 
   async patchNotificationDevice(patch: Omit<NotificationDevicePatch, "if_revision">): Promise<void> {
     return this.notificationCenter.patchNotificationDevice(patch);
+  }
+
+  async loadGotifyConfig(): Promise<void> {
+    return this.notificationCenter.loadGotifyConfig();
+  }
+
+  async patchGotifyConfig(patch: Omit<import("@real-bot/protocol").UpdateGotifyPushConfigRequest, "if_revision">) {
+    return this.notificationCenter.patchGotifyConfig(patch);
+  }
+
+  async testGotifyPush(): Promise<{ ok: boolean; status: string; error_code?: string | null }> {
+    return this.notificationCenter.testGotifyPush();
   }
 
   async loadNotificationInbox(filter: NotificationFilter): Promise<void> {

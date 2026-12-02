@@ -35,7 +35,7 @@ COPY deploy/remote/csp.mjs deploy/remote/csp.mjs
 RUN node deploy/remote/csp.mjs apps/desktop-nsh/build/phone/Deskfolk/index.html /app/csp.caddy
 
 FROM caddy:2.10.2-alpine
-RUN mkdir -p /srv /config /data && chown -R 1000:1000 /srv /config /data
+RUN mkdir -p /srv /config /data /etc/caddy/sites && chown -R 1000:1000 /srv /config /data /etc/caddy/sites
 COPY --from=phone /app/apps/desktop-nsh/build/phone/Deskfolk /srv
 COPY --from=phone /app/csp.caddy /etc/caddy/csp.caddy
 COPY deploy/remote/Caddyfile /etc/caddy/Caddyfile

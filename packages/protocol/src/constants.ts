@@ -13,6 +13,9 @@ export const KEYCHAIN_REF = "keychain:com.real-bot.daemon/endpoint-api-key" as c
 /** The speech endpoint's key (ADR 0073): one, beside the endpoints'. */
 export const SPEECH_KEYCHAIN_NAME = "speech-api-key" as const;
 
+/** The self-hosted Gotify server's application token for outbound push reminders. */
+export const GOTIFY_KEYCHAIN_NAME = "gotify-app-token" as const;
+
 export function providerKeychainName(id: string): string {
   return `${KEYCHAIN_NAME}:${id}`;
 }

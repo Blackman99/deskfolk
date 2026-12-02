@@ -16,6 +16,7 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "pending_keys",
   "request_receipts",
   "notification_push_config",
+  "notification_gotify_config",
   "notification_devices",
   "terminals",
   "tool_places",

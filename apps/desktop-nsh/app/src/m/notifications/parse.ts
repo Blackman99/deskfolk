@@ -1,3 +1,4 @@
+import { isRecord } from "../is-record.ts";
 import {
   DEFAULT_POLICY_CATEGORIES,
   EMPTY_NOTIFICATION_CAPABILITIES,
@@ -5,6 +6,7 @@ import {
   NOTIFICATION_ACTION_STATES,
   NOTIFICATION_FILTERS,
   NOTIFICATION_KINDS,
+  type GotifyPushConfig,
   type NotificationActionState,
   type NotificationCapabilities,
   type NotificationCursor,
@@ -276,6 +278,26 @@ export function parsePushStateV2(value: unknown): PushStateV2 | null {
     last_error_code: hashField(row.last_error_code),
     contact_configured: row.contact_configured === true,
     push_transport: parsePushTransport(row.push_transport) ?? "legacy",
+  };
+}
+
+export function parseGotifyConfig(raw: unknown): GotifyPushConfig | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.enabled !== "boolean") return null;
+  if (raw.server_url !== null && typeof raw.server_url !== "string") return null;
+  if (typeof raw.token_configured !== "boolean") return null;
+  if (raw.relay_origin !== null && typeof raw.relay_origin !== "string") return null;
+  if (!isNonNegInt(raw.revision)) return null;
+  if (raw.last_diagnostics !== null && raw.last_diagnostics !== undefined && typeof raw.last_diagnostics !== "string") {
+    return null;
+  }
+  return {
+    enabled: raw.enabled,
+    server_url: raw.server_url,
+    token_configured: raw.token_configured,
+    relay_origin: raw.relay_origin,
+    revision: raw.revision,
+    last_diagnostics: typeof raw.last_diagnostics === "string" ? raw.last_diagnostics : null,
   };
 }
 

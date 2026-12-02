@@ -125,6 +125,10 @@ The host adapter now paces all outgoing link/control frames through one1.5MB/s b
 
 The remote screen's direct connection (ADR 0056) needs no relay change: it is WebRTC between the phone and the Mac, signalled over the existing link, and falls back to type 9 frames through the relay when it cannot connect. For a phone on cellular to reach a Mac behind NAT directly, run a STUN server beside the relay — coturn with `stun-only`, `no-tcp-relay` and UDP 3478 open in the firewall / security group is enough — and enter `stun:<relay host>:3478` in the Mac's Settings → Remote access → STUN / TURN servers. A TURN server works too (its traffic then passes through that server, encrypted); none is configured by default, and the relay's own container is unchanged. Bandwidth through the relay stays bounded by the limits above, which is what makes the relayed screen slower.
 
+### Optional Gotify push sidecar
+
+For Android phones without Google FCM, `deploy/remote/compose.gotify.yaml` adds a non-root, read-only `gotify/server` container on the internal `relay` network and mounts `deploy/remote/gotify.caddy` into Caddy's `/etc/caddy/sites/` directory for a dedicated subdomain (`GOTIFY_DOMAIN`). Open registration is disabled (`GOTIFY_REGISTRATION=false`), and the Mac daemon sends notifications directly to Gotify over HTTPS using an App Token stored in the host keychain (configured via local-only `GET/PATCH /v1/notifications/gotify-config` and `POST /v1/notifications/gotify/test`). Each message includes `extras["client::notification"].click.url` pointing to `${relay_origin}/?s=<session_id>` so tapping the notification opens that conversation.
+
 ## Environment and bootstrap recovery
 
 | Variable | Default / requirement |

@@ -192,6 +192,20 @@ export function migrateNotifications(db: Database): void {
   `);
 
   db.run(`
+    CREATE TABLE IF NOT EXISTS notification_gotify_config (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      server_url TEXT,
+      revision INTEGER NOT NULL DEFAULT 1,
+      last_diagnostics TEXT
+    )
+  `);
+  db.run(`
+    INSERT OR IGNORE INTO notification_gotify_config (singleton, enabled, server_url, revision, last_diagnostics)
+    VALUES (1, 0, NULL, 1, NULL)
+  `);
+
+  db.run(`
     CREATE TABLE IF NOT EXISTS session_notification_preferences (
       session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
       muted INTEGER NOT NULL DEFAULT 0,

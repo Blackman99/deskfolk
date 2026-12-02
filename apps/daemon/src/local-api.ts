@@ -39,6 +39,7 @@ import { systemRoutes } from "./local-api/routes/system";
 import type { LocalApi, LocalApiOptions, SocketData } from "./local-api/types";
 import { createMcpHost, persistMcpInspect, type McpHost } from "./mcp-host";
 import { NotificationDeliveryScheduler, PresenceManager } from "./notifications";
+import { GotifyPushService } from "./remote/gotify";
 import { corsHeaders, originDecision } from "./origin";
 import { COLLAB_TOOL_NAMES } from "./prompts";
 import { reconcilePrompts } from "./prompts/book";
@@ -132,9 +133,15 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
   for (const bot of options.store.listBots()) void warmDisplayAvatar(bot.avatar);
   const presence = new PresenceManager();
   const notificationScheduler = new NotificationDeliveryScheduler(options.store, presence);
+  const gotify = new GotifyPushService({
+    store: options.store,
+    fetch: options.gotifyFetch,
+    now: options.now ? () => options.now!().getTime() : undefined,
+  });
   events.subscribe((frame) => {
     const payload = JSON.stringify(frame);
     for (const ws of sockets) if (ws.data.authed && ws.data.sync) send(ws, payload);
+    if (frame.type === "event") gotify.notify(frame.payload);
   });
   const credentialEvents = new Set(["settings.changed", "provider.upsert", "provider.removed", "mcp.upsert", "mcp.removed"]);
   function publishLegacy(event: ClientEvent): void {
@@ -397,9 +404,9 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
         return () => {
           checkRevision(options.store, request, url, parsed.body, scope);
           const plan: Array<{ name: string; value: string }> = [];
-          const result = options.store.planKeys(plan, () => dispatch(request, url, options, (event) => events.push(event), engine, projects, mcp, parsed, scope, notificationScheduler, presence));
+          const result = options.store.planKeys(plan, () => dispatch(request, url, options, (event) => events.push(event), engine, projects, mcp, parsed, scope, notificationScheduler, presence, gotify));
           if (result instanceof Promise) throw new HttpError(422, "not_retryable", "this endpoint cannot use request receipts");
-          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : "api_key" });
+          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : url.pathname === "/v1/notifications/gotify-config" ? "app_token" : "api_key" });
           options.store.afterCommit(() => {
             committed = true;
             for (const event of events) publish(event);
@@ -608,8 +615,11 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       }
       return jsonResponse(options.store.getNotificationPushConfig(), 200, null);
     }
+    if (request.method === "GET" && path === "/v1/notifications/gotify-config") {
+      return jsonResponse(await options.store.getGotifyConfigHydrated(), 200, null);
+    }
     const notifDetail = matchPath(path, "/v1/notifications/:id");
-    if (request.method === "GET" && notifDetail && notifDetail.id !== "read" && notifDetail.id !== "desktop" && notifDetail.id !== "push-config") {
+    if (request.method === "GET" && notifDetail && notifDetail.id !== "read" && notifDetail.id !== "desktop" && notifDetail.id !== "push-config" && notifDetail.id !== "gotify-config") {
       const notif = options.store.getNotification(notifDetail.id!);
       if (!notif) {
         throw new HttpError(404, "not_found", "notification not found");
@@ -655,7 +665,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       return terminalRoute(request, url, scope);
     }
     const withBody = request.method === "POST" || request.method === "PUT";
-    return dispatch(request, url, options, publish, engine, projects, mcp, { body: withBody ? await readJson(request) as Record<string, unknown> : {}, files: [], multipart: false }, scope, notificationScheduler, presence);
+    return dispatch(request, url, options, publish, engine, projects, mcp, { body: withBody ? await readJson(request) as Record<string, unknown> : {}, files: [], multipart: false }, scope, notificationScheduler, presence, gotify);
   }
 
   /**
@@ -843,6 +853,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     engine,
     projects,
     presence,
+    gotify,
     websocket: {
       data: { authed: false },
       open(ws) {
@@ -899,11 +910,12 @@ function dispatch(
   scope?: RequestScope,
   notificationScheduler?: NotificationDeliveryScheduler,
   presence?: PresenceManager,
+  gotify?: GotifyPushService,
 ): Response | Promise<Response> {
   const { store, onQuit } = options;
   const method = request.method;
   const path = url.pathname;
-  const ctx: RouteCtx = { request, url, options, publish, engine, projects, mcp, input, scope, notificationScheduler, presence, store, onQuit, method, path };
+  const ctx: RouteCtx = { request, url, options, publish, engine, projects, mcp, input, scope, notificationScheduler, gotify, presence, store, onQuit, method, path };
   // Each group answers only the paths it owns and returns null for the rest; the groups keep the
   // order their checks had when this was one function, so the first match still wins.
   const routed = systemRoutes(ctx)

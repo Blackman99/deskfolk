@@ -2,6 +2,7 @@ import type { ProjectRunner } from "../project-runner";
 import type { ClientEvent } from "@real-bot/protocol";
 import type { McpHost } from "../mcp-host";
 import { NotificationDeliveryScheduler, PresenceManager } from "../notifications";
+import type { GotifyPushService } from "../remote/gotify";
 import type { Store } from "../store";
 import type { RequestScope } from "../store/receipts";
 import type { TurnEngine } from "../turn-engine";
@@ -20,6 +21,7 @@ export type RouteCtx = {
   input: ParsedMutation;
   scope?: RequestScope;
   notificationScheduler?: NotificationDeliveryScheduler;
+  gotify?: GotifyPushService;
   presence?: PresenceManager;
   store: Store;
   onQuit?: () => void;

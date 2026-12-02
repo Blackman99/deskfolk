@@ -5,7 +5,7 @@ import type { RouteCtx } from "../route-ctx";
 
 /** Local API routes: notifications, their policy, devices, push config, per-session preference, presence and desktop claims. */
 export function notificationRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
-  const { options, input, scope, notificationScheduler, presence, store, method, path } = ctx;
+  const { options, input, scope, notificationScheduler, gotify, presence, store, method, path } = ctx;
 
   if (method === "POST" && path === "/v1/notifications/read") {
     const body = input.body as Record<string, unknown>;
@@ -107,6 +107,27 @@ export function notificationRoutes(ctx: RouteCtx): Response | Promise<Response> 
     }
     const updated = store.updateNotificationPushConfig(contactUri, body.if_revision);
     return jsonResponse(updated, 200, null);
+  }
+
+  if (method === "PATCH" && path === "/v1/notifications/gotify-config") {
+    if (scope?.deviceId && scope.deviceId !== "local") {
+      throw new HttpError(404, "not_found", "unknown route");
+    }
+    const updated = store.updateGotifyConfigSync(input.body);
+    if (!updated.enabled || !updated.server_url) {
+      gotify?.abortPending();
+    }
+    return jsonResponse(updated, 200, null);
+  }
+
+  if (method === "POST" && path === "/v1/notifications/gotify/test") {
+    if (scope?.deviceId && scope.deviceId !== "local") {
+      throw new HttpError(404, "not_found", "unknown route");
+    }
+    if (!gotify) {
+      throw new HttpError(503, "unavailable", "gotify push service is unavailable");
+    }
+    return gotify.test().then((result) => jsonResponse(result, 200, null));
   }
 
   const prefMatch = matchPath(path, "/v1/sessions/:id/notification-preference");

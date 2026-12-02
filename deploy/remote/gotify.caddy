@@ -1,0 +1,20 @@
+http://{$GOTIFY_DOMAIN} {
+	header ?Cache-Control no-store
+	header -Server
+	redir https://{$GOTIFY_DOMAIN}{uri} 308
+}
+
+https://{$GOTIFY_DOMAIN} {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	header -Server
+	reverse_proxy gotify:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}

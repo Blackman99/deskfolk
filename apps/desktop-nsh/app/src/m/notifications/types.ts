@@ -8,6 +8,8 @@ import type {
   DesktopRevalidateRequest,
   DesktopRevalidateResponse,
   DesktopStateResponse,
+  GotifyPushConfig,
+  GotifyTestResponse,
   ListNotificationsResponse,
   NotificationActionState,
   NotificationCapabilities,
@@ -27,6 +29,7 @@ import type {
   ReadSessionRequest,
   SessionNotificationPreference,
   UpdateNotificationPolicyRequest,
+  UpdateGotifyPushConfigRequest,
   UpdateSessionNotificationPreferenceRequest,
 } from "@real-bot/protocol";
 import type { ApiError } from "../api.ts";
@@ -41,6 +44,8 @@ export type {
   DesktopRevalidateRequest,
   DesktopRevalidateResponse,
   DesktopStateResponse,
+  GotifyPushConfig,
+  GotifyTestResponse,
   ListNotificationsResponse,
   NotificationActionState,
   NotificationCapabilities,
@@ -60,6 +65,7 @@ export type {
   ReadSessionRequest,
   SessionNotificationPreference,
   UpdateNotificationPolicyRequest,
+  UpdateGotifyPushConfigRequest,
   UpdateSessionNotificationPreferenceRequest,
 };
 

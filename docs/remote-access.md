@@ -126,6 +126,34 @@ The Mac sends the reminder itself, straight to the phone browser's push service 
 - **Proxy:** if the Mac reaches the internet through a proxy, start it with `HTTPS_PROXY` set, for example `HTTPS_PROXY=http://127.0.0.1:7890 REAL_BOT_DEV_REMOTE=1 pnpm dev`. The system proxy setting alone does not reach the daemon. Details: [Web Push proxy](deploy-remote.md#web-push-proxy).
 - **On the phone:** turn on **Pending-item push** under **Settings → Remote access**, then send a test. The result tells queued, accepted by the push service, and timed out with a retry scheduled apart; whether the phone shows it is up to the browser and the system.
 
+## Gotify push (optional, for Android without FCM)
+
+On Android phones that cannot reach Google FCM, you can run a self-hosted Gotify server beside the relay. The Mac daemon pushes detailed reminders (Bot name, approval/question status, or a short reply excerpt) straight to your Gotify server, and tapping a notification in the Gotify Android app opens the exact conversation (`https://<relay-domain>/?s=<session-id>`).
+
+1. **Point a subdomain** (for example `gotify.example.com`) at the same relay server.
+2. **Create the data directory and append three lines to `remote.env`:**
+
+   ```sh
+   install -d -m 0700 -o 1000 -g 1000 /srv/deskfolk-relay/gotify
+   cat >> /srv/deskfolk-relay/remote.env <<'EOF'
+   GOTIFY_DOMAIN=gotify.example.com
+   GOTIFY_DATA_DIR=/srv/deskfolk-relay/gotify
+   GOTIFY_ADMIN_PASSWORD=change-me-to-a-strong-password
+   EOF
+   ```
+
+3. **Start Compose with `compose.gotify.yaml`:**
+
+   ```sh
+   docker compose --env-file /srv/deskfolk-relay/remote.env \
+     -f deploy/remote/compose.yaml -f deploy/remote/compose.gotify.yaml up -d --build
+   ```
+
+   Caddy obtains a TLS certificate for `GOTIFY_DOMAIN` and proxies WebSocket and API traffic to Gotify (open registration is disabled).
+4. **Create a Gotify Application:** sign in at `https://gotify.example.com` as `admin`, open **Apps → Create Application**, and copy the generated App Token.
+5. **Configure Deskfolk on your Mac:** open **Settings → Notifications → Gotify push**, enable it, enter `https://gotify.example.com` and the App Token, save, and click **Send test notification**. The token is stored in the local OS keychain, never in SQLite.
+6. **Install the Gotify Android app:** sign in to `https://gotify.example.com` and disable battery optimization for it so its background connection stays alive.
+
 ## Mac screen (optional)
 
 Tools → Mac screen on the phone shows this Mac's screen and lets you operate it: a system dialog, a Keychain prompt, a page in the browser, the lock screen — none of them need you back at the Mac. The picture and input come from macOS's own Screen Sharing; Deskfolk needs no Screen Recording or Accessibility permission.

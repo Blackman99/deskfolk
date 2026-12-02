@@ -1391,6 +1391,16 @@ CREATE TABLE IF NOT EXISTS notification_push_config (
 INSERT OR IGNORE INTO notification_push_config (singleton, contact_uri, revision)
 VALUES (1, NULL, 1);
 
+CREATE TABLE IF NOT EXISTS notification_gotify_config (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  server_url TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  last_diagnostics TEXT
+);
+INSERT OR IGNORE INTO notification_gotify_config (singleton, enabled, server_url, revision, last_diagnostics)
+VALUES (1, 0, NULL, 1, NULL);
+
 CREATE TABLE IF NOT EXISTS session_notification_preferences (
   session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
   muted INTEGER NOT NULL DEFAULT 0,

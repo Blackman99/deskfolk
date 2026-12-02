@@ -265,6 +265,7 @@ get("notifications", { filter: one("actionable", "unread", "all"), limit: v => t
 get("notifications/:id");
 get("notification-policy");
 get("notification-device");
+get("notifications/gotify-config");
 add("POST", "models/probe", { endpoint_base_url: string, endpoint_api_key: string, api_format: apiFormat, provider_id: id });
 add("POST", "bots", { ...bot, playbook_id: nullable(string) }, ["name", "duties", "boundaries"]);
 add("POST", "providers", provider, ["name", "base_url"]);

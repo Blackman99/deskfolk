@@ -90,3 +90,5 @@ https://{$RELAY_DOMAIN} {
 		}
 	}
 }
+
+import /etc/caddy/sites/*.caddy

@@ -117,6 +117,7 @@ import type {
   NotificationDevice,
   NotificationDevicePatch,
   NotificationFilter,
+  GotifyPushConfig,
   NotificationItem,
   NotificationListPage,
   NotificationPolicy,
@@ -136,6 +137,7 @@ import {
   getNotificationDevice,
   patchNotificationDevice,
   postNotificationPresence,
+  getGotifyConfig,
 } from "./notifications/client.ts";
 
 /** What the shared members read and write on a row of a client's pending map. */
@@ -798,6 +800,10 @@ export abstract class ApiBase<Row extends PendingRow> {
 
   async postNotificationPresence(body: NotificationPresence): Promise<void> {
     return postNotificationPresence(this, body);
+  }
+
+  async getGotifyConfig(): Promise<GotifyPushConfig> {
+    return getGotifyConfig(this);
   }
 
   delegations(sessionId: string): Promise<{ items: DelegationView[] }> {

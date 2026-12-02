@@ -17,6 +17,7 @@ import { pushPermission } from "../../m/remote/push.ts";
 import { copy, runtime } from "../../runtime";
 import { NotificationCategories } from "./notification-categories";
 import { NotificationDeviceCard } from "./notification-device";
+import { NotificationGotifyCard } from "./notification-gotify";
 import { NotificationQuietHours } from "../lazy-views";
 import { closeFeedback, testErrorText, type CategoryKey } from "./notification-view";
 
@@ -41,6 +42,7 @@ export function NotificationSettings() {
       policyLoading.set(true);
       if ("getNotificationPolicy" in runtime.client) await runtime.loadNotificationPolicy();
       if ("getNotificationDevice" in runtime.client) await runtime.loadNotificationDevice();
+      if ("getGotifyConfig" in runtime.client) await runtime.loadGotifyConfig();
     } catch {
       // Handled gracefully in UI
     } finally {
@@ -171,6 +173,7 @@ export function NotificationSettings() {
         onRepair={() => void handleRepair()}
         onSendTest={() => void handleSendTest()}
       />
+      <NotificationGotifyCard config={runtime.gotifyConfig} loading={policyLoading()} />
     </View>
   );
 }

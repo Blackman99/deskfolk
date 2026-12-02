@@ -126,6 +126,34 @@ bun apps/daemon/scripts/dev-remote.ts status
 - **代理：**Mac 要经代理上网的话，启动时带上 `HTTPS_PROXY`，例如 `HTTPS_PROXY=http://127.0.0.1:7890 REAL_BOT_DEV_REMOTE=1 pnpm dev`。只在系统设置里配代理，守护进程是拿不到的。详见 [Web Push 代理](deploy-remote.md#web-push-proxy)。
 - **手机上：**在 **设置 → 远程控制** 里打开 **待办推送**，再发一条测试。结果会分清已入队、推送服务已接受、首次超时已安排重试；手机上最终弹不弹，取决于浏览器和系统。
 
+## Gotify 推送（可选，适合无 Google 推送的安卓手机）
+
+在无法使用 Google FCM 的安卓手机上，可以在中继同一台服务器上再起一个 Gotify 服务，由 Mac 的守护进程把详细通知（Bot 名称、等待批准/提问状态或回复摘要）推到你自己的 Gotify 服务器；手机装 Gotify 安卓客户端接收，点开通知直接跳转到对应的对话（`https://<中继域名>/?s=<会话ID>`）。
+
+1. **在 DNS 增加一个子域名**（例如 `gotify.example.com`）指向同一台中继服务器。
+2. **在服务器上准备目录并在 `remote.env` 增加三行：**
+
+   ```sh
+   install -d -m 0700 -o 1000 -g 1000 /srv/deskfolk-relay/gotify
+   cat >> /srv/deskfolk-relay/remote.env <<'EOF'
+   GOTIFY_DOMAIN=gotify.example.com
+   GOTIFY_DATA_DIR=/srv/deskfolk-relay/gotify
+   GOTIFY_ADMIN_PASSWORD=请换成强密码
+   EOF
+   ```
+
+3. **带上 `compose.gotify.yaml` 启动：**
+
+   ```sh
+   docker compose --env-file /srv/deskfolk-relay/remote.env \
+     -f deploy/remote/compose.yaml -f deploy/remote/compose.gotify.yaml up -d --build
+   ```
+
+   Caddy 会为 `GOTIFY_DOMAIN` 自动申请证书并反代到 Gotify（注册默认关闭）。
+4. **在 Gotify 创建应用并拿到令牌：**打开 `https://gotify.example.com`，用 `admin` 和你设的密码登录，进入 **Apps → Create Application**（例如命名为 `Deskfolk`），复制生成的 App Token。
+5. **在电脑上的 Deskfolk 配置：**打开 **设置 → 通知 → Gotify 推送**，打开开关，填入 `https://gotify.example.com` 和 App Token，保存后点 **发送测试通知**。令牌存在本机系统钥匙串中，不写入数据库。
+6. **在手机上安装 Gotify 客户端：**登录 `https://gotify.example.com`，并在系统设置中为 Gotify 关闭省电优化、允许后台运行。
+
 ## Mac 屏幕（可选）
 
 手机上「工具 → Mac 屏幕」直接显示并操作这台 Mac 的屏幕：系统弹窗、钥匙串确认、浏览器里的页面、锁屏，都不用再回到 Mac 前。画面和输入来自 macOS 自带的「屏幕共享」，Deskfolk 不要录屏或辅助功能权限。

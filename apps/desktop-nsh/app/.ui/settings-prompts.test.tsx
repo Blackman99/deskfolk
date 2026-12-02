@@ -239,3 +239,31 @@ test("notifications: with the shell granting permission the device turns on; sou
   await app.waitFor("id:notif-sound", { state: "gone" });
   expect(await read(app, "probe-device", "device")).toContain('"enabled":false');
 });
+
+test("notifications: Gotify card saves server URL and app token, updates status badge, and clears token", async () => {
+  const app = await openStory("settings-prompts", { width: 1100, height: 1100 });
+  await app.press("id:story-tab-notifications");
+  await app.waitFor("id:notif-gotify", { timeout: 10_000 });
+  await app.waitFor("id:notif-gotify-url", { timeout: 10_000 });
+  expect(app.enabled("id:notif-gotify-test")).toBe(false);
+
+  // Invalid http:// non-loopback URL is caught before saving.
+  await app.type("id:notif-gotify-url", "http://gotify.example.com");
+  await app.press("id:notif-gotify-save");
+  await app.waitFor("id:notif-gotify-error", { timeout: 5_000 });
+
+  // Valid https:// URL + app token + enable saves cleanly and enables the test button.
+  await app.clear("id:notif-gotify-url");
+  await app.type("id:notif-gotify-url", "https://gotify.example.com");
+  await app.type("id:notif-gotify-token", "A-test-gotify-token");
+  await app.press("id:notif-gotify-switch");
+  await app.press("id:notif-gotify-save");
+  await app.waitFor("id:notif-gotify-feedback", { timeout: 8_000 });
+  await app.waitFor("id:notif-gotify-clear-token", { timeout: 8_000 });
+  expect(app.enabled("id:notif-gotify-test")).toBe(true);
+
+  // Clearing the token disables the test button again.
+  await app.press("id:notif-gotify-clear-token");
+  await app.waitFor("id:notif-gotify-clear-token", { state: "gone", timeout: 8_000 });
+  expect(app.enabled("id:notif-gotify-test")).toBe(false);
+});

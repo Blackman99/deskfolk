@@ -12,6 +12,7 @@ import type { RuntimeLifecycle } from "../lifecycle";
 import type { McpHost } from "../mcp-host";
 import { PresenceManager } from "../notifications";
 import { Quiesce, TurnAdmission } from "../quiesce";
+import type { GotifyFetch, GotifyPushService } from "../remote/gotify";
 import type { ScreenService } from "../remote/screen";
 import type { CanonicalEncoder } from "../request-digest";
 import type { Scheduler } from "../scheduler";
@@ -43,6 +44,8 @@ export type LocalApiOptions = {
   localEndpoint?: (baseUrl: string) => boolean;
   /** What a transcription reaches the speech endpoint with (ADR 0073); tests answer for it. */
   speechFetch?: typeof fetch;
+  /** What outbound Gotify push requests use; tests replace it. */
+  gotifyFetch?: GotifyFetch;
   sleep?: (ms: number) => Promise<void>;
   mcp?: McpHost;
   /** Skip the calendar ticker (tests that drive `engine.fireRoutine` themselves). */
@@ -161,4 +164,5 @@ export type LocalApi = {
   subscribeStreams: (listener: (id: string, read: StreamRead, watchers: readonly string[]) => void) => () => void;
   subscribeTools: (listener: (frame: ToolFrame) => void) => () => void;
   presence: PresenceManager;
+  gotify: GotifyPushService;
 };

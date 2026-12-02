@@ -111,6 +111,29 @@ export type UpdateNotificationPushConfigRequest = {
   if_revision: number;
 };
 
+export type GotifyPushConfig = {
+  enabled: boolean;
+  server_url: string | null;
+  token_configured: boolean;
+  relay_origin: string | null;
+  revision: number;
+  last_diagnostics: string | null;
+};
+
+export type UpdateGotifyPushConfigRequest = {
+  if_revision: number;
+  enabled?: boolean;
+  server_url?: string | null;
+  /** Non-empty sets the app token; empty string or null clears it; omitted leaves it unchanged. */
+  app_token?: string | null;
+};
+
+export type GotifyTestResponse = {
+  ok: boolean;
+  status: "accepted" | "queued";
+  error_code?: string | null;
+};
+
 export type PushSubscribeRequestV2 = {
   mode: "enable" | "refresh";
   if_device_revision: number;

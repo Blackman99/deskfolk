@@ -3,6 +3,7 @@ import {
   clipCodes,
   defaultFilter,
   encodeNotificationCursor,
+  parseGotifyConfig,
   parseNotificationCursor,
   parseNotificationItem,
   parseNotificationList,
@@ -148,4 +149,25 @@ test("push v2 GET keeps endpoint hashes and last_error_code when present", () =>
 test("default filter prefers actionable when open items exist", () => {
   expect(defaultFilter({ unread_count: 4, open_count: 1, attention_count: 4 })).toBe("actionable");
   expect(defaultFilter({ unread_count: 2, open_count: 0, attention_count: 2 })).toBe("unread");
+});
+
+test("parses Gotify push config and rejects malformed shapes", () => {
+  const parsed = parseGotifyConfig({
+    enabled: true,
+    server_url: "https://gotify.example.com",
+    token_configured: true,
+    relay_origin: "https://relay.example.com",
+    revision: 3,
+    last_diagnostics: "accepted",
+  });
+  expect(parsed).toEqual({
+    enabled: true,
+    server_url: "https://gotify.example.com",
+    token_configured: true,
+    relay_origin: "https://relay.example.com",
+    revision: 3,
+    last_diagnostics: "accepted",
+  });
+  expect(parseGotifyConfig({ enabled: "yes" })).toBeNull();
+  expect(parseGotifyConfig({ enabled: false, server_url: null, token_configured: false, relay_origin: null, revision: -1 })).toBeNull();
 });

@@ -28,6 +28,7 @@ import {
   EMPTY_NATIVE_CAPABILITIES,
   EMPTY_NOTIFICATION_CAPABILITIES,
   EMPTY_NOTIFICATION_SUMMARY,
+  type GotifyPushConfig,
   type NativeFocusFacts,
   type NativeNotificationCapabilities,
   type NotificationCapabilities,
@@ -44,6 +45,7 @@ import {
   type PushRecovery,
   type PushStateV2,
   type PushTransport,
+  type UpdateGotifyPushConfigRequest,
 } from "./types.ts";
 import { lifecycle } from "../../platform/lifecycle";
 
@@ -110,6 +112,9 @@ export class NotificationCenter {
   #notificationDevice$s = state<NotificationDevice | null>(null);
 	get notificationDevice(): NotificationDevice | null { return this.#notificationDevice$s.get(); }
 	set notificationDevice(value: NotificationDevice | null) { this.#notificationDevice$s.set(value); }
+  #gotifyConfig$s = state<GotifyPushConfig | null>(null);
+	get gotifyConfig(): GotifyPushConfig | null { return this.#gotifyConfig$s.get(); }
+	set gotifyConfig(value: GotifyPushConfig | null) { this.#gotifyConfig$s.set(value); }
   #notificationCapabilities$s = state<NotificationCapabilities>(EMPTY_NOTIFICATION_CAPABILITIES);
 	get notificationCapabilities(): NotificationCapabilities { return this.#notificationCapabilities$s.get(); }
 	set notificationCapabilities(value: NotificationCapabilities) { this.#notificationCapabilities$s.set(value); }
@@ -235,6 +240,41 @@ export class NotificationCenter {
     } catch {
       // Graceful
     }
+  }
+
+  async loadGotifyConfig(): Promise<void> {
+    const api = this.host.api;
+    if (!api || !("getGotifyConfig" in api)) return;
+    try {
+      this.gotifyConfig = await api.getGotifyConfig();
+    } catch {
+      // Graceful (older daemon or disconnected)
+    }
+  }
+
+  async patchGotifyConfig(patch: Omit<UpdateGotifyPushConfigRequest, "if_revision">): Promise<GotifyPushConfig> {
+    const api = this.host.api;
+    if (!api || !("patchGotifyConfig" in api)) {
+      throw new ApiError(409, "local_only", "Gotify configuration is only editable on the host");
+    }
+    if (!this.gotifyConfig) await this.loadGotifyConfig();
+    const revision = this.gotifyConfig?.revision ?? 1;
+    const res = await api.patchGotifyConfig({ ...patch, if_revision: revision });
+    this.gotifyConfig = res;
+    return res;
+  }
+
+  async testGotifyPush(): Promise<{ ok: boolean; status: string; error_code?: string | null }> {
+    const api = this.host.api;
+    if (this.host.connection !== "connected" || !api) {
+      throw new ApiError(503, "disconnected", "Cannot send test notification while disconnected");
+    }
+    if (!("testGotifyPush" in api)) {
+      throw new ApiError(409, "local_only", "Gotify test is only available on the host");
+    }
+    const res = await api.testGotifyPush();
+    void this.loadGotifyConfig();
+    return res;
   }
 
   private liveInboxWatermark(): { event_instance_id: string; watermark_seq: number } | null {

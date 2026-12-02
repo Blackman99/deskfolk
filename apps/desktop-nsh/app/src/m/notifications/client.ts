@@ -1,6 +1,7 @@
 import type { SessionSummary } from "@real-bot/protocol";
 import { ApiError } from "../api.ts";
 import {
+  parseGotifyConfig,
   parseNotificationDevice,
   parseNotificationItem,
   parseNotificationList,
@@ -9,6 +10,7 @@ import {
   parseSessionPreference,
 } from "./parse.ts";
 import type {
+  GotifyPushConfig,
   NotificationDevice,
   NotificationDevicePatch,
   NotificationFilter,
@@ -21,6 +23,7 @@ import type {
   PushSubscribeV2Request,
   PushUnsubscribeV2Request,
   SessionNotificationPreference,
+  UpdateGotifyPushConfigRequest,
 } from "./types.ts";
 
 export type NotificationHttp = {
@@ -141,6 +144,33 @@ export type NotificationTestResult = { ok: boolean; status: string; error_code?:
 
 export async function testRemotePush(http: NotificationHttp): Promise<NotificationTestResult> {
   const raw = await http.post<unknown>("/remote/push/test", {});
+  if (!raw || typeof raw !== "object") return { ok: true, status: "accepted" };
+  const row = raw as { ok?: unknown; status?: unknown; error_code?: unknown };
+  const status = typeof row.status === "string" ? row.status : "accepted";
+  return {
+    ok: row.ok !== false,
+    status,
+    ...(typeof row.error_code === "string" || row.error_code === null ? { error_code: row.error_code } : {}),
+  };
+}
+
+export async function getGotifyConfig(http: NotificationHttp): Promise<GotifyPushConfig> {
+  const parsed = parseGotifyConfig(await http.get<unknown>("/v1/notifications/gotify-config"));
+  if (!parsed) throw new ApiError(422, "invalid_gotify_config", "gotify config did not match the contract");
+  return parsed;
+}
+
+export async function patchGotifyConfig(
+  http: NotificationHttp,
+  patch: UpdateGotifyPushConfigRequest,
+): Promise<GotifyPushConfig> {
+  const parsed = parseGotifyConfig(await http.patch<unknown>("/v1/notifications/gotify-config", patch));
+  if (!parsed) throw new ApiError(422, "invalid_gotify_config", "gotify config did not match the contract");
+  return parsed;
+}
+
+export async function testGotifyPush(http: NotificationHttp): Promise<NotificationTestResult> {
+  const raw = await http.post<unknown>("/v1/notifications/gotify/test", {});
   if (!raw || typeof raw !== "object") return { ok: true, status: "accepted" };
   const row = raw as { ok?: unknown; status?: unknown; error_code?: unknown };
   const status = typeof row.status === "string" ? row.status : "accepted";

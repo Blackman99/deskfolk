@@ -188,6 +188,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
         closeSetup?.();
         closeDevSetup?.();
         remote?.stop();
+        api?.gotify.close();
         screen?.close();
         api?.quiesce.close();
         api?.scheduler?.stop();
@@ -382,6 +383,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
     }
     if (dev) closeDevSetup = dev.listen(remote);
     await remote.start();
+    api.gotify.recoverScheduled();
     // Chains the previous run left open go through review now; their timers died with it.
     api.engine.sweepStaleChains();
     // The spill of jobs that ended a week ago is dead weight; a boot is the natural time to drop it.

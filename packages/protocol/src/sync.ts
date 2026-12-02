@@ -146,6 +146,7 @@ export function isNonReceiptPath(path: string): boolean {
     || withoutQuery === "/v1/workspace/import"
     || withoutQuery === "/v1/workspace/move"
     || withoutQuery === "/v1/notification-presence"
+    || withoutQuery === "/v1/notifications/gotify/test"
     || withoutQuery.startsWith("/v1/runtime/claude-code/")
     || withoutQuery.startsWith("/v1/runtime/agents/")
     || withoutQuery === "/v1/runtime/custom-agents"

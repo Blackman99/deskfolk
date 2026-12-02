@@ -59,6 +59,7 @@ describe("schema", () => {
       "notification_deliveries",
       "notification_delivery_items",
       "notification_devices",
+      "notification_gotify_config",
       "notification_policy",
       "notification_push_config",
       "notification_retention_notice",

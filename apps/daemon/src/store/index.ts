@@ -62,6 +62,7 @@ import * as messageEdits from "./message-edits";
 import * as messageWithdraw from "./message-withdraw";
 import { migrateSchema } from "./migrate";
 import * as notifications from "./notifications";
+import * as gotify from "./gotify";
 import * as organizerRuns from "./organizer-runs";
 import * as callRuns from "./call-runs";
 import * as toolPlaces from "./tool-places";
@@ -1086,4 +1087,10 @@ export class Store {
   readonly bumpCleanupRevision = this.bind(notifications.bumpCleanupRevision);
   readonly getNotificationPushConfig = this.bind(notifications.getNotificationPushConfig);
   readonly updateNotificationPushConfig = this.bind(notifications.updateNotificationPushConfig);
+  readonly getGotifyConfig = this.bind(gotify.getGotifyConfig);
+  readonly getGotifyConfigHydrated = this.bind(gotify.getGotifyConfigHydrated, true);
+  readonly getGotifyToken = this.bind(gotify.getGotifyToken, true);
+  readonly updateGotifyConfigSync = this.bind(gotify.updateGotifyConfigSync);
+  readonly updateGotifyConfig = this.bind(gotify.updateGotifyConfig, true);
+  readonly setGotifyDiagnostics = this.bind(gotify.setGotifyDiagnostics);
 }

@@ -1,0 +1,49 @@
+# Optional Gotify push sidecar on the relay host for phones without FCM (e.g. Android in China).
+# Usage:
+#   install -d -m 0700 -o 1000 -g 1000 /srv/deskfolk-relay/gotify
+#   # Add GOTIFY_DOMAIN, GOTIFY_DATA_DIR and GOTIFY_ADMIN_PASSWORD to remote.env
+#   docker compose --env-file /srv/deskfolk-relay/remote.env \
+#     -f deploy/remote/compose.yaml -f deploy/remote/compose.gotify.yaml up -d --build
+# Then open https://<GOTIFY_DOMAIN>, create an Application, and paste its token in
+# Deskfolk Settings -> Notifications -> Gotify push.
+services:
+  gotify:
+    image: gotify/server:2.6
+    user: "1000:1000"
+    environment:
+      GOTIFY_SERVER_PORT: "8080"
+      GOTIFY_REGISTRATION: "false"
+      GOTIFY_DEFAULTUSER_PASS: ${GOTIFY_ADMIN_PASSWORD:?Set GOTIFY_ADMIN_PASSWORD in remote.env}
+      GOTIFY_SERVER_KEEPALIVEPERIODSECONDS: "30"
+      TZ: ${GOTIFY_TZ:-Asia/Shanghai}
+    volumes:
+      - type: bind
+        source: ${GOTIFY_DATA_DIR:?Use a private directory owned by UID 1000}
+        target: /app/data
+        bind:
+          create_host_path: false
+    networks:
+      relay:
+        ipv4_address: 172.30.6.4
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,mode=1777"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "2" }
+  caddy:
+    environment:
+      GOTIFY_DOMAIN: ${GOTIFY_DOMAIN:?Set GOTIFY_DOMAIN in remote.env}
+    volumes:
+      - type: bind
+        source: ./gotify.caddy
+        target: /etc/caddy/sites/gotify.caddy
+        read_only: true
+    depends_on:
+      gotify:
+        condition: service_started

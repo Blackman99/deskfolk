@@ -75,7 +75,8 @@ import { ApiBase } from "./api-base.ts";
 import { ApiError, rememberBlobEtag, rememberBlobOriginalSize } from "./api.ts";
 import { readResponseBlob, type FileLoadOptions, type FileProgressHandler } from "./file-progress.ts";
 import type { DesktopClickResponse } from "./notifications/types.ts";
-import type { NotificationTestResult } from "./notifications/client.ts";
+import { patchGotifyConfig, testGotifyPush, type NotificationTestResult } from "./notifications/client.ts";
+import type { GotifyPushConfig, UpdateGotifyPushConfigRequest } from "./notifications/types.ts";
 import { usageQuery } from "./usage/usage.ts";
 
 type PendingRequest = {
@@ -611,6 +612,14 @@ export class LocalApi extends ApiBase<PendingRequest> {
     const row = raw as { ok?: unknown; status?: unknown };
     const status = typeof row.status === "string" ? row.status : "queued";
     return { ok: row.ok !== false, status };
+  }
+
+  async patchGotifyConfig(patch: UpdateGotifyPushConfigRequest): Promise<GotifyPushConfig> {
+    return patchGotifyConfig(this, patch);
+  }
+
+  async testGotifyPush(): Promise<NotificationTestResult> {
+    return testGotifyPush(this);
   }
 
   eventsUrl(): string {
