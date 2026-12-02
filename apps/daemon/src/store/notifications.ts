@@ -320,17 +320,23 @@ export function hydrateNotification(
 ): NotificationItem {
   let botName: string | null = null;
   let sessionName: string | null = null;
+  let sessionKind: string | null = null;
+  let projectAgent: string | null = null;
   let routineTitle: string | null = null;
   let bodySnippet: string | null = null;
   let approvalSummary: string | null = null;
 
   if (row.session_id) {
     const session = ctx.db
-      .query<{ name: string | null; kind: string }, [string]>(
-        "SELECT name, kind FROM sessions WHERE id = ?",
+      .query<{ name: string | null; kind: string; project_agent: string | null }, [string]>(
+        "SELECT name, kind, project_agent FROM sessions WHERE id = ?",
       )
       .get(row.session_id);
-    if (session) sessionName = session.name;
+    if (session) {
+      sessionName = session.name;
+      sessionKind = session.kind;
+      projectAgent = session.project_agent;
+    }
   }
 
   if (row.turn_id) {
@@ -357,6 +363,30 @@ export function hydrateNotification(
       .query<{ summary: string | null }, [string]>("SELECT summary FROM approvals WHERE id = ?")
       .get(row.approval_id);
     if (app) approvalSummary = app.summary;
+  } else if (row.semantic_key.startsWith("agent_approval:")) {
+    const runId = row.semantic_key.split(":")[1];
+    if (runId) {
+      const run = ctx.db
+        .query<{ approval: string | null }, [string]>("SELECT approval FROM agent_runs WHERE id = ?")
+        .get(runId);
+      if (run?.approval) {
+        try {
+          const parsed = JSON.parse(run.approval) as { summary?: unknown; target?: unknown };
+          if (typeof parsed.summary === "string" && parsed.summary.trim()) approvalSummary = parsed.summary;
+          else if (typeof parsed.target === "string" && parsed.target.trim()) approvalSummary = parsed.target;
+        } catch {
+          // ignore malformed approval payload
+        }
+      }
+    }
+  } else if (row.semantic_key.startsWith("agent_failure:")) {
+    const runId = row.semantic_key.slice("agent_failure:".length);
+    if (runId) {
+      const run = ctx.db
+        .query<{ error: string | null }, [string]>("SELECT error FROM agent_runs WHERE id = ?")
+        .get(runId);
+      if (run?.error) bodySnippet = run.error;
+    }
   }
 
   if (row.message_id) {
@@ -367,13 +397,27 @@ export function hydrateNotification(
       .get(row.message_id);
     if (msg) {
       bodySnippet = msg.body;
-      if (!botName && msg.author !== USER_MEMBER) {
+      if (!botName && msg.author !== USER_MEMBER && sessionKind !== "project") {
         const bot = ctx.db
           .query<{ name: string }, [string]>("SELECT name FROM bots WHERE id = ?")
           .get(msg.author);
         botName = bot?.name ?? msg.author;
       }
     }
+  }
+
+  if (sessionKind === "project" && !botName) {
+    const agentLabel =
+      projectAgent === "claude_code"
+        ? "Claude Code"
+        : projectAgent === "codex"
+          ? "Codex"
+          : projectAgent === "antigravity"
+            ? "Antigravity"
+            : projectAgent === "grok"
+              ? "Grok"
+              : projectAgent;
+    botName = sessionName || agentLabel || "Deskfolk";
   }
 
   const display = renderNotificationDisplay({

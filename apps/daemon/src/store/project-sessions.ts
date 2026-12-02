@@ -4,6 +4,7 @@ import type { ImportedSession } from "../agents/agent-sessions";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { getMessage } from "./messages";
+import { createNotification, updateNotificationActionState } from "./notifications";
 import { appPermissionMode } from "./permissions";
 import { getSession } from "./sessions";
 import { jsonColumnOr, sessionRow, setSetting, type StoreContext } from "./shared";
@@ -298,6 +299,16 @@ export function createProjectSession(
   return getSession(ctx, id);
 }
 
+/** Whether `sessionId` is a top-level project session (not a hidden consultant session). */
+function isNotifiableProject(ctx: StoreContext, sessionId: string): boolean {
+  const row = ctx.db
+    .query<{ kind: string; project_parent_id: string | null }, [string]>(
+      "SELECT kind, project_parent_id FROM sessions WHERE id = ?",
+    )
+    .get(sessionId);
+  return row?.kind === "project" && !row.project_parent_id;
+}
+
 /** The agent's reply (or a line it failed with), as the session's next line. */
 export function insertAgentLine(ctx: StoreContext, sessionId: string, input: { kind: "bot" | "system"; body: string }): Message {
   sessionRow(ctx, sessionId);
@@ -308,6 +319,16 @@ export function insertAgentLine(ctx: StoreContext, sessionId: string, input: { k
     [id, sessionId, input.kind, input.kind === "bot" ? AGENT_AUTHOR : "app", input.body, now],
   );
   ctx.db.run(`UPDATE sessions SET updated_at = ? WHERE id = ?`, [now, sessionId]);
+  if (input.kind === "bot" && input.body.trim().length > 0 && isNotifiableProject(ctx, sessionId)) {
+    createNotification(ctx, {
+      semantic_key: `reply:${id}`,
+      kind: "reply",
+      session_id: sessionId,
+      message_id: id,
+      created_at: now,
+      action_state: "none",
+    });
+  }
   return getMessage(ctx, id);
 }
 
@@ -325,6 +346,16 @@ export function insertAgentAsk(ctx: StoreContext, sessionId: string, input: { qu
     [id, sessionId, AGENT_AUTHOR, input.question, input.spec ? JSON.stringify(input.spec) : null, now],
   );
   ctx.db.run(`UPDATE sessions SET updated_at = ? WHERE id = ?`, [now, sessionId]);
+  if (isNotifiableProject(ctx, sessionId)) {
+    createNotification(ctx, {
+      semantic_key: `ask:${id}`,
+      kind: "ask",
+      session_id: sessionId,
+      message_id: id,
+      created_at: now,
+      action_state: "open",
+    });
+  }
   return getMessage(ctx, id);
 }
 
@@ -339,6 +370,7 @@ export function recordAgentAskAnswer(ctx: StoreContext, askId: string, answer: A
   if (row.ask_answer) throw new HttpError(422, "invalid_args", "ask is no longer pending");
   ctx.db.run(`UPDATE messages SET ask_answer = ? WHERE id = ?`, [JSON.stringify(answer), askId]);
   ctx.db.run(`UPDATE sessions SET updated_at = ? WHERE id = ?`, [answer.answered_at, row.session_id]);
+  updateNotificationActionState(ctx, `ask:${askId}`, "resolved", "resolved", true);
   return getMessage(ctx, askId);
 }
 
@@ -406,11 +438,31 @@ export function listLiveAgentRuns(ctx: StoreContext): AgentRun[] {
     .map(toAgentRun);
 }
 
+function closeOpenAgentApprovalNotifs(
+  ctx: StoreContext,
+  runId: string,
+  state: "resolved" | "voided",
+): void {
+  const rows = ctx.db
+    .query<{ id: string }, [string]>(
+      "SELECT id FROM notifications WHERE semantic_key LIKE ? AND action_state = 'open'",
+    )
+    .all(`agent_approval:${runId}:%`);
+  for (const row of rows) {
+    updateNotificationActionState(ctx, { id: row.id }, state, state, state === "resolved");
+  }
+}
+
 export function updateAgentRun(
   ctx: StoreContext,
   id: string,
   patch: { status?: AgentRunStatus; activity?: string | null; partial?: string | null; approval?: AgentRunApproval | null; error?: string | null; tasks?: AgentTask[]; idle?: boolean; asks?: string[] },
 ): AgentRun {
+  const prev = ctx.db
+    .query<{ session_id: string; status: AgentRunStatus; asks: string | null }, [string]>(
+      `SELECT session_id, status, asks FROM agent_runs WHERE id = ?`,
+    )
+    .get(id);
   const sets: string[] = [];
   const values: Array<string | number | null> = [];
   for (const key of ["status", "activity", "partial", "error"] as const) {
@@ -440,14 +492,63 @@ export function updateAgentRun(
     sets.push(`asks = ?`);
     values.push(!ended && patch.asks && patch.asks.length > 0 ? JSON.stringify(patch.asks) : null);
   }
+  const now = isoNow();
   sets.push(`updated_at = ?`);
-  values.push(isoNow());
+  values.push(now);
   ctx.db.run(`UPDATE agent_runs SET ${sets.join(", ")} WHERE id = ?`, [...values, id]);
+
+  if (prev && isNotifiableProject(ctx, prev.session_id)) {
+    const nextStatus = patch.status ?? prev.status;
+    if (ended) {
+      closeOpenAgentApprovalNotifs(ctx, id, "voided");
+      for (const askId of jsonColumnOr<string[]>(prev.asks, [])) {
+        if (typeof askId === "string" && askId.length > 0) {
+          updateNotificationActionState(ctx, `ask:${askId}`, "voided", "voided");
+        }
+      }
+    } else if (patch.approval === null || (patch.status !== undefined && patch.status !== "waiting_approval")) {
+      closeOpenAgentApprovalNotifs(ctx, id, "resolved");
+    }
+    if (patch.approval && nextStatus === "waiting_approval") {
+      closeOpenAgentApprovalNotifs(ctx, id, "voided");
+      createNotification(ctx, {
+        semantic_key: `agent_approval:${id}:${ulid()}`,
+        kind: "approval",
+        session_id: prev.session_id,
+        created_at: now,
+        action_state: "open",
+      });
+    }
+    if (patch.status === "failed" && prev.status !== "failed") {
+      createNotification(ctx, {
+        semantic_key: `agent_failure:${id}`,
+        kind: "failure",
+        session_id: prev.session_id,
+        fail_kind: "agent_failed",
+        created_at: now,
+        action_state: "open",
+      });
+    }
+  }
+
   return getAgentRun(ctx, id);
 }
 
 /** At boot nothing runs yet: a run still marked live was cut by the last shutdown. */
 export function interruptLiveAgentRuns(ctx: StoreContext): number {
+  const live = ctx.db
+    .query<{ id: string; asks: string | null }, []>(
+      `SELECT id, asks FROM agent_runs WHERE status IN ('running', 'waiting_approval')`,
+    )
+    .all();
+  for (const run of live) {
+    closeOpenAgentApprovalNotifs(ctx, run.id, "voided");
+    for (const askId of jsonColumnOr<string[]>(run.asks, [])) {
+      if (typeof askId === "string" && askId.length > 0) {
+        updateNotificationActionState(ctx, `ask:${askId}`, "voided", "voided");
+      }
+    }
+  }
   return ctx.db.run(
     `UPDATE agent_runs SET status = 'interrupted', activity = NULL, approval = NULL, asks = NULL, updated_at = ? WHERE status IN ('running', 'waiting_approval')`,
     [isoNow()],

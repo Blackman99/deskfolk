@@ -331,4 +331,84 @@ describe("Gotify push config & delivery", () => {
     service.close();
     store.close();
   });
+
+  test("notifies Gotify for project session replies, asks, and approvals, while skipping consultant sessions", async () => {
+    const { store } = makeStore();
+    seedRelayOrigin(store, "https://relay.example.com");
+
+    const project = store.createProjectSession({ dir: "/tmp/demo", agent: "claude_code", configDir: null, locale: "zh" });
+    store.nameProjectSessionIfUnnamed(project.id, "汇报");
+    const consultant = store.createConsultantSession({
+      parentId: project.id,
+      agent: "codex",
+      configDir: null,
+      model: null,
+      effort: null,
+      name: "参谋 · Codex",
+    });
+
+    await store.updateGotifyConfig({
+      if_revision: 1,
+      enabled: true,
+      server_url: "https://gotify.example.com",
+      app_token: "A-proj-token",
+    });
+
+    const sent: GotifyMessagePayload[] = [];
+    let clock = Date.now();
+    const service = new GotifyPushService({
+      store,
+      now: () => clock,
+      fetch: async (_input, init) => {
+        sent.push(JSON.parse(String(init?.body)) as GotifyMessagePayload);
+        return new Response(JSON.stringify({ id: sent.length }), { status: 200 });
+      },
+    });
+
+    // Hidden consultant reply must not generate a notification.
+    store.insertAgentLine(consultant.id, { kind: "bot", body: "参谋内部结论" });
+    clock += 3_000;
+    await service.flush();
+    expect(sent).toHaveLength(0);
+
+    // Top-level project reply pushes with the session's title and deep-link.
+    store.insertAgentLine(project.id, { kind: "bot", body: "本周进度已整理完毕。" });
+    clock += 3_000;
+    await service.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.title).toBe("汇报 · 有新回复");
+    expect(sent[0]!.message).toContain("本周进度已整理完毕");
+    expect(sent[0]!.extras?.["client::notification"].click.url).toBe(
+      `https://relay.example.com/?s=${encodeURIComponent(project.id)}`,
+    );
+
+    // Waiting approval on an agent run pushes high-priority approval with its summary, then resolves cleanly.
+    const run = store.createAgentRun(project.id);
+    store.updateAgentRun(run.id, {
+      status: "waiting_approval",
+      approval: { kind_key: "shell", target: "git push", summary: "允许执行 git push 吗？" },
+    });
+    clock += 15_000;
+    await service.flush();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.title).toBe("汇报 · 等你批准");
+    expect(sent[1]!.message).toContain("允许执行 git push 吗？");
+    expect(sent[1]!.priority).toBe(8);
+    expect(sent[1]!.extras?.["client::notification"].click.url).toBe(
+      `https://relay.example.com/?s=${encodeURIComponent(project.id)}`,
+    );
+
+    // Clearing approval marks that open notification resolved.
+    store.updateAgentRun(run.id, { status: "running", approval: null });
+    expect(store.getNotificationSummary().open_count).toBe(0);
+
+    // Ask card creates an open ask notification and answering resolves it.
+    const ask = store.insertAgentAsk(project.id, { question: "选哪个方案？", spec: null });
+    expect(store.getNotificationSummary().open_count).toBe(1);
+    store.recordAgentAskAnswer(ask.id, { selected: [], custom: "方案 A", answered_at: new Date().toISOString() });
+    expect(store.getNotificationSummary().open_count).toBe(0);
+
+    service.close();
+    store.close();
+  });
 });
