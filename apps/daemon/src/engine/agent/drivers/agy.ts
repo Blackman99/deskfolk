@@ -103,14 +103,63 @@ export async function agyVersionText(executable: string, env: Record<string, str
 }
 
 /**
- * `agy acp`'s own failure, said as a prompt's whole reply: "⚠ …" lines and nothing else ("⚠ Agent
- * execution terminated due to error.", a suspended account's notice, or one "⚠ API error (attempt
- * N): UNAVAILABLE (code 503) …" line per retry and "⚠ Our servers are experiencing high traffic…"
- * last, measured 2026-11-12). The last line says it best. Words of the model that only begin with
- * the sign are a reply.
+ * Known `agy acp` failure notices (`⚠ …`) that can trail normal words within the same step
+ * (for example a mid-turn `NOT_FOUND (code 404)` or retryable `API error (attempt N)` after the
+ * model already streamed progress text). Kept specific so a model's own `⚠` note at the end of
+ * an answer is never mistaken for an `agy` failure.
+ */
+const AGY_ERROR_LINE = /^⚠\s+(?:API error \(attempt \d+\):|[A-Z][A-Z0-9_]{2,}\s+\(code \d{3}\):|Agent execution terminated due to error\.?$|Our servers are (?:experiencing high traffic|busy)\b|This service has been disabled in this account\b)/;
+
+/**
+ * Splits `agy acp`'s own trailing failure notice (`⚠ …` lines) out of a step's or prompt's text.
+ * - When every non-empty line starts with `⚠` (<= 500 chars), the whole text is `agy`'s failure
+ *   (`kept: ""`), matching any wording `agy` may use (ADR 0079 / ADR 0111).
+ * - When earlier normal text precedes trailing `⚠` lines, those trailing lines are split off only
+ *   from the first line matching a known `agy` failure notice (`AGY_ERROR_LINE`), keeping the words
+ *   the model said before the failure intact.
+ * Returns null for ordinary model replies (including ones that merely contain or end with a
+ * model-written `⚠` warning).
+ */
+export function splitAgyFailure(text: string): { kept: string; error: string } | null {
+  const rawLines = text.split("\n");
+  let end = rawLines.length;
+  while (end > 0 && rawLines[end - 1]!.trim() === "") end -= 1;
+  if (end === 0) return null;
+
+  let start = end;
+  const tail: Array<{ index: number; line: string }> = [];
+  while (start > 0) {
+    const index = start - 1;
+    const trimmed = rawLines[index]!.trim();
+    if (!trimmed) {
+      start -= 1;
+      continue;
+    }
+    if (!trimmed.startsWith("⚠") || trimmed.length > 500) break;
+    tail.unshift({ index, line: trimmed });
+    start -= 1;
+  }
+  if (tail.length === 0) return null;
+
+  const head = rawLines.slice(0, start).join("\n");
+  const error = tail.at(-1)!.line.replace(/^⚠\s*/, "");
+  if (!error) return null;
+
+  // All non-empty lines are `⚠` lines: any wording `agy` uses counts as its failure.
+  if (head.trim().length === 0) return { kept: "", error };
+  // Preceded by normal text in the same block: only recognize `agy`'s own error notices.
+  const firstKnown = tail.find((entry) => AGY_ERROR_LINE.test(entry.line));
+  if (!firstKnown) return null;
+  return { kept: rawLines.slice(0, firstKnown.index).join("\n").trimEnd(), error };
+}
+
+/**
+ * `agy acp`'s own failure, said as a prompt's whole reply ("⚠ …" lines and nothing else) or
+ * trailing partial words as a known `agy` error notice ("⚠ NOT_FOUND (code 404): …", "⚠ API error
+ * (attempt N): …", "⚠ Agent execution terminated due to error.", a suspended account's notice).
+ * The last line says it best. Words of the model that only begin or end with its own `⚠` note are
+ * a reply.
  */
 export function agyFailure(reply: string): string | null {
-  const lines = reply.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (lines.length === 0 || !lines.every((line) => line.startsWith("⚠") && line.length <= 500)) return null;
-  return lines.at(-1)!.replace(/^⚠\s*/, "") || null;
+  return splitAgyFailure(reply)?.error ?? null;
 }

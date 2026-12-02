@@ -15,7 +15,7 @@ import { handleAgentMcp, isAgentMcpPath, setAgentMcpPort } from "./agent-mcp/bri
 import { agyAnswersQuota } from "./agents/usage";
 import { agyServesAcp, agyTooOld } from "./agents/agy-version";
 import { AGENT_LAUNCH } from "./agents/registry";
-import { agyDriver, agyFailure } from "./engine/agent/drivers/agy";
+import { agyDriver, agyFailure, splitAgyFailure } from "./engine/agent/drivers/agy";
 import { memoryKeyStore } from "./secrets";
 import { Store } from "./store";
 import { createTurnEngine } from "./turn-engine";
@@ -384,11 +384,33 @@ test("a prompt agy ends with only its own ⚠ line fails the turn instead of pos
   expect(off.lines("bot")).toEqual([]);
   expect(off.failKind()).toBe("agent_signed_out");
 
-  // The model's own words that merely start with the sign are a reply.
+  // The model's own words that merely start or end with its own ⚠ note are a reply.
   expect(agyFailure("⚠ 注意：这个脚本会删文件。\n下面是改法：…")).toBeNull();
+  expect(agyFailure("改好了。\n\n⚠ 注意：还需要重启一次守护进程。")).toBeNull();
+  expect(agyFailure("报错原文如下：\n```\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n```")).toBeNull();
   expect(agyFailure("好的")).toBeNull();
   expect(agyFailure("\n⚠ Agent execution terminated due to error.\n")).toBe("Agent execution terminated due to error.");
   // A model out of capacity: one line per retry, the last one says what to do.
   expect(agyFailure("\n⚠ API error (attempt 1): UNAVAILABLE (code 503): No capacity available for model gemini-3.8-flash-low on the server\n\n⚠ Our servers are experiencing high traffic right now, please try again in a minute.\n\n"))
     .toBe("Our servers are experiencing high traffic right now, please try again in a minute.");
+  // A known agy error trailing partial progress text splits cleanly, keeping earlier words (and any model-written ⚠ note before it).
+  expect(splitAgyFailure("正在收尾最后两项测试。\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n")).toEqual({
+    kept: "正在收尾最后两项测试。",
+    error: "NOT_FOUND (code 404): Requested entity was not found.",
+  });
+  expect(splitAgyFailure("正在查。\n⚠ API error (attempt 1): UNAVAILABLE (code 503): No capacity\n\n⚠ Our servers are busy.\n")).toEqual({
+    kept: "正在查。",
+    error: "Our servers are busy.",
+  });
+  expect(splitAgyFailure("改好了。\n⚠ 注意：别忘了重启。\n\n⚠ NOT_FOUND (code 404): Requested entity was not found.")).toEqual({
+    kept: "改好了。\n⚠ 注意：别忘了重启。",
+    error: "NOT_FOUND (code 404): Requested entity was not found.",
+  });
+
+  // A Bot turn where agy already streamed progress words before hitting a known API error still fails instead of posting raw ⚠ text.
+  const mid = await harness([[{ say: "正在处理。\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" }]]);
+  await mid.post("go");
+  expect(mid.lines("bot")).toEqual([]);
+  expect(mid.failKind()).toBe("agent_exited");
+  expect(mid.lines("system").join("\n")).toContain("NOT_FOUND (code 404): Requested entity was not found.");
 }, 30_000);

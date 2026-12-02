@@ -399,6 +399,92 @@ test("agy's own failure lines fail the run; Stop keeps what it had said; an agy 
   expect(old.lines(oldId).at(-1)?.body).toContain("1.5.4");
 });
 
+test("a mid-turn agy ⚠ failure after earlier words keeps the words cleanly, fails the run, and still checks quota; a model's own trailing ⚠ note completes normally", async () => {
+  const end = Date.now() + 3_600_000;
+  // 1) Progress text, then a tool call, then a 404 (or any agy ⚠ wording) on the next step.
+  const afterTool = start([
+    {
+      prompts: [[
+        { say: "正在收尾最后两项验证。" },
+        { tool: { kind: "read", title: "note.txt", rawInput: { Path: "note.txt" } } },
+        { say: "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" },
+      ]],
+    },
+    {
+      prompts: [[
+        { say: "已读取配置。" },
+        { tool: { kind: "read", title: "note.txt", rawInput: { Path: "note.txt" } } },
+        { say: "\n⚠ Some new upstream failure wording.\n" },
+      ]],
+    },
+  ]);
+  const id1 = await afterTool.open();
+  await afterTool.say(id1, "go");
+  await afterTool.settled(id1);
+  expect((await afterTool.run(id1))).toMatchObject({ status: "failed", error: "NOT_FOUND (code 404): Requested entity was not found." });
+  expect(afterTool.lines(id1).map((line) => [line.kind, line.body])).toEqual([
+    ["user", "go"],
+    ["bot", "正在收尾最后两项验证。"],
+    ["system", "Antigravity 出错停下了：NOT_FOUND (code 404): Requested entity was not found."],
+  ]);
+  await afterTool.say(id1, "go again");
+  await afterTool.until(async () => (await afterTool.run(id1))?.error === "Some new upstream failure wording.");
+  expect(afterTool.lines(id1).slice(-2).map((line) => [line.kind, line.body])).toEqual([
+    ["bot", "已读取配置。"],
+    ["system", "Antigravity 出错停下了：Some new upstream failure wording."],
+  ]);
+
+  // 2) Mid-stream known agy error without a tool event in between, with the model's quota group used up: keeps progress and schedules pickup.
+  const midStreamQuota = start([{
+    prompts: [[
+      { say: "正在检查……\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" },
+    ]],
+  }], { quota: [window("Gemini Models", 300, 100, end)] });
+  const id2 = await midStreamQuota.open();
+  await midStreamQuota.say(id2, "check");
+  await midStreamQuota.settled(id2);
+  expect((await midStreamQuota.run(id2))?.status).toBe("failed");
+  expect(midStreamQuota.lines(id2).map((line) => line.kind)).toEqual(["user", "bot", "system"]);
+  expect(midStreamQuota.lines(id2)[1]?.body).toBe("正在检查……");
+  expect(midStreamQuota.lines(id2)[2]?.body).toContain("自动接着做");
+  expect(midStreamQuota.store.projectResumes().map((row) => row.session_id)).toEqual([id2]);
+
+  // 3) Failure emitted after a background command finishes (outside session/prompt) also fails cleanly.
+  const afterBg = start([{
+    afterSay: "任务已结束。\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n",
+    prompts: [[
+      { tool: { kind: "execute", title: "sleep", rawInput: { CommandLine: "sleep 1" }, background: 80, output: "ok" } },
+      { say: "Started." },
+    ]],
+  }]);
+  const id3 = await afterBg.open();
+  await afterBg.say(id3, "run bg");
+  await afterBg.settled(id3);
+  expect(await afterBg.run(id3)).toMatchObject({ status: "failed", error: "NOT_FOUND (code 404): Requested entity was not found." });
+  expect(afterBg.lines(id3).map((line) => [line.kind, line.body])).toEqual([
+    ["user", "run bg"],
+    ["bot", "Started."],
+    ["bot", "任务已结束。"],
+    ["system", "Antigravity 出错停下了：NOT_FOUND (code 404): Requested entity was not found."],
+  ]);
+
+  // 4) A normal reply ending with the model's own ⚠ warning is NOT misclassified as an agy failure.
+  const normalWarn = start([{
+    prompts: [[
+      { tool: { kind: "read", title: "a.ts", rawInput: { Path: "a.ts" } } },
+      { say: "改好了。\n\n⚠ 注意：还需要重启一次守护进程。" },
+    ]],
+  }]);
+  const id4 = await normalWarn.open();
+  await normalWarn.say(id4, "fix");
+  await normalWarn.settled(id4);
+  expect((await normalWarn.run(id4))?.status).toBe("completed");
+  expect(normalWarn.lines(id4).map((line) => [line.kind, line.body])).toEqual([
+    ["user", "fix"],
+    ["bot", "改好了。\n\n⚠ 注意：还需要重启一次守护进程。"],
+  ]);
+});
+
 /** One `/quota` window as `readAgyQuota` gives it. */
 const window = (model: string, minutes: number, percent: number, at: number): AgentUsageWindow => ({ model, minutes, percent, resets_at: new Date(at).toISOString() });
 

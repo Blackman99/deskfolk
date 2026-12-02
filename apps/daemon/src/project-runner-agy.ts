@@ -26,7 +26,7 @@ import { AGENT_CREDENTIALS_REFUSAL, AGENT_KEYCHAIN_REFUSAL, agentRecordDirs } fr
 import { READ_ONLY_REFUSAL } from "./permission-gate";
 import { placeOfCall } from "./claude-code/tool-place";
 import { classifyAcpError, offers, pathsOf, textOfContent, textOfRaw, usageOf } from "./engine/agent/drivers/acp";
-import { agyBrainDir, agyFailure, agyHomeDir, agyVersionText } from "./engine/agent/drivers/agy";
+import { agyBrainDir, agyHomeDir, agyVersionText, splitAgyFailure } from "./engine/agent/drivers/agy";
 import { rpcPeer, type RpcPeer } from "./engine/agent/jsonrpc";
 import { absoluteFrom, decideAction, type AppAction, type AppActionName } from "./engine/agent/policy";
 import { RESUME_MARGIN_MS } from "./engine/agent/account-switch";
@@ -426,8 +426,11 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     const records = agentRecordDirs(home, (runner) => store.agentConfigDirs(runner));
     const tools = new Map<string, Tool>();
     let turnText = "";
+    /** Current step's text within the prompt (reset on tool calls/completions) so a mid-turn `⚠` failure is split cleanly from earlier words. */
+    let turnStepText = "";
     /** What it says after a background command ended, outside any prompt: posted once it goes quiet. */
     let selfText = "";
+    let selfStepText = "";
     let selfTimer: ReturnType<typeof setTimeout> | null = null;
     /** A call it made without asking that the permission mode would not let through: the turn stops on it. */
     let overstep: string | null = null;
@@ -562,10 +565,13 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
         case "agent_message_chunk": {
           const content = u.content as { type?: string; text?: string } | undefined;
           if (content?.type !== "text" || typeof content.text !== "string" || live.stopped) return;
-          if (live.prompting) turnText += content.text;
-          else {
+          if (live.prompting) {
+            turnText += content.text;
+            turnStepText += content.text;
+          } else {
             // On its own, after a background command ended: kept until it goes quiet.
             selfText += content.text;
+            selfStepText += content.text;
             if (selfTimer) clearTimeout(selfTimer);
             selfTimer = setTimeout(() => { selfTimer = null; live.wake?.(); }, deps.settleMs ?? SETTLE_MS);
           }
@@ -575,6 +581,10 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
         }
         case "tool_call":
         case "tool_call_update":
+          if (u.sessionUpdate === "tool_call" || u.status === "completed" || u.status === "failed") {
+            if (live.prompting) turnStepText = "";
+            else selfStepText = "";
+          }
           return onToolUpdate(u);
         case "available_commands_update":
           commands.set(project.dir, acpCommandsOf(u.availableCommands));
@@ -673,9 +683,18 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       live.mode = opened?.modes?.currentModeId === "plan" ? "plan" : "default";
       await configure({ model: project.model, mode: project.mode === "plan" ? "plan" : null });
 
+      /** Splits `agy`'s own trailing `⚠` failure out of a prompt or post-task reply, keeping earlier words. */
+      const failureIn = (whole: string, step: string): { kept: string; error: string } | null => {
+        const split = splitAgyFailure(step);
+        if (!split) return null;
+        const prefix = whole.slice(0, whole.length - step.length);
+        return { kept: `${prefix}${split.kept}`.trim(), error: split.error };
+      };
+
       /** One prompt: its reply posted, a plan put on a card. False when the run ends here. */
       const prompt = async (line: Queued): Promise<boolean> => {
         turnText = "";
+        turnStepText = "";
         overstep = null;
         plan = null;
         if (line.command === "compact") update(live.runId, { activity: COMPACTING[en ? "en" : "zh"] });
@@ -701,14 +720,14 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
           overstepped = true;
           return false;
         }
-        const reply = turnText.trim();
-        const failed = agyFailure(reply);
+        const failed = failureIn(turnText, turnStepText);
         if (failed) {
-          // Its "⚠" lines are the failure line's words (ADR 0111, 6), not something it said: kept only there.
-          if (live.said.endsWith(turnText)) live.said = live.said.slice(0, live.said.length - turnText.length);
-          failure = failed;
+          // Its "⚠" lines are the failure line's words (ADR 0111, 6), not something it said: kept only there, while earlier words stay.
+          if (live.said.endsWith(turnText)) live.said = live.said.slice(0, live.said.length - turnText.length) + failed.kept;
+          failure = failed.error;
           return false;
         }
+        const reply = turnText.trim();
         // Commands it sends to the background go on past the reply: each a task the run stays open for.
         for (const tool of tools.values()) {
           if (tool.frame && (tool.status === "in_progress" || tool.status === "pending") && agyActionOf(tool, project.dir).appName === "shell" && !live.tasks.has(tool.id)) {
@@ -766,8 +785,17 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
         }
         // What it said by itself after a background command ended, once it went quiet.
         if (!selfTimer && selfText.trim()) {
+          const failed = failureIn(selfText, selfStepText);
+          if (failed) {
+            if (live.said.endsWith(selfText)) live.said = live.said.slice(0, live.said.length - selfText.length) + failed.kept;
+            selfText = "";
+            selfStepText = "";
+            failure = failed.error;
+            break;
+          }
           postLine(live.sessionId, "bot", selfText.trim());
           selfText = "";
+          selfStepText = "";
           live.said = "";
           update(live.runId, { partial: null });
         }
