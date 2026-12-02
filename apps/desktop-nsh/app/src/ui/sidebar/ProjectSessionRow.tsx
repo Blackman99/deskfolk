@@ -63,6 +63,10 @@ export function ProjectSessionRow(props: {
   onSelect: () => void;
   onContextMenu: (at: MenuAt) => void;
   onDrag?: SessionDrag;
+  /** Dimmed while this row (or its directory) is being dragged in the list. */
+  dimmed?: boolean;
+  /** Suppress hover action buttons while a drag is in progress. */
+  suppressActions?: boolean;
   pinned?: boolean;
   onTogglePin?: () => void;
 }) {
@@ -72,6 +76,7 @@ export function ProjectSessionRow(props: {
   const failed = signal(false);
   const composing = signal(false);
   const hovered = signal(false);
+  let swallowUntil = 0;
   let field: InputRef | null = null;
   /** Enter and the blur that follows it are one save, not two; Escape's blur saves nothing. */
   let saving = false;
@@ -116,7 +121,7 @@ export function ProjectSessionRow(props: {
   const phone = () => narrowWindow();
   const idle = () => props.status.kind === "idle";
   const unreadOn = () => props.unread > 0;
-  const showActions = () => Boolean(props.onTogglePin) && hovered() && !phone() && platform.desktop;
+  const showActions = () => Boolean(props.onTogglePin) && hovered() && !props.suppressActions && !phone() && platform.desktop;
   const at = (e: { pagePosition: { x: number; y: number } }): MenuAt => ({ x: e.pagePosition.x, y: e.pagePosition.y });
   const desktopRowClass = () => {
     const base = "my-[1px] px-[7px] py-[5px] gap-[7px] rounded-(--radius-sm) border";
@@ -164,11 +169,17 @@ export function ProjectSessionRow(props: {
               accessibilityLabel={props.title}
               accessibilityState={{ selected: props.on }}
               tooltip={rowTip()}
-              onPress={() => props.onSelect()}
+              onPress={() => {
+                if (Date.now() < swallowUntil) return;
+                props.onSelect();
+              }}
               onContextMenu={(e) => props.onContextMenu(at(e))}
-              {...sessionPan(() => props.onDrag)}
+              {...sessionPan(() => props.onDrag, () => (swallowUntil = Date.now() + 300))}
               class={`cursor-pointer select-none flex-row items-center active:scale-[0.985] ${desktopRowClass()}`}
-              style={props.on && !windowGlass ? { boxShadow: shadow("xs") } : undefined}
+              style={{
+                ...(props.on && !windowGlass ? { boxShadow: shadow("xs") } : {}),
+                ...(props.dimmed ? { opacity: 0.45 } : {}),
+              }}
             >
               <AgentAvatar
                 agent={props.agent}

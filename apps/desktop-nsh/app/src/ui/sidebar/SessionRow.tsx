@@ -84,8 +84,12 @@ export function SessionRow(props: {
   onSelect: () => void;
   /** The menu was asked for (right click, a long press, ⋯), at this place in the window. */
   onContextMenu: (at: MenuAt) => void;
-  /** The row pulled onto the workbench: only where there is one. A press that does not travel is still `onSelect`. */
+  /** The row pulled onto the workbench or reordered in the list. A press that does not travel is still `onSelect`. */
   onDrag?: SessionDrag;
+  /** Dimmed while this row is being dragged in the list. */
+  dimmed?: boolean;
+  /** Suppress hover action buttons while a drag is in progress. */
+  suppressActions?: boolean;
   /** Whether the row is pinned; with `onTogglePin`, the row offers pin and ⋯ under the pointer. */
   pinned?: boolean;
   onTogglePin?: () => void;
@@ -95,11 +99,12 @@ export function SessionRow(props: {
   const phone = () => narrowWindow();
   const compact = () => Boolean(props.compact) && !phone();
   const hovered = signal(false);
+  let swallowUntil = 0;
   const idle = () => props.status.kind === "idle";
   const unreadOn = () => props.unread > 0;
   const activeNow = () => !idle() || Boolean(props.elsewhere);
   const showSecondLine = () => !compact() || activeNow() || unreadOn();
-  const showActions = () => Boolean(props.onTogglePin) && hovered() && !phone() && platform.desktop;
+  const showActions = () => Boolean(props.onTogglePin) && hovered() && !props.suppressActions && !phone() && platform.desktop;
   const avatarEdge = () => (compact() ? 28 : rowAvatarEdge());
   /** The ring that cuts the status dot out of the avatar: the surface the row stands on. */
   const ring = () => (props.on ? token("pane") : phone() ? token("sidebar-bg") : token("ground"));
@@ -140,13 +145,19 @@ export function SessionRow(props: {
         accessibilityLabel={props.title}
         accessibilityState={{ selected: props.on }}
         tooltip={rowTip()}
-        onPress={() => props.onSelect()}
+        onPress={() => {
+          if (Date.now() < swallowUntil) return;
+          props.onSelect();
+        }}
         onContextMenu={(e) => props.onContextMenu(at(e))}
         onLongPress={phone() || !platform.desktop ? (e) => props.onContextMenu(at(e)) : undefined}
-        {...sessionPan(() => props.onDrag)}
+        {...sessionPan(() => props.onDrag, () => (swallowUntil = Date.now() + 300))}
         delayLongPress={450}
         class={`cursor-pointer select-none flex-row items-center active:scale-[0.985] ${rowClass()} ${props.archived ? "opacity-[0.85]" : ""}`}
-        style={props.on && !phone() && !windowGlass ? { boxShadow: shadow("xs") } : undefined}
+        style={{
+          ...(props.on && !phone() && !windowGlass ? { boxShadow: shadow("xs") } : {}),
+          ...(props.dimmed ? { opacity: 0.45 } : {}),
+        }}
       >
         <If
           when={!props.fileDrop}

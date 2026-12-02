@@ -17,8 +17,10 @@ import { searchShortcutLabel } from "../../m/search/shortcuts";
 import { updateChecker } from "../../m/update-checker.svelte";
 import { usageWidget } from "../../m/usage/usage-widget.svelte";
 import { directElsewhere } from "../../m/sidebar/bot-elsewhere";
-import { isLiveRun, liveRunSessionIds, projectAgentOf } from "../../m/sidebar/project-groups";
+import { groupProjectSessions, isLiveRun, liveRunSessionIds, projectAgentOf } from "../../m/sidebar/project-groups";
 import { groupSessions, isFileDropSession, isSessionArchived } from "../../m/sidebar/session-groups";
+import { applyKeyOrder } from "../../m/sidebar/sidebar-order";
+import { sidebarOrder } from "../../m/sidebar/sidebar-order.svelte";
 import { botWorkStatus, sameSessionStatus, sidebarStatus } from "../../m/sidebar/session-status";
 import { sessionTitle } from "../../m/sidebar/session-title";
 import { sessionUnreadCount, unreadBadge } from "../../m/sidebar/unread";
@@ -102,7 +104,12 @@ export function SidebarRail(props: {
    */
   const sections = () => {
     const l = listed();
-    return [l.pinned, l.fileDrop ? [l.fileDrop] : [], l.bots, l.project].filter((section) => section.length > 0);
+    const order = sidebarOrder.current;
+    const bots = applyKeyOrder(l.bots, order.bots, (s) => s.id);
+    const groupedProjects = groupProjectSessions(l.project, snapshot().sessions, order).flatMap((g) => g.sessions);
+    const ungroupedProjects = l.project.filter((s) => !s.project_dir);
+    const projects = ungroupedProjects.length > 0 ? [...groupedProjects, ...ungroupedProjects] : groupedProjects;
+    return [l.pinned, l.fileDrop ? [l.fileDrop] : [], bots, projects].filter((section) => section.length > 0);
   };
 
   /**

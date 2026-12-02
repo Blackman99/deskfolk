@@ -136,7 +136,7 @@ export function createPaneDrag(ctx: PaneDragContext) {
         });
       }
       locate();
-      ghost.set({ x: point.x, y: point.y, label });
+      ghost.set(outside && point.x < 0 ? null : { x: point.x, y: point.y, label });
       if (ready && !scrolling) scrolling = setTimeout(scrollRow, 16);
     }
 

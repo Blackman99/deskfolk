@@ -4,22 +4,28 @@
  * empty notes, in one virtualised `List`. `rows` is the flat array `listRows` builds; every row
  * reads its item through the accessor, since a cell is recycled for another row.
  */
-import { computed, List, platform, Text, View, type ViewRef } from "nsh";
-import type { SessionDragHandler } from "./session-drag";
+import { cleanup, computed, effect, List, Overlay, platform, signal, Text, View, type ViewRef } from "nsh";
+import { sessionPan, type SessionDragHandler } from "./session-drag";
 import type { Bot, ProjectAgent, SessionSummary } from "@real-bot/protocol";
+import { HOSTED_MESSENGER } from "../../m/remote/mode.ts";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
 import { PROJECT_AGENTS, projectAgentOf, type ProjectDirGroup } from "../../m/sidebar/project-groups";
 import { sameSessionStatus, type SessionStatusResult } from "../../m/sidebar/session-status";
 import type { SidebarSectionKey } from "../../m/sidebar/sidebar-fold-state";
+import { ghostPlacement } from "../../m/workspace-drag.svelte.ts";
+import { viewportSize } from "../../platform/viewport";
 import { copy } from "../../runtime";
 import { Button } from "../Button";
 import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
+import { shadow } from "../styles";
 import { tip } from "../tip";
+import type { DragPhase, DragPoint } from "../workbench/types";
 import { dismissRailTips } from "./RailTooltip";
 import { ProjectSessionRow } from "./ProjectSessionRow";
 import { SessionRow, type MenuAt } from "./SessionRow";
 import type { ListRow } from "./sidebar-list-model";
+import { createSidebarReorder } from "./sidebar-reorder";
 import { SEAM_BORDER, SIDE_MUTED_TEXT, SIDE_MUTED_TINT } from "../glass";
 import { foldMotion } from "./fold-motion";
 
@@ -45,6 +51,13 @@ export type SidebarListEnv = {
   onTogglePin?: (sessionId: string) => void;
   onRenameSession?: (sessionId: string, name: string | null) => Promise<boolean>;
   onDragSession?: SessionDragHandler;
+  /** Ordered IDs of visible Bot section rows, for in-sidebar drag reordering. */
+  botIds: () => readonly string[];
+  /** Ordered project directory groups, for in-sidebar drag reordering. */
+  projectGroups: () => readonly ProjectDirGroup[];
+  onReorderBot?: (draggedId: string, insertIndex: number) => void;
+  onReorderDir?: (draggedDir: string, insertIndex: number) => void;
+  onReorderProject?: (dir: string, draggedId: string, insertIndex: number) => void;
   closeArchived: () => void;
   /** The + of a section, with the view it hangs the menu from. */
   onSectionAdd: (section: SidebarSectionKey, anchor: ViewRef | null) => void;
@@ -71,46 +84,108 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
   const t = () => copy();
   const env = () => props.env;
   const phone = () => props.env.phone;
+  const canReorder = () => !phone() && !HOSTED_MESSENGER;
+  const ghostSize = signal({ width: 0, height: 0 });
+
+  const reorder = createSidebarReorder({
+    getBotIds: () => env().botIds(),
+    getProjectGroups: () => env().projectGroups(),
+    onCommit: (target, insertIndex) => {
+      if (target.kind === "bot") env().onReorderBot?.(target.key, insertIndex);
+      else if (target.kind === "dir") env().onReorderDir?.(target.key, insertIndex);
+      else env().onReorderProject?.(target.dir, target.key, insertIndex);
+    },
+  });
+  cleanup(() => reorder.cancel());
+
+  const dropLine = () => {
+    const now = reorder.active();
+    if (!now || !now.inside || now.noOp || now.indicatorTop === null) return null;
+    return { top: now.indicatorTop, indented: now.target.kind === "project" };
+  };
+  const dragGhost = () => {
+    const now = reorder.active();
+    if (!now || !now.inside) return null;
+    return { x: now.x, y: now.y, label: now.target.label, isDir: now.target.kind === "dir" };
+  };
 
   function Session(p: { row: Extract<ListRow, { kind: "session" }> }) {
     const e = env();
     const session = () => p.row.session;
+    const rowNode = signal<ViewRef | null>(null);
+    effect(() => {
+      const node = rowNode();
+      const row = p.row;
+      if (!node || row.variant !== "bot") return;
+      return reorder.registerRow(row.key, node);
+    });
     // Once per change, and kept when equal: it reads every turn, approval and message, so each streamed
     // token made every row work it out again in each binding that read it.
     const status = computed(() => e.statusOf(session()), { equals: sameSessionStatus });
     const variant = () => p.row.variant;
+    const onDrag = () => {
+      if (variant() === "bot" && canReorder() && e.onReorderBot) {
+        return (phase: DragPhase, point: DragPoint) => {
+          const s = session();
+          const forward = e.onDragSession ? (ph: DragPhase, pt: DragPoint) => e.onDragSession?.(ph, pt, s) : undefined;
+          reorder.handleDrag({ kind: "bot", key: s.id, label: e.titleOf(s) }, phase, point, forward);
+        };
+      }
+      return e.onDragSession ? (phase: DragPhase, point: DragPoint) => e.onDragSession?.(phase, point, session()) : undefined;
+    };
     return (
-      <SessionRow
-        session={session()}
-        on={e.selectedId() === session().id}
-        contextOpen={e.contextMenuSessionId() === session().id}
-        compact={!phone() && variant() === "bot"}
-        archived={variant() === "archived"}
-        fileDrop={variant() === "file-drop"}
-        title={variant() === "file-drop" ? t().sidebar.fileDrop : `${e.titleOf(session())}${e.archivedSuffix(session())}`}
-        time={e.timeOf(session())}
-        status={status()}
-        showCount={variant() !== "file-drop"}
-        preview={e.previewOf(session()) || (variant() === "file-drop" ? t().sidebar.fileDropHint : t().sidebar.noMessages)}
-        elsewhere={variant() === "bot" ? e.elsewhereOf(session(), status()) : null}
-        unread={e.unreadOf(session())}
-        bots={e.botsById()}
-        botStatus={e.botStatusOf}
-        onSelect={() => e.onSelect(session())}
-        onContextMenu={(at) => e.onOpenContextMenu(at, session())}
-        onDrag={e.onDragSession ? (phase, point) => e.onDragSession?.(phase, point, session()) : undefined}
-        pinned={variant() === "bot" ? isSessionPinned(e.pinnedSessionIds(), session().id) : undefined}
-        onTogglePin={variant() === "bot" && e.onTogglePin ? () => e.onTogglePin?.(session().id) : undefined}
-      />
+      <View ref={(node: ViewRef) => rowNode.set(node)}>
+        <SessionRow
+          session={session()}
+          on={e.selectedId() === session().id}
+          contextOpen={e.contextMenuSessionId() === session().id}
+          compact={!phone() && variant() === "bot"}
+          archived={variant() === "archived"}
+          fileDrop={variant() === "file-drop"}
+          title={variant() === "file-drop" ? t().sidebar.fileDrop : `${e.titleOf(session())}${e.archivedSuffix(session())}`}
+          time={e.timeOf(session())}
+          status={status()}
+          showCount={variant() !== "file-drop"}
+          preview={e.previewOf(session()) || (variant() === "file-drop" ? t().sidebar.fileDropHint : t().sidebar.noMessages)}
+          elsewhere={variant() === "bot" ? e.elsewhereOf(session(), status()) : null}
+          unread={e.unreadOf(session())}
+          bots={e.botsById()}
+          botStatus={e.botStatusOf}
+          onSelect={() => e.onSelect(session())}
+          onContextMenu={(at) => e.onOpenContextMenu(at, session())}
+          onDrag={onDrag()}
+          dimmed={variant() === "bot" && reorder.isRowDimmed("bot", session().id)}
+          suppressActions={Boolean(reorder.active())}
+          pinned={variant() === "bot" ? isSessionPinned(e.pinnedSessionIds(), session().id) : undefined}
+          onTogglePin={variant() === "bot" && e.onTogglePin ? () => e.onTogglePin?.(session().id) : undefined}
+        />
+      </View>
     );
   }
 
   function Project(p: { row: Extract<ListRow, { kind: "project" }> }) {
     const e = env();
     const session = () => p.row.session;
+    const rowNode = signal<ViewRef | null>(null);
+    effect(() => {
+      const node = rowNode();
+      const row = p.row;
+      if (!node) return;
+      return reorder.registerRow(row.key, node);
+    });
     const status = computed(() => e.projectStatusOf(session()), { equals: sameSessionStatus });
+    const onDrag = () => {
+      if (canReorder() && e.onReorderProject) {
+        return (phase: DragPhase, point: DragPoint) => {
+          const s = session();
+          const forward = e.onDragSession ? (ph: DragPhase, pt: DragPoint) => e.onDragSession?.(ph, pt, s) : undefined;
+          reorder.handleDrag({ kind: "project", key: s.id, dir: p.row.dir, label: s.name || t().project.untitled }, phase, point, forward);
+        };
+      }
+      return e.onDragSession ? (phase: DragPhase, point: DragPoint) => e.onDragSession?.(phase, point, session()) : undefined;
+    };
     return (
-      <View class={phone() ? "pl-[14px]" : "flex-row items-stretch pl-[13px]"}>
+      <View ref={(node: ViewRef) => rowNode.set(node)} class={phone() ? "pl-[14px]" : "flex-row items-stretch pl-[13px]"}>
         <If when={!phone()}>
           <View accessible={false} class="w-[1px] mr-[6px] bg-ink/8 dark:bg-ink/10 shrink-0" />
         </If>
@@ -132,7 +207,9 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
             botStatus={e.botStatusOf}
             onSelect={() => e.onSelect(session())}
             onContextMenu={(at) => e.onOpenContextMenu(at, session())}
-            onDrag={e.onDragSession ? (phase, point) => e.onDragSession?.(phase, point, session()) : undefined}
+            onDrag={onDrag()}
+            dimmed={reorder.isRowDimmed("project", session().id, p.row.dir)}
+            suppressActions={Boolean(reorder.active())}
             pinned={isSessionPinned(e.pinnedSessionIds(), session().id)}
             onTogglePin={e.onTogglePin ? () => e.onTogglePin?.(session().id) : undefined}
           />
@@ -145,13 +222,23 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
     const e = env();
     let head: ViewRef | null = null;
     let add: ViewRef | null = null;
+    let swallowUntil = 0;
+    const rowNode = signal<ViewRef | null>(null);
+    effect(() => {
+      const node = rowNode();
+      const row = p.row;
+      if (!node) return;
+      return reorder.registerRow(row.key, node);
+    });
     const group = () => p.row.group;
     const hoverOnly = () => platform.desktop && !phone();
+    const dirDimmed = () => reorder.isRowDimmed("dir", group().dir);
     return (
       <View
+        ref={(node: ViewRef) => rowNode.set(node)}
         testID="project-dir"
         class="group flex-row items-center mt-[2px]"
-        style={fold?.text}
+        style={{ ...fold?.text, ...(dirDimmed() ? { opacity: 0.45 } : {}) }}
         onContextMenu={(ev) => e.onDirMenu(group(), head, { x: ev.pagePosition.x, y: ev.pagePosition.y })}
       >
         <View
@@ -163,7 +250,17 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
           tooltip={tip(group().dir)}
           accessibilityLabel={t().project.toggleDir(group().label)}
           accessibilityState={{ expanded: p.row.open }}
-          onPress={() => e.toggleDir(group().dir)}
+          onPress={() => {
+            if (Date.now() < swallowUntil) return;
+            e.toggleDir(group().dir);
+          }}
+          {...sessionPan(
+            () =>
+              canReorder() && e.onReorderDir && e.projectGroups().length > 1
+                ? (phase, point) => reorder.handleDrag({ kind: "dir", key: group().dir, label: group().label }, phase, point)
+                : undefined,
+            () => (swallowUntil = Date.now() + 300),
+          )}
           class={`cursor-pointer select-none group flex-1 min-w-0 flex-row items-center gap-[5px] px-[8px] py-[3px] rounded-(--radius-sm) hover:bg-row-hover ${phone() ? "min-h-[44px] pl-[14px]" : "min-h-[28px]"}`}
         >
           <Icon name={p.row.open ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
@@ -310,18 +407,67 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
   );
 
   return (
-    <List
-      testID="session-list"
-      each={props.rows.slice()}
-      keyExtractor={(row: ListRow) => row.key}
-      estimatedItemSize={phone() ? 64 : 38}
-      scrollbar={!phone()}
-      desktop={{ windowDrag: true }}
-      onScroll={dismissRailTips}
-      class="flex-1 min-h-0"
-      contentClass={`px-2 pt-[4px] ${phone() ? "pb-[84px]" : "pb-3"}`}
-    >
-      {renderRow}
-    </List>
+    <>
+      <View ref={(node: ViewRef) => reorder.setWrapRef(node)} class="relative flex-1 min-h-0">
+        <List
+          ref={(node) => reorder.setListRef(node)}
+          testID="session-list"
+          each={props.rows.slice()}
+          keyExtractor={(row: ListRow) => row.key}
+          estimatedItemSize={phone() ? 64 : 38}
+          scrollbar={!phone()}
+          desktop={{ windowDrag: true }}
+          onScroll={(ev) => {
+            dismissRailTips();
+            reorder.onScroll(ev);
+          }}
+          class="flex-1 min-h-0"
+          contentClass={`px-2 pt-[4px] ${phone() ? "pb-[84px]" : "pb-3"}`}
+        >
+          {renderRow}
+        </List>
+        <If when={dropLine()}>
+          {(line) => (
+            <View
+              testID="sidebar-drop-line"
+              accessible={false}
+              class="absolute flex-row items-center"
+              style={{
+                left: line().indented ? 20 : 8,
+                right: 8,
+                top: line().top - 3,
+                height: 6,
+                zIndex: 40,
+                pointerEvents: "none",
+              }}
+            >
+              <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
+              <View accessible={false} class="flex-1 h-[2px] bg-brand rounded-full -ml-[1px]" />
+            </View>
+          )}
+        </If>
+      </View>
+      <If when={dragGhost()}>
+        {(ghost) => {
+          const at = () => ghostPlacement(ghost(), ghostSize(), viewportSize());
+          return (
+            <Overlay class="left-0 top-0 right-0 bottom-0" style={{ pointerEvents: "none" }}>
+              <View
+                testID="sidebar-drag-ghost"
+                accessible={false}
+                onLayout={(ev) => ghostSize.set({ width: ev.bounds.size.width, height: ev.bounds.size.height })}
+                class="absolute max-w-[240px] flex-row items-center gap-[5px] px-2 py-[3px] rounded-(--radius-sm) bg-pane border border-line"
+                style={{ left: at().x, top: at().y, boxShadow: shadow("drag"), pointerEvents: "none" }}
+              >
+                <If when={ghost().isDir}>
+                  <Icon name="folder" size={12} class="tint-ink-secondary shrink-0" />
+                </If>
+                <Text class="text-[12px] font-medium text-ink line-clamp-1">{ghost().label}</Text>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
+    </>
   );
 }

@@ -120,3 +120,23 @@ test("a consultant session is left out of the directory groups and the picker's 
   expect(groupProjectSessions([own], [own, consultant]).map((g) => g.dir)).toEqual(["/w/a"]);
   expect(pickerDirs([], [own, consultant], "claude_code").map((d) => d.dir)).toEqual(["/w/a"]);
 });
+
+test("manual directory and session order overrides default timestamps and puts newly created items on top", () => {
+  const a1 = aProjectSession({ id: "a1", project_dir: "/w/a", created_at: "2026-09-18T01:00:00.000Z", updated_at: "2026-09-19T05:00:00.000Z" });
+  const a2 = aProjectSession({ id: "a2", project_dir: "/w/a", created_at: "2026-09-18T02:00:00.000Z", updated_at: "2026-09-19T01:00:00.000Z" });
+  const aNew = aProjectSession({ id: "aNew", project_dir: "/w/a", created_at: "2026-09-20T00:00:00.000Z", updated_at: "2026-09-20T00:00:00.000Z" });
+  const b1 = aProjectSession({ id: "b1", project_dir: "/w/b", created_at: "2026-09-18T03:00:00.000Z", updated_at: "2026-09-19T03:00:00.000Z" });
+  const cNew = aProjectSession({ id: "cNew", project_dir: "/w/c", created_at: "2026-09-21T00:00:00.000Z", updated_at: "2026-09-21T00:00:00.000Z" });
+  const groups = groupProjectSessions(
+    [a1, a2, aNew, b1, cNew],
+    [a1, a2, aNew, b1, cNew],
+    {
+      projectDirs: ["/w/a", "/w/b"],
+      projectSessions: { "/w/a": ["a2", "a1"] },
+    },
+  );
+  // New directory /w/c comes first, followed by manual order /w/a then /w/b.
+  expect(groups.map((g) => g.dir)).toEqual(["/w/c", "/w/a", "/w/b"]);
+  // Inside /w/a: new session aNew comes first, then manual order a2 before a1 despite a1 having newer updated_at.
+  expect(groups[1]!.sessions.map((s) => s.id)).toEqual(["aNew", "a2", "a1"]);
+});

@@ -18,10 +18,10 @@ const stateText = (app: App) => app.texts().find((x) => x.startsWith("selected:"
 const dirOf = (app: App) => /dirs:(\S+)/.exec(stateText(app))![1]!.split("|")[0]!;
 const labelOf = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop()!;
 
-/** Makes a project session in the workspace; returns its id. */
-async function makeProject(app: App): Promise<string> {
+/** Makes a project session in the workspace (or a sibling directory when `alt` is true); returns its id. */
+async function makeProject(app: App, alt = false): Promise<string> {
   const before = logText(app);
-  await app.press("id:make-project");
+  await app.press(alt ? "id:make-project-2" : "id:make-project");
   await app.waitUntil(() => logText(app) !== before && /made:\w+/.test(logText(app)));
   const id = [...logText(app).matchAll(/made:(\w+)/g)].pop()![1]!;
   await app.waitFor(`id:session-${id}`, { timeout: 10_000 });
@@ -249,5 +249,81 @@ test("live strip mirrors working sessions without moving them, and top-level sec
     await app.waitFor("id:live-strip", { state: "gone" });
   } finally {
     if (app.shows("id:live-strip")) await app.press("id:toggle-work").catch(() => {});
+  }
+});
+
+test("Bot rows, project directories and project sessions can be drag-reordered inside the sidebar", async () => {
+  const app = await open();
+  try {
+    await app.press("id:reset-order");
+    await app.waitUntil(() => stateText(app).includes("orderBots:-"));
+
+    // 1. Reorder Bot rows: drag the first Bot row ("周报小组") below the second ("Writer").
+    const textsBefore = app.texts();
+    const idxGroupBefore = textsBefore.indexOf("周报小组");
+    const idxWriterBefore = textsBefore.indexOf("Writer");
+    expect(idxGroupBefore).toBeGreaterThan(-1);
+    expect(idxWriterBefore).toBeGreaterThan(-1);
+    const firstBot = idxGroupBefore < idxWriterBefore ? seeded.group : seeded.writerDirect;
+    const firstLabel = idxGroupBefore < idxWriterBefore ? "周报小组" : "Writer";
+    const secondLabel = firstLabel === "周报小组" ? "Writer" : "周报小组";
+
+    await app.dragAndHold(`id:session-${firstBot}`, { x: 0, y: 72 });
+    await app.waitFor("id:sidebar-drag-ghost");
+    await app.waitFor("id:sidebar-drop-line");
+    expect(Math.abs((app.viewStyle(`id:session-${firstBot}`)?.opacity ?? 1) - 0.45)).toBeLessThan(0.02);
+    await app.drop();
+    await app.waitFor("id:sidebar-drag-ghost", { state: "gone" });
+    await app.waitFor("id:sidebar-drop-line", { state: "gone" });
+    await app.waitUntil(() => {
+      const texts = app.texts();
+      return texts.indexOf(secondLabel) < texts.indexOf(firstLabel);
+    });
+    expect(app.storage()["real-bot-sidebar-order"]).toBeTruthy();
+
+    // 2. Escape cancels an in-progress reorder without changing order.
+    const orderAfterBot = stateText(app);
+    const secondBot = firstBot === seeded.group ? seeded.writerDirect : seeded.group;
+    await app.dragAndHold(`id:session-${secondBot}`, { x: 0, y: 72 });
+    await app.waitFor("id:sidebar-drop-line");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:sidebar-drop-line", { state: "gone" });
+    await app.drop();
+    expect(stateText(app)).toBe(orderAfterBot);
+
+    // 3. Reorder project sessions within a directory.
+    const p1 = await makeProject(app, false);
+    const p2 = await makeProject(app, false);
+    const dir = dirOf(app);
+    // p2 is newer so it starts above p1; drag p2 down past p1.
+    await app.drag(`id:session-${p2}`, { x: 0, y: 48 });
+    await app.waitUntil(() => stateText(app).includes(`orderProj:${dir}=${p1},${p2}`));
+
+    // 4. Reorder project directories.
+    const pAlt = await makeProject(app, true);
+    await app.waitFor(`id:session-${pAlt}`);
+    const dirs = /dirs:(\S+)/.exec(stateText(app))![1]!.split("|");
+    expect(dirs.length).toBe(2);
+    const d0 = dirs[0]!;
+    const d1 = dirs[1]!;
+    const l0 = labelOf(d0);
+    const l1 = labelOf(d1);
+    const dirTextsBefore = app.texts();
+    const topDir = dirTextsBefore.indexOf(l0) < dirTextsBefore.indexOf(l1) ? d0 : d1;
+    const botDir = topDir === d0 ? d1 : d0;
+    const topLabel = labelOf(topDir);
+    const botLabel = labelOf(botDir);
+    // Drag top directory past the bottom directory's block.
+    await app.drag(`id:project-dir-head:${topDir}`, { x: 0, y: 120 });
+    await app.waitUntil(() => {
+      const texts = app.texts();
+      return texts.indexOf(botLabel) < texts.indexOf(topLabel);
+    });
+    expect(stateText(app)).toContain(`orderDirs:${botDir}|${topDir}`);
+    // Dragging the directory must not have collapsed it.
+    expect(app.shows(`id:session-${pAlt}`)).toBe(true);
+  } finally {
+    await app.press("id:reset-order").catch(() => {});
+    await cleanup(app);
   }
 });

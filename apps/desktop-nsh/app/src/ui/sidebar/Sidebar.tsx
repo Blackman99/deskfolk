@@ -15,7 +15,7 @@
  * create menu (its sheet has its own backdrop), the glass-tint grey override, and the list's empty
  * space dragging the window (the list asks for `windowDrag`, its rows keep their presses).
  */
-import { cleanup, computed, effect, safeArea, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, safeArea, signal, Text, untracked, View, type ViewRef } from "nsh";
 import type { GitPaneView, Hold, SessionSummary } from "@real-bot/protocol";
 import { formatShortcut } from "../../m/keymap";
 import { focusMode } from "../../m/chat/focus-mode.svelte";
@@ -30,6 +30,8 @@ import { plainPreview } from "../../m/sidebar/preview-text";
 import { classifySession, groupSessions, isFileDropSession, isSessionArchived, youBotPeer } from "../../m/sidebar/session-groups";
 import { agentRunStatus, botWorkStatus, isWorkingStatus, sidebarStatus } from "../../m/sidebar/session-status";
 import { loadFoldedDirs, loadFoldedSections, saveFoldedDirs, saveFoldedSections, type SidebarSectionKey } from "../../m/sidebar/sidebar-fold-state";
+import { applyKeyOrder } from "../../m/sidebar/sidebar-order";
+import { sidebarOrder } from "../../m/sidebar/sidebar-order.svelte";
 import { sessionTitle } from "../../m/sidebar/session-title";
 import { sessionUnreadCount } from "../../m/sidebar/unread";
 import { loadWorkingOnly, onlyWorking, saveWorkingOnly, workingOrUnreadIds } from "../../m/sidebar/working-only";
@@ -167,14 +169,24 @@ export function Sidebar(props: {
   /** File drop session (always addressable from the desktop footer or the phone's bottom bar, even if pinned or filtered). */
   const fileDropAny = () => snapshot().sessions.find(isFileDropSession) ?? null;
   const fileDrop = () => (showBots() ? listed().fileDrop : null);
-  const botRows = () => (showBots() ? listed().bots : []);
+  const botRows = () => (showBots() ? applyKeyOrder(listed().bots, sidebarOrder.current.bots, (s) => s.id) : []);
   /** A pinned session has no row to type in: while it is being renamed it stands under its directory again. */
   const renamingPin = () => pinnedSessions().find((session) => session.id === props.renamingSessionId && session.kind === "project");
   const projectGroups = () => {
     if (!showProjects()) return [];
     const pin = renamingPin();
-    return groupProjectSessions(pin ? [...listed().project, pin] : listed().project, snapshot().sessions);
+    return groupProjectSessions(pin ? [...listed().project, pin] : listed().project, snapshot().sessions, sidebarOrder.current);
   };
+  effect(() => {
+    const all = snapshot().sessions;
+    if (all.length === 0) return;
+    const validIds = new Set(all.map((s) => s.id));
+    const validDirs = new Set<string>();
+    for (const s of all) {
+      if (s.kind === "project" && s.project_dir) validDirs.add(s.project_dir);
+    }
+    untracked(() => sidebarOrder.clean(validIds, validDirs));
+  });
   const nothingWorking = () => workingIds() !== null && !fileDrop() && botRows().length === 0 && projectGroups().length === 0;
   /** No conversation at all yet, unfiltered: the list says how to start one instead of bare headers. */
   const rosterEmpty = () =>
@@ -398,6 +410,18 @@ export function Sidebar(props: {
     },
     get onDragSession() {
       return props.onDragSession;
+    },
+    botIds: () => botRows().map((s) => s.id),
+    projectGroups,
+    onReorderBot: (draggedId, insertIndex) => {
+      sidebarOrder.moveBot(botRows().map((s) => s.id), draggedId, insertIndex);
+    },
+    onReorderDir: (draggedDir, insertIndex) => {
+      sidebarOrder.moveProjectDir(projectGroups().map((g) => g.dir), draggedDir, insertIndex);
+    },
+    onReorderProject: (dir, draggedId, insertIndex) => {
+      const group = projectGroups().find((g) => g.dir === dir);
+      if (group) sidebarOrder.moveProjectSession(dir, group.sessions.map((s) => s.id), draggedId, insertIndex);
     },
     closeArchived,
     onSectionAdd: (section, anchor) => {

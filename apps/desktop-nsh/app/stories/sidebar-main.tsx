@@ -9,6 +9,7 @@ import { host, Scroll, signal, Text, View } from "nsh";
 import type { Hold, SessionSummary, Turn } from "@real-bot/protocol";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
 import { classifySession } from "../src/m/sidebar/session-groups";
+import { sidebarOrder } from "../src/m/sidebar/sidebar-order.svelte";
 import { runtime } from "../src/runtime";
 import { narrowWindow } from "../src/ui/Modal";
 import { Sidebar, type SidebarHandle } from "../src/ui/sidebar/Sidebar";
@@ -87,7 +88,7 @@ export default function SidebarMainStory() {
   const lastProject = () => runtime.snapshot.sessions.find((s) => s.id === made.filter((id) => runtime.snapshot.sessions.some((x) => x.id === id && x.kind === "project")).pop()) ?? null;
   const idOf = (id: string) => (id === runtime.snapshot.sessions.find((s) => classifySession(s) === "you-bot")?.id ? "direct" : id === runtime.snapshot.sessions.find((s) => classifySession(s) === "group")?.id ? "group" : id);
   const state = () =>
-    `selected:${runtime.selectedId ?? "none"} tools:${toolsOpen() ? "on" : "off"} create:${createOpen() ? "on" : "off"} pinned:${pinned().map(idOf).join(",") || "-"} renaming:${renaming() ? "on" : "off"} settings:${runtime.settingsOpen ? "on" : "off"} page:${runtime.listPage ?? "none"} dirs:${[...new Set(runtime.snapshot.sessions.filter((x) => x.kind === "project").map((x) => x.project_dir))].join("|") || "-"}`;
+    `selected:${runtime.selectedId ?? "none"} tools:${toolsOpen() ? "on" : "off"} create:${createOpen() ? "on" : "off"} pinned:${pinned().map(idOf).join(",") || "-"} renaming:${renaming() ? "on" : "off"} settings:${runtime.settingsOpen ? "on" : "off"} page:${runtime.listPage ?? "none"} dirs:${[...new Set(runtime.snapshot.sessions.filter((x) => x.kind === "project").map((x) => x.project_dir))].join("|") || "-"} orderBots:${sidebarOrder.current.bots.map(idOf).join(",") || "-"} orderDirs:${sidebarOrder.current.projectDirs.join("|") || "-"} orderProj:${Object.entries(sidebarOrder.current.projectSessions).map(([d, ids]) => `${d}=${ids.join(",")}`).join(";") || "-"}`;
 
   return (
     <View class="flex-1 bg-ground">
@@ -110,6 +111,16 @@ export default function SidebarMainStory() {
             say(`made:${p.id}`);
           }}
         />
+        <StoryButton
+          id="make-project-2"
+          label="make project 2"
+          onPress={async () => {
+            const p = await call<{ id: string }>("POST", "/v1/project-sessions", { dir: `${runtime.snapshot.settings.workspace_path}-alt` });
+            made.push(p.id);
+            say(`made:${p.id}`);
+          }}
+        />
+        <StoryButton id="reset-order" label="reset order" onPress={() => sidebarOrder.reset()} />
         <StoryButton
           id="drop-made"
           label="drop made"

@@ -1,6 +1,7 @@
 import { PROJECT_AGENT_CAPS, PROJECT_AGENTS, type AgentRun, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
 import { isConsultantSession } from "./session-groups.ts";
 import { listingAgent, tildePath, type ImportListing } from "./import-claude-session.ts";
+import { applyKeyOrder, type SidebarOrder } from "./sidebar-order.ts";
 
 /** The agents a project session can run, in the order the sheet offers them (ADR 0095: Claude Code first, ADR 0099: then Codex). */
 export { PROJECT_AGENTS };
@@ -55,6 +56,7 @@ function dirFirstSeen(all: readonly SessionSummary[]): Map<string, string> {
 export function groupProjectSessions(
   sessions: readonly SessionSummary[],
   all: readonly SessionSummary[] = sessions,
+  order?: Pick<SidebarOrder, "projectDirs" | "projectSessions">,
 ): ProjectDirGroup[] {
   const byDir = new Map<string, ProjectDirGroup>();
   for (const session of sessions) {
@@ -65,16 +67,25 @@ export function groupProjectSessions(
     else byDir.set(dir, { dir, label: projectDirLabel(dir), sessions: [session] });
   }
   const groups = [...byDir.values()];
-  for (const group of groups) group.sessions.sort(newestFirst);
+  for (const group of groups) {
+    group.sessions.sort(newestFirst);
+    const sessionOrder = order?.projectSessions[group.dir];
+    if (sessionOrder && sessionOrder.length > 0) {
+      group.sessions = applyKeyOrder(group.sessions, sessionOrder, (s) => s.id);
+    }
+  }
   const first = dirFirstSeen(all);
   const firstOf = (group: ProjectDirGroup): string =>
     first.get(group.dir) ?? group.sessions.reduce((min, s) => (s.created_at < min ? s.created_at : min), group.sessions[0]!.created_at);
-  return groups.sort((a, b) => {
+  groups.sort((a, b) => {
     const at = firstOf(a);
     const bt = firstOf(b);
     if (at !== bt) return at < bt ? 1 : -1;
     return a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0;
   });
+  return order?.projectDirs && order.projectDirs.length > 0
+    ? applyKeyOrder(groups, order.projectDirs, (g) => g.dir)
+    : groups;
 }
 
 /** The session a directory row's own actions go by: the open one when it is in this directory, else its newest. */
