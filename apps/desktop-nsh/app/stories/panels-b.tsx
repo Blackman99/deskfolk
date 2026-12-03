@@ -240,7 +240,6 @@ export default function PanelsB() {
                       profileSaving={autosave.saving}
                       profileFailed={failed()}
                       profileSavedTick={autosave.savedTick}
-                      profileModelPicker={listedModels()}
                       unlistedPin={unlistedPin()}
                       claudeStatus={null}
                       claudeUnavailable={claudeUnavailable()}

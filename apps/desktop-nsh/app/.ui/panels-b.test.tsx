@@ -39,9 +39,10 @@ test("the basics show the Bot's fields and the autosave hint", async () => {
   expect(app.value("id:profile-boundaries")).toBe("只在工作区里动手");
   expect(app.texts()).toContain("Bot 基础信息");
   expect(app.texts()).toContain("改动自动保存");
-  expect(app.shows("id:profile-runner")).toBe(true);
+  expect(app.shows("id:profile-model")).toBe(true);
+  expect(app.shows("id:profile-runner")).toBe(false);
+  expect(app.shows("id:profile-thinking")).toBe(false);
   expect(app.texts()).toContain("应用用你配的端点跑这个 Bot 的每一轮。");
-  expect(app.shows("id:profile-thinking")).toBe(true);
 });
 
 test("typing in the duties saves the Bot by itself and says so", async () => {
@@ -85,23 +86,34 @@ test("the permission mode is chosen from the Select and the hint follows", async
   expect(await ask(app, "bot")).toBe("Writer|写东西、改东西|active|");
 });
 
-test("picking Claude Agent as the runner swaps the model rows and its hint follows the status", async () => {
+test("the merged model picker starts at runner, moves to Claude Agent and back onto the endpoint", async () => {
   const app = await open();
   await app.waitFor("id:profile-model", { timeout: 10_000 });
-  await app.press("id:profile-runner");
-  await app.waitFor("text:Claude Agent（你本机的 Claude Code）");
-  await app.press("text:Claude Agent（你本机的 Claude Code）");
+  await app.press("id:profile-model");
+  await app.waitFor("id:tune-column-runner");
+  await app.press("id:tune-row-runner-claude_code");
+  await app.waitFor("id:tune-column-model");
+  await app.press("id:tune-row-model-default");
+  await app.waitUntil(() => app.shows("id:tune-column-effort") || !app.shows("id:tune-panel"));
+  if (app.shows("id:tune-column-effort")) await app.press("id:tune-row-effort-default");
   await app.waitFor("text:正在找你本机的 Claude Code…");
-  await app.waitFor("id:profile-agent-model-group");
-  expect(app.shows("id:profile-model")).toBe(false);
-  expect(app.shows("id:profile-thinking")).toBe(false);
+  await app.waitFor("id:model-source-claude-agent");
   await app.press("id:tool-claude-unavailable");
   await app.waitFor("text:没查到 Claude Code 的状态。电脑上的 Deskfolk 版本较旧时，先在电脑上更新。");
-  // Back to the app's own runner, and the fixture's Bot as other tests find it.
-  await app.press("id:profile-runner");
-  await app.waitFor("text:Deskfolk（端点上的模型）");
-  await app.press("text:Deskfolk（端点上的模型）");
-  await app.waitFor("id:profile-model");
+  // Back to the app's own runner on the pinned endpoint model, leaving the fixture Bot as other tests find it.
+  await app.press("id:profile-model");
+  await app.waitFor("id:tune-column-runner");
+  await app.press("id:tune-row-runner-default");
+  await app.waitFor("id:tune-column-endpoint");
+  await app.keyboard.press("right");
+  await app.keyboard.press("right");
+  await app.waitFor("id:tune-column-model");
+  await app.press("id:tune-row-model-fixture");
+  await app.waitUntil(() => app.shows("id:tune-column-thinking") || !app.shows("id:tune-panel"));
+  if (app.shows("id:tune-column-thinking")) {
+    await app.keyboard.press("right");
+    await app.keyboard.press("enter");
+  }
   await app.wait(1500);
   expect(app.texts()).toContain("应用用你配的端点跑这个 Bot 的每一轮。");
 });

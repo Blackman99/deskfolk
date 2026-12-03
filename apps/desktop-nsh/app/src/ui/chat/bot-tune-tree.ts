@@ -11,12 +11,12 @@
  * another, so from the app's own loop, or from one of your ACP agents to another, the old ones
  * would stay.
  */
-import { CLAUDE_EFFORTS, isBotRunner, type AgentsStatusResponse, type Bot, type ClaudeCodeStatus, type PatchBotRequest, type Provider } from "@real-bot/protocol";
+import { AGENT_KINDS, CLAUDE_EFFORTS, isBotRunner, type AgentsStatusResponse, type Bot, type ClaudeCodeStatus, type PatchBotRequest, type Provider } from "@real-bot/protocol";
 import type { MessengerApi } from "../../m/messenger-api";
 import type { Copy } from "../../m/copy";
 import { loadClaudeModels } from "../../m/claude-models.svelte";
 import { endpointSource, runnerSource, type ModelSource } from "../../m/model-source";
-import { agentLabelOf, agentStatusOf, parseRunnerValue, runnerOptions, runnerValueOf } from "../../m/runner-choice";
+import { agentAccountOptions, agentLabelOf, agentStatusOf, parseRunnerValue, runnerOptions, runnerValueOf } from "../../m/runner-choice";
 import { agentBotPatch, agentTuneModels, endpointPin, endpointTuneLabels, endpointTuneTree } from "../../m/chat/bot-tune";
 import { accountChoices } from "../../m/chat/project-agent-options.svelte";
 import type { TuneFocus, TuneLevel, TuneRow, TuneTree } from "../../m/chat/tune-picker";
@@ -24,10 +24,16 @@ import { agentTuneLabels, agentTuneTree, type AgentTuneSource } from "./agent-tu
 
 type Endpoint = Pick<Provider, "id" | "name" | "models" | "model_catalog" | "base_url" | "api_format">;
 
+/** The fields of a Bot (or its settings draft) that the picker reads. */
+export type BotTuneBot = Pick<
+  Bot,
+  "runner" | "agent_custom_id" | "model" | "provider_id" | "thinking_level" | "agent_model" | "agent_effort" | "agent_config_dir"
+>;
+
 /** What the picker reads, each time it asks: pass getters for what changes. */
 export type BotTuneSource = {
   readonly t: Copy;
-  readonly bot: Bot;
+  readonly bot: BotTuneBot;
   readonly providers: readonly Endpoint[];
   /** Your local agents as the daemon last saw them; null while asking, or from one that cannot say. */
   readonly agents: AgentsStatusResponse | null;
@@ -61,7 +67,8 @@ export function runnerRows(t: Copy, agents: AgentsStatusResponse | null, current
  * The one PATCH a pick under another runner comes to: the runner, and every field it runs on, from
  * the path picked (`level` the leaf). Onto the app's own loop: the endpoint pin, and no agent model,
  * level or account. Onto an agent: its model and level ('' for its own settings), and the account
- * only Claude's level picks; `agent_config_dir` is left out for a daemon that has no accounts for a Bot.
+ * when that agent takes accounts (`configDirVar`); `agent_config_dir` is left out for a daemon that
+ * has no accounts for a Bot.
  */
 export function runnerMovePatch(
   bot: Pick<Bot, "model" | "provider_id" | "thinking_level" | "agent_config_dir">,
@@ -71,7 +78,8 @@ export function runnerMovePatch(
   focus: TuneFocus,
 ): PatchBotRequest {
   const { runner, customId } = parseRunnerValue(value);
-  const account = bot.agent_config_dir !== undefined ? { agent_config_dir: (runner === "claude_code" ? focus.account : "") || null } : {};
+  const takesAccount = Boolean(runner && AGENT_KINDS[runner].configDirVar);
+  const account = bot.agent_config_dir !== undefined ? { agent_config_dir: (takesAccount ? focus.account : "") || null } : {};
   if (!runner) {
     return {
       runner: null,
@@ -124,8 +132,11 @@ export function agentTuneSourceFor(source: BotTuneSource, value: string): AgentT
         : undefined;
     },
     get accounts() {
-      if (runner !== "claude_code" || source.bot.agent_config_dir === undefined) return null;
-      const choices = accountChoices(source.claude, tune().account, source.t.project.defaultAccount);
+      if (!runner || !AGENT_KINDS[runner].configDirVar || source.bot.agent_config_dir === undefined) return null;
+      const choices =
+        runner === "claude_code"
+          ? accountChoices(source.claude, tune().account, source.t.project.defaultAccount)
+          : agentAccountOptions(agentStatusOf(source.agents, runner, customId), tune().account, source.t);
       return choices.length > 1 ? choices : null;
     },
     accountLocked: false,

@@ -253,6 +253,22 @@ test("on a phone the drawer's close button steps out of a section before it leav
   await app.waitFor("id:session-settings-drawer", { state: "gone" });
 });
 
+test("on a phone the Bot settings model picker opens a bottom sheet starting at runner", async () => {
+  const app = await open("drawer-writer", { width: 390, height: 800 });
+  await app.waitFor("id:bot-tabs", { timeout: 15_000 });
+  await app.press("id:bot-tab-basics");
+  await app.waitFor("id:profile-model");
+  await app.press("id:profile-model");
+  await app.waitFor("id:tune-sheet");
+  await app.waitFor("id:tune-list-runner");
+  await app.press("id:tune-row-runner-default");
+  await app.waitFor("id:tune-list-endpoint");
+  await app.press("id:bottom-sheet-back");
+  await app.waitFor("id:tune-list-runner");
+  await app.press("id:bottom-sheet-close");
+  await app.waitFor("id:tune-sheet", { state: "gone" });
+});
+
 test("on a phone a group's settings are a list, then a section", async () => {
   const app = await open("drawer-group", { width: 390, height: 800 });
   await app.waitFor("id:group-sections", { timeout: 15_000 });

@@ -37,7 +37,7 @@ import { ModelSourceMark } from "../ModelSourceMark";
 import { shadow } from "../styles";
 import { tip } from "../tip";
 import { InModal, narrowWindow as phoneSheet } from "../Modal";
-import { POPOVER_MARGIN, columnFit, columnHeight, columnShifts, createTune, type ColumnFrame } from "./tune-picker-state";
+import { POPOVER_MARGIN, cascadeSide, columnFit, columnHeight, columnShifts, createTune, type ColumnFrame } from "./tune-picker-state";
 
 /** What opens the picker from elsewhere (the phone composer's +, which holds a bare one). */
 export type TuneHandle = { open(): void };
@@ -63,6 +63,14 @@ export function TunePicker(props: {
   disabled: boolean;
   /** Instead of the closed picker's box, one plain row with this word (the consultants' "add one", inside their menu). */
   plain?: string;
+  /** Where the desktop popover opens from the trigger; default `"top"` for composers, `"bottom"` for form fields. */
+  placement?: "top" | "bottom";
+  /** Which way desktop columns cascade; `"auto"` flips right-to-left when the trigger sits on the right side of the window. */
+  cascade?: "right" | "left" | "auto";
+  /** `"field"` sizes the trigger as a full-width form control (Bot settings), matching Select and ModelPicker. */
+  variant?: "compact" | "field";
+  /** Highlights the trigger with the field error border. */
+  error?: boolean;
   /** Called as the picker opens: what it lists may have changed since (another sign-in). */
   onOpen?: () => void;
   /** Whether its columns are out now: a menu it sits in leaves a press on them alone. */
@@ -72,20 +80,37 @@ export function TunePicker(props: {
   onHandle?: (handle: TuneHandle | null) => void;
   testID?: string;
 }) {
-  const tune = createTune({ tree: () => props.tree, disabled: () => props.disabled, phone: phoneSheet, sheetTitle: () => props.sheetTitle, onOpen: () => props.onOpen?.() });
+  const reversed = signal(props.cascade === "left");
+  const tune = createTune({
+    tree: () => props.tree,
+    disabled: () => props.disabled,
+    phone: phoneSheet,
+    sheetTitle: () => props.sheetTitle,
+    reverse: () => reversed(),
+    onOpen: () => props.onOpen?.(),
+  });
   effect(() => props.onOpenChange?.(tune.open()));
   props.onHandle?.({ open: () => tune.openPicker() });
   cleanup(() => props.onHandle?.(null));
   const phone = phoneSheet;
+  const field = () => props.variant === "field";
   // The phone sheet's levels have history entries of their own on the hosted page; Back there steps up one.
   cleanup(holdLevels({ name: "tune-sheet", depth: () => tune.sheetDepth(), inModal: true, stepOut: () => tune.sheetBack() }));
   const frames = signal<Record<string, ColumnFrame | undefined>>({});
   /** Where the popover went and the room it has there (`onPosition`); the room is null until it says. */
-  const side = signal<"top" | "bottom">("top");
+  const side = signal<"top" | "bottom">(props.placement ?? "top");
   const room = signal<number | null>(null);
   /** The columns and the trigger, measured at a press to tell whether it was outside both. */
+  const inModal = InModal();
   let panelRef: ViewRef | null = null;
   let triggerRef: ViewRef | null = null;
+  let triggerBox: { x: number; width: number } | null = null;
+  const measureTrigger = () => {
+    if (props.cascade !== "auto" || inModal) return;
+    void frameOf(triggerRef).then((box) => {
+      if (box) triggerBox = { x: box.x, width: box.width };
+    });
+  };
 
   function measure(key: string, patch: (frame: ColumnFrame) => ColumnFrame): void {
     const now = frames()[key] ?? { height: 0, listTop: 0, scroll: 0, rows: {} };
@@ -110,7 +135,12 @@ export function TunePicker(props: {
   const fit = signal(1);
   effect(() => {
     if (!tune.open() || phone()) return;
-    untracked(() => fit.set(columnFit(props.tree.room(tune.focus()).map((level) => level.width), viewportSize().width)));
+    untracked(() => {
+      const widths = props.tree.room(tune.focus()).map((level) => level.width);
+      const winWidth = viewportSize().width;
+      fit.set(columnFit(widths, winWidth));
+      reversed.set(props.cascade === "auto" ? cascadeSide(triggerBox, widths, winWidth) === "left" : props.cascade === "left");
+    });
   });
 
   // The keys the picker keeps while its columns are open.
@@ -125,7 +155,6 @@ export function TunePicker(props: {
     tune.settleActive();
   });
   effect(() => () => tune.stop());
-  const inModal = InModal();
   // Both are read at the press: the columns grow as they open, and the box grows with its text and
   // moves the trigger. Pressing the trigger toggles the picker itself, on release, so a press there
   // is not outside.
@@ -162,16 +191,25 @@ export function TunePicker(props: {
       role="button"
       testID={props.testID ?? "tune-trigger"}
       ref={(node: ViewRef) => (triggerRef = node)}
+      onLayout={measureTrigger}
       tooltip={tip(props.title)}
       accessibilityLabel={props.label}
       accessibilityState={{ expanded: tune.open(), disabled: props.disabled }}
       disabled={props.disabled}
       onPress={() => (tune.open() ? tune.close() : tune.openPicker())}
-      class={`cursor-pointer select-none disabled:cursor-default flex-row items-center gap-2 w-full px-[10px] py-[6px] bg-input-bg border rounded-(--radius-md) hover:border-line-hover hover:bg-line-subtle disabled:opacity-[0.55] disabled:bg-line-subtle ${tune.open() ? "border-field-focus-border" : "border-line"}`}
+      class={`cursor-pointer select-none disabled:cursor-default flex-row items-center gap-2 w-full bg-input-bg border rounded-(--radius-md) disabled:opacity-[0.55] disabled:bg-line-subtle ${
+        field() ? "px-[12px] py-[8px]" : "px-[10px] py-[6px]"
+      } ${
+        props.error
+          ? "border-danger-line"
+          : tune.open()
+            ? "border-field-focus-border"
+            : "border-line hover:border-line-hover hover:bg-line-subtle"
+      }`}
       style={{ boxShadow: props.disabled ? undefined : shadow("xs") }}
     >
       <If when={props.mark}>{(mark) => <ModelSourceMark source={mark()} />}</If>
-      <Text class="flex-1 min-w-0 line-clamp-1 text-[13px] font-medium text-ink">
+      <Text class={`flex-1 min-w-0 line-clamp-1 font-medium text-ink ${field() ? "text-[14px]" : "text-[13px]"}`}>
         <Text testID="tune-model">{props.value}</Text>
         <If when={props.level}>
           {(level) => (
@@ -218,14 +256,14 @@ export function TunePicker(props: {
           <Icon name="check" size={12} class="tint-brand" />
         </If>
         <If when={more()}>
-          <Icon name="chevron-right" size={12} class="tint-ink-muted" />
+          <Icon name={reversed() ? "chevron-left" : "chevron-right"} size={12} class="tint-ink-muted" />
         </If>
       </View>
     );
   };
 
   const Panel = () => (
-    <View testID="tune-panel" ref={(node: ViewRef) => (panelRef = node)} accessibilityLabel={props.label} class={`flex-row gap-1 ${side() === "top" ? "items-end" : "items-start"}`}>
+    <View testID="tune-panel" ref={(node: ViewRef) => (panelRef = node)} accessibilityLabel={props.label} class={`${reversed() ? "flex-row-reverse" : "flex-row"} gap-1 ${side() === "top" ? "items-end" : "items-start"}`}>
       <Each of={tune.shown()} key={(level) => level.key}>
         {(level, at) => {
           const shift = () => shifts()[at()] ?? 0;
@@ -321,13 +359,13 @@ export function TunePicker(props: {
   // unless told to give way (CSS's default `flex-shrink: 1` is 0 here), and the closed picker ran
   // past the send button instead of cutting its account first.
   return (
-    <View class="shrink min-w-0 max-w-[460px]">
+    <View class={field() ? "w-full" : "shrink min-w-0 max-w-[460px]"}>
       <If when={!phone()} else={<>{trigger}</>}>
         <Popover
-          class="shrink min-w-0"
+          class={field() ? "w-full" : "shrink min-w-0"}
           open={tune.open()}
-          placement="top"
-          align="start"
+          placement={props.placement ?? "top"}
+          align={reversed() ? "end" : "start"}
           offset={4}
           margin={POPOVER_MARGIN}
           onPosition={(e) => {

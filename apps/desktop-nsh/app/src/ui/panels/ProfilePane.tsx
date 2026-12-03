@@ -176,22 +176,32 @@ export function ProfilePane(props: {
     if (profileDraft().runner === "claude_code" && !claudeStatus() && !claudeUnavailable()) void untracked(() => checkClaudeCode());
   });
 
-  /** What the daemon finds of your other local agents (ADR 0079): the runner picker lists them, so it is asked once, on opening. */
+  /** What the daemon finds of your other local agents (ADR 0079): the model picker's first level lists them, so it is asked once, on opening. */
   const agents = signal<AgentsStatusResponse | null>(null);
+  const agentsChecking = signal(false);
   const agentsUnavailable = signal(false);
 
   async function checkAgents(): Promise<void> {
     const client = runtime.client;
-    if (!client) return;
+    if (!client || agentsChecking()) return;
+    agentsChecking.set(true);
     try {
       agents.set(await client.agents());
       agentsUnavailable.set(false);
     } catch {
       // The phone, or a daemon older than local agents: only the app's loop and Claude are offered.
       agentsUnavailable.set(true);
+    } finally {
+      agentsChecking.set(false);
     }
   }
   void checkAgents();
+
+  /** Opening the model picker asks for Claude Code's accounts and refreshes local agents. */
+  function onOpenModelPicker(): void {
+    void checkClaudeCode();
+    void checkAgents();
+  }
 
   // Closing the drawer or switching Bots unmounts this pane; a pending autosave goes out first.
   cleanup(() => {
@@ -524,12 +534,12 @@ export function ProfilePane(props: {
                   profileSaving={autosave.saving}
                   profileFailed={props.profileFailed}
                   profileSavedTick={autosave.savedTick}
-                  profileModelPicker={profileModelPicker()}
                   unlistedPin={unlistedPin()}
                   claudeStatus={claudeStatus()}
                   claudeUnavailable={claudeUnavailable()}
                   agents={agents()}
                   agentsUnavailable={agentsUnavailable()}
+                  onOpenModelPicker={onOpenModelPicker}
                   onProfileInput={onProfileInput}
                   onProfilePick={onProfilePick}
                   flush={!phone()}

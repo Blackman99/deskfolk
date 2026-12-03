@@ -75,21 +75,25 @@ test("a template fills the fields and marks itself; Close leaves without making 
   expect((await read(app)).bots.length).toBe(before);
 });
 
-test("the runner picker offers Claude Agent and shows its hint; the model field follows the runner", async () => {
+test("the merged model picker starts at runner, offers Claude Agent and shows its hint", async () => {
   const app = await open();
   await app.press("id:story-open-bot");
-  await app.waitFor("id:bot-runner");
-  // The fixture has an endpoint, so a new Bot starts on the app's own loop: a model picker (automatic) and the hint that says so.
+  // The fixture has an endpoint, so a new Bot starts on the app's own loop: one model picker (automatic) and the hint that says so.
   await app.waitFor("id:bot-model");
+  expect(app.shows("id:bot-runner")).toBe(false);
   expect(app.shows("id:bot-agent-model")).toBe(false);
   await app.waitFor("id:bot-model-hint");
-  // The runner lies past the sheet's fold, under its foot: scrolled up into view, as by hand.
-  await app.scroll("id:bot-runner", 240);
-  await app.press("id:bot-runner");
-  await app.waitFor("text:Claude Agent（你本机的 Claude Code）");
-  await app.press("text:Claude Agent（你本机的 Claude Code）");
-  await app.waitFor("id:bot-agent-model");
-  expect(app.shows("id:bot-model")).toBe(false);
+  // The model picker lies past the sheet's fold, under its foot: scrolled up into view, as by hand.
+  await app.scroll("id:bot-model", 240);
+  await app.press("id:bot-model");
+  await app.waitFor("id:tune-column-runner");
+  await app.press("id:tune-row-runner-claude_code");
+  await app.waitFor("id:tune-column-model");
+  await app.press("id:tune-row-model-default");
+  await app.waitUntil(() => app.shows("id:tune-column-effort") || !app.shows("id:tune-panel"));
+  if (app.shows("id:tune-column-effort")) await app.press("id:tune-row-effort-default");
+  await app.waitFor("id:model-source-claude-agent");
+  expect(app.shows("id:bot-model-hint")).toBe(false);
   expect(app.texts()).toContain("建好后每一轮由你本机安装并登录的 Claude Code 来跑；思考强度多少，在 Bot 面板里选。");
 });
 

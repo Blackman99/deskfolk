@@ -1,7 +1,7 @@
 /** Where the cascading picker's columns stand: the first on the trigger's edge, each next one beside the row it came from. */
 import { expect, test } from "nsh/test";
 import type { TuneTree } from "../../m/chat/tune-picker";
-import { COLUMN_FIT_MIN, columnFit, columnHeight, columnShifts, createTune, type ColumnFrame } from "./tune-picker-state";
+import { COLUMN_FIT_MIN, cascadeSide, columnFit, columnHeight, columnShifts, createTune, type ColumnFrame } from "./tune-picker-state";
 
 test("the columns keep their widths while the widest path fits the window, and narrow alike when it does not", () => {
   // A Bot's runner, endpoint, model and level: 870 pt and three gaps.
@@ -98,5 +98,41 @@ test("opening the picker says so once, so what it lists can be asked for again; 
   tune.close();
   tune.openPicker();
   expect(opened).toBe(2);
+  tune.stop();
+});
+
+test("cascadeSide opens to the right when room fits and flips left for a right-edge trigger", () => {
+  const bot = [200, 240, 290, 140];
+  // Composer on the left side of a 1280 pt window: plenty of room to the right.
+  expect(cascadeSide({ x: 260, width: 220 }, bot, 1280)).toBe("right");
+  // Bot settings drawer on the right edge (x = 836..1264): opens left without shifting earlier columns.
+  expect(cascadeSide({ x: 836, width: 428 }, bot, 1280)).toBe("left");
+  // No measured trigger yet: default right.
+  expect(cascadeSide(null, bot, 1280)).toBe("right");
+});
+
+test("reversed keyboard navigation uses left to enter deeper and right to step back", () => {
+  const l1 = { key: "runner", heading: "运行方式", width: 200 };
+  const l2 = { key: "model", heading: "模型", width: 240, leaf: true };
+  const tree: TuneTree = {
+    start: () => ({ runner: "codex", model: "" }),
+    levels: () => [l1, l2],
+    room: () => [l1, l2],
+    rows: (level) => (level === "runner" ? [{ value: "codex", label: "Codex" }] : [{ value: "", label: "默认模型" }]),
+    checked: () => "",
+    opensMore: (level) => level === "runner",
+    focusAt: (_level, _value, focus) => focus,
+    commit: () => {},
+  };
+  const tune = createTune({ tree: () => tree, disabled: () => false, phone: () => false, sheetTitle: () => "模型", reverse: () => true });
+  tune.openPicker();
+  expect(tune.active()).toBe("runner");
+  expect(tune.depth()).toBe(1);
+  tune.key("left");
+  expect(tune.active()).toBe("model");
+  expect(tune.depth()).toBe(2);
+  tune.key("right");
+  expect(tune.active()).toBe("runner");
+  expect(tune.depth()).toBe(1);
   tune.stop();
 });

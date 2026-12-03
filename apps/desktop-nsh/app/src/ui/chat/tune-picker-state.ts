@@ -17,6 +17,8 @@ export function createTune(options: {
   disabled: () => boolean;
   phone: () => boolean;
   sheetTitle: () => string;
+  /** True when desktop columns cascade right-to-left (`flex-row-reverse`), so ← enters and → backs out. */
+  reverse?: () => boolean;
   /** Called as the picker opens: what it lists may have changed since (another sign-in). */
   onOpen?: () => void;
 }) {
@@ -193,11 +195,20 @@ export function createTune(options: {
         depth.set(at + 1);
         return true;
       case "right":
-        enter();
+        if (options.reverse?.()) {
+          if (at > 0) {
+            depth.set(at);
+            active.set(levels()[at - 1]!.key);
+          }
+        } else {
+          enter();
+        }
         return true;
       case "left":
-        // Back a column, closing the one the keys were in.
-        if (at > 0) {
+        // Back a column, closing the one the keys were in (or deeper when columns cascade right-to-left).
+        if (options.reverse?.()) {
+          enter();
+        } else if (at > 0) {
           depth.set(at);
           active.set(levels()[at - 1]!.key);
         }
@@ -255,6 +266,21 @@ export function columnFit(widths: readonly number[], windowWidth: number): numbe
   const room = windowWidth - 2 * POPOVER_MARGIN - COLUMN_GAP * Math.max(0, widths.length - 1);
   if (need <= 0 || need <= room) return 1;
   return Math.max(COLUMN_FIT_MIN, room / need);
+}
+
+/**
+ * Which way the columns cascade from the trigger: right (normal) while every column fits to the
+ * right of the trigger's left edge; left (pinned to its right edge, columns opening to the left)
+ * when the trigger sits on the right side of the window (the Bot settings drawer) so opening deeper
+ * columns never shifts the earlier ones out from under the pointer.
+ */
+export function cascadeSide(trigger: { x: number; width: number } | null, widths: readonly number[], windowWidth: number): "right" | "left" {
+  if (!trigger || widths.length === 0) return "right";
+  const fit = columnFit(widths, windowWidth);
+  const need = widths.reduce((sum, width) => sum + Math.floor(width * fit), 0) + COLUMN_GAP * Math.max(0, widths.length - 1);
+  if (trigger.x + need <= windowWidth - POPOVER_MARGIN) return "right";
+  if (trigger.x + trigger.width - need >= POPOVER_MARGIN) return "left";
+  return trigger.x + trigger.width > windowWidth - trigger.x ? "left" : "right";
 }
 
 /**

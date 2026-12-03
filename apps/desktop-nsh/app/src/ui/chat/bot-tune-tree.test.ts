@@ -229,3 +229,29 @@ test("Antigravity models carry their own level: no thinking-level column, no che
   moving.tree.commit("model", onAgy);
   expect(moving.picks).toEqual([{ runner: "antigravity", agent_model: "gemini-4-neon-low", agent_effort: null, agent_config_dir: null }]);
 });
+
+test("an agent with multiple accounts (Codex) puts its account level under the runner and sends agent_config_dir", () => {
+  const multiCodex: AgentsStatusResponse = {
+    ...agents,
+    items: agents.items.map((item) =>
+      item.runner === "codex"
+        ? {
+            ...item,
+            accounts: [
+              { config_dir: null, logged_in: true, auth: "personal@a.com", login_command: null, error: null },
+              { config_dir: "/Users/me/.codex-work", logged_in: true, auth: "work@b.com", login_command: null, error: null },
+            ],
+          }
+        : item,
+    ),
+  };
+  const picks: PatchBotRequest[] = [];
+  const source: BotTuneSource = { t, bot: aBot(), providers, agents: multiCodex, claude: null, client: null, onpick: (change) => picks.push(change) };
+  const tree = botTuneTree(source);
+  const onCodex = walk(tree, [[RUNNER_LEVEL, "codex"], ["account", "/Users/me/.codex-work"], ["model", "gpt-5.6"], ["effort", "high"]]);
+  expect(keys(tree, onCodex)).toEqual([RUNNER_LEVEL, "account", "model", "effort"]);
+  tree.commit("effort", onCodex);
+  expect(picks).toEqual([
+    { runner: "codex", agent_model: "gpt-5.6", agent_effort: "high", agent_config_dir: "/Users/me/.codex-work" },
+  ]);
+});

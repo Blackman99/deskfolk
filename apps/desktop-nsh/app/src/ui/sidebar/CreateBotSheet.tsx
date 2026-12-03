@@ -1,38 +1,36 @@
 /**
  * The new-Bot dialog (`CreateBotSheet.svelte`): a template, the avatar, name, duties and
- * boundaries, who runs its turns (the app's loop, Claude Code or another local agent), the model
- * (and, on the app's loop, a thinking level), and the engine of its direct. A desktop dialog; a
- * whole page on a phone. Mounted only while open, so a fresh mount is the reset: with no endpoint a
- * Bot could run on, the form starts on the agent the setup chose (ADR 0078, ADR 0079).
+ * boundaries, one multi-level model picker whose first level is who runs its turns (the app's loop,
+ * Claude Code or another local agent) followed by endpoint/account, model and thinking level, and
+ * the engine of its direct. A desktop dialog; a whole page on a phone. Mounted only while open, so
+ * a fresh mount is the reset: with no endpoint a Bot could run on, the form starts on the agent the
+ * setup chose (ADR 0078, ADR 0079).
  *
  * Props: `onClose`. The Bot is made through `runtime.createBot`, which closes the sheet itself when
  * it lands; a refusal is shown on its field, or on top. Making one takes seconds, so while it runs
  * the Create button turns and says so, and nothing closes the sheet, as `DangerDialog` does for a delete.
  */
 import { effect, signal, Text, untracked, View } from "nsh";
-import { AGENT_KINDS, BUILTIN_PLAYBOOK_IDS, type AgentsStatusResponse } from "@real-bot/protocol";
+import { AGENT_KINDS, BUILTIN_PLAYBOOK_IDS, type AgentsStatusResponse, type ClaudeCodeStatus } from "@real-bot/protocol";
 import { templatesFor, type BotTemplate, type BotTemplateId } from "../../m/bot-templates";
-import { claudeModelsOf, loadClaudeModels } from "../../m/claude-models.svelte";
-import { thinkingLevelLabel } from "../../m/copy";
+import { loadClaudeModels } from "../../m/claude-models.svelte";
 import {
-  agentModelPicker,
-  applyModelPin,
   botNameErrorCopy,
-  claudeModelPicker,
   endpointModelPicker,
   mapCreateBotError,
   pickerValues,
-  pinnableThinkingLevels,
   planCreateBot,
   type CreateBotDraft,
   type CreateBotFieldErrors,
 } from "../../m/panels/create-form";
-import { agentBlocker, agentLabelOf, agentStatusOf, parseRunnerValue, runnerOptions, setupRunnerOf } from "../../m/runner-choice";
+import { agentBlocker, agentLabelOf, agentStatusOf, parseRunnerValue, setupRunnerOf } from "../../m/runner-choice";
 import { playbookName, Playbooks } from "../../m/settings/playbooks.svelte";
 import { copy, runtime } from "../../runtime";
 import { AvatarEditor } from "../AvatarEditor";
+import { botTuneLabels, botTuneTree, type BotTuneSource } from "../chat/bot-tune-tree";
+import { TunePicker } from "../chat/TunePicker";
 import { Modal, ModalAction, narrowWindow } from "../Modal";
-import { ModelPicker } from "../ModelPicker";
+import { applyTunePatchToDraft, draftToTuneBot } from "../panels/profile-tune";
 import { Select } from "../Select";
 import { Chip, Field, FieldError, FieldHint, TextField } from "../settings/provider-fields";
 
@@ -56,26 +54,44 @@ export function CreateBotSheet(props: { onClose: () => void }) {
   /** The daemon is making the Bot: a second press would make a second one. */
   const saving = signal(false);
 
-  /** What the daemon finds of your other local agents; the runner picker lists them. Asked once, on opening. */
+  /** What the daemon finds of your local agents and Claude accounts; the model picker's first level lists them. */
   const agents = signal<AgentsStatusResponse | null>(null);
+  const claudeStatus = signal<ClaudeCodeStatus | null>(null);
   const playbooks = new Playbooks(() => runtime.client);
   const template = signal<BotTemplateId | null>(null);
   const playbookId = signal("");
-  const client = runtime.client;
-  if (client) {
-    void playbooks.load();
+
+  function refreshAgents(): void {
+    const api = runtime.client;
+    if (!api) return;
     void (async () => {
       try {
-        agents.set(await client.agents());
+        agents.set(await api.agents());
       } catch {
         // The phone, or a daemon older than local agents: only the app's loop and Claude are offered.
         agents.set(null);
       }
     })();
   }
+  function refreshClaude(): void {
+    const api = runtime.client;
+    if (!api) return;
+    void (async () => {
+      try {
+        claudeStatus.set(await api.claudeCode());
+      } catch {
+        claudeStatus.set(null);
+      }
+    })();
+  }
+
+  if (runtime.client) {
+    void playbooks.load();
+    refreshAgents();
+    refreshClaude();
+  }
 
   const runner = () => draft().runner ?? "";
-  const runnerChoices = () => runnerOptions(t(), agents(), runner());
   const runnerPick = () => parseRunnerValue(runner());
   const agentRunner = () => (runnerPick().runner && runnerPick().runner !== "claude_code" ? runnerPick().runner : null);
   const agentName = () => {
@@ -93,14 +109,14 @@ export function CreateBotSheet(props: { onClose: () => void }) {
   ];
 
   const providers = () => runtime.snapshot.providers;
-  // Claude Code's own models, asked for once Claude Agent is picked (the computer's own account: a new Bot has no other yet).
+  // Claude Code's own models, asked for once Claude Agent is picked.
   effect(() => {
     const api = runtime.client;
-    if (runner() === "claude_code") untracked(() => loadClaudeModels(api, null));
+    const dir = draft().agentConfigDir || null;
+    if (runner() === "claude_code") untracked(() => loadClaudeModels(api, dir));
   });
   const endpointModels = () => endpointModelPicker(providers(), t());
   const modelValues = () => pickerValues(endpointModels());
-  const thinkingOptions = () => pinnableThinkingLevels(draft().model, providers());
 
   function onInput(): void {
     errors.set({});
@@ -115,17 +131,41 @@ export function CreateBotSheet(props: { onClose: () => void }) {
     onInput();
   }
 
-  /** Another agent names its models its own way: a model picked for one is not carried to the next. */
-  function onRunnerChange(value: string): void {
-    set({ runner: value, agentModel: undefined });
-    onInput();
-  }
-
-  function onModelChange(value: string): void {
-    const pinned = applyModelPin(value, draft().thinkingLevel ?? "", providers());
-    set({ model: pinned.model, thinkingLevel: pinned.thinkingLevel });
-    onInput();
-  }
+  const tuneSource: BotTuneSource = {
+    get t() {
+      return t();
+    },
+    get bot() {
+      return draftToTuneBot({ ...draft(), agentConfigDir: draft().agentConfigDir ?? "" });
+    },
+    get providers() {
+      return providers();
+    },
+    get agents() {
+      return agents();
+    },
+    get claude() {
+      return claudeStatus();
+    },
+    get client() {
+      return runtime.client;
+    },
+    onpick: (change) => {
+      const next = applyTunePatchToDraft(change);
+      // Leave agentConfigDir unset while default so a Claude-only setup keeps its default account.
+      if (change.agent_config_dir === null && draft().agentConfigDir === undefined) delete next.agentConfigDir;
+      if (Object.keys(next).length > 0) {
+        set(next);
+        onInput();
+      }
+    },
+  };
+  const tuneTree = botTuneTree(tuneSource);
+  const tuneShown = () => botTuneLabels(tuneSource);
+  const hasModelError = () => {
+    const e = errors();
+    return Boolean(e.model || e.thinkingLevel || e.agentModel || e.agentEffort || e.agentConfigDir || e.agentCustomId);
+  };
 
   async function save(): Promise<void> {
     if (saving()) return;
@@ -227,129 +267,99 @@ export function CreateBotSheet(props: { onClose: () => void }) {
         </If>
       </Field>
 
-      <Field label={t().sidebar.botRunner}>
-        <Select testID="bot-runner" ariaLabel={t().sidebar.botRunner} value={runner()} options={runnerChoices()} error={Boolean(errors().agentCustomId)} onChange={onRunnerChange} />
+      <Field label={t().sidebar.botModel}>
+        <TunePicker
+          testID="bot-model"
+          tree={tuneTree}
+          label={t().sidebar.botModel}
+          mark={tuneShown().mark}
+          value={tuneShown().value}
+          level={tuneShown().level}
+          aside={tuneShown().aside}
+          title={tuneShown().title}
+          sheetTitle={t().sidebar.botModel}
+          disabled={false}
+          variant="field"
+          placement="bottom"
+          error={hasModelError()}
+          onOpen={() => {
+            refreshAgents();
+            refreshClaude();
+            if (runner() === "claude_code") untracked(() => loadClaudeModels(runtime.client, draft().agentConfigDir || null));
+          }}
+        />
         <If
-          when={errors().agentCustomId}
+          when={!runner()}
           else={
             <If
-              when={agentRunner()}
-              else={<FieldHint testID="bot-runner-hint">{runner() === "claude_code" ? t().sidebar.botRunnerClaudeCreateHint : t().sidebar.botRunnerAppHint}</FieldHint>}
-            >
-              {(picked) => (
-                <>
-                  <If
-                    when={agentBlocked() === "missing"}
-                    else={
+              when={runner() === "claude_code"}
+              else={
+                <If when={agentRunner()}>
+                  {(picked) => (
+                    <>
                       <If
-                        when={agentBlocked() === "signed_out"}
-                        else={<FieldHint testID="bot-runner-hint">{t().sidebar.botRunnerAgentCreateHint(agentName())}</FieldHint>}
+                        when={errors().agentCustomId}
+                        else={
+                          <If
+                            when={agentBlocked() === "missing"}
+                            else={
+                              <If
+                                when={agentBlocked() === "signed_out"}
+                                else={<FieldHint testID="bot-runner-hint">{t().sidebar.botRunnerAgentCreateHint(agentName())}</FieldHint>}
+                              >
+                                <FieldError testID="runner-signed-out">{t().sidebar.botRunnerAgentSignedOut(agentName(), agentStatus()?.login_command ?? null)}</FieldError>
+                              </If>
+                            }
+                          >
+                            <FieldError testID="runner-missing">{t().sidebar.botRunnerAgentMissing(agentName(), AGENT_KINDS[picked()].command)}</FieldError>
+                          </If>
+                        }
                       >
-                        <FieldError testID="runner-signed-out">{t().sidebar.botRunnerAgentSignedOut(agentName(), agentStatus()?.login_command ?? null)}</FieldError>
+                        <FieldError testID="bot-runner-error">{t().sidebar.botRunnerCustomInvalid}</FieldError>
                       </If>
-                    }
-                  >
-                    <FieldError testID="runner-missing">{t().sidebar.botRunnerAgentMissing(agentName(), AGENT_KINDS[picked()].command)}</FieldError>
-                  </If>
-                  <If when={!AGENT_KINDS[picked()].appTools}>
-                    <FieldHint testID="runner-note">{t().sidebar.botRunnerNoAppTools(agentName())}</FieldHint>
-                  </If>
-                </>
-              )}
-            </If>
-          }
-        >
-          <FieldError testID="bot-runner-error">{t().sidebar.botRunnerCustomInvalid}</FieldError>
-        </If>
-      </Field>
-
-      <If
-        when={!runner()}
-        else={
-          <If
-            when={runner() === "claude_code"}
-            else={
-              <If when={agentRunner()}>
-                {(picked) => (
-                  <Field label={t().sidebar.botAgentModelOf(agentName())}>
-                    <ModelPicker
-                      testID="bot-agent-model"
-                      value={draft().agentModel ?? ""}
-                      data={agentModelPicker(agents(), t(), picked(), runnerPick().customId, draft().agentModel ?? "")}
-                      title={t().sidebar.botAgentModelOf(agentName())}
-                      error={Boolean(errors().agentModel)}
-                      onChange={(agentModel) => (set({ agentModel }), onInput())}
-                    />
-                    <If
-                      when={errors().agentModel}
-                      else={<FieldHint>{t().sidebar.botAgentModelEmptyHint(agentName(), agentStatus()?.default_model ?? null)}</FieldHint>}
-                    >
-                      <FieldError testID="bot-agent-model-error">{t().sidebar.botAgentModelInvalidOf(agentName())}</FieldError>
-                    </If>
-                  </Field>
-                )}
+                      <If when={!AGENT_KINDS[picked()].appTools}>
+                        <FieldHint testID="runner-note">{t().sidebar.botRunnerNoAppTools(agentName())}</FieldHint>
+                      </If>
+                      <If when={errors().agentConfigDir}>
+                        <FieldError>{t().sidebar.botAgentAccountInvalid}</FieldError>
+                      </If>
+                      <If when={errors().agentModel}>
+                        <FieldError testID="bot-agent-model-error">{t().sidebar.botAgentModelInvalidOf(agentName())}</FieldError>
+                      </If>
+                      <If when={errors().agentEffort}>
+                        <FieldError>{t().sidebar.botAgentEffortInvalid}</FieldError>
+                      </If>
+                    </>
+                  )}
+                </If>
+              }
+            >
+              <FieldHint testID="bot-runner-hint">{t().sidebar.botRunnerClaudeCreateHint}</FieldHint>
+              <If when={errors().agentConfigDir}>
+                <FieldError>{t().sidebar.botAgentAccountInvalid}</FieldError>
               </If>
-            }
-          >
-            <Field label={t().sidebar.botAgentModel}>
-              <ModelPicker
-                testID="bot-agent-model"
-                value={draft().agentModel ?? ""}
-                data={claudeModelPicker(t(), draft().agentModel ?? "", claudeModelsOf(null))}
-                title={t().sidebar.botAgentModel}
-                error={Boolean(errors().agentModel)}
-                onChange={(agentModel) => (set({ agentModel }), onInput())}
-              />
               <If when={errors().agentModel}>
                 <FieldError testID="bot-agent-model-error">{t().sidebar.botAgentModelInvalid}</FieldError>
               </If>
-            </Field>
-          </If>
-        }
-      >
-        <Field label={t().sidebar.botModel}>
-          <ModelPicker
-            testID="bot-model"
-            value={draft().model}
-            data={endpointModels()}
-            placeholder={t().sidebar.botModelDefault}
-            title={t().sidebar.botModel}
-            error={Boolean(errors().model)}
-            onChange={onModelChange}
-          />
-          <If
-            when={errors().model}
-            else={
-              <If when={!draft().model}>
-                <FieldHint testID="bot-model-hint">{t().sidebar.botModelAutoHint}</FieldHint>
+              <If when={errors().agentEffort}>
+                <FieldError>{t().sidebar.botAgentEffortInvalid}</FieldError>
               </If>
-            }
-          >
+            </If>
+          }
+        >
+          <If when={errors().model}>
             <FieldError testID="bot-model-error">{t().sidebar.botModelInvalid}</FieldError>
           </If>
-        </Field>
-        <If when={draft().model}>
-          <Field label={t().sidebar.botThinking}>
-            <View role="radiogroup" accessibilityLabel={t().sidebar.botThinking} testID="bot-thinking" class="flex-row flex-wrap gap-[6px]">
-              <Each of={thinkingOptions()} key={(level) => level}>
-                {(level) => (
-                  <Chip
-                    role="radio"
-                    testID={`bot-thinking-${level()}`}
-                    label={thinkingLevelLabel(t().sidebar.thinkingLevels, level())}
-                    active={draft().thinkingLevel === level()}
-                    onPress={() => (set({ thinkingLevel: level() }), onInput())}
-                  />
-                )}
-              </Each>
-            </View>
-            <FieldHint>{t().sidebar.botThinkingHint}</FieldHint>
-            <If when={errors().thinkingLevel}>
-              <FieldError testID="bot-thinking-error">{t().sidebar.botThinkingInvalid}</FieldError>
+          <If when={errors().thinkingLevel}>
+            <FieldError testID="bot-thinking-error">{t().sidebar.botThinkingInvalid}</FieldError>
+          </If>
+          <If when={!errors().model && !errors().thinkingLevel}>
+            <If when={!draft().model} else={<FieldHint testID="bot-runner-hint">{t().sidebar.botRunnerAppHint}</FieldHint>}>
+              <FieldHint testID="bot-model-hint">{t().sidebar.botModelAutoHint}</FieldHint>
             </If>
-          </Field>
+          </If>
         </If>
-      </If>
+      </Field>
 
       <If when={playbooks.list}>
         <View testID="bot-engine-field">

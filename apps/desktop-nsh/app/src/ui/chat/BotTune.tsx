@@ -79,6 +79,7 @@ export function BotTune(props: {
       title={shown().title}
       sheetTitle={props.bot.name}
       disabled={props.disabled}
+      cascade="auto"
       onOpen={() => untracked(askOptions)}
       bare={props.bare}
       onHandle={props.onHandle ? (handle) => props.onHandle?.(handle && { open: handle.open, shown: () => shown() }) : undefined}
