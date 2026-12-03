@@ -78,6 +78,7 @@ test("a confirmation keeps its box with the caller and holds while it runs", asy
   await app.waitFor("id:open-danger", { timeout: 10_000 });
   await app.press("id:open-danger");
   await app.waitFor("text:删除这个小组？");
+  expect(app.shows("id:danger-target >> text:产品评审群")).toBe(true);
   await app.press("id:danger-option");
   await app.waitUntil(() => app.texts().includes("option:on"));
   await app.press("id:danger-confirm");

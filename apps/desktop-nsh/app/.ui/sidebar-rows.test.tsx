@@ -134,6 +134,7 @@ test("delete asks first: cancel keeps the conversation, confirm removes it", asy
   await app.rightClick(`id:session-${id}`);
   await app.press("id:session-menu-delete");
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target")).toBe(true);
   await app.press("id:danger-cancel");
   await app.waitFor("id:danger-dialog", { state: "gone" });
   expect((await server(app)).some((s) => s[0] === id)).toBe(true);
@@ -151,6 +152,7 @@ test("clear history asks first too", async () => {
   await app.rightClick(`id:session-${id}`);
   await app.press("id:session-menu-clear");
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target")).toBe(true);
   await app.press("id:danger-cancel");
   await app.waitFor("id:danger-dialog", { state: "gone" });
   await app.press("id:drop-made");

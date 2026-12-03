@@ -6,7 +6,7 @@
  */
 import { host, List, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import type { Bot, ProjectAgent, SessionSummary } from "@real-bot/protocol";
-import { dangerCopy, type DangerKind } from "../src/m/overlays/danger-confirm";
+import { dangerCopy, dangerTarget, type DangerKind } from "../src/m/overlays/danger-confirm";
 import { formatListTime, listTimeSource } from "../src/m/sidebar/list-time";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
 import { plainPreview } from "../src/m/sidebar/preview-text";
@@ -360,7 +360,20 @@ export default function SidebarRows() {
       <If when={danger()}>
         {(d) => (
           <DangerDialog
-            copy={dangerCopy(d().kind, copy())}
+            copy={dangerCopy(
+              d().kind,
+              copy(),
+              dangerTarget(
+                d().kind === "bot" ? { kind: "bot", botId: d().id } : { kind: d().kind, sessionId: d().id },
+                {
+                  selectedId: runtime.selectedId,
+                  sessions: new Map(runtime.snapshot.sessions.map((s) => [s.id, s] as const)),
+                  bots: botsById(),
+                  titleOf,
+                  projectAgentName: (agent) => copy().project.agentNames[agent],
+                },
+              ),
+            )}
             busy={d().busy}
             optionChecked={eraseOption()}
             onOptionChange={(v) => eraseOption.set(v)}

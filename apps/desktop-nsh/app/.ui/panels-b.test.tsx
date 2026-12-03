@@ -235,6 +235,7 @@ test("a routine is edited under its own row, paused from its switch and deleted 
   // Delete: cancel first, then confirm.
   await app.press("label:删除日程: 巡检二");
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target >> text:巡检二")).toBe(true);
   await app.press("id:danger-cancel");
   await app.waitFor("id:danger-dialog", { state: "gone" });
   expect((await routinesNow(app)).length).toBe(1);
@@ -340,6 +341,7 @@ test("deleting a memory asks first, from the row and from the editor", async () 
   await app.waitFor("id:memory-delete-fake-5", { timeout: 10_000 });
   await app.press("id:memory-delete-fake-5");
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target >> text:记忆 5")).toBe(true);
   await app.press("id:danger-cancel");
   await app.waitFor("id:danger-dialog", { state: "gone" });
   expect(app.shows("id:memory-row-fake-5")).toBe(true);
@@ -352,6 +354,7 @@ test("deleting a memory asks first, from the row and from the editor", async () 
   await app.press("id:memory-page-delete");
   await app.waitFor("id:memory-editor", { state: "gone" });
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target >> text:回复偏好")).toBe(true);
   await app.press("id:danger-confirm");
   await app.waitFor("id:memory-row-fake-1", { state: "gone", timeout: 10_000 });
 });

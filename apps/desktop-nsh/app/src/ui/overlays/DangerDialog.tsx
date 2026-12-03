@@ -4,12 +4,13 @@
  * While `busy` the button says `copy.busy` and turns, and nothing closes the dialog: deleting a
  * group can take seconds, and the wait must not look like a press that did nothing.
  */
-import { Text } from "nsh";
+import { Text, View } from "nsh";
+import type { DangerCopy } from "../../m/overlays/danger-confirm.ts";
 import { Checkbox } from "../Checkbox";
 import { copy as appCopy } from "../../runtime";
 import { Modal, ModalAction, narrowWindow } from "../Modal";
 
-export type DangerCopy = { title: string; body: string; confirm: string; cancel: string; option?: string; busy?: string };
+export type { DangerCopy };
 
 export function DangerDialog(props: {
   copy: DangerCopy;
@@ -41,6 +42,23 @@ export function DangerDialog(props: {
         </>
       }
     >
+      <If when={props.copy.target}>
+        {(target: () => string) => (
+          <View
+            testID="danger-target"
+            class="px-3 py-[9px] rounded-(--radius-control) border border-line bg-sidebar-bg gap-[2px]"
+          >
+            <Text class="text-[13px] font-semibold leading-[1.4] text-ink line-clamp-2">{target()}</Text>
+            <If when={props.copy.targetDetail}>
+              {(detail: () => string) => (
+                <Text testID="danger-target-detail" class="text-[12px] leading-[1.35] text-ink-muted line-clamp-1">
+                  {detail()}
+                </Text>
+              )}
+            </If>
+          </View>
+        )}
+      </If>
       <Text class="text-[14px] leading-[1.55] text-ink-secondary">{props.copy.body}</Text>
       <If when={props.copy.option}>
         {(option: () => string) => (

@@ -596,7 +596,7 @@ export function RoutineCard(props: { bot: Bot; onApi?: (api: RoutineCardApi) => 
         {(row) => (
           <DangerDialog
             busy={busy()}
-            copy={{ title: t().routines.remove, body: `${row().title} — ${t().routines.deleteBody}`, confirm: t().routines.confirm, cancel: t().routines.cancel }}
+            copy={{ title: t().routines.remove, target: row().title, body: t().routines.deleteBody, confirm: t().routines.confirm, cancel: t().routines.cancel }}
             onDismiss={() => {
               if (!busy()) deleting.set(null);
             }}

@@ -81,6 +81,8 @@ test("provider settings chrome lives on settings.*", () => {
   expect(COPY.en.settings.providerSetDefault).toBe("Set as default");
   expect(COPY.zh.settings.providerDelete).toBe("删除");
   expect(COPY.en.settings.providerDelete).toBe("Delete");
+  expect(COPY.zh.settings.providerDeleteTitle).toBe("删除端点");
+  expect(COPY.en.settings.providerDeleteTitle).toBe("Delete endpoint");
   expect(COPY.zh.settings.providerDeleteBody).toBe(
     "删除后，钉了这个端点的 Bot 会改回空钉。若删的是默认端点，默认会换成剩下的第一个。",
   );
@@ -199,6 +201,8 @@ test("profile / archive / delete chrome is the locked 43 sentences on top, strea
   expect(COPY.en.sidebar.restoreBody).toBe("Put this bot back on the roster.");
   expect(COPY.zh.sidebar.delete).toBe("删除");
   expect(COPY.en.sidebar.delete).toBe("Delete");
+  expect(COPY.zh.sidebar.deleteTitle).toBe("删除 Bot");
+  expect(COPY.en.sidebar.deleteTitle).toBe("Delete bot");
   expect(COPY.zh.sidebar.deleteBody).toBe(
     "删除后，这个 Bot 从名册去掉。会话还在，标题会变成「已删除」。工作区文件不动。",
   );

@@ -94,7 +94,7 @@ export default function PanelsB() {
     return b ? (runtime.snapshot.sessions.find((s) => classifySession(s) === "you-bot" && presentBotIds(s).includes(b.id)) ?? null) : null;
   });
   const log = signal("—");
-  const danger = signal<{ kind: string; run: (isCurrent: () => boolean) => Promise<void> } | null>(null);
+  const danger = signal<{ kind: string; run: (isCurrent: () => boolean) => Promise<void>; target?: string } | null>(null);
   const memoryApi = signal<MemoryCardApi | null>(null);
   const routineApi = signal<RoutineCardApi | null>(null);
   const apiLog = signal("");
@@ -221,7 +221,7 @@ export default function PanelsB() {
     autosave.schedule(() => void saveProfile(), delay);
   };
 
-  const openDanger = (kind: "skill" | "memory", run: (isCurrent: () => boolean) => Promise<void>) => danger.set({ kind, run });
+  const openDanger = (kind: "skill" | "memory", run: (isCurrent: () => boolean) => Promise<void>, target?: string) => danger.set({ kind, run, target });
   const clearDanger = () => danger.set(null);
 
   return (
@@ -296,7 +296,7 @@ export default function PanelsB() {
       <If when={danger()}>
         {(pending) => (
           <DangerDialog
-            copy={{ title: copy().sidebar.memoryDelete, body: copy().sidebar.memoryDeleteBody, confirm: copy().sidebar.memoryConfirmDelete, cancel: copy().sidebar.memoryCancel }}
+            copy={{ title: copy().sidebar.memoryDelete, target: pending().target, body: copy().sidebar.memoryDeleteBody, confirm: copy().sidebar.memoryConfirmDelete, cancel: copy().sidebar.memoryCancel }}
             onDismiss={() => danger.set(null)}
             onConfirm={() => {
               const run = pending().run;

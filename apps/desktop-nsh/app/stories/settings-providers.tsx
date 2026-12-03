@@ -1,7 +1,7 @@
 /** The model providers page with its editor flyout and delete confirmation, and the MCP servers page. */
 import { Scroll, signal, Text, View } from "nsh";
 import { copy, runtime } from "../src/runtime";
-import { dangerCopy } from "../src/m/overlays/danger-confirm.ts";
+import { dangerCopy, dangerTarget } from "../src/m/overlays/danger-confirm.ts";
 import { ProviderEditorController } from "../src/m/settings/provider-editor.svelte.ts";
 import type { ProviderEditorState } from "../src/m/settings/provider-form.ts";
 import { DangerDialog } from "../src/ui/overlays/DangerDialog";
@@ -122,12 +122,27 @@ export default function SettingsProviders() {
         measure={(target, model) => runtime.speedTest(target, model)}
       />
       <If when={deleting()}>
-        <DangerDialog
-          copy={dangerCopy("provider", copy())}
-          busy={deleteBusy()}
-          onDismiss={() => deleting.set(null)}
-          onConfirm={() => void confirmDelete()}
-        />
+        {(id) => (
+          <DangerDialog
+            copy={dangerCopy(
+              "provider",
+              copy(),
+              dangerTarget(
+                { kind: "provider", providerId: id() },
+                {
+                  selectedId: null,
+                  sessions: new Map(),
+                  bots: new Map(),
+                  providers: new Map(runtime.snapshot.providers.map((p) => [p.id, p] as const)),
+                  titleOf: () => "",
+                },
+              ),
+            )}
+            busy={deleteBusy()}
+            onDismiss={() => deleting.set(null)}
+            onConfirm={() => void confirmDelete()}
+          />
+        )}
       </If>
     </Scroll>
   );

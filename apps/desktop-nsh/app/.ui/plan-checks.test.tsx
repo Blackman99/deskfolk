@@ -49,6 +49,7 @@ test("removing a check asks first; cancelling keeps it, confirming deletes it", 
   await app.press("id:check-c-pass >> id:check-pill");
   await app.press("id:check-c-pass >> id:check-remove");
   await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target")).toBe(true);
   await app.press("id:danger-cancel");
   await app.waitFor("id:danger-dialog", { state: "gone" });
   expect(app.shows("id:check-c-pass")).toBe(true);

@@ -41,6 +41,7 @@ export const zh = {
   providerEdit: "编辑端点",
   providerEmpty: "还没有模型端点。",
   providerDelete: "删除",
+  providerDeleteTitle: "删除端点",
   providerDeleteBody: "删除后，钉了这个端点的 Bot 会改回空钉。若删的是默认端点，默认会换成剩下的第一个。",
   providerConfirmDelete: "确认删除",
   providerCancel: "取消",
@@ -306,6 +307,7 @@ export const en: CopyShape<typeof zh> = {
   providerEdit: "Edit endpoint",
   providerEmpty: "No model endpoints yet.",
   providerDelete: "Delete",
+  providerDeleteTitle: "Delete endpoint",
   providerDeleteBody:
     "Bots pinned to this endpoint revert to an empty pin. If this is the default, the first remaining endpoint becomes default.",
   providerConfirmDelete: "Confirm delete",

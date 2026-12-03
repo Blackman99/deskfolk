@@ -1,4 +1,6 @@
+import type { Bot, ProjectAgent, Provider, SessionSummary } from "@real-bot/protocol";
 import type { Copy } from "../copy.ts";
+import { projectAgentOf, projectDirLabel } from "../sidebar/project-groups.ts";
 
 /** Async dialog work may update its caller only while this exact confirmation is current. */
 export type DangerAction = (isCurrent: () => boolean) => Promise<void>;
@@ -15,6 +17,15 @@ export type DangerConfirmState = {
   botId?: string;
   providerId?: string;
   source?: DangerSource;
+  /** What is about to be deleted when no top-level snapshot id resolves it (skill, memory). */
+  target?: string;
+};
+
+export type DangerTarget = {
+  /** What is about to be deleted or cleared (name, title, subject, or summary). */
+  target?: string;
+  /** Optional second line under `target` (e.g. a project's folder, an endpoint's URL). */
+  targetDetail?: string;
 };
 
 export type DangerCopy = {
@@ -22,6 +33,10 @@ export type DangerCopy = {
   body: string;
   confirm: string;
   cancel: string;
+  /** What is about to be deleted or cleared, shown prominently above the body. */
+  target?: string;
+  /** Optional secondary context under `target`. */
+  targetDetail?: string;
   /**
    * A box to tick before confirming, off by default. Clearing a history or deleting a group keeps
    * what you said there (ADR 0040); this is where you ask for it to be erased as well.
@@ -75,15 +90,79 @@ export function visibleDangerKind(
   return confirm.kind;
 }
 
-export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
+function cleanTarget(target?: string, targetDetail?: string): DangerTarget | undefined {
+  const cleanName = target?.trim() || undefined;
+  const cleanDetail = targetDetail?.trim() || undefined;
+  if (!cleanName && !cleanDetail) return undefined;
+  return {
+    ...(cleanName ? { target: cleanName } : {}),
+    ...(cleanDetail ? { targetDetail: cleanDetail } : {}),
+  };
+}
+
+function projectSessionDetail(
+  session: SessionSummary,
+  projectAgentName?: (agent: ProjectAgent) => string,
+): string | undefined {
+  if (session.kind !== "project") return undefined;
+  const agent = projectAgentName?.(projectAgentOf(session));
+  const dir = session.project_dir ? projectDirLabel(session.project_dir) : undefined;
+  const detail = [agent, dir].filter(Boolean).join(" · ");
+  return detail || undefined;
+}
+
+/**
+ * Resolves what the confirmation dialog is about to delete or clear, so the user always sees the
+ * exact Bot, conversation, skill, memory, or endpoint before confirming.
+ */
+export function dangerTarget(
+  confirm: DangerConfirmState | null,
+  ctx: {
+    selectedId: string | null;
+    sessions: ReadonlyMap<string, SessionSummary>;
+    bots: ReadonlyMap<string, Pick<Bot, "name">>;
+    providers?: ReadonlyMap<string, Pick<Provider, "name" | "base_url">>;
+    titleOf: (session: SessionSummary) => string;
+    projectAgentName?: (agent: ProjectAgent) => string;
+  },
+): DangerTarget | undefined {
+  if (!confirm) return undefined;
+  switch (confirm.kind) {
+    case "bot": {
+      const bot = confirm.botId ? ctx.bots.get(confirm.botId) : undefined;
+      return cleanTarget(bot?.name ?? confirm.target);
+    }
+    case "group":
+    case "project":
+    case "history": {
+      const id = confirm.sessionId ?? ctx.selectedId;
+      const session = id ? ctx.sessions.get(id) : undefined;
+      if (!session) return cleanTarget(confirm.target);
+      return cleanTarget(ctx.titleOf(session), projectSessionDetail(session, ctx.projectAgentName));
+    }
+    case "provider": {
+      const provider = confirm.providerId ? ctx.providers?.get(confirm.providerId) : undefined;
+      const name = provider?.name?.trim() || undefined;
+      const url = provider?.base_url?.trim() || undefined;
+      return cleanTarget(name ?? url ?? confirm.target, name && url ? url : undefined);
+    }
+    case "skill":
+    case "memory":
+      return cleanTarget(confirm.target);
+  }
+}
+
+export function dangerCopy(kind: DangerKind, t: Copy, target?: DangerTarget): DangerCopy {
+  const extra = cleanTarget(target?.target, target?.targetDetail);
   switch (kind) {
     case "bot":
       return {
-        title: t.sidebar.delete,
+        title: t.sidebar.deleteTitle,
         body: t.sidebar.deleteBody,
         confirm: t.sidebar.confirmDelete,
         cancel: t.sidebar.cancel,
         busy: t.common.deleting,
+        ...extra,
       };
     case "group":
       return {
@@ -93,6 +172,7 @@ export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
         cancel: t.detail.cancel,
         busy: t.common.deleting,
         option: t.detail.eraseQuotes,
+        ...extra,
       };
     case "project":
       return {
@@ -101,6 +181,7 @@ export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
         confirm: t.project.confirmDelete,
         cancel: t.detail.cancel,
         busy: t.common.deleting,
+        ...extra,
       };
     case "history":
       return {
@@ -110,6 +191,7 @@ export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
         cancel: t.detail.cancel,
         busy: t.common.clearing,
         option: t.detail.eraseQuotes,
+        ...extra,
       };
     case "skill":
       return {
@@ -118,6 +200,7 @@ export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
         confirm: t.sidebar.skillConfirmDelete,
         cancel: t.sidebar.skillCancel,
         busy: t.common.deleting,
+        ...extra,
       };
     case "memory":
       return {
@@ -126,14 +209,16 @@ export function dangerCopy(kind: DangerKind, t: Copy): DangerCopy {
         confirm: t.sidebar.memoryConfirmDelete,
         cancel: t.sidebar.memoryCancel,
         busy: t.common.deleting,
+        ...extra,
       };
     case "provider":
       return {
-        title: t.settings.providerDelete,
+        title: t.settings.providerDeleteTitle,
         body: t.settings.providerDeleteBody,
         confirm: t.settings.providerConfirmDelete,
         cancel: t.settings.providerCancel,
         busy: t.common.deleting,
+        ...extra,
       };
   }
 }

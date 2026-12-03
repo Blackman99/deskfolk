@@ -316,6 +316,7 @@ test("deleting asks first; cancel keeps the endpoint, confirm takes it off the l
     await app.waitFor("id:provider-editor", { state: "gone" });
     await app.press(`id:provider-delete-${id}`);
     await app.waitFor("id:danger-dialog");
+    expect(app.shows("id:danger-target >> text:T-delete")).toBe(true);
     await app.press("id:danger-cancel");
     await app.waitFor("id:danger-dialog", { state: "gone" });
     expect(await idOf(api, "T-delete")).toBe(id);
@@ -489,6 +490,8 @@ test("MCP: an HTTP server asks for an address, search narrows the list, the swit
     await app.waitFor("id:mcp-delete");
     await app.press("id:mcp-delete");
     await app.waitFor("id:danger-confirm");
+    expect(app.shows("id:danger-target >> text:T-web")).toBe(true);
+    expect(app.shows("id:danger-target >> text:http://127.0.0.1:9/mcp")).toBe(true);
     await app.press("id:danger-confirm");
     await app.waitFor("id:mcp-editor", { state: "gone", timeout: 15_000 });
     expect((await api()).mcp.find((row) => row.name === "T-web")).toBeUndefined();

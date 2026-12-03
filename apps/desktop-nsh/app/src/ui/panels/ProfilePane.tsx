@@ -94,7 +94,7 @@ export function ProfilePane(props: {
   mobileDetail?: boolean;
   onMobileDetailChange?: (open: boolean) => void;
   initialTab?: BotTab;
-  openDangerConfirm: (kind: "skill" | "memory", run: DangerAction) => void;
+  openDangerConfirm: (kind: "skill" | "memory", run: DangerAction, target?: string) => void;
   clearDanger: (kind: "skill" | "memory") => void;
   onDeleteBot: () => void;
   onClearHistory: () => void;
@@ -297,7 +297,8 @@ export function ProfilePane(props: {
   }
 
   function openDeleteSkillConfirm(id: string): void {
-    props.openDangerConfirm("skill", (isCurrent) => deleteSkillRow(id, isCurrent));
+    const name = snapshot().skills.find((skill) => skill.id === id)?.name;
+    props.openDangerConfirm("skill", (isCurrent) => deleteSkillRow(id, isCurrent), name);
   }
 
   async function deleteSkillRow(skillId: string, isCurrent: () => boolean): Promise<void> {

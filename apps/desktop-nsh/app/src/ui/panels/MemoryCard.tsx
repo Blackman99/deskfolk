@@ -59,7 +59,7 @@ function CardHeader(props: { label: string; required?: boolean; children?: impor
 
 export function MemoryCard(props: {
   bot: Bot;
-  openDangerConfirm: (kind: "skill" | "memory", run: DangerAction) => void;
+  openDangerConfirm: (kind: "skill" | "memory", run: DangerAction, target?: string) => void;
   clearDanger: (kind: "memory") => void;
   onApi?: (api: MemoryCardApi) => void;
   /** Edge to edge, with no gutter round it (ProfilePane on a wider window). */
@@ -137,10 +137,14 @@ export function MemoryCard(props: {
   }
 
   function confirmDelete(memory: Memory): void {
-    props.openDangerConfirm("memory", async (isCurrent) => {
-      await runtime.deleteMemory(memory.id);
-      if (isCurrent()) props.clearDanger("memory");
-    });
+    props.openDangerConfirm(
+      "memory",
+      async (isCurrent) => {
+        await runtime.deleteMemory(memory.id);
+        if (isCurrent()) props.clearDanger("memory");
+      },
+      memory.subject,
+    );
   }
 
   const setEnabled = (memory: Memory, enabled: boolean) => void runtime.patchMemory(memory.id, { enabled });

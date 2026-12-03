@@ -120,7 +120,7 @@ export default function Shared() {
       </If>
       <If when={danger()}>
         <DangerDialog
-          copy={{ title: "删除这个小组？", body: "消息会一起删除，无法恢复。", confirm: "删除", cancel: "取消", option: "同时删除文件", busy: "正在删除…" }}
+          copy={{ title: "删除这个小组？", target: "产品评审群", body: "消息会一起删除，无法恢复。", confirm: "删除", cancel: "取消", option: "同时删除文件", busy: "正在删除…" }}
           busy={busy()}
           optionChecked={option()}
           onOptionChange={(v) => option.set(v)}

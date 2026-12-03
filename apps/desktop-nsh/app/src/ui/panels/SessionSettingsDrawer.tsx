@@ -79,7 +79,7 @@ export function SessionSettingsDrawer(props: SessionSettingsDrawerProps) {
           onProfileFailedChange={props.onProfileFailedChange}
           mobileDetail={props.paneMobileDetail}
           onMobileDetailChange={props.onPaneMobileDetailChange}
-          openDangerConfirm={(kind2, run) => (props.danger.dangerConfirm = { kind: kind2, run, source: "drawer" })}
+          openDangerConfirm={(kind2, run, target) => (props.danger.dangerConfirm = { kind: kind2, run, source: "drawer", target })}
           clearDanger={(kind2) => props.danger.clearDanger(kind2)}
           onDeleteBot={props2.onDeleteBot}
           onClearHistory={props2.onClearHistory}

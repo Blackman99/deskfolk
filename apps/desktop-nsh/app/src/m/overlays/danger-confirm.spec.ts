@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import type { SessionSummary } from "@real-bot/protocol";
 import { copyFor } from "../copy.ts";
 import {
   dangerCopy,
+  dangerTarget,
   shouldDropConfirm,
   visibleDangerKind,
   type DangerConfirmState,
@@ -115,4 +117,66 @@ test("a project session's delete confirm has its own words and stays bound to th
   expect(visibleDangerKind({ kind: "project", sessionId: "g1", source: "menu" }, { selectedId: null, sessions, botIds: new Set() })).toBeNull();
   const t = copyFor("zh");
   expect(dangerCopy("project", t).title).toBe(t.project.deleteTitle);
+});
+
+test("dangerTarget names what is about to be deleted or cleared for every kind", () => {
+  const t = copyFor("zh");
+  const sessionRow = (partial: Pick<SessionSummary, "id" | "kind" | "name"> & Partial<SessionSummary>): SessionSummary => ({
+    origin_session_id: null,
+    origin_message_id: null,
+    created_at: "2026-10-01T00:00:00.000Z",
+    updated_at: "2026-10-01T00:00:00.000Z",
+    participants: [],
+    ...partial,
+  });
+  const grp = sessionRow({ id: "g1", kind: "group", name: "产品评审群" });
+  const dm = sessionRow({ id: "d1", kind: "direct", name: null });
+  const proj = sessionRow({ id: "p1", kind: "project", name: "修复登录超时", project_dir: "/work/real-bot", project_agent: "codex" });
+  const targetCtx = {
+    selectedId: "d1" as string | null,
+    sessions: new Map([
+      [grp.id, grp],
+      [dm.id, dm],
+      [proj.id, proj],
+    ]),
+    bots: new Map([["writer", { name: "Writer" }]]),
+    providers: new Map([
+      ["prov-1", { name: "OpenAI", base_url: "https://api.openai.com/v1" }],
+      ["prov-2", { name: "本地端点", base_url: null }],
+    ]),
+    titleOf: (s: SessionSummary) => (s.id === "d1" ? "Writer" : (s.name ?? "新会话")),
+    projectAgentName: (agent: keyof typeof t.project.agentNames) => t.project.agentNames[agent],
+  };
+
+  expect(dangerTarget({ kind: "bot", botId: "writer" }, targetCtx)).toEqual({ target: "Writer" });
+  expect(dangerTarget({ kind: "group", sessionId: "g1" }, targetCtx)).toEqual({ target: "产品评审群" });
+  expect(dangerTarget({ kind: "project", sessionId: "p1" }, targetCtx)).toEqual({
+    target: "修复登录超时",
+    targetDetail: "Codex · real-bot",
+  });
+  expect(dangerTarget({ kind: "history" }, targetCtx)).toEqual({ target: "Writer" });
+  expect(dangerTarget({ kind: "history", sessionId: "g1" }, targetCtx)).toEqual({ target: "产品评审群" });
+  expect(dangerTarget({ kind: "provider", providerId: "prov-1" }, targetCtx)).toEqual({
+    target: "OpenAI",
+    targetDetail: "https://api.openai.com/v1",
+  });
+  expect(dangerTarget({ kind: "provider", providerId: "prov-2" }, targetCtx)).toEqual({ target: "本地端点" });
+  expect(dangerTarget({ kind: "skill", target: "代码评审" }, targetCtx)).toEqual({ target: "代码评审" });
+  expect(dangerTarget({ kind: "memory", target: "回复偏好" }, targetCtx)).toEqual({ target: "回复偏好" });
+  expect(dangerTarget(null, targetCtx)).toBeUndefined();
+});
+
+test("dangerCopy includes target details and uses specific titles for bot and provider deletes", () => {
+  for (const locale of ["zh", "en"] as const) {
+    const t = copyFor(locale);
+    const botCopy = dangerCopy("bot", t, { target: "Writer" });
+    expect(botCopy.title).toBe(t.sidebar.deleteTitle);
+    expect(botCopy.target).toBe("Writer");
+    expect(botCopy.targetDetail).toBeUndefined();
+
+    const providerCopy = dangerCopy("provider", t, { target: "OpenAI", targetDetail: "https://api.openai.com/v1" });
+    expect(providerCopy.title).toBe(t.settings.providerDeleteTitle);
+    expect(providerCopy.target).toBe("OpenAI");
+    expect(providerCopy.targetDetail).toBe("https://api.openai.com/v1");
+  }
 });

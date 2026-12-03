@@ -15,7 +15,7 @@
 import type { AgentsStatusResponse, ClaudeCodeStatus, ModelLadderRung, Provider } from "@real-bot/protocol";
 import { cleanup as onCleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { copy, runtime } from "../src/runtime";
-import { dangerCopy } from "../src/m/overlays/danger-confirm.ts";
+import { dangerCopy, dangerTarget } from "../src/m/overlays/danger-confirm.ts";
 import type { ProviderEditorState } from "../src/m/settings/provider-form.ts";
 import { ModelLadder, type ModelLadderApi } from "../src/m/settings/model-ladder.svelte.ts";
 import { builtinModelsOf } from "../src/m/settings/builtin-models.ts";
@@ -236,7 +236,20 @@ export default function SettingsRouting() {
       <If when={deleting()}>
         {(id) => (
           <DangerDialog
-            copy={dangerCopy("provider", copy())}
+            copy={dangerCopy(
+              "provider",
+              copy(),
+              dangerTarget(
+                { kind: "provider", providerId: id() },
+                {
+                  selectedId: null,
+                  sessions: new Map(),
+                  bots: new Map(),
+                  providers: new Map(runtime.snapshot.providers.map((p) => [p.id, p] as const)),
+                  titleOf: () => "",
+                },
+              ),
+            )}
             onDismiss={() => deleting.set(null)}
             onConfirm={() => {
               void runtime.deleteProvider(id());

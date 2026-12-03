@@ -14,7 +14,7 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { FILE_DROP_SESSION_ID, type Bot, type SearchHit, type SessionSummary } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
-import { dangerCopy, shouldDropConfirm } from "../../m/overlays/danger-confirm.ts";
+import { dangerCopy, dangerTarget, shouldDropConfirm } from "../../m/overlays/danger-confirm.ts";
 import { ShellDangerConfirm } from "../../m/overlays/danger-confirm.svelte.ts";
 import { ShellArtifact } from "../../m/overlays/shell-artifact.svelte.ts";
 import { ShellSessionMenu } from "../../m/sidebar/session-menu-actions.svelte.ts";
@@ -72,6 +72,7 @@ export function createShellState() {
   const snapshot = () => runtime.snapshot;
   const t = () => copy();
   const botsById = computed(() => new Map(snapshot().bots.map((b) => [b.id, b] as const)));
+  const providersById = computed(() => new Map(snapshot().providers.map((p) => [p.id, p] as const)));
   const visibleBots = computed(() => snapshot().bots.filter((b) => !b.archived_at));
   const sessionsById = computed(() => new Map(snapshot().sessions.map((s) => [s.id, s] as const)));
   const rosterLabels = () => ({ deleted: t().top.deleted, archived: t().top.archived, fileDrop: t().sidebar.fileDrop, projectUntitled: t().project.untitled });
@@ -280,7 +281,19 @@ export function createShellState() {
     setSaveFailed: (value) => saveFailed.set(value),
     closeNestedProfile,
   });
-  const dangerConfirmCopy = () => (danger.dangerConfirmKind ? dangerCopy(danger.dangerConfirmKind, t()) : null);
+  const dangerConfirmCopy = () => {
+    const kind = danger.dangerConfirmKind;
+    if (!kind) return null;
+    const target = dangerTarget(danger.dangerConfirm, {
+      selectedId: selected()?.id ?? null,
+      sessions: sessionsById(),
+      bots: botsById(),
+      providers: providersById(),
+      titleOf,
+      projectAgentName: (agent) => t().project.agentNames[agent],
+    });
+    return dangerCopy(kind, t(), target);
+  };
 
   function openProfile(botId: string, sessionId?: string): void {
     if (!botsById().has(botId)) return;

@@ -33,6 +33,8 @@ export type DangerConfirm = {
   providerId?: string;
   /** Drawer/settings confirms go when that surface closes. A sidebar menu confirm does not. */
   source?: DangerSource;
+  /** What is about to be deleted when no top-level snapshot id resolves it (skill, memory). */
+  target?: string;
   /**
    * A group / history confirm's box to erase what you said there as well (ADR 0040), off until you
    * tick it. Read when the confirm runs, not when it opens.

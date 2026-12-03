@@ -268,6 +268,7 @@ export function AcceptanceCheckRow(props: {
           busy={removing()}
           copy={{
             title: t().confirmRemoveTitle,
+            target: describeCheck(props.check, copy()),
             body: t().confirmRemoveBody,
             confirm: t().confirmRemove,
             cancel: copy().plan.cancel,

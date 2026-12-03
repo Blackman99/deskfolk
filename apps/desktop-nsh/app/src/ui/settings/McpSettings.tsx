@@ -517,19 +517,26 @@ export function McpSettings(props: { closeSettings?: () => void; registerBack?: 
           </If>
         </Modal>
       </If>
-      <If when={confirmDelete() && editing()}>
-        <DangerDialog
-          copy={{
-            title: t().mcpDeleteTitle,
-            body: t().mcpDeleteBody,
-            confirm: t().mcpConfirmDelete,
-            cancel: t().mcpCancel,
-            busy: copy().common.deleting,
-          }}
-          busy={busy()}
-          onDismiss={() => confirmDelete.set(false)}
-          onConfirm={() => void removeServer()}
-        />
+      <If when={confirmDelete() ? editing() : null}>
+        {(server) => (
+          <DangerDialog
+            copy={{
+              title: t().mcpDeleteTitle,
+              target: server().name,
+              targetDetail:
+                server().transport === "http"
+                  ? (server().url || undefined)
+                  : ([server().command, ...server().args].filter(Boolean).join(" ") || undefined),
+              body: t().mcpDeleteBody,
+              confirm: t().mcpConfirmDelete,
+              cancel: t().mcpCancel,
+              busy: copy().common.deleting,
+            }}
+            busy={busy()}
+            onDismiss={() => confirmDelete.set(false)}
+            onConfirm={() => void removeServer()}
+          />
+        )}
       </If>
     </View>
   );
