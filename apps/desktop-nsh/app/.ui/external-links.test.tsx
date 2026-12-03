@@ -68,6 +68,20 @@ test("conversation external links carry the icon, open in WebView by default, an
   await app.waitFor("id:web-pane-empty", { state: "gone", timeout: 10_000 });
   expect(app.value(blankAddr)).toContain("https://example.net/start");
 
+  // Edit the address bar without submitting, switch to the chat tab in the same pane, and switch
+  // back: the WebView pane stays mounted (hidden while inactive) so its in-memory state survives.
+  await app.type(blankAddr, "/unsaved-draft");
+  expect(app.value(blankAddr)).toContain("https://example.net/start/unsaved-draft");
+  expect(app.count("id:web-pane-address")).toBe(2);
+
+  await app.press("role:tab >> nth=0");
+  await app.waitFor("id:composer-input", { timeout: 10_000 });
+  expect(app.count("id:web-pane-address")).toBe(1);
+
+  await app.press("role:tab >> nth=1");
+  await app.waitUntil(() => app.count("id:web-pane-address") === 2, { timeout: 10_000 });
+  expect(app.value(blankAddr)).toContain("https://example.net/start/unsaved-draft");
+
   // Sidebar Tools also opens a fresh blank WebView tab on desktop.
   await app.press("工具");
   await app.waitFor("id:tools-web", { timeout: 5_000 });

@@ -1,0 +1,75 @@
+import { describe, expect, test } from "bun:test";
+import type { LeafNode, WorkbenchTab } from "../../m/workbench/layout-types.ts";
+import { CHAT_BODY, activeBodyKey, leafBodyKeys, syncKeptWebTabs } from "./leaf-bodies.ts";
+
+function leaf(tabs: WorkbenchTab[], activeTabId: string | null): LeafNode {
+  return { type: "leaf", id: "leaf-1", tabs, activeTabId };
+}
+
+function tab(id: string, kind: string): WorkbenchTab {
+  return { id, kind, params: {} };
+}
+
+describe("workbench leaf body keep-alive", () => {
+  test("unvisited web tabs stay lazy while a non-web tab is active", () => {
+    const node = leaf([tab("c1", "chat"), tab("w1", "web"), tab("w2", "web")], "c1");
+    const kept = syncKeptWebTabs([], node);
+    expect(kept).toEqual([]);
+    expect(activeBodyKey(node)).toBe(CHAT_BODY);
+    expect(leafBodyKeys(node, kept)).toEqual([CHAT_BODY]);
+  });
+
+  test("activating a web tab keeps it mounted when switching away to chat or another web tab", () => {
+    const tChat = tab("c1", "chat");
+    const tWeb1 = tab("w1", "web");
+    const tWeb2 = tab("w2", "web");
+
+    let kept: readonly string[] = [];
+
+    // Activate w1
+    const atW1 = leaf([tChat, tWeb1, tWeb2], "w1");
+    kept = syncKeptWebTabs(kept, atW1);
+    expect(kept).toEqual(["w1"]);
+    expect(leafBodyKeys(atW1, kept)).toEqual(["w1"]);
+
+    // Switch to chat: w1 stays mounted (inactive), chat mounts after it
+    const atChat = leaf([tChat, tWeb1, tWeb2], "c1");
+    const keptAtChat = syncKeptWebTabs(kept, atChat);
+    expect(keptAtChat).toBe(kept);
+    expect(leafBodyKeys(atChat, keptAtChat)).toEqual(["w1", CHAT_BODY]);
+
+    // Switch to w2: w1 stays in place, w2 appends after it
+    const atW2 = leaf([tChat, tWeb1, tWeb2], "w2");
+    kept = syncKeptWebTabs(keptAtChat, atW2);
+    expect(kept).toEqual(["w1", "w2"]);
+    expect(leafBodyKeys(atW2, kept)).toEqual(["w1", "w2"]);
+
+    // Switch back to w1: key order stays identical so native WebViews are not reparented
+    const backToW1 = leaf([tChat, tWeb1, tWeb2], "w1");
+    const keptBack = syncKeptWebTabs(kept, backToW1);
+    expect(keptBack).toBe(kept);
+    expect(leafBodyKeys(backToW1, keptBack)).toEqual(["w1", "w2"]);
+  });
+
+  test("closing or moving a web tab out of the leaf drops it immediately", () => {
+    const tChat = tab("c1", "chat");
+    const tWeb1 = tab("w1", "web");
+    const tWeb2 = tab("w2", "web");
+
+    let kept: readonly string[] = ["w1", "w2"];
+    const afterCloseW1 = leaf([tChat, tWeb2], "w2");
+    kept = syncKeptWebTabs(kept, afterCloseW1);
+    expect(kept).toEqual(["w2"]);
+    expect(leafBodyKeys(afterCloseW1, kept)).toEqual(["w2"]);
+
+    const empty = leaf([], null);
+    kept = syncKeptWebTabs(kept, empty);
+    expect(kept).toEqual([]);
+    expect(leafBodyKeys(empty, kept)).toEqual([]);
+  });
+
+  test("first render with an active web tab includes it before syncKeptWebTabs runs", () => {
+    const node = leaf([tab("w1", "web")], "w1");
+    expect(leafBodyKeys(node, [])).toEqual(["w1"]);
+  });
+});

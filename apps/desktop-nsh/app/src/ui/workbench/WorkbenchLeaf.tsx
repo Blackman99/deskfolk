@@ -19,12 +19,10 @@ import type { LeafNode } from "../../m/workbench/layout-types.ts";
 import { contentGlassShare, GLASS_EDGE, glassOf, InPaneBody } from "../glass";
 import { narrowWindow } from "../Modal";
 import { shadow } from "../styles";
+import { CHAT_BODY, activeBodyKey, leafBodyKeys, syncKeptWebTabs } from "./leaf-bodies";
 import { EmptyPane, NewTabMenu } from "./leaf-menus";
 import { LeafStrip } from "./leaf-strip";
 import { liveActiveTab, liveTab } from "./live-tab";
-
-/** The one body every conversation of a pane is drawn in (`bodyKeys`). */
-const CHAT_BODY = "\u0000chat";
 import { PaneContextMenu } from "./PaneContextMenu";
 import { PaneMenu, type OpenPaneMenu } from "./pane-menu";
 import type { DragPhase, DragPoint, LeafRender, MenuRender, RowRegistry, TabAction, TabBody, TabClosing, TabLabel, WorkbenchTab } from "./types";
@@ -114,16 +112,16 @@ export function WorkbenchLeaf(props: WorkbenchLeafProps) {
   };
 
   const activeIds = () => (leaf().activeTabId && leaf().tabs.some((tab) => tab.id === leaf().activeTabId) ? [leaf().activeTabId!] : []);
-  /**
-   * What the body is made for: the active tab, except that every conversation is one body. Picking
-   * another conversation replaces the tab (a new id), and a body per tab built the whole stage, its
-   * header and its message box again on every pick; one stage turns to the conversation instead.
-   */
-  const bodyKeys = () => {
-    const id = activeIds()[0];
-    if (!id) return [];
-    return [leaf().tabs.find((tab) => tab.id === id)?.kind === "chat" ? CHAT_BODY : id];
-  };
+  const activeKey = () => activeBodyKey(leaf());
+  const keptWebIds = signal<readonly string[]>([]);
+  effect(() => {
+    const current = leaf();
+    untracked(() => {
+      const next = syncKeptWebTabs(keptWebIds(), current);
+      if (next !== keptWebIds()) keptWebIds.set(next);
+    });
+  });
+  const bodyKeys = () => leafBodyKeys(leaf(), keptWebIds());
 
   /** For a body whose selection area would stop a right click before it reaches this pane (`pane-menu.ts`). */
   const openPaneMenu: OpenPaneMenu = (at) => props.onPaneMenu?.({ leafId: leaf().id, tabId: null, x: at.x, y: at.y });
@@ -206,7 +204,7 @@ export function WorkbenchLeaf(props: WorkbenchLeafProps) {
         role="group"
         testID={`wb-body-${leaf().id}`}
         accessibilityLabel={t().title}
-        class={`flex-1 min-h-0 overflow-hidden ${bodyClass()}`}
+        class={`flex-1 min-h-0 relative overflow-hidden ${bodyClass()}`}
         style={{
           borderRadius: props.floating ? 0 : undefined,
           boxShadow: props.floating || narrow() || glassShare() !== null ? undefined : shadow(dimmed() ? "pane-flat" : "pane"),
@@ -221,7 +219,15 @@ export function WorkbenchLeaf(props: WorkbenchLeafProps) {
                 // (a new leaf object each time) build the pane's content again, and that mount committed
                 // the layout again — a pane dragged in from the sidebar never stopped remounting.
                 const body = untracked(() => props.tabBody(id() === CHAT_BODY ? liveActiveTab(leaf) : liveTab(leaf, id()), leaf().id));
-                return <View class="flex-1 min-h-0">{body}</View>;
+                const active = () => id() === activeKey();
+                return (
+                  <View
+                    class={active() ? "flex-1 min-h-0" : "absolute inset-0"}
+                    style={active() ? undefined : { visibility: "hidden", pointerEvents: "none" }}
+                  >
+                    {body}
+                  </View>
+                );
               }}
             </Each>
           </PaneMenu.Provider>

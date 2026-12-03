@@ -12,7 +12,8 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType};
+use objc2::runtime::{AnyClass, NSObjectProtocol};
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSWindow};
 use serde_json::{Value, json};
 
 /// Points a wheel notch of a mouse without precise deltas scrolls (WebKit's `pixelsPerLineStep`).
@@ -23,8 +24,10 @@ pub fn install(mtm: MainThreadMarker) {
         // SAFETY: AppKit hands the monitor a live event for the duration of the call.
         let e = unsafe { event.as_ref() };
         if let Some(window) = e.window(mtm) {
-            if let Some(data) = payload(e, window.contentView().map_or(0.0, |v| v.frame().size.height)) {
-                crate::window::send_event(&window, "shell.wheel", data);
+            if crate::window::is_ours(&window) && !in_web_view(&window, e) {
+                if let Some(data) = payload(e, window.contentView().map_or(0.0, |v| v.frame().size.height)) {
+                    crate::window::send_event(&window, "shell.wheel", data);
+                }
             }
         }
         event.as_ptr()
@@ -35,6 +38,33 @@ pub fn install(mtm: MainThreadMarker) {
     };
     // The monitor lives as long as the app.
     std::mem::forget(monitor);
+}
+
+/// Whether `event` lands inside a `WKWebView` with no NSH popup or overlay above it.
+///
+/// WebKit handles scrolling and pinch-zoom natively, so forwarding `shell.wheel` to JS on every
+/// high-frequency wheel/momentum event over a web view only burns main-thread JSON work and
+/// `ViewRef.measure()` round-trips in `wheel.ts`.
+fn in_web_view(window: &NSWindow, event: &NSEvent) -> bool {
+    let Some(web_class) = AnyClass::get(c"WKWebView") else {
+        return false;
+    };
+    let Some(content) = window.contentView() else {
+        return false;
+    };
+    // `hitTest:` expects coordinates in `content`'s superview.
+    let point = match unsafe { content.superview() } {
+        Some(outer) => outer.convertPoint_fromView(event.locationInWindow(), None),
+        None => event.locationInWindow(),
+    };
+    let mut view = content.hitTest(point);
+    while let Some(v) = view {
+        if v.isKindOfClass(web_class) {
+            return true;
+        }
+        view = unsafe { v.superview() };
+    }
+    false
 }
 
 fn phase(p: NSEventPhase) -> Option<&'static str> {

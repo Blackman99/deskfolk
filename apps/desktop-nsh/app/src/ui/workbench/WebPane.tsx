@@ -43,6 +43,7 @@ export function WebPane(props: {
   let web: WebViewRef | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let lastReportedUrl = props.url;
+  let lastReportedTitle: string | null = props.title ?? null;
 
   /** The URL explicitly requested to load in `<WebView src={...}>`. */
   const loadedSrc = signal(props.url);
@@ -69,6 +70,7 @@ export function WebPane(props: {
     const incoming = props.url;
     if (incoming && incoming !== lastReportedUrl) {
       lastReportedUrl = incoming;
+      lastReportedTitle = props.title ?? null;
       untracked(() => {
         loadedSrc.set(incoming);
         currentUrl.set(incoming);
@@ -89,12 +91,14 @@ export function WebPane(props: {
       currentUrl.set(nextUrl);
       if (changed) addressDraft.set(nextUrl);
       const nextTitle = e.title?.trim() || null;
-      if (nextUrl !== lastReportedUrl || nextTitle !== (props.title ?? null)) {
+      if (nextUrl !== lastReportedUrl || nextTitle !== lastReportedTitle) {
         lastReportedUrl = nextUrl;
+        lastReportedTitle = nextTitle;
         props.onNavigate?.({ url: nextUrl, title: nextTitle });
       }
-    } else if (e.title?.trim() && e.title.trim() !== (props.title ?? null)) {
-      props.onNavigate?.({ url: currentUrl(), title: e.title.trim() });
+    } else if (e.title?.trim() && e.title.trim() !== lastReportedTitle) {
+      lastReportedTitle = e.title.trim();
+      props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
     }
   }
 
@@ -106,6 +110,7 @@ export function WebPane(props: {
     }
     errorMessage.set(null);
     lastReportedUrl = target;
+    lastReportedTitle = null;
     currentUrl.set(target);
     addressDraft.set(target);
     loading.set(true);
