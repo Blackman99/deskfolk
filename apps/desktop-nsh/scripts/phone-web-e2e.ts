@@ -1130,6 +1130,41 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await mac.api("PATCH", `/v1/project-sessions/${mac.claudeProject}`, { mode: null, consult: null });
     await until("plan mode's and the consultants' chips gone", 15_000, async () => (await testid(page, "project-plan").filter({ visible: true }).count()) + (await testid(page, "project-consult").filter({ visible: true }).count()) === 0);
+    // Long-press on a project line opens its bottom sheet with Select text; the text page lets the
+    // phone select part of the message natively, and Back closes it while keeping the conversation.
+    const agentLine = page.locator('[data-testid="project-line-agent"]:visible').last();
+    await agentLine.waitFor({ timeout: 10_000 });
+    await agentLine.click({ button: "right" });
+    await testid(page, "project-menu-select-text").waitFor({ timeout: 10_000 });
+    await testid(page, "project-menu-select-text").tap();
+    await until("the project line menu closed and text sheet opened", 10_000, async () => (await testid(page, "project-line-menu").count()) === 0 && (await testid(page, "message-text-sheet").count()) > 0);
+    const selectable = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="message-text"]');
+      if (!root) return { ok: false, reason: "missing message-text" };
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Text | null = null;
+      while ((node = walker.nextNode() as Text | null)) {
+        if ((node.nodeValue ?? "").includes("一条较长的说明")) break;
+      }
+      if (!node || !node.parentElement) return { ok: false, reason: "missing text node" };
+      const cs = getComputedStyle(node.parentElement);
+      const userSelect = cs.userSelect || cs.webkitUserSelect;
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      node.parentElement.dispatchEvent(ev);
+      const idx = node.nodeValue!.indexOf("较长的说明");
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, idx + 5);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      const picked = sel?.toString() ?? "";
+      return { ok: userSelect !== "none" && !ev.defaultPrevented && picked === "较长的说明", userSelect, defaultPrevented: ev.defaultPrevented, picked };
+    });
+    if (!selectable.ok) throw new Error(`project MessageTextSheet not natively selectable: ${JSON.stringify(selectable)}`);
+    await back();
+    await until("the project text sheet put away by Back", 10_000, async () => (await testid(page, "message-text-sheet").count()) === 0);
+    if (!(await testid(page, "conversation").count()) || !page.url().startsWith(origin)) throw new Error(`Back from project MessageTextSheet left the conversation (${page.url()})`);
     await testid(page, "top-back").click();
     await until("the project's conversation put down", 10_000, async () => (await testid(page, "conversation").count()) === 0);
     await testid(page, "nav-sessions").tap();

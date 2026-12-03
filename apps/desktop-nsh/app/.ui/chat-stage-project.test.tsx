@@ -470,6 +470,7 @@ test("project lines open the line menu on right click without triggering the pan
   await app.rightClick("id:project-line-agent");
   await app.waitFor("id:project-line-menu", { timeout: 5_000 });
   expect(app.texts()).not.toContain("pane-menu");
+  expect(app.shows("id:project-menu-select-text")).toBe(false);
   // Arrow keys navigate inside the menu and Copy ID writes the line's id.
   await app.keyboard.press("arrowdown");
   await app.press("id:project-menu-copy-id");
@@ -541,4 +542,34 @@ test("a project session has ✨ input suggestions: pressing ✨ shows chips, pic
   await app.press("id:story-run");
   await app.waitFor("id:project-working", { timeout: 10_000 });
   expect(app.enabled("id:suggest-button")).toBe(false);
+});
+
+test("on a phone width a project line's menu offers Select text and opens MessageTextSheet for agent and user lines", async () => {
+  const app = await openStory("chat-stage", { width: 390, height: 844 });
+  await app.waitFor("id:show-project", { timeout: 15_000 });
+  await app.press("id:show-project");
+  await app.waitFor("id:project-line-agent", { timeout: 15_000 });
+
+  // Agent Markdown line: bottom sheet has Select text, opening the full-page text sheet.
+  await app.rightClick("id:project-line-agent");
+  await app.waitFor("id:bottom-sheet-panel >> id:project-line-menu", { timeout: 5_000 });
+  await app.waitFor("id:project-menu-select-text", { timeout: 5_000 });
+  await app.press("id:project-menu-select-text");
+  await app.waitFor("id:project-line-menu", { state: "gone", timeout: 5_000 });
+  await app.waitFor("id:message-text-sheet", { timeout: 5_000 });
+  await app.waitFor("id:modal-back", { timeout: 5_000 });
+  expect(app.texts().some((line) => line.includes(t.project.agentNames.claude_code))).toBe(true);
+  expect(app.texts().some((line) => line.includes("改好后告诉你"))).toBe(true);
+  await app.press("id:modal-back");
+  await app.waitFor("id:message-text-sheet", { state: "gone", timeout: 5_000 });
+
+  // User plain-text line: opens the same text sheet with the user's words and closes on Escape.
+  await app.rightClick("id:project-line-you >> nth=0");
+  await app.waitFor("id:project-menu-select-text", { timeout: 5_000 });
+  await app.press("id:project-menu-select-text");
+  await app.waitFor("id:message-text-sheet", { timeout: 5_000 });
+  await app.waitFor("id:project-text-sheet-body", { timeout: 5_000 });
+  expect(app.texts().some((line) => line.includes(t.common.you))).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:message-text-sheet", { state: "gone", timeout: 5_000 });
 });

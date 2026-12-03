@@ -17,8 +17,9 @@
  * Differences from the Svelte one are `ChatStage`'s: the composer sits under the list, the active
  * tick is read from the rows viewable.
  */
-import { cleanup, Clipboard, computed, effect, List, Overlay, signal, Text, View, type Point, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, List, Overlay, platform, signal, Text, untracked, View, type Point, type ViewRef } from "nsh";
 import type { Attachment, Message, SessionSummary } from "@real-bot/protocol";
+import { formatMessageTime } from "../../m/chat/chat-view.ts";
 import { focusMode } from "../../m/chat/focus-mode.svelte.ts";
 import { INDEX_MIN_MARKS, messageIndexMarks, type IndexMark } from "../../m/chat/message-index.ts";
 import { ReadMark } from "../../m/chat/read-mark.ts";
@@ -29,6 +30,7 @@ import { stepIn } from "../../platform/page-route";
 import { BottomSheet, SheetItem } from "../BottomSheet";
 import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
+import { MarkdownBody } from "../lazy-views";
 import { narrowWindow } from "../Modal";
 import { rovingMenu } from "../sidebar/menu-roving";
 import { MENU_ITEM, MENU_SURFACE, shadow } from "../styles";
@@ -36,12 +38,13 @@ import { imageOrigin, type PressedPicture } from "./image-origin";
 import { TranscriptClip } from "./message-pill";
 import { MessageImageLightbox, type ImageOrigin } from "./MessageImageLightbox";
 import { MessageIndex } from "./MessageIndex";
+import { MessageTextSheet } from "./MessageTextSheet";
 import { ProjectSubagentDialog } from "./ProjectSubagentDialog";
 import { EarlierLine, ProjectAskGroup, ProjectLine, ProjectTasksEnd, type ProjectRow } from "./project-chat-lines";
 import { ProjectComposer, type ProjectComposerHandle } from "./project-chat-composer";
 import { workspaceDropTarget } from "../workspace-drag";
 import type { ReadUris } from "./composer-drop";
-import { createProjectState } from "./project-chat-state";
+import { createProjectState, lineOf } from "./project-chat-state";
 import { createProjectRowKeeper, lineRows, sameRows } from "./project-rows";
 import { ProjectWorking } from "./project-chat-working";
 import { HistoryLoading } from "./stage-parts";
@@ -84,7 +87,8 @@ export function ProjectChat(props: {
   );
   const image = signal<{ sessionId: string; attachment: Attachment; origin: ImageOrigin | null; placeholder: string | null } | null>(null);
   const copiedId = signal<string | null>(null);
-  const lineMenu = signal<{ message: Message; at: Point; selected: string } | null>(null);
+  const lineMenu = signal<{ message: Message; at: Point; selected: string; touch: boolean } | null>(null);
+  const textSheetId = signal<string | null>(null);
   /** Most recent text selected inside the transcript's single selection container (used by Copy in `project-line-menu`). */
   let selectedText = "";
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -103,11 +107,29 @@ export function ProjectChat(props: {
     showToast(t().chat.copied, { tone: "info" });
   }
   function openLineMenu(message: Message, at: Point): void {
-    lineMenu.set({ message, at, selected: selectedText });
+    const touch = !platform.desktop;
+    lineMenu.set({ message, at, selected: touch ? "" : selectedText.trim(), touch });
   }
 
   const hasOlder = () => Boolean(view().hasOlderMessages);
   const lines = state.lines;
+  const textSheetMessage = computed(() => {
+    const id = textSheetId();
+    return id ? (lines().find((row) => row.id === id) ?? null) : null;
+  });
+  effect(() => {
+    void state.sessionId();
+    untracked(() => {
+      lineMenu.set(null);
+      textSheetId.set(null);
+    });
+  });
+  const lineSender = (message: Message) => {
+    const kind = lineOf(message);
+    if (kind === "you") return t().common.you;
+    if (kind === "app") return t().chat.appName;
+    return state.agentName();
+  };
   const readMark = new ReadMark();
   const newMarkId = computed(() =>
     readMark.observe(
@@ -333,15 +355,17 @@ export function ProjectChat(props: {
       <If when={lineMenu()}>
         {(open: () => NonNullable<ReturnType<typeof lineMenu>>) => {
           const close = () => lineMenu.set(null);
+          const sheet = () => open().touch || narrowWindow();
           const copyText = () => open().selected || open().message.body;
+          const canSelectText = () => Boolean(open().message.body.trim());
           const roving = rovingMenu({
-            open: () => !narrowWindow(),
+            open: () => !sheet(),
             keys: () => (copyText().trim() ? ["copy", "copy-id"] : ["copy-id"]),
             onTab: close,
           });
           return (
             <If
-              when={narrowWindow()}
+              when={sheet()}
               else={
                 <Overlay anchor={{ x: open().at.x, y: open().at.y }} placement="bottom" align="start" margin={8} onPressOutside={close} onCancel={close}>
                   <View role="menu" testID="project-line-menu" accessibilityLabel={t().chat.copyMessage} class={`min-w-[168px] gap-[2px] ${MENU_SURFACE}`} style={{ boxShadow: shadow("menu") }}>
@@ -395,6 +419,19 @@ export function ProjectChat(props: {
                       close();
                     }}
                   />
+                  <If when={canSelectText()}>
+                    <SheetItem
+                      role="menuitem"
+                      testID="project-menu-select-text"
+                      icon="text-cursor"
+                      label={t().chat.selectText}
+                      onPress={() => {
+                        const id = open().message.id;
+                        close();
+                        textSheetId.set(id);
+                      }}
+                    />
+                  </If>
                   <SheetItem
                     role="menuitem"
                     testID="project-menu-copy-id"
@@ -410,6 +447,35 @@ export function ProjectChat(props: {
             </If>
           );
         }}
+      </If>
+      <If when={textSheetMessage()}>
+        {(shown: () => Message) => (
+          <MessageTextSheet
+            subject={`${lineSender(shown())} · ${formatMessageTime(shown().created_at)}`}
+            onClose={() => textSheetId.set(null)}
+          >
+            <If
+              when={lineOf(shown()) === "agent"}
+              else={
+                <View selectable>
+                  <Text testID="project-text-sheet-body" class="text-[14px] leading-[1.55] text-ink">{shown().body}</Text>
+                </View>
+              }
+            >
+              <MarkdownBody
+                class="self-stretch"
+                source={shown().body}
+                copyLabel={t().chat.copyCode}
+                copiedLabel={t().chat.copied}
+                onOpenArtifact={(path) => {
+                  textSheetId.set(null);
+                  state.openCited(path, shown().id);
+                }}
+                files={state.files()}
+              />
+            </If>
+          </MessageTextSheet>
+        )}
       </If>
       <If when={state.subagentShown()}>
         {(task: () => NonNullable<ReturnType<typeof state.subagentShown>>) => (
