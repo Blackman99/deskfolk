@@ -117,7 +117,12 @@ function IconMiniAction(props: {
   );
 }
 
-export function FileDropImageGallery(props: { items: readonly ImageItem[]; columns: number; cb: RowCallbacks }) {
+export function FileDropImageGallery(props: {
+  items: readonly ImageItem[];
+  columns: number;
+  tileSize: number;
+  cb: RowCallbacks;
+}) {
   const groups = () => groupItemsByMonth(props.items);
   const rowsOf = (items: readonly ImageItem[]) => {
     const cols = Math.max(2, props.columns);
@@ -147,16 +152,19 @@ export function FileDropImageGallery(props: { items: readonly ImageItem[]; colum
                           return props.cb.thumbs()[att().id] ?? null;
                         };
                         const checked = () => props.cb.selectedKeys().has(item().key);
+                        const box = () => ({ width: props.tileSize, height: props.tileSize });
                         return (
                           <View
                             role="button"
                             testID={`filedrop-image-tile-${att().id}`}
+                            tooltip={tip(att().original_filename)}
                             accessibilityLabel={att().original_filename}
                             onPress={() => {
                               if (props.cb.selecting()) props.cb.onToggleSelect(item().key);
                               else if (!missing()) props.cb.onOpenImage(item());
                             }}
-                            class={`cursor-pointer select-none flex-1 aspect-square rounded-(--radius-md) overflow-hidden border bg-chip items-center justify-center relative ${
+                            style={box()}
+                            class={`cursor-pointer select-none shrink-0 rounded-(--radius-md) overflow-hidden border bg-chip items-center justify-center relative ${
                               checked() ? "border-brand border-2" : "border-line hover:border-brand/60"
                             } ${missing() ? "opacity-[0.5]" : ""}`}
                           >
@@ -171,7 +179,12 @@ export function FileDropImageGallery(props: { items: readonly ImageItem[]; colum
                                 </View>
                               }
                             >
-                              {(uri) => <Image src={uri()} style={{ objectFit: "cover" }} class="w-full h-full" />}
+                              {(uri) => (
+                                <Image
+                                  src={uri()}
+                                  style={{ width: props.tileSize, height: props.tileSize, objectFit: "cover" }}
+                                />
+                              )}
                             </If>
                             <If when={props.cb.selecting()}>
                               <View class="absolute top-[6px] left-[6px] rounded-full bg-pane/90 p-[2px]">
@@ -182,11 +195,6 @@ export function FileDropImageGallery(props: { items: readonly ImageItem[]; colum
                         );
                       }}
                     </Each>
-                    <If when={row().length < props.columns}>
-                      <Each of={Array.from({ length: props.columns - row().length }, (_, i) => i)} key={(i) => String(i)}>
-                        {() => <View class="flex-1" accessible={false} />}
-                      </Each>
-                    </If>
                   </View>
                 )}
               </Each>

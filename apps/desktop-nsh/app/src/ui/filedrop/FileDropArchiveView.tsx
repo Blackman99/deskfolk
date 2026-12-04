@@ -15,6 +15,7 @@ import {
 import { uploadedShare } from "../../m/chat/composer-attachments.svelte.ts";
 import {
   formatShortTimestamp,
+  galleryGridMetrics,
   type FileDropOriginTab,
 } from "../../m/filedrop/archive-model.ts";
 import { FileDropArchiveStore } from "../../m/filedrop/archive-store.svelte.ts";
@@ -83,12 +84,7 @@ export function FileDropArchiveView(props: {
   }
 
   const paneWidth = signal(640);
-  const galleryColumns = () => {
-    const w = paneWidth();
-    if (w < 380) return 3;
-    if (w < 760) return 4;
-    return 5;
-  };
+  const galleryMetrics = () => galleryGridMetrics(paneWidth());
 
   // Load whenever connection, filters, or serverFilter capability change.
   effect(() => {
@@ -140,8 +136,11 @@ export function FileDropArchiveView(props: {
     while (thumbInFlight < MAX_THUMB_CONCURRENCY && thumbQueue.length > 0) {
       const att = thumbQueue.shift()!;
       thumbInFlight += 1;
+      // On local desktop use `preview` (cached up to 1600px long edge) so tall phone screenshots stay sharp on Retina tiles;
+      // over remote relay keep `thumb` (256px) to save mobile bandwidth.
+      const size = runtime.remote ? ("thumb" as const) : ("preview" as const);
       void api
-        .getAttachmentBlob(att.id, undefined, { background: true, signal: thumbAbort.signal, size: "thumb" })
+        .getAttachmentBlob(att.id, undefined, { background: true, signal: thumbAbort.signal, size })
         .then((blob) => blobDataUrl(blob))
         .then((url) => {
           if (!thumbAbort.signal.aborted) thumbs.set({ ...thumbs(), [att.id]: url });
@@ -483,7 +482,12 @@ export function FileDropArchiveView(props: {
                 </View>
               }
             >
-              <FileDropImageGallery items={imageItems()} columns={galleryColumns()} cb={rowCallbacks} />
+              <FileDropImageGallery
+                items={imageItems()}
+                columns={galleryMetrics().columns}
+                tileSize={galleryMetrics().tileSize}
+                cb={rowCallbacks}
+              />
             </If>
           </If>
 

@@ -117,3 +117,18 @@ export function formatShortTimestamp(isoDate: string, locale: "zh" | "en"): stri
   }
   return `${d.getFullYear()}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
+
+export const GALLERY_PADDING_X = 24;
+export const GALLERY_GAP = 8;
+const GALLERY_TARGET_TILE = 156;
+
+/** Explicit square tile geometry (NSH/Taffy does not enforce Tailwind `aspect-square` on flex items). */
+export function galleryGridMetrics(paneWidth: number): { columns: number; tileSize: number } {
+  const inner = Math.max(240, paneWidth - GALLERY_PADDING_X);
+  const columns =
+    paneWidth < 460
+      ? 3
+      : Math.max(3, Math.floor((inner + GALLERY_GAP) / (GALLERY_TARGET_TILE + GALLERY_GAP)));
+  const tileSize = Math.max(72, Math.floor((inner - GALLERY_GAP * (columns - 1)) / columns));
+  return { columns, tileSize };
+}

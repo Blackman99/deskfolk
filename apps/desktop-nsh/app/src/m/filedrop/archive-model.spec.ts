@@ -3,6 +3,7 @@ import type { FileDropItem, Message } from "@real-bot/protocol";
 import {
   buildFileDropMessagesPath,
   formatMonthHeading,
+  galleryGridMetrics,
   groupItemsByMonth,
   originDisplayLabel,
 } from "./archive-model.ts";
@@ -87,5 +88,22 @@ describe("filedrop archive model", () => {
     ]);
     expect(formatMonthHeading("2026-12", "zh")).toBe("2026 年 12 月");
     expect(formatMonthHeading("2026-12", "en")).toBe("Dec 2026");
+  });
+
+  test("computes explicit square tile metrics across phone, side pane and wide desktop widths", () => {
+    const phone = galleryGridMetrics(390);
+    expect(phone.columns).toBe(3);
+    expect(phone.tileSize).toBeGreaterThanOrEqual(100);
+    expect(phone.tileSize).toBeLessThanOrEqual(130);
+
+    const side = galleryGridMetrics(580);
+    expect(side.columns).toBeGreaterThanOrEqual(3);
+    expect(side.tileSize).toBeGreaterThanOrEqual(130);
+    expect(side.tileSize).toBeLessThanOrEqual(190);
+
+    const wide = galleryGridMetrics(1280);
+    expect(wide.columns).toBeGreaterThanOrEqual(7);
+    expect(wide.tileSize).toBeGreaterThanOrEqual(150);
+    expect(wide.tileSize).toBeLessThanOrEqual(190);
   });
 });
