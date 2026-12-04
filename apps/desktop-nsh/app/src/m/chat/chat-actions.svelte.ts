@@ -65,16 +65,27 @@ export class ChatActions {
    * True once the Mac has the message; the composer keeps what it staged until then.
    */
   /** `lines` go after the draft, one a line: paths a project session's agent reads as they are. */
-  async send(opts?: { attachments?: File[]; paths?: string[]; lines?: string[]; sessionId?: string }): Promise<boolean> {
+  async send(opts?: {
+    attachments?: File[];
+    paths?: string[];
+    lines?: string[];
+    sessionId?: string;
+    /** When true, sends `opts.body` + attachments directly without reading or clearing composer draft/reply state. */
+    standalone?: boolean;
+    body?: string;
+  }): Promise<boolean> {
     const api = this.host.api;
     const id = opts?.sessionId ?? this.host.selectedId;
     const view = this.host.viewFor(id);
     if (!view) return false;
-    const body = [view.draft.trim(), (opts?.lines ?? []).join("\n")].filter(Boolean).join("\n\n");
+    const standalone = opts?.standalone === true;
+    const body = standalone
+      ? (opts?.body ?? "").trim()
+      : [view.draft.trim(), (opts?.lines ?? []).join("\n")].filter(Boolean).join("\n\n");
     const hasAttachments = Boolean(opts?.attachments && opts.attachments.length > 0);
     const hasPaths = Boolean(opts?.paths && opts.paths.length > 0);
     if (!api || !id || (!body && !hasAttachments && !hasPaths) || view.sending) return false;
-    const parentId = view.replyingToId;
+    const parentId = standalone ? null : view.replyingToId;
     view.sending = true;
     view.upload = null;
     view.sendRefused = null;
@@ -95,8 +106,10 @@ export class ChatActions {
         return post();
       });
       if (this.host.api !== api) return true;
-      view.draft = "";
-      view.replyingToId = null;
+      if (!standalone) {
+        view.draft = "";
+        view.replyingToId = null;
+      }
       view.pendingFocusTrigger = message.id;
       this.host.claimFocus(id, message.id);
       return true;

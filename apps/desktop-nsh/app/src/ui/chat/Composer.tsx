@@ -37,7 +37,7 @@ import { shadow } from "../styles";
 import { BotTune } from "./BotTune";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerPlus, Deeper } from "./ComposerPlus";
-import { DropVeil, pickInto, stageUris, type ReadUris } from "./composer-drop";
+import { DropVeil, pickAnyFilesInto, pickImagesInto, pickInto, stageUris, type ReadUris } from "./composer-drop";
 import type { ComposerEditorHandle } from "./ComposerEditor";
 import type { SendFlight } from "./send-flight";
 import { ComposerEditor } from "../lazy-views";
@@ -147,6 +147,12 @@ export function Composer(props: {
 
   async function pickFiles(): Promise<void> {
     if (canStage()) await pickInto(files);
+  }
+  async function pickPhotos(): Promise<void> {
+    if (canStage()) await pickImagesInto(files);
+  }
+  async function pickAnyFiles(): Promise<void> {
+    if (canStage()) await pickAnyFilesInto(files);
   }
 
   /** Files a paste carries; the text goes into the box by the input itself. */
@@ -469,14 +475,52 @@ export function Composer(props: {
                   when={phonePlus()}
                   else={
                     <>
-                      <ToolButton
-                        testID="attach-button"
-                        icon="paperclip"
-                        label={copy().composer.attach}
-                        disabled={!connected() || !props.selected || d().locked || Boolean(view()?.sending)}
-                        filled={phonePillButtons()}
-                        onPress={() => void pickFiles()}
-                      />
+                      <If
+                        when={!platform.desktop}
+                        else={
+                          <ToolButton
+                            testID="attach-button"
+                            icon="paperclip"
+                            label={copy().composer.attach}
+                            disabled={!connected() || !props.selected || d().locked || Boolean(view()?.sending)}
+                            filled={phonePillButtons()}
+                            onPress={() => void pickFiles()}
+                          />
+                        }
+                      >
+                        <ComposerPlus
+                          testID="attach-button"
+                          icon="paperclip"
+                          title={copy().composer.attach}
+                          filled={phonePillButtons()}
+                          disabled={!connected() || !props.selected || d().locked || Boolean(view()?.sending)}
+                        >
+                          {(close) => (
+                            <>
+                              <SheetItem
+                                role="menuitem"
+                                testID="attach-sheet-photos"
+                                icon="image"
+                                label={copy().composer.attachPhotos}
+                                onPress={() => {
+                                  close();
+                                  void pickPhotos();
+                                }}
+                              />
+                              <SheetItem
+                                role="menuitem"
+                                testID="attach-sheet-files"
+                                icon="file"
+                                label={copy().composer.attachFiles}
+                                onPress={() => {
+                                  close();
+                                  void pickAnyFiles();
+                                }}
+                              />
+                            </>
+                          )}
+                        </ComposerPlus>
+                      </If>
                       <If when={tuneBot()}>
                         <View class="shrink min-w-0 flex-row">
                           <BotTune bot={tuneBot()!} disabled={!connected()} onPick={(change) => void tuneModel(tuneBot()!.id, change)} />
@@ -493,12 +537,23 @@ export function Composer(props: {
                         <SheetItem
                           role="menuitem"
                           testID="composer-plus-attach"
-                          icon="paperclip"
-                          label={copy().composer.attach}
+                          icon="image"
+                          label={copy().composer.attachPhotos}
                           disabled={!connected() || !props.selected || d().locked || Boolean(view()?.sending)}
                           onPress={() => {
                             close();
-                            void pickFiles();
+                            void pickPhotos();
+                          }}
+                        />
+                        <SheetItem
+                          role="menuitem"
+                          testID="composer-plus-files"
+                          icon="file"
+                          label={copy().composer.attachFiles}
+                          disabled={!connected() || !props.selected || d().locked || Boolean(view()?.sending)}
+                          onPress={() => {
+                            close();
+                            void pickAnyFiles();
                           }}
                         />
                         <SheetItem

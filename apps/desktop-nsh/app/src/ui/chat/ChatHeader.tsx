@@ -6,7 +6,7 @@
  * its own under the name. With no conversation it asks you to pick one, and offers the setup guide
  * and a way to make the first Bot.
  */
-import { signal, Text, token, View } from "nsh";
+import { signal, Text, token, View, type JSX } from "nsh";
 import type { SessionSummary } from "@real-bot/protocol";
 import { folkMotion } from "../../m/folk-motion";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
@@ -38,6 +38,8 @@ export function ChatHeader(props: {
   settingsOpen?: boolean;
   onCreateBot: () => void;
   onShowOnboarding: () => void;
+  /** Optional extra trailing actions injected by a host wrapper (e.g. file-drop mode switch). */
+  extraActions?: JSX.Element;
 }) {
   const t = () => copy();
   const settingsOpen = () => props.settingsOpen ?? runtime.sessionSettingsOpen;
@@ -398,6 +400,9 @@ export function ChatHeader(props: {
                   </If>
                 </View>
               )}
+            </If>
+            <If when={props.extraActions}>
+              {(extra) => extra()}
             </If>
           </>
         )}

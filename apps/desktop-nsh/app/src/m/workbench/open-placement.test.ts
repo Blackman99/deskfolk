@@ -42,6 +42,7 @@ test("the defaults keep the conversation in view: its things beside it, terminal
     map: "side-right",
     git: "side-right",
     web: "side-right",
+    filedrop: "side-right",
   });
 });
 

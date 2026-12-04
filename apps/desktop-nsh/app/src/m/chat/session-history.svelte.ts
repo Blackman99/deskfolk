@@ -479,6 +479,7 @@ export class SessionHistory {
               last_message: s.last_message,
               live_turns: s.live_turns,
               unread_count: detail.unread_count ?? s.unread_count ?? 0,
+              unread_by_receiver: detail.unread_by_receiver !== undefined ? detail.unread_by_receiver : s.unread_by_receiver,
               waiting_on_you: s.waiting_on_you ?? null,
               project_parent_id: detail.project_parent_id !== undefined ? detail.project_parent_id : (s.project_parent_id ?? null),
               notification_preference: detail.notification_preference ?? s.notification_preference,

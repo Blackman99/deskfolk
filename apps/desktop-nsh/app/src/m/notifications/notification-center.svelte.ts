@@ -763,17 +763,28 @@ export class NotificationCenter {
       if (this.host.api !== api) return;
       const current = this.host.snapshot.sessions.find((s) => s.id === sessionId);
       // Writing the row back unchanged is a new snapshot object for nothing.
+      const sameByReceiver =
+        detail.unread_by_receiver === undefined ||
+        JSON.stringify(current?.unread_by_receiver) === JSON.stringify(detail.unread_by_receiver);
       if (
         current &&
         current.unread_count === detail.unread_count &&
-        current.last_read_at === detail.last_read_at
+        current.last_read_at === detail.last_read_at &&
+        sameByReceiver
       ) {
         return;
       }
       this.host.snapshot = {
         ...this.host.snapshot,
         sessions: this.host.snapshot.sessions.map((s) =>
-          s.id === sessionId ? { ...s, unread_count: detail.unread_count, last_read_at: detail.last_read_at } : s
+          s.id === sessionId
+            ? {
+                ...s,
+                unread_count: detail.unread_count,
+                last_read_at: detail.last_read_at,
+                ...(detail.unread_by_receiver !== undefined ? { unread_by_receiver: detail.unread_by_receiver } : {}),
+              }
+            : s
         ),
       };
     } catch {

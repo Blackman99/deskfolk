@@ -28,6 +28,7 @@ export function workingOrUnreadIds(
   approvals: readonly Approval[],
   pendingJudgements: readonly PendingJudgement[] = [],
   liveRunSessionIds: Iterable<string> = [],
+  receiverId?: string | null,
 ): Set<string> {
   const ids = workingSessionIds(sessions, turns, approvals, pendingJudgements);
   // Bot↔Bot directs are never listed in the sidebar (ADR 0091): surface each active Bot's own
@@ -55,7 +56,7 @@ export function workingOrUnreadIds(
   // A project session has no turns: its run says whether the agent is at work.
   for (const id of liveRunSessionIds) ids.add(id);
   for (const session of sessions) {
-    if (classifySession(session) !== "bot-bot" && sessionUnreadCount(session) > 0) ids.add(session.id);
+    if (classifySession(session) !== "bot-bot" && sessionUnreadCount(session, receiverId) > 0) ids.add(session.id);
   }
   // A consultant is never a row, working or not (ADR 0116).
   for (const session of sessions) if (isConsultantSession(session)) ids.delete(session.id);

@@ -36,6 +36,8 @@ export const PANE_MINS = {
   git: { width: 360, height: 280 },
   /** In-app WebView pane for external links opened from conversations. */
   web: { width: 320, height: 240 },
+  /** Side pane showing the categorized file-drop browser beside the file-drop chat. */
+  filedrop: { width: 340, height: 240 },
 } as const satisfies Record<string, PaneMin>;
 
 export type PaneKind = keyof typeof PANE_MINS;

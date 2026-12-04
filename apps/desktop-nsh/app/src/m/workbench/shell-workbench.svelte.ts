@@ -347,6 +347,8 @@ export class ShellWorkbench {
         return content.sessionId ? t.pane.artifactsOf(this.sessionName(content.sessionId)) : t.pane.title;
       case "web":
         return webTabMetaOf(tab.id)?.title?.trim() || content.title?.trim() || webUrlLabel(content.url) || t.pane.newWeb;
+      case "filedrop":
+        return t.filedrop.sidePaneTitle;
     }
   };
 

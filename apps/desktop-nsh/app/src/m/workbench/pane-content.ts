@@ -82,7 +82,9 @@ export type PaneContent =
       pickerNonce?: number | null;
     }
   /** An external web page opened in the desktop in-app WebView. */
-  | { kind: "web"; url: string; title?: string | null };
+  | { kind: "web"; url: string; title?: string | null }
+  /** Categorized file-drop browser opened as a side pane beside the file-drop chat. */
+  | { kind: "filedrop"; sessionId: string };
 
 export type PaneKind = PaneContent["kind"];
 export type ChatContent = Extract<PaneContent, { kind: "chat" }>;
@@ -101,6 +103,7 @@ export const PANE_KINDS: readonly PaneKind[] = [
   "map",
   "git",
   "web",
+  "filedrop",
 ];
 
 export const PANE_KIND_SET: ReadonlySet<string> = new Set(PANE_KINDS);
@@ -172,6 +175,8 @@ export function contentToParams(content: PaneContent): Record<string, string> {
       if (content.title) params.title = content.title;
       return params;
     }
+    case "filedrop":
+      return { sessionId: content.sessionId };
   }
 }
 
@@ -226,6 +231,8 @@ export function contentOfTab(tab: WorkbenchTab): PaneContent | null {
       const url = normalizeWebUrl(p.url);
       return url ? { kind: "web", url, ...(p.title ? { title: p.title } : {}) } : null;
     }
+    case "filedrop":
+      return p.sessionId ? { kind: "filedrop", sessionId: p.sessionId } : null;
     default:
       return null;
   }
@@ -242,6 +249,7 @@ export function contentSessionId(content: PaneContent): string | null {
     case "trace":
     case "map":
     case "git":
+    case "filedrop":
       return content.sessionId;
     case "preview":
       return content.sessionId;

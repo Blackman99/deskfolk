@@ -34,6 +34,7 @@ import { RoutineCalendar } from "../calendar/RoutineCalendar";
 import { BotDmDialog } from "../chat/BotDmDialog";
 import { ChatHeader } from "../chat/ChatHeader";
 import { ChatStage } from "../chat/ChatStage";
+import { FileDropPane } from "../filedrop/FileDropPane";
 import { ChatTabLabel } from "../chat/ChatTabLabel";
 import { PaneChatBar, type PaneBarAction } from "../chat/PaneChatBar";
 import { ProjectChat } from "../chat/ProjectChat";
@@ -428,26 +429,45 @@ function MainPages(props: { s: ShellState }) {
       <If when={page() === "chat" ? s.selected() : null}>
         {(selected) => (
           <View testID="conversation" class="flex-1 min-h-0 min-w-0">
-            <ChatHeader
-              selected={selected()}
-              pinnedSessionIds={s.pinnedSessionIds()}
-              onTogglePin={s.togglePin}
-              onToggleSessionSettings={s.toggleSessionSettings}
-              onCreateBot={s.openCreateBot}
-              onShowOnboarding={() => s.dismissedOnboarding.set(false)}
-            />
             <If
-              when={selected().kind === "project"}
+              when={selected().id === FILE_DROP_SESSION_ID}
               else={
-                <ChatStage
-                  selected={selected()}
-                  onOpenProfile={(botId) => s.openProfile(botId)}
-                  onOpenArtifact={(relpath, att, messageId, forceTree) => s.artifact.openArtifactPath(relpath, att, messageId, forceTree)}
-                  onCreateBot={s.openCreateBot}
-                />
+                <>
+                  <ChatHeader
+                    selected={selected()}
+                    pinnedSessionIds={s.pinnedSessionIds()}
+                    onTogglePin={s.togglePin}
+                    onToggleSessionSettings={s.toggleSessionSettings}
+                    onCreateBot={s.openCreateBot}
+                    onShowOnboarding={() => s.dismissedOnboarding.set(false)}
+                  />
+                  <If
+                    when={selected().kind === "project"}
+                    else={
+                      <ChatStage
+                        selected={selected()}
+                        onOpenProfile={(botId) => s.openProfile(botId)}
+                        onOpenArtifact={(relpath, att, messageId, forceTree) => s.artifact.openArtifactPath(relpath, att, messageId, forceTree)}
+                        onCreateBot={s.openCreateBot}
+                      />
+                    }
+                  >
+                    <ProjectChat selected={selected()} onOpenArtifact={(relpath, att, messageId) => s.artifact.openArtifactPath(relpath, att, messageId)} />
+                  </If>
+                </>
               }
             >
-              <ProjectChat selected={selected()} onOpenArtifact={(relpath, att, messageId) => s.artifact.openArtifactPath(relpath, att, messageId)} />
+              <FileDropPane
+                selected={selected()}
+                narrow
+                pinnedSessionIds={s.pinnedSessionIds()}
+                onTogglePin={s.togglePin}
+                onToggleSessionSettings={s.toggleSessionSettings}
+                onShowOnboarding={() => s.dismissedOnboarding.set(false)}
+                onOpenProfile={(botId) => s.openProfile(botId)}
+                onOpenArtifact={(relpath, att, messageId, forceTree) => s.artifact.openArtifactPath(relpath, att, messageId, forceTree)}
+                onCreateBot={s.openCreateBot}
+              />
             </If>
           </View>
         )}

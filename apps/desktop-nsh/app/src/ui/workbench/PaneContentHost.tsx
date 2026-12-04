@@ -37,6 +37,8 @@ import { GitPane } from "../lazy-views";
 import { UsageTab } from "../usage/UsageTab";
 import { PaneTerminal } from "./PaneTerminal";
 import { WebPane } from "./WebPane";
+import { FileDropArchiveView } from "../filedrop/FileDropArchiveView";
+import { FileDropPane } from "../filedrop/FileDropPane";
 
 type OpenArtifact = (
   relpath: string,
@@ -223,14 +225,29 @@ export function PaneContentHost(props: {
                 <If
                   when={s().kind === "project"}
                   else={
-                    <ChatStage
-                      selected={s()}
-                      onOpenProfile={(botId) => props.onOpenProfile(botId, s().id)}
-                      onOpenArtifact={(relpath, att, messageId, forceTree) =>
-                        props.onOpenArtifact(relpath, att, messageId, forceTree, null, null, s().id)
+                    <If
+                      when={isFileDropSession(s())}
+                      else={
+                        <ChatStage
+                          selected={s()}
+                          onOpenProfile={(botId) => props.onOpenProfile(botId, s().id)}
+                          onOpenArtifact={(relpath, att, messageId, forceTree) =>
+                            props.onOpenArtifact(relpath, att, messageId, forceTree, null, null, s().id)
+                          }
+                          onCreateBot={props.onCreateBot ?? (() => {})}
+                        />
                       }
-                      onCreateBot={props.onCreateBot ?? (() => {})}
-                    />
+                    >
+                      <FileDropPane
+                        selected={s()}
+                        onOpenSidePane={() => props.onOpenContent?.({ kind: "filedrop", sessionId: s().id })}
+                        onOpenProfile={(botId) => props.onOpenProfile(botId, s().id)}
+                        onOpenArtifact={(relpath, att, messageId, forceTree) =>
+                          props.onOpenArtifact(relpath, att, messageId, forceTree, null, null, s().id)
+                        }
+                        onCreateBot={props.onCreateBot ?? (() => {})}
+                      />
+                    </If>
                   }
                 >
                   <ProjectChat
@@ -461,9 +478,22 @@ export function PaneContentHost(props: {
           );
         }}
       </If>
+      <If when={kind() === "filedrop" ? content() : null}>
+        {(c) => {
+          const drop = () => c() as Extract<PaneContent, { kind: "filedrop" }>;
+          return (
+            <FileDropArchiveView
+              onOpenArtifact={(relpath, att, messageId, forceTree) =>
+                props.onOpenArtifact(relpath, att, messageId, forceTree, null, null, drop().sessionId)
+              }
+              onLocateMessage={(messageId) => props.onJump(drop().sessionId, messageId)}
+            />
+          );
+        }}
+      </If>
       <If when={kind() !== null && !KNOWN.has(kind()!)}>{gone(t().pane.emptyHint)}</If>
     </View>
   );
 }
 
-const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "terminal", "workspace", "trace", "preview"]);
+const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "filedrop", "terminal", "workspace", "trace", "preview"]);

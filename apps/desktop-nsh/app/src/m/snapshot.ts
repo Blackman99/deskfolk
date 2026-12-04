@@ -73,6 +73,8 @@ export type Snapshot = {
   messageEdits: boolean;
   /** Whether a line of yours no Bot has read yet can be taken back, or read by the working Bot now (ADR 0069). */
   queuedLineActions: boolean;
+  /** Whether `GET /v1/sessions/filedrop/messages` accepts `category`, `q` and `origin`. */
+  fileDropFilter: boolean;
 };
 
 export function emptySnapshot(): Snapshot {
@@ -117,6 +119,7 @@ export function emptySnapshot(): Snapshot {
     linesInOrder: false,
     messageEdits: false,
     queuedLineActions: false,
+    fileDropFilter: false,
   };
 }
 
@@ -134,6 +137,7 @@ export function fromRuntimeSnapshot(snapshot: RuntimeSnapshot): Snapshot {
     linesInOrder: snapshot.linesInOrder === true,
     messageEdits: snapshot.messageEdits === true,
     queuedLineActions: snapshot.queuedLineActions === true,
+    fileDropFilter: snapshot.fileDropFilter === true,
   };
 }
 
@@ -192,6 +196,8 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
             : (existing?.entry_message_id ?? null),
         unread_count:
           session.unread_count !== undefined ? session.unread_count : (existing?.unread_count ?? 0),
+        unread_by_receiver:
+          session.unread_by_receiver !== undefined ? session.unread_by_receiver : existing?.unread_by_receiver,
         project_parent_id:
           session.project_parent_id !== undefined ? session.project_parent_id : (existing?.project_parent_id ?? null),
         // The composer's consultant switch (ADR 0116): null is a choice (never set), so it is carried as sent.

@@ -29,7 +29,8 @@ export type OpenKind =
   | "roles"
   | "map"
   | "git"
-  | "web";
+  | "web"
+  | "filedrop";
 
 export const OPEN_KINDS: readonly OpenKind[] = [
   "chat",
@@ -44,6 +45,7 @@ export const OPEN_KINDS: readonly OpenKind[] = [
   "map",
   "git",
   "web",
+  "filedrop",
 ];
 
 /**
@@ -110,6 +112,8 @@ export const OPEN_PLACEMENT_DEFAULTS: Readonly<Record<OpenKind, OpenPlacement>> 
   git: "side-right",
   // External web links opened in the in-app WebView sit beside the conversation.
   web: "side-right",
+  // Categorized file-drop browser opens beside the file-drop chat.
+  filedrop: "side-right",
 };
 
 export function isOpenPlacement(value: unknown): value is OpenPlacement {

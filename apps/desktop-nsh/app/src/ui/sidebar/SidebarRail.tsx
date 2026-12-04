@@ -94,7 +94,7 @@ export function SidebarRail(props: {
   }
   const workingIds = () =>
     workingOnly()
-      ? workingOrUnreadIds(snapshot().sessions, snapshot().turns, snapshot().approvals, snapshot().pendingJudgements, liveRunSessionIds(snapshot().agentRuns))
+      ? workingOrUnreadIds(snapshot().sessions, snapshot().turns, snapshot().approvals, snapshot().pendingJudgements, liveRunSessionIds(snapshot().agentRuns), runtime.receiverId)
       : null;
   const listed = () => onlyWorking(grouped(), workingIds(), runtime.selectedId);
 
@@ -237,7 +237,7 @@ export function SidebarRail(props: {
   const item = (session: SessionSummary) => {
     const title = () => sessionTitle(session, botsById(), rosterLabels());
     const status = computed(() => statusOf(session), { equals: sameSessionStatus });
-    const unread = () => sessionUnreadCount(session);
+    const unread = () => sessionUnreadCount(session, runtime.receiverId);
     const on = () => runtime.selectedId === session.id;
     const lit = () => on() || props.contextMenuSessionId === session.id;
     const tileLook = () => {

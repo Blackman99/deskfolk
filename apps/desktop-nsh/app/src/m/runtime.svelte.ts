@@ -39,6 +39,7 @@ import type {
   GroupLeadState,
   WorkAnswerResult,
 } from "@real-bot/protocol";
+import { FILEDROP_DESKTOP_RECEIVER } from "@real-bot/protocol";
 import type { ApiError } from "./api.ts";
 import type { AttributionPlan } from "./chat/attribution.ts";
 import type { CommandActivity, CommandRow } from "./chat/command-activity.ts";
@@ -865,7 +866,7 @@ export class MessengerRuntime {
   // --- Forwarded to `chatActions` (send, ask drafts and answers, reactions, stops, interrupts, approvals). ---
   get askDrafts(): Map<string, AskDraftRecord> { return this.chatActions.askDrafts; }
   set askDrafts(value: Map<string, AskDraftRecord>) { this.chatActions.askDrafts = value; }
-  send(opts?: { attachments?: File[]; paths?: string[]; lines?: string[]; sessionId?: string }): Promise<boolean> { return this.chatActions.send(opts); }
+  send(opts?: { attachments?: File[]; paths?: string[]; lines?: string[]; sessionId?: string; standalone?: boolean; body?: string }): Promise<boolean> { return this.chatActions.send(opts); }
   getAskDraft(askId: string): AskDraftRecord | undefined { return this.chatActions.getAskDraft(askId); }
   setAskDraft(askId: string, body: string): void { this.chatActions.setAskDraft(askId, body); }
   setAskSelection(askId: string, selected: readonly string[]): void { this.chatActions.setAskSelection(askId, selected); }
@@ -1000,6 +1001,13 @@ export class MessengerRuntime {
 
   get remote(): boolean {
     return this.api?.kind === "remote" || (HOSTED_MESSENGER && this.connection !== "connected");
+  }
+
+  /** Receiver id for per-device file-drop unread counts (`"desktop"` locally, enrolled device id remotely). */
+  get receiverId(): string {
+    void this.connection;
+    const api = this.api;
+    return api instanceof RemoteApi ? api.enrollment.deviceId : FILEDROP_DESKTOP_RECEIVER;
   }
 
   /** Whether the Mac this phone reached offers its screen; learned on each link (`/remote/features`). */

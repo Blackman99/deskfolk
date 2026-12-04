@@ -47,6 +47,7 @@ import * as permissionsText from "./copy/permissions.ts";
 import * as projectText from "./copy/project.ts";
 import * as taskmapText from "./copy/taskmap.ts";
 import * as gitText from "./copy/git.ts";
+import * as filedropText from "./copy/filedrop.ts";
 import * as uiText from "./copy/ui.ts";
 
 /** What the workspace is for (ADR 0092): where Bots' work is kept together, not a permission boundary. */
@@ -103,6 +104,7 @@ const zh = {
   project: projectText.zh,
   taskmap: taskmapText.zh,
   git: gitText.zh,
+  filedrop: filedropText.zh,
   ui: uiText.zh,
 };
 
@@ -154,6 +156,7 @@ const en: CopyShape<typeof zh> = {
   project: projectText.en,
   taskmap: taskmapText.en,
   git: gitText.en,
+  filedrop: filedropText.en,
   ui: uiText.en,
 };
 

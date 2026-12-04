@@ -149,7 +149,7 @@ export function Sidebar(props: {
   /** Null while the list is unfiltered. */
   const workingIds = () =>
     workingOnly()
-      ? workingOrUnreadIds(snapshot().sessions, snapshot().turns, snapshot().approvals, snapshot().pendingJudgements, liveRunSessionIds(snapshot().agentRuns))
+      ? workingOrUnreadIds(snapshot().sessions, snapshot().turns, snapshot().approvals, snapshot().pendingJudgements, liveRunSessionIds(snapshot().agentRuns), runtime.receiverId)
       : null;
   const listed = () => onlyWorking(grouped(), workingIds(), runtime.selectedId);
 
@@ -320,7 +320,7 @@ export function Sidebar(props: {
   const timer = setInterval(() => listNow.set(Date.now()), 60_000);
   cleanup(() => clearInterval(timer));
   const timeOf = (session: SessionSummary) => formatListTime(listTimeSource(session), listNow(), snapshot().settings.locale === "en" ? "en" : "zh");
-  const unreadOf = (session: SessionSummary) => sessionUnreadCount(session, runtime.selectedId);
+  const unreadOf = (session: SessionSummary) => sessionUnreadCount(session, runtime.receiverId);
   /** A row's line as plain text; the same text gives the same line without working it out again. */
   const plainOf = new Map<string, string>();
   const previewOf = (session: SessionSummary) => {

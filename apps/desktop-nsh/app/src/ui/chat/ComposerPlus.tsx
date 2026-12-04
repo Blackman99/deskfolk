@@ -25,10 +25,15 @@ export function ComposerPlus(props: {
   disabled: boolean;
   /** Subtle circular button fill when sitting beside an inline input pill on a phone. */
   filled?: boolean;
+  /** Icon shown on the trigger button (defaults to `+`). */
+  icon?: IconName;
+  /** Sheet title and trigger accessibility label (defaults to `composer.more`). */
+  title?: string;
   /** The sheet's rows; `close` puts the sheet away. */
   children: (close: () => void) => JSX.Element;
 }) {
   const t = () => copy();
+  const label = () => props.title ?? t().composer.more;
   const open = signal(false);
   const close = () => open.set(false);
   return (
@@ -36,17 +41,17 @@ export function ComposerPlus(props: {
       <View
         role="button"
         testID={props.testID}
-        accessibilityLabel={t().composer.more}
+        accessibilityLabel={label()}
         accessibilityState={{ expanded: open(), disabled: props.disabled }}
         disabled={props.disabled}
         onPress={() => open.set(true)}
         class={`cursor-pointer select-none disabled:cursor-default shrink-0 w-[40px] h-[40px] items-center justify-center rounded-full active:scale-[0.96] active:bg-line-subtle disabled:opacity-[0.4] ${props.filled ? "bg-chip border border-line hover:bg-line-subtle" : ""}`}
       >
-        <Icon name="plus" size={20} class="tint-ink-secondary" />
+        <Icon name={props.icon ?? "plus"} size={20} class="tint-ink-secondary" />
       </View>
       <If when={open()}>
-        <BottomSheet title={t().composer.more} closeLabel={t().common.close} onClose={close} testID={`${props.testID}-sheet`}>
-          <View accessibilityLabel={t().composer.more}>{props.children(close)}</View>
+        <BottomSheet title={label()} closeLabel={t().common.close} onClose={close} testID={`${props.testID}-sheet`}>
+          <View accessibilityLabel={label()}>{props.children(close)}</View>
         </BottomSheet>
       </If>
     </>

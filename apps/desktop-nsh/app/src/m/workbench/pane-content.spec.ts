@@ -48,6 +48,7 @@ const samples: PaneContent[] = [
   { kind: "web", url: "" },
   { kind: "web", url: "https://example.com/docs" },
   { kind: "web", url: "https://example.com/docs", title: "Example Docs" },
+  { kind: "filedrop", sessionId: "filedrop" },
 ];
 
 test("every kind round trips through a tab", () => {

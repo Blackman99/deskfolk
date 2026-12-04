@@ -50,3 +50,17 @@ test("sessionUnreadCount falls back to last_message vs last_read_at", () => {
   expect(sessionUnreadCount(session, null)).toBe(1);
   expect(sessionUnreadCount({ ...session, last_read_at: "t2" }, null)).toBe(0);
 });
+
+test("sessionUnreadCount reads per-receiver counts for filedrop", () => {
+  const drop = {
+    id: "filedrop",
+    unread_count: 0,
+    unread_by_receiver: { desktop: 2, dev_phone: 0, dev_tablet: 5 },
+    last_message: null,
+  };
+  expect(sessionUnreadCount(drop, "desktop")).toBe(2);
+  expect(sessionUnreadCount(drop, null)).toBe(2);
+  expect(sessionUnreadCount(drop, "dev_phone")).toBe(0);
+  expect(sessionUnreadCount(drop, "dev_tablet")).toBe(5);
+  expect(sessionUnreadCount(drop, "dev_new")).toBe(0);
+});

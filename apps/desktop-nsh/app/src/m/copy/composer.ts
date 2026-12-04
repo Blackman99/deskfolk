@@ -26,6 +26,9 @@ export const zh = {
   modWaitingHint: "回复结束后可发送 · Enter 换行",
   modSendShortcut: (key: string) => `发送（${key}）`,
   attach: "添加附件",
+  attachPhotos: "照片与视频",
+  attachFiles: "选择文件",
+  mobileBatchTooLarge: "手机端单次最多发送 100 MB，部分文件没有添加。",
   /** The phone's + in the composer: the clip, the model and the modes in one sheet. */
   more: "更多",
   /** Its row for the model picker. */
@@ -84,6 +87,9 @@ export const en: CopyShape<typeof zh> = {
   modWaitingHint: "Send after the reply ends · Enter for newline",
   modSendShortcut: (key: string) => `Send (${key})`,
   attach: "Add attachment",
+  attachPhotos: "Photos & videos",
+  attachFiles: "Choose files",
+  mobileBatchTooLarge: "Mobile sends are capped at 100 MB per message; some files were left out.",
   more: "More",
   model: "Model",
   removeAttachment: "Remove attachment",

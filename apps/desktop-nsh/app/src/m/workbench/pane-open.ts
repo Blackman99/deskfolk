@@ -138,7 +138,7 @@ const SINGLE_INSTANCE = new Set<PaneContent["kind"]>(["routines", "spend", "usag
  * session has one task map (ADR 0096) the same way. Its preview is its project's, not its own: the
  * sessions in one directory share it (ADR 0095).
  */
-const ONE_PER_SESSION = new Set<PaneContent["kind"]>(["preview", "trace", "map", "git"]);
+const ONE_PER_SESSION = new Set<PaneContent["kind"]>(["preview", "trace", "map", "git", "filedrop"]);
 
 function boundSession(content: PaneContent): string | null {
   return "sessionId" in content ? content.sessionId : null;

@@ -505,7 +505,7 @@ export function createShellState() {
   /** The file drop's unread messages, on the bar's 文件 entry (no longer a row of the Bots page). */
   const mobileFilesUnread = (): number => {
     const drop = sessionsById().get(FILE_DROP_SESSION_ID);
-    return drop ? sessionUnreadCount(drop, runtime.selectedId) : 0;
+    return drop ? sessionUnreadCount(drop, runtime.receiverId) : 0;
   };
   function navigateMobile(destination: MobileDestination): void {
     if (destination === mobileDestination()) return;
