@@ -4,7 +4,8 @@
  * (`scripts/viewport-reads.test.ts`).
  *
  * `windowSize()` is the size of the surface NSH draws in. On the desktops that is the app's host,
- * which never shows (NSH's window model, longbridge/nsh#2307), not the window the app is in:
+ * which never shows (NSH's window model, longbridge/nsh#2307; on macOS the app's root is a
+ * `<Window>` in it, `app-window.tsx`), not the window the app is in:
  *
  * - On macOS the shell keeps the host at the window's frame, live through a resize
  *   (`host/src/window.rs`), so `windowSize()` is the window's, every frame.

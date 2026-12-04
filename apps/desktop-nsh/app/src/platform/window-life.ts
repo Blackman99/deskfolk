@@ -44,10 +44,11 @@ export function launchedHidden(params: { hidden?: unknown }): boolean {
 }
 
 /**
- * The Mac shell's dev loop: a reload runs the bundle in a new engine beside the old one, and NSH
- * opens it a new window (its window model). That window starts put away (`host.params.reloaded`),
- * and the shell gives it the old one's place once it has drawn (`host/src/window.rs`), so a save
- * elsewhere never blinks the window or raises it over another app. Called as the root renders.
+ * The Mac shell's dev loop: a reload runs the bundle in a new engine beside the old one, whose root
+ * (a `<Window>` there, `app-window.tsx`) opens a new window. That window starts put away
+ * (`host.params.reloaded`), and the shell gives it the old one's place once it has drawn
+ * (`host/src/window.rs`), so a save elsewhere never blinks the window or raises it over another
+ * app. Called as the root renders.
  */
 export function holdReloadedWindow(): void {
   if (platform.os !== "macos" || !host.available()) return;
