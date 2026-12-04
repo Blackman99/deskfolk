@@ -37,9 +37,9 @@ pub fn model(kind: Kind, data: Vec<u8>) -> Result<(String, Option<archive::Packa
     let json = |v: serde_json::Value| serde_json::to_string(&v).map_err(|e| e.to_string());
     match kind {
         Kind::Spreadsheet => {
-            // xlsx and ods are packages (and checked as one); xls is not.
+            // xlsx and ods are packages (and checked as one in place, without cloning `data`); xls is not.
             if data.starts_with(b"PK") {
-                archive::Package::open_with(data.clone(), &["xl/workbook.xml", "xl/workbook.bin", "content.xml"])?;
+                archive::Package::validate_slice(&data, &["xl/workbook.xml", "xl/workbook.bin", "content.xml"])?;
             }
             let book = sheet::read(&data)?;
             Ok((json(serde_json::to_value(book).map_err(|e| e.to_string())?)?, None))
@@ -77,6 +77,24 @@ impl Office {
         // engine for a quarter of a second, after a Base64 round trip of the whole file.
         let body = response.body;
         let (json, pkg) = blocking(move || model(kind, body)).await.map_err(|e| e.to_string())??;
+        keep(id, pkg);
+        Ok(json)
+    }
+
+    /// Reads a local Office document directly from `path` on a blocking thread, bypassing the
+    /// daemon's HTTP server so large spreadsheets/decks never enter the Bun heap.
+    pub async fn open_office_path(id: String, path: String, kind: String) -> Result<String, String> {
+        let kind = Kind::parse(&kind)?;
+        let (json, pkg) = blocking(move || {
+            let meta = std::fs::metadata(&path).map_err(|e| format!("cannot stat local office file: {e}"))?;
+            if meta.len() > OFFICE_MAX_BYTES as u64 {
+                return Err(archive::LIMIT.into());
+            }
+            let body = std::fs::read(&path).map_err(|e| format!("cannot read local office file: {e}"))?;
+            model(kind, body)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         keep(id, pkg);
         Ok(json)
     }

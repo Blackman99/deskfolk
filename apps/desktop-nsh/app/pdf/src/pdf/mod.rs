@@ -52,8 +52,8 @@ pub(crate) struct Doc {
 
 thread_local! {
     static PDFS: RefCell<HashMap<String, Rc<Doc>>> = RefCell::new(HashMap::new());
-    /// Files that asked for a password: their bytes, until `unlock_pdf` or `close_pdf`.
-    static LOCKED: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+    /// Files that asked for a password: their bytes (Arc-shared so retry never copies), until `unlock_pdf` or `close_pdf`.
+    static LOCKED: RefCell<HashMap<String, Arc<Vec<u8>>>> = RefCell::new(HashMap::new());
 }
 
 /// The error text of a file that needs a password, which the TSX tells from "broken".
@@ -70,12 +70,14 @@ fn doc(id: &str) -> Result<Rc<Doc>, String> {
 /// it is not one. Made on any thread; `keep` files it on the engine's.
 enum Parsed {
     Ready(Pdf, Vec<f64>),
-    Locked(Vec<u8>),
+    Locked(Arc<Vec<u8>>),
     Broken(String),
 }
 
-fn parse(data: Vec<u8>, password: &str) -> Parsed {
-    match Pdf::new_with_password(data.clone(), password) {
+fn parse(data: Arc<Vec<u8>>, password: &str) -> Parsed {
+    // Share the buffer with `hayro` via `Arc::clone` instead of copying up to tens of megabytes
+    // before knowing whether the document needs a password.
+    match Pdf::new_with_password(Arc::clone(&data), password) {
         Ok(pdf) => {
             let sizes = pdf
                 .pages()
@@ -111,8 +113,8 @@ fn keep(id: String, parsed: Parsed, retry: bool) -> Result<Vec<f64>, String> {
 }
 
 /// Opens `data` with `password` as `id`, on this thread; its pages' sizes in points.
-fn open(id: String, data: Vec<u8>, password: &str, retry: bool) -> Result<Vec<f64>, String> {
-    keep(id, parse(data, password), retry)
+fn open(id: String, data: impl Into<Arc<Vec<u8>>>, password: &str, retry: bool) -> Result<Vec<f64>, String> {
+    keep(id, parse(data.into(), password), retry)
 }
 
 /// Page `index` (from 0) of `pdf`, `width` pixels wide, as a PNG data URL.
@@ -147,15 +149,35 @@ impl Documents {
             return Err(format!("the runtime answered {}", response.status()));
         }
         // Read on a blocking thread: a large file's cross-reference table holds the engine otherwise.
-        let body = response.body;
+        let body = Arc::new(response.body);
         let parsed = blocking(move || parse(body, "")).await.map_err(|e| e.to_string())?;
         keep(id, parsed, false)
+    }
+
+    /// Reads a local PDF directly from `path` on a blocking thread, bypassing the daemon's HTTP
+    /// server so large files never enter the Bun heap or traverse localhost sockets.
+    pub async fn open_pdf_path(id: String, path: String) -> Result<Vec<f64>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (id, path);
+            Err("local file reading is not available on the web".to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let parsed = blocking(move || {
+                let bytes = std::fs::read(&path).map_err(|e| format!("cannot read local PDF: {e}"))?;
+                Ok::<Parsed, String>(parse(Arc::new(bytes), ""))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            keep(id, parsed, false)
+        }
     }
 
     /// The same for a file whose bytes the caller has (base64), optionally with a password.
     pub fn open_pdf_bytes(id: String, base64: String, password: String) -> Result<Vec<f64>, String> {
         let data = B64.decode(base64.trim()).map_err(|e| format!("not a readable PDF: {e}"))?;
-        open(id, data, &password, !password.is_empty())
+        open(id, Arc::new(data), &password, !password.is_empty())
     }
 
     /// Opens the file `id` that asked for a password with `password`: the pages' sizes as `open_pdf`,

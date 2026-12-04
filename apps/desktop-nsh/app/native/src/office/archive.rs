@@ -60,25 +60,18 @@ impl Package {
             return Err(LIMIT.into());
         }
         let mut zip = ZipArchive::new(Cursor::new(data)).map_err(|_| INVALID.to_string())?;
-        if zip.len() > MAX_ENTRIES {
+        validate_archive(&mut zip, mains)?;
+        Ok(Package { zip })
+    }
+
+    /// Validates a ZIP package in place without copying `data` (used by spreadsheets, which hand
+    /// `&[u8]` straight to `calamine` and never keep a `Package` around).
+    pub fn validate_slice(data: &[u8], mains: &[&str]) -> Result<(), String> {
+        if data.len() > OFFICE_MAX_BYTES {
             return Err(LIMIT.into());
         }
-        let mut expanded = 0u64;
-        let mut has_types = false;
-        let mut has_main = false;
-        for i in 0..zip.len() {
-            let file = zip.by_index_raw(i).map_err(|_| INVALID.to_string())?;
-            expanded += file.size();
-            if file.size() > MAX_ENTRY || expanded > MAX_EXPANDED {
-                return Err(LIMIT.into());
-            }
-            has_types |= file.name_raw() == b"[Content_Types].xml";
-            has_main |= mains.iter().any(|m| file.name_raw() == m.as_bytes());
-        }
-        if !has_types || !has_main {
-            return Err(INVALID.into());
-        }
-        Ok(Package { zip })
+        let mut zip = ZipArchive::new(Cursor::new(data)).map_err(|_| INVALID.to_string())?;
+        validate_archive(&mut zip, mains)
     }
 
     /// A part's bytes, or None when there is no such part (or it cannot be read).
@@ -93,6 +86,28 @@ impl Package {
     pub fn xml(&mut self, name: &str) -> Option<super::xml::Node> {
         super::xml::parse(&self.read(name)?).ok()
     }
+}
+
+fn validate_archive<R: Read + std::io::Seek>(zip: &mut ZipArchive<R>, mains: &[&str]) -> Result<(), String> {
+    if zip.len() > MAX_ENTRIES {
+        return Err(LIMIT.into());
+    }
+    let mut expanded = 0u64;
+    let mut has_types = false;
+    let mut has_main = false;
+    for i in 0..zip.len() {
+        let file = zip.by_index_raw(i).map_err(|_| INVALID.to_string())?;
+        expanded += file.size();
+        if file.size() > MAX_ENTRY || expanded > MAX_EXPANDED {
+            return Err(LIMIT.into());
+        }
+        has_types |= file.name_raw() == b"[Content_Types].xml";
+        has_main |= mains.iter().any(|m| file.name_raw() == m.as_bytes());
+    }
+    if !has_types || !has_main {
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 /// The part a relationship `target` names, from the part `base` it was written in.

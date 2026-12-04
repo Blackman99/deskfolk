@@ -24,6 +24,12 @@ impl Office {
         Err(UNAVAILABLE.into())
     }
 
+    /// Reads a local Office file by path: desktop only.
+    pub async fn open_office_path(id: String, path: String, kind: String) -> Result<String, String> {
+        let _ = (id, path, kind);
+        Err(UNAVAILABLE.into())
+    }
+
     /// As `open_office`, from the file's bytes in Base64.
     pub fn open_office_bytes(id: String, kind: String, base64: String) -> Result<String, String> {
         let _ = (id, kind, base64);

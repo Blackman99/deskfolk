@@ -37,6 +37,8 @@ import { createPdfText } from "./pdf-text";
  * build's host has it; an older host draws on the engine thread, as before.
  */
 const renderAsync = (Documents as unknown as { renderPdfPageAsync?: (id: string, index: number, width: number) => Promise<string> }).renderPdfPageAsync;
+/** Reads a local PDF directly from disk on desktop hosts, bypassing Bun HTTP. */
+const openPdfPath = (Documents as unknown as { openPdfPath?: (id: string, path: string) => Promise<number[]> }).openPdfPath;
 
 /** Rendering waits this long after a zoom, so a pinch does not draw every step of the way. */
 export const ZOOM_SETTLE_MS = 120;
@@ -154,7 +156,18 @@ export function createPdfPages(host: {
     untracked(reset);
     if (!source) return;
     const id = `pdf-viewer-${++opened}`;
-    const opening = "url" in source ? Documents.openPdf(id, source.url, source.token) : Promise.resolve().then(() => Documents.openPdfBytes(id, source.base64, source.password ?? ""));
+    const opening = "url" in source
+      ? source.localPath && typeof openPdfPath === "function"
+        ? openPdfPath(id, source.localPath).catch((err) => {
+            const msg = String(err);
+            // Password/corrupt errors are real PDF answers; only filesystem read errors fall back to HTTP.
+            if (msg.includes("password required") || msg.includes("wrong password") || msg.includes("not a readable PDF")) {
+              throw err;
+            }
+            return Documents.openPdf(id, source.url, source.token);
+          })
+        : Documents.openPdf(id, source.url, source.token)
+      : Promise.resolve().then(() => Documents.openPdfBytes(id, source.base64, source.password ?? ""));
     opening.then(
       (flat) => {
         if (gen !== docGen) {

@@ -5,21 +5,25 @@
  * phone's first screen (`lazy-views.ts`).
  */
 import type { Attachment } from "@real-bot/protocol";
+import { platform } from "nsh";
 import type { artifactByteSource } from "../../m/overlays/artifacts.ts";
 import { runtime } from "../../runtime";
+import { localFilePath } from "./media-source";
 
 /**
- * Where a PDF comes from: the runtime's file endpoint (or any URL it answers) and its token, or its
- * bytes (base64) with the password to try first. A new one opens a new document.
+ * Where a PDF comes from: the runtime's file endpoint (or any URL it answers) and its token,
+ * optionally with a direct local filesystem path for desktop builds to bypass the daemon HTTP
+ * hop, or its bytes (base64) with the password to try first. A new one opens a new document.
  */
-export type PdfSource = { url: string; token: string } | { base64: string; password?: string };
+export type PdfSource = { url: string; token: string; localPath?: string | null } | { base64: string; password?: string };
 
 /** The source of a workspace file, on the runtime this window is connected to; null while it is not connected. */
 export function pdfSourceFor(path: string): PdfSource | null {
   const client = runtime.client;
   if (!client || client.kind !== "local") return null;
   const { origin, token } = client.endpoint;
-  return { url: `${origin}/v1/workspace/file?path=${encodeURIComponent(path)}`, token };
+  const localPath = platform.os === "web" ? null : localFilePath(path, runtime.snapshot.settings.workspace_path);
+  return { url: `${origin}/v1/workspace/file?path=${encodeURIComponent(path)}`, token, ...(localPath ? { localPath } : {}) };
 }
 
 /**

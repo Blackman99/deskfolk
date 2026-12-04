@@ -4,10 +4,11 @@
  * (`m/overlays/office/spreadsheet.ts`); the Word and PowerPoint models are the ones the viewer's
  * parts draw (`office-document.tsx`, `office-slides.tsx`).
  */
-import { signal } from "nsh";
+import { platform, signal } from "nsh";
 import { Office } from "deskfolk/native";
 import type { TextViewBlock } from "nsh/base";
 import { runtime } from "../../runtime";
+import { localFilePath } from "./media-source";
 import type { OfficeKind } from "../../m/overlays/office/archive.ts";
 import type { Spreadsheet } from "../../m/overlays/office/spreadsheet.ts";
 
@@ -66,6 +67,9 @@ export function nextOfficeId(): string {
   return `office-${++opened}`;
 }
 
+/** Reads a local Office file directly from disk on desktop hosts, bypassing Bun HTTP. */
+const openOfficePath = (Office as unknown as { openOfficePath?: (id: string, path: string, kind: string) => Promise<string> }).openOfficePath;
+
 /** Opens `source` as document `id` of `kind`; the model, or a rejection `failureOf` reads. */
 export async function openOffice(id: string, kind: OfficeKind, source: OfficeSource): Promise<OfficeModel> {
   let json: string;
@@ -79,7 +83,19 @@ export async function openOffice(id: string, kind: OfficeKind, source: OfficeSou
       source.attachmentId !== undefined
         ? `${origin}/v1/attachments/${source.attachmentId}/content`
         : `${origin}/v1/workspace/file?path=${encodeURIComponent(source.path)}`;
-    json = await Office.openOffice(id, url, token, kind);
+    const localPath =
+      platform.os !== "web" && source.path !== undefined
+        ? localFilePath(source.path, runtime.snapshot.settings.workspace_path)
+        : null;
+    if (localPath && typeof openOfficePath === "function") {
+      json = await openOfficePath(id, localPath, kind).catch((err) => {
+        const msg = String(err);
+        if (msg.includes("office-limit") || msg.includes("office-invalid")) throw err;
+        return Office.openOffice(id, url, token, kind);
+      });
+    } else {
+      json = await Office.openOffice(id, url, token, kind);
+    }
   }
   return JSON.parse(json) as OfficeModel;
 }
