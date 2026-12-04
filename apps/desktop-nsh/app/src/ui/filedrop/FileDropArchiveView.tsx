@@ -3,7 +3,7 @@
  * with search, origin filter, multi-select batch actions, bounded-concurrency thumbnails,
  * desktop Finder drag-and-drop direct send, mobile quick-send, and automatic read reporting.
  */
-import { cleanup, Clipboard, computed, effect, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, platform, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import {
   FILE_DROP_SESSION_ID,
@@ -27,6 +27,8 @@ import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
 import { pickAnyFilesFromDevice, pickImagesFromDevice, sayLeftOut } from "../chat/composer-drop";
 import { filesFromUris } from "../chat/composer-state";
+import { imageOrigin } from "../chat/image-origin";
+import type { ImageOrigin } from "../chat/lightbox-fit";
 import { trackReading } from "../chat/stage-reading";
 import { copiedMark } from "../copied-mark";
 import { blobDataUrl } from "../data-url";
@@ -164,13 +166,40 @@ export function FileDropArchiveView(props: {
   const copied = copiedMark<string>();
   const selecting = signal(false);
   const selectedKeys = signal<Set<string>>(new Set());
-  const lightboxIndex = signal<number | null>(null);
+  const imageRefs = new Map<string, ViewRef>();
+  const lightbox = signal<{ index: number; origin: ImageOrigin | null } | null>(null);
+  let lightboxSeq = 0;
   const botPickerPaths = signal<string[] | null>(null);
   const quickSheetOpen = signal(false);
   const fileOver = signal(false);
 
   const items = computed(() => store.items);
   const imageItems = computed(() => items().filter((item): item is ImageItem => item.kind === "image"));
+
+  function registerImageRef(key: string, node: ViewRef | null): void {
+    if (node) imageRefs.set(key, node);
+    else imageRefs.delete(key);
+  }
+
+  async function openLightboxAt(item: ImageItem, from?: ViewRef | null): Promise<void> {
+    const idx = imageItems().findIndex((candidate) => candidate.key === item.key);
+    if (idx < 0) return;
+    const seq = ++lightboxSeq;
+    const origin = await imageOrigin(from ?? imageRefs.get(item.key));
+    if (seq !== lightboxSeq) return;
+    lightbox.set({ index: idx, origin });
+  }
+
+  async function moveLightboxTo(nextIndex: number): Promise<void> {
+    const target = imageItems()[nextIndex];
+    if (!target) return;
+    const seq = ++lightboxSeq;
+    const current = lightbox();
+    lightbox.set({ index: nextIndex, origin: current?.origin ?? null });
+    const nextOrigin = await imageOrigin(imageRefs.get(target.key));
+    if (seq !== lightboxSeq || !lightbox()) return;
+    lightbox.set({ index: nextIndex, origin: nextOrigin });
+  }
 
   function toggleSelect(key: string): void {
     const next = new Set(selectedKeys());
@@ -265,10 +294,10 @@ export function FileDropArchiveView(props: {
       void Clipboard.writeText(text).catch(() => {});
       copied.mark(key);
     },
-    onOpenImage: (item) => {
-      const idx = imageItems().findIndex((candidate) => candidate.key === item.key);
-      if (idx >= 0) lightboxIndex.set(idx);
+    onOpenImage: (item, from) => {
+      void openLightboxAt(item, from);
     },
+    onRegisterImageRef: registerImageRef,
     onOpenFile: (att, messageId) => props.onOpenArtifact(att.workspace_relpath, att, messageId, false),
     onShowInWorkspace: (relpath) => runtime.openWorkspace(relpath),
     onHandToBot: (paths) => botPickerPaths.set(paths),
@@ -574,20 +603,27 @@ export function FileDropArchiveView(props: {
         </BottomSheet>
       </If>
 
-      {/* Gallery lightbox with prev/next */}
-      <If when={lightboxIndex() !== null}>
-        <FileDropGalleryLightbox
-          items={imageItems()}
-          index={lightboxIndex()!}
-          api={runtime.client}
-          thumbs={thumbs()}
-          onIndexChange={(next) => lightboxIndex.set(next)}
-          onClose={() => lightboxIndex.set(null)}
-          onOpenPreview={(att, messageId) => {
-            lightboxIndex.set(null);
-            props.onOpenArtifact(att.workspace_relpath, att, messageId, false);
-          }}
-        />
+      {/* Gallery lightbox with prev/next and origin-based zoom transition */}
+      <If when={lightbox()}>
+        {(open) => (
+          <FileDropGalleryLightbox
+            items={imageItems()}
+            index={open().index}
+            origin={open().origin}
+            api={runtime.client}
+            thumbs={thumbs()}
+            onIndexChange={(next) => void moveLightboxTo(next)}
+            onClose={() => {
+              lightboxSeq += 1;
+              lightbox.set(null);
+            }}
+            onOpenPreview={(att, messageId) => {
+              lightboxSeq += 1;
+              lightbox.set(null);
+              props.onOpenArtifact(att.workspace_relpath, att, messageId, false);
+            }}
+          />
+        )}
       </If>
 
       {/* Target Bot conversation picker */}

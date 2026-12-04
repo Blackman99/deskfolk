@@ -7,13 +7,14 @@ import type { Attachment, FileDropItem } from "@real-bot/protocol";
 import type { MessengerApi } from "../../m/messenger-api.ts";
 import { copy } from "../../runtime";
 import { Icon } from "../Icon";
-import { MessageImageLightbox } from "../chat/MessageImageLightbox";
+import { MessageImageLightbox, type ImageOrigin } from "../chat/MessageImageLightbox";
 
 export type ImageItem = Extract<FileDropItem, { kind: "image" }>;
 
 export function FileDropGalleryLightbox(props: {
   items: readonly ImageItem[];
   index: number;
+  origin?: ImageOrigin | null;
   api: MessengerApi | null;
   thumbs: Readonly<Record<string, string>>;
   onIndexChange: (nextIndex: number) => void;
@@ -40,6 +41,8 @@ export function FileDropGalleryLightbox(props: {
         <>
           <MessageImageLightbox
             attachment={item().attachment}
+            relpath={item().attachment.workspace_relpath}
+            origin={props.origin ?? null}
             api={props.api}
             placeholder={props.thumbs[item().attachment.id] ?? null}
             onClose={props.onClose}

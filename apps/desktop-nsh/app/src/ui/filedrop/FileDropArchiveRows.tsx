@@ -5,7 +5,7 @@
  * - Link cards (host + URL + note context, 1-click open & copy)
  * - Text cards (collapsible snippet, 1-click copy)
  */
-import { Image, platform, signal, Text, View } from "nsh";
+import { Image, platform, signal, Text, View, type ViewRef } from "nsh";
 import type { Attachment, FileDropItem } from "@real-bot/protocol";
 import { formatFileSize } from "../../m/chat/attachments.ts";
 import {
@@ -38,7 +38,8 @@ export type RowCallbacks = {
   thumbs: () => Readonly<Record<string, string>>;
   onToggleSelect: (key: string) => void;
   onCopy: (key: string, text: string) => void;
-  onOpenImage: (item: ImageItem) => void;
+  onOpenImage: (item: ImageItem, from?: ViewRef | null) => void;
+  onRegisterImageRef: (key: string, node: ViewRef | null) => void;
   onOpenFile: (att: Attachment, messageId: string) => void;
   onShowInWorkspace: (relpath: string) => void;
   onHandToBot: (relpaths: string[]) => void;
@@ -153,15 +154,20 @@ export function FileDropImageGallery(props: {
                         };
                         const checked = () => props.cb.selectedKeys().has(item().key);
                         const box = () => ({ width: props.tileSize, height: props.tileSize });
+                        let tileNode: ViewRef | null = null;
                         return (
                           <View
                             role="button"
+                            ref={(node: ViewRef | null) => {
+                              tileNode = node;
+                              props.cb.onRegisterImageRef(item().key, node);
+                            }}
                             testID={`filedrop-image-tile-${att().id}`}
                             tooltip={tip(att().original_filename)}
                             accessibilityLabel={att().original_filename}
                             onPress={() => {
                               if (props.cb.selecting()) props.cb.onToggleSelect(item().key);
-                              else if (!missing()) props.cb.onOpenImage(item());
+                              else if (!missing()) props.cb.onOpenImage(item(), tileNode);
                             }}
                             style={box()}
                             class={`cursor-pointer select-none shrink-0 rounded-(--radius-md) overflow-hidden border bg-chip items-center justify-center relative ${
@@ -227,6 +233,7 @@ export function FileDropFileRow(props: {
         : [],
     label: (items) => items[0]?.path.split("/").pop() ?? "",
   });
+  let thumbNode: ViewRef | null = null;
 
   return (
     <View
@@ -244,7 +251,7 @@ export function FileDropFileRow(props: {
         onPress={() => {
           if (props.cb.selecting()) props.cb.onToggleSelect(props.item.key);
           else if (!missing()) {
-            if (isImage()) props.cb.onOpenImage(props.item as ImageItem);
+            if (isImage()) props.cb.onOpenImage(props.item as ImageItem, thumbNode);
             else props.cb.onOpenFile(att(), props.item.message.id);
           }
         }}
@@ -253,13 +260,23 @@ export function FileDropFileRow(props: {
         <If
           when={thumb()}
           else={
-            <View class="w-[34px] h-[34px] shrink-0 rounded-(--radius-sm) bg-chip border border-line items-center justify-center">
+            <View
+              ref={(node: ViewRef | null) => {
+                thumbNode = node;
+                if (isImage()) props.cb.onRegisterImageRef(props.item.key, node);
+              }}
+              class="w-[34px] h-[34px] shrink-0 rounded-(--radius-sm) bg-chip border border-line items-center justify-center"
+            >
               <FileIcon icon={fileIconFor(att().original_filename, { isDir: false })} size={16} />
             </View>
           }
         >
           {(uri) => (
             <Image
+              ref={(node: ViewRef | null) => {
+                thumbNode = node;
+                if (isImage()) props.cb.onRegisterImageRef(props.item.key, node);
+              }}
               src={uri()}
               style={{ objectFit: "cover" }}
               class="w-[34px] h-[34px] shrink-0 rounded-(--radius-sm) border border-line"
@@ -294,7 +311,7 @@ export function FileDropFileRow(props: {
                 label={t().filedrop.open}
                 primary
                 onPress={() => {
-                  if (isImage()) props.cb.onOpenImage(props.item as ImageItem);
+                  if (isImage()) props.cb.onOpenImage(props.item as ImageItem, thumbNode);
                   else props.cb.onOpenFile(att(), props.item.message.id);
                 }}
               />
