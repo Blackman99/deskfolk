@@ -164,6 +164,38 @@ test("a project session's bar and tab say the agent and the directory", async ()
   expect(app.shows("id:tab-group >> text:周报小组")).toBe(true);
 });
 
+test("a project session's bar git pill mirrors the sidebar git status badge", async () => {
+  const app = await open();
+  const pill = "id:bar-project >> id:bar-git-branch";
+  await app.press("id:bar-git-seed-status");
+  await app.waitFor(pill, { timeout: 5_000 });
+  expect(app.shows(`${pill} >> text:main`)).toBe(true);
+  expect(app.shows(`${pill} >> text:⇡8`)).toBe(true);
+  expect(app.shows(`${pill} >> text:⇣2`)).toBe(true);
+  expect(app.shows(`${pill} >> text:*3`)).toBe(true);
+  expect(app.shows(`${pill} >> id:bar-git-status-branch`)).toBe(true);
+  expect(app.shows(`${pill} >> id:bar-git-status-ahead`)).toBe(true);
+  expect(app.shows(`${pill} >> id:bar-git-status-behind`)).toBe(true);
+  expect(app.shows(`${pill} >> id:bar-git-status-dirty`)).toBe(true);
+  const normalBranchColor = app.spanStyle(`${pill} >> text:main`).color;
+  const normalDirtyColor = app.spanStyle(`${pill} >> text:*3`).color;
+
+  await app.press("id:bar-git-seed-conflict");
+  await app.waitFor(`${pill} >> text:9f8e7d6`, { timeout: 5_000 });
+  expect(app.shows(`${pill} >> text:*2`)).toBe(true);
+  expect(app.count(`${pill} >> id:bar-git-status-ahead`)).toBe(0);
+  expect(app.count(`${pill} >> id:bar-git-status-behind`)).toBe(0);
+  expect(app.spanStyle(`${pill} >> text:9f8e7d6`).color).not.toBe(normalBranchColor);
+  expect(app.spanStyle(`${pill} >> text:*2`).color).not.toBe(normalDirtyColor);
+
+  await app.press("id:bar-git-seed-multi");
+  await app.waitFor(`${pill} >> text:2 个仓库`, { timeout: 5_000 });
+  expect(app.count(`${pill} >> id:bar-git-status-dirty`)).toBe(0);
+
+  await app.press("id:bar-git-seed-clear");
+  await app.waitFor(pill, { state: "gone", timeout: 5_000 });
+});
+
 test("a Bot that works in another conversation is said on the direct, and only then", async () => {
   const app = await open();
   expect(app.count("id:elsewhere")).toBe(0);

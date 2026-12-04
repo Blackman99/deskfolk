@@ -4,7 +4,7 @@
  * reach. The actions are the tab's, the same list its ⋯ and right-click offer, so the two never
  * disagree. The phone keeps its own header (`ChatHeader`).
  */
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { SessionSummary } from "@real-bot/protocol";
 import { waitingInSession } from "../../m/chat/waiting";
 import { projectGitStore } from "../../m/git/git-store.svelte";
@@ -21,6 +21,8 @@ import { BotElsewhere } from "./BotElsewhere";
 import { pulseMotion, rosterLabelsOf, statusFill, statusInk, statusLabelsOf } from "./labels";
 import { settled } from "../workbench/drag-settle";
 import { onGlassCard, SEAM_BORDER } from "../glass";
+import { DirGitBadgeContent, gitBadgeIconInk } from "../sidebar/DirGitBadge";
+import { formatDirGitBadge, sameDirGitBadge } from "../sidebar/dir-git-badge";
 
 /** One of the tab's actions. The workbench owns no icons: the host names one of the app's. */
 export type PaneBarAction = {
@@ -66,10 +68,13 @@ export function PaneChatBar(props: {
     if (!dir || !connected) return;
     untracked(() => void projectGitStore.ensure(runtime.client, sid, dir, { quick: true }));
   });
-  const gitSummary = () => {
-    const dir = projectDir();
-    return dir ? (projectGitStore.get(dir)?.summary ?? null) : null;
-  };
+  const gitBadge = computed(
+    () => {
+      const dir = projectDir();
+      return formatDirGitBadge(dir ? projectGitStore.get(dir)?.summary : null, t().git);
+    },
+    { equals: sameDirGitBadge },
+  );
   const peerId = () => (kind() === "you-bot" ? youBotPeer(props.session) : null);
   const peerModel = () => {
     const id = peerId();
@@ -175,50 +180,39 @@ export function PaneChatBar(props: {
                             {`${t().project.agentNames[projectAgentOf(props.session)]} · ${dirDisplay(props.session.project_dir)}`}
                           </Text>
                         </View>
-                        <If when={gitSummary()?.is_repo ? gitSummary() : null}>
-                          {(gs) => {
-                            const multiParent = () => gs().default_worktree === null && gs().repos.length > 1;
-                            const label = () =>
-                              multiParent()
-                                ? t().git.reposCount(gs().repos.length)
-                                : gs().branch ?? (gs().detached ? gs().head_oid?.slice(0, 7) ?? t().git.detachedHead : "");
-                            return (
-                              <View
-                                role="button"
-                                testID="bar-git-branch"
-                                accessibilityLabel={t().git.openChanges}
-                                tooltip={tip(
-                                  multiParent()
-                                    ? t().git.openWorktrees
-                                    : gs().dirty_count > 0
-                                      ? t().git.dirtyBadge(gs().dirty_count)
-                                      : t().git.clean,
-                                )}
-                                onPress={() => {
-                                  const dir = props.session.project_dir;
-                                  if (dir && runtime.paneOpener) {
-                                    runtime.paneOpener({
-                                      kind: "git",
-                                      sessionId: props.session.id,
-                                      projectDir: dir,
-                                      repo: null,
-                                      worktree: null,
-                                      ...(multiParent() ? { pickerNonce: Date.now() } : {}),
-                                    });
-                                  } else {
-                                    gitAction()?.run();
-                                  }
-                                }}
-                                class="cursor-pointer select-none flex-row items-center gap-[4px] px-[6px] h-[18px] rounded-(--radius-xs) bg-chip hover:bg-row-hover shrink-0"
-                              >
-                                <Icon name={multiParent() ? "layers" : "git-branch"} size={12} class="tint-ink-muted" />
-                                <Text class="font-mono text-[11px] text-ink-secondary line-clamp-1">{label()}</Text>
-                                <If when={!multiParent() && gs().dirty_count > 0}>
-                                  <Text class="font-mono text-[11px] font-semibold text-brand">{`· ${gs().dirty_count}`}</Text>
-                                </If>
-                              </View>
-                            );
-                          }}
+                        <If when={gitBadge()}>
+                          {(b) => (
+                            <View
+                              role="button"
+                              testID="bar-git-branch"
+                              accessibilityLabel={b().ariaLabel}
+                              tooltip={tip(b().tooltip)}
+                              onPress={() => {
+                                const dir = props.session.project_dir;
+                                if (dir && runtime.paneOpener) {
+                                  runtime.paneOpener({
+                                    kind: "git",
+                                    sessionId: props.session.id,
+                                    projectDir: dir,
+                                    repo: null,
+                                    worktree: null,
+                                    ...(b().target === "picker" ? { pickerNonce: Date.now() } : {}),
+                                  });
+                                } else {
+                                  gitAction()?.run();
+                                }
+                              }}
+                              class="cursor-pointer select-none overflow-hidden flex-row items-center gap-[5px] px-[6px] h-[18px] rounded-(--radius-xs) bg-chip hover:bg-row-hover shrink-0 max-w-[260px]"
+                            >
+                              <Icon name={b().multiParent ? "layers" : "git-branch"} size={12} class={`shrink-0 ${gitBadgeIconInk(b().state)}`} />
+                              <DirGitBadgeContent
+                                badge={b()}
+                                sizeClass="text-[11px] leading-[15px]"
+                                normalBranchClass="text-ink-secondary"
+                                testIdPrefix="bar-git-status"
+                              />
+                            </View>
+                          )}
                         </If>
                       </View>
                     </If>

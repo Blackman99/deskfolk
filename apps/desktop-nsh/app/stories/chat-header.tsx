@@ -11,6 +11,7 @@ import {
   USER_MEMBER,
   type AgentRunTask,
   type Bot,
+  type GitRepoSummary,
   type InterfaceRevisionHead,
   type Message,
   type ProjectContextUsage,
@@ -18,6 +19,7 @@ import {
   type Turn,
 } from "@real-bot/protocol";
 import { buildMessageLookup } from "../src/m/chat/chat-view";
+import { projectGitStore } from "../src/m/git/git-store.svelte";
 import { messageIndexMarks } from "../src/m/chat/message-index";
 import { classifySession } from "../src/m/sidebar/session-groups";
 import { copy, runtime } from "../src/runtime";
@@ -213,6 +215,63 @@ export default function ChatHeaderStory() {
             </View>
             <View testID="bar-project" class="border border-line">
               <PaneChatBar session={projectSession()!} actions={paneActions(projectSession()!)} />
+            </View>
+            <View class="flex-row flex-wrap gap-2">
+              {(() => {
+                const dir = "/Users/dev/my-projects/real-bot";
+                const base = (over: Partial<GitRepoSummary> = {}): GitRepoSummary => ({
+                  is_repo: true,
+                  git_available: true,
+                  git_error: null,
+                  repo_id: ".",
+                  repo_root: dir,
+                  common_root: `${dir}/.git`,
+                  worktree_root: dir,
+                  project_boundary: dir,
+                  default_worktree: dir,
+                  relative_prefix: "",
+                  repos: [{ id: ".", path: dir, name: "real-bot" }],
+                  branch: "main",
+                  head_oid: "abc1234567890",
+                  detached: false,
+                  upstream: "origin/main",
+                  ahead: 0,
+                  behind: 0,
+                  staged_count: 0,
+                  unstaged_count: 0,
+                  untracked_count: 0,
+                  conflicted_count: 0,
+                  dirty_count: 0,
+                  operation: null,
+                  other_dirty_worktrees: 0,
+                  signature: "story",
+                  checked_at: "2026-12-04T00:00:00.000Z",
+                  ...over,
+                });
+                const seeds: readonly [string, string, GitRepoSummary][] = [
+                  ["bar-git-seed-status", "git ⇡8 ⇣2 *3", base({ ahead: 8, behind: 2, dirty_count: 3, unstaged_count: 3, signature: "s1" })],
+                  ["bar-git-seed-conflict", "git conflict", base({ branch: null, detached: true, head_oid: "9f8e7d6c5b4a", dirty_count: 2, conflicted_count: 1, operation: "rebase", signature: "s2" })],
+                  [
+                    "bar-git-seed-multi",
+                    "git multi",
+                    base({
+                      default_worktree: null,
+                      branch: null,
+                      repos: [
+                        { id: "a", path: `${dir}/a`, name: "a" },
+                        { id: "b", path: `${dir}/b`, name: "b" },
+                      ],
+                      signature: "s3",
+                    }),
+                  ],
+                  ["bar-git-seed-clear", "git clear", base({ is_repo: false, branch: null, signature: "s4" })],
+                ];
+                return seeds.map(([id, text, summary]) => (
+                  <View role="button" testID={id} onPress={() => projectGitStore.seed(dir, summary)} class="px-3 py-1 border border-line rounded-(--radius-sm)">
+                    <Text class="text-[12px] text-ink">{text}</Text>
+                  </View>
+                ));
+              })()}
             </View>
             <View class="flex-row flex-wrap gap-4 items-center">
               <View testID="tab-direct" class="max-w-[200px]"><ChatTabLabel session={directSession()!} title="Writer" /></View>
