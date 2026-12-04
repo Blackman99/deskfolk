@@ -17,13 +17,14 @@
  */
 import { cleanup, computed, effect, Image, openUrl, signal, Text, View, type JSX, type Point, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { CodeColors } from "deskfolk/native";
+import { CodeColors, WebLinks } from "deskfolk/native";
 import { artifactKind, svgDisplayBlob } from "../m/overlays/artifacts.ts";
 import { fileIconFor } from "../m/overlays/file-icon.ts";
 import { botAvatarColor } from "../m/avatar.ts";
 import { rosterLetter } from "../m/sidebar/roster-letter.ts";
 import { codeColorsAvailable, codeColorsComing, codeSurface, codeThemes, wantCodeColors } from "./code-colors";
 import { blobDataUrl } from "./data-url";
+import { ExternalLinkMenu } from "./ExternalLinkMenu";
 import { FileChipMenu } from "./FileChipMenu";
 import type { FileOnDisk } from "./file-on-disk";
 import type { PressedPicture } from "./chat/image-origin";
@@ -93,7 +94,16 @@ export function MarkdownBody(props: {
   cleanup(() => loads.abort());
   /** The file whose menu is open, and where (window coordinates). Here, not on the chip: a streamed rerun makes the chips again. */
   const fileMenu = signal<{ path: string; at: Point } | null>(null);
-  const openFileMenu = (path: string, at: Point) => fileMenu.set({ path, at });
+  /** The external web link whose menu is open, and where (window coordinates). */
+  const linkMenu = signal<{ url: string; at: Point } | null>(null);
+  const openFileMenu = (path: string, at: Point) => {
+    linkMenu.set(null);
+    fileMenu.set({ path, at });
+  };
+  const openLinkMenu = (url: string, at: Point) => {
+    fileMenu.set(null);
+    linkMenu.set({ url, at });
+  };
 
   function openArtifact(path: string, from?: PressedPicture): void {
     if (props.onOpenImage && isPicture(path)) props.onOpenImage(path, from);
@@ -133,6 +143,9 @@ export function MarkdownBody(props: {
     () => ({ streaming: props.options?.streaming === true, math: false }),
     { equals: (a, b) => a.streaming === b.streaming },
   );
+  const linkClass = () => (inv() ? "cursor-pointer text-you-text underline" : "cursor-pointer text-brand underline hover:text-accent-hover");
+  const inlineCodeClass = () =>
+    `font-mono text-[12px] rounded-(--radius-xs) px-[4px] ${inv() ? "bg-you-text/12" : "bg-inline-code-bg border border-inline-code-border"}`;
   effect(() => {
     if (fenced() && !inv()) wantCodeColors();
   });
@@ -171,6 +184,7 @@ export function MarkdownBody(props: {
             url={node.attributes?.url ?? ""}
             inverted={inv()}
             onPress={(url) => onLink(url)}
+            onMenu={openLinkMenu}
           />
         ) : (
           <Text>{node.text ?? ""}</Text>
@@ -218,18 +232,27 @@ export function MarkdownBody(props: {
 
   return (
     <View testID={props.testID} onMouseEnter={preconnectMessageLinks} class={`min-w-0 ${props.class ?? ""}`}>
-      <If when={withCodeColors()} else={view()}>
-        {/* Made again once the colours are read (the key), as `CodeColors` reads them as it is made. The list
-            itself reads whether they are in: `withCodeColors` stays true while they arrive on the web, so
-            nothing else would ask the list again, and the code stayed plain. */}
-        <Each of={[{ ...themes(), available: codeColorsAvailable() }]} key={(pair) => `${pair.light} ${pair.dark} ${pair.available}`}>
-          {(pair) => (
-            <CodeColors class="min-w-0" light={pair().light} dark={pair().dark}>
-              {view()}
-            </CodeColors>
-          )}
-        </Each>
-      </If>
+      <WebLinks
+        class="min-w-0"
+        linkClass={linkClass()}
+        codeClass={inlineCodeClass()}
+        onLinkPress={(e) => onLink(e.value.url)}
+        onLinkHover={(e) => preconnectWebUrl(e.value.url)}
+        onLinkMenu={(e) => openLinkMenu(e.value.url, { x: e.value.x, y: e.value.y })}
+      >
+        <If when={withCodeColors()} else={view()}>
+          {/* Made again once the colours are read (the key), as `CodeColors` reads them as it is made. The list
+              itself reads whether they are in: `withCodeColors` stays true while they arrive on the web, so
+              nothing else would ask the list again, and the code stayed plain. */}
+          <Each of={[{ ...themes(), available: codeColorsAvailable() }]} key={(pair) => `${pair.light} ${pair.dark} ${pair.available}`}>
+            {(pair) => (
+              <CodeColors class="min-w-0" light={pair().light} dark={pair().dark}>
+                {view()}
+              </CodeColors>
+            )}
+          </Each>
+        </If>
+      </WebLinks>
       {props.children}
       <If when={props.files && fileMenu()}>
         {() => (
@@ -239,6 +262,16 @@ export function MarkdownBody(props: {
             x={fileMenu()?.at.x ?? 0}
             y={fileMenu()?.at.y ?? 0}
             onClose={() => fileMenu.set(null)}
+          />
+        )}
+      </If>
+      <If when={linkMenu()}>
+        {() => (
+          <ExternalLinkMenu
+            url={linkMenu()?.url ?? ""}
+            x={linkMenu()?.at.x ?? 0}
+            y={linkMenu()?.at.y ?? 0}
+            onClose={() => linkMenu.set(null)}
           />
         )}
       </If>
@@ -357,7 +390,12 @@ function MentionChip(props: { id: string; label: string; inverted: boolean; unre
 }
 
 /** Inline external-open icon appended right after `http(s)` links inside `TextView`. */
-function ExternalLinkMark(props: { url: string; inverted: boolean; onPress: (url: string) => void }) {
+function ExternalLinkMark(props: {
+  url: string;
+  inverted: boolean;
+  onPress: (url: string) => void;
+  onMenu: (url: string, at: Point) => void;
+}) {
   return (
     <View
       role="link"
@@ -369,6 +407,9 @@ function ExternalLinkMark(props: { url: string; inverted: boolean; onPress: (url
       }}
       onPress={() => {
         if (props.url) props.onPress(props.url);
+      }}
+      onContextMenu={(e) => {
+        if (props.url) props.onMenu(props.url, e.pagePosition);
       }}
       style={{ verticalAlign: "middle" }}
       class="cursor-pointer flex-row items-center justify-center pl-[2px] pr-[1px]"

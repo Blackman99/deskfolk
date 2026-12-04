@@ -51,6 +51,12 @@ export function startPreloadWebUrl(url: string): void {
   void host.call("shell.web.startLoad", { url }).catch(() => undefined);
 }
 
+export function openWebLinkInBrowser(rawUrl: string): void {
+  const url = normalizeWebUrl(rawUrl);
+  if (!url) return;
+  void openUrl(url).catch(() => undefined);
+}
+
 export function openWebLink(rawUrl: string): void {
   const url = normalizeWebUrl(rawUrl);
   if (!url) return;

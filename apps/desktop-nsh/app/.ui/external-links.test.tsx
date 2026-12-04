@@ -22,13 +22,43 @@ test("conversation external links carry the icon, open in WebView by default, an
   await app.waitUntil(() => app.count("id:md-external-link-icon") >= 2, { timeout: 15_000 });
   expect(app.shows("id:web-pane")).toBe(false);
 
-  // Default desktop behavior: pressing the external link opens it inside a WebView workbench pane.
+  // Right-clicking the Markdown link text opens the link menu with Open in system browser and Copy link.
+  await app.rightClick("示例文档");
+  await app.waitFor("id:external-link-menu", { timeout: 5_000 });
+  expect(app.shows("id:external-link-menu-open-browser")).toBe(true);
+  expect(app.shows("id:external-link-menu-copy")).toBe(true);
+  expect(app.shows("id:msg-context-menu")).toBe(false);
+
+  // Choosing Copy link puts the URL on the clipboard, closes the menu, and leaves WebView closed.
+  await app.press("id:external-link-menu-copy");
+  await app.waitFor("id:external-link-menu", { state: "gone", timeout: 5_000 });
+  expect(app.clipboard()).toBe("https://example.com/docs");
+  expect(app.shows("id:web-pane")).toBe(false);
+  expect(app.openedUrls()).toEqual([]);
+
+  // Right-clicking the bare URL text opens the same menu, and Open in system browser opens it via
+  // `openUrl` directly even while the default Behavior setting is WebView.
+  await app.rightClick("id:msg-bubble >> text:https://example.org/guide >> nth=0");
+  await app.waitFor("id:external-link-menu", { timeout: 5_000 });
+  await app.press("id:external-link-menu-open-browser");
+  await app.waitFor("id:external-link-menu", { state: "gone", timeout: 5_000 });
+  await app.waitUntil(() => app.openedUrls().includes("https://example.org/guide"), { timeout: 5_000 });
+  expect(app.shows("id:web-pane")).toBe(false);
+
+  // Right-clicking the inline external-open icon also opens the link menu.
+  await app.rightClick("label:https://example.org/guide");
+  await app.waitFor("id:external-link-menu", { timeout: 5_000 });
+  await app.press("id:external-link-menu-copy");
+  await app.waitFor("id:external-link-menu", { state: "gone", timeout: 5_000 });
+  expect(app.clipboard()).toBe("https://example.org/guide");
+
+  // Default desktop behavior: left-clicking the external link still opens it inside a WebView workbench pane.
   await app.press("示例文档");
   await app.waitFor("id:web-pane", { timeout: 10_000 });
   expect(app.shows("id:web-pane-toolbar")).toBe(true);
   expect(app.shows("id:web-pane-open-browser")).toBe(true);
   expect(app.value("id:web-pane-address")).toContain("https://example.com/docs");
-  expect(app.openedUrls()).toEqual([]);
+  expect(app.openedUrls()).toEqual(["https://example.org/guide"]);
 
   // The WebView toolbar's button still lets you pop the page out to the system default browser.
   await app.press("id:web-pane-open-browser");
@@ -44,8 +74,9 @@ test("conversation external links carry the icon, open in WebView by default, an
   await app.waitFor("id:settings-card-external-link", { state: "gone", timeout: 10_000 });
 
   // Pressing the second external link (or its icon) now calls `openUrl` instead of opening another WebView pane.
+  const guideOpensBefore = app.openedUrls().filter((u) => u === "https://example.org/guide").length;
   await app.press("label:https://example.org/guide");
-  await app.waitUntil(() => app.openedUrls().includes("https://example.org/guide"), { timeout: 5_000 });
+  await app.waitUntil(() => app.openedUrls().filter((u) => u === "https://example.org/guide").length > guideOpensBefore, { timeout: 5_000 });
   expect(app.value("id:web-pane-address")).toContain("https://example.com/docs");
 
   // Restore the default WebView setting so subsequent runs start clean.

@@ -33,7 +33,9 @@ mod rfb;
 
 pub use files::Files;
 pub use highlight::{CodeColors, CodeColorsElement, CodeColorsProps, Highlight, code_colors};
-pub use markdown::Markdown;
+pub use markdown::{
+    Markdown, WebLinkHoverEvent, WebLinkMenuEvent, WebLinkPressEvent, WebLinks, WebLinksElement, WebLinksEvent, WebLinksProps, web_links,
+};
 pub use nsh_terminal::{RuntimeEmulator, RuntimeTerminals, RuntimeTerminalsElement, RuntimeTerminalsProps, runtime_terminals};
 pub use office::Office;
 pub use rfb::Screens;
@@ -41,5 +43,13 @@ pub use rfb::Screens;
 /// What TSX may import from `deskfolk/native`.
 #[native_module("deskfolk/native")]
 fn native(registry: &mut Registry) {
-    registry.register::<RuntimeTerminals>().register::<CodeColors>().module::<Markdown>().module::<Highlight>().module::<Office>().module::<Screens>().module::<Files>();
+    registry
+        .register::<RuntimeTerminals>()
+        .register::<CodeColors>()
+        .register::<WebLinks>()
+        .module::<Markdown>()
+        .module::<Highlight>()
+        .module::<Office>()
+        .module::<Screens>()
+        .module::<Files>();
 }

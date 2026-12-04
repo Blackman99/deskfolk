@@ -16,11 +16,16 @@
 mod blocks;
 mod ext_links;
 mod js;
+mod link_plugin;
 mod links;
 mod mentions;
 mod paths;
 #[cfg(test)]
 mod tests;
+
+pub use link_plugin::{
+    WebLinkHoverEvent, WebLinkMenuEvent, WebLinkPressEvent, WebLinks, WebLinksElement, WebLinksEvent, WebLinksProps, web_links,
+};
 
 use std::collections::HashSet;
 

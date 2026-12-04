@@ -59,6 +59,23 @@ test("a right click on a file's chip opens its menu, which shows the file in Fin
   expect(app.shows("id:artifact-tree-menu")).toBe(false);
 });
 
+test("a right click on an external link opens its menu to copy or open in the system browser", async () => {
+  const app = await openStory("shared");
+  await app.waitFor("id:md", { timeout: 10_000 });
+  await app.rightClick("id:md >> text:官网");
+  await app.waitFor("id:external-link-menu");
+  expect(app.shows("id:external-link-menu-open-browser")).toBe(true);
+  expect(app.shows("id:external-link-menu-copy")).toBe(true);
+  await app.press("id:external-link-menu-copy");
+  await app.waitFor("id:external-link-menu", { state: "gone" });
+  expect(app.clipboard()).toBe("https://example.com");
+  await app.rightClick("id:md >> id:md-external-link-icon");
+  await app.waitFor("id:external-link-menu");
+  await app.press("id:external-link-menu-open-browser");
+  await app.waitFor("id:external-link-menu", { state: "gone" });
+  await app.waitUntil(() => app.openedUrls().includes("https://example.com/"));
+});
+
 test("a modal closes by its ✕ and by its action", async () => {
   const app = await openStory("shared");
   await app.waitFor("id:open-modal", { timeout: 10_000 });
