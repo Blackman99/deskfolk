@@ -73,10 +73,35 @@ pub fn warm_initial_process() {
     }
 }
 
+/// Ensures WebKit is loaded, URL cache configured, and the shared process pool + spare view are
+/// warmed once on first web interaction (link hover, preload, or web tab mount).
+fn ensure_warmed(schedule_spare: bool) -> bool {
+    if !load_webkit() {
+        return false;
+    }
+    if !WARM_SCHEDULED.with(|f| f.replace(true)) {
+        configure_url_cache();
+        let _ = shared_pool();
+        warm_initial_process();
+        if schedule_spare {
+            let when = DispatchTime::NOW.time(50_000_000);
+            let _ = DispatchQueue::main().after(when, || {
+                if MainThreadMarker::new().is_some() {
+                    make_spare();
+                }
+            });
+        }
+    }
+    true
+}
+
 /// Warms DNS + TCP + TLS + HTTP/2·HTTP/3 to `url`'s origin inside WebKit's `Networking` process
 /// (deduplicated per origin for 25 s). Safe to call on link hover or omnibox typing.
 pub fn preconnect(url_str: &str) {
     let Some(origin) = extract_origin(url_str) else { return };
+    if !ensure_warmed(true) {
+        return;
+    }
     let now = Instant::now();
     let should_send = PRECONNECTED.with(|map| {
         let mut m = map.borrow_mut();
@@ -109,6 +134,9 @@ pub fn preconnect(url_str: &str) {
 pub fn start_preload(url_str: &str) {
     let trimmed = url_str.trim();
     if trimmed.is_empty() || extract_origin(trimmed).is_none() {
+        return;
+    }
+    if !ensure_warmed(false) {
         return;
     }
     // Avoid duplicating an identical in-flight preload.
@@ -257,6 +285,9 @@ fn take_spare_or_build(dark: bool) -> Option<SpareWebView> {
 /// Claims a fresh in-flight preloaded `WKWebView` (from `start_preload`) if one is waiting, or
 /// falls back to the pre-warmed spare `WKWebView`.
 pub fn take_or_build(dark: bool) -> Option<(SpareWebView, Option<String>)> {
+    if !ensure_warmed(false) {
+        return None;
+    }
     let preloaded = PRELOADED.with(|slot| {
         let valid = slot
             .borrow()

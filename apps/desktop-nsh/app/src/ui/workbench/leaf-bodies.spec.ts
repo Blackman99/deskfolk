@@ -72,4 +72,17 @@ describe("workbench leaf body keep-alive", () => {
     const node = leaf([tab("w1", "web")], "w1");
     expect(leafBodyKeys(node, [])).toEqual(["w1"]);
   });
+
+  test("caps kept-alive web tabs by evicting the oldest inactive one while keeping stable order", () => {
+    const tabs = [tab("w1", "web"), tab("w2", "web"), tab("w3", "web"), tab("w4", "web"), tab("w5", "web")];
+    let kept: readonly string[] = [];
+    for (const id of ["w1", "w2", "w3", "w4"]) {
+      kept = syncKeptWebTabs(kept, leaf(tabs, id));
+    }
+    expect(kept).toEqual(["w1", "w2", "w3", "w4"]);
+    // Activating a 5th web tab drops w1 (oldest inactive) and preserves [w2, w3, w4, w5] order.
+    kept = syncKeptWebTabs(kept, leaf(tabs, "w5"));
+    expect(kept).toEqual(["w2", "w3", "w4", "w5"]);
+    expect(leafBodyKeys(leaf(tabs, "w5"), kept)).toEqual(["w2", "w3", "w4", "w5"]);
+  });
 });

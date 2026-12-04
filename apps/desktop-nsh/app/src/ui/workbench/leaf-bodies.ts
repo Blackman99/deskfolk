@@ -21,13 +21,22 @@ export function activeBodyKey(leaf: LeafNode): string | null {
   return active.kind === "chat" ? CHAT_BODY : active.id;
 }
 
+/** Maximum mounted (active + hidden) WebView tabs retained per workbench leaf to bound WebKit RSS. */
+export const MAX_KEPT_WEB_TABS = 4;
+
 /**
  * Updates the ordered list of kept-alive web tab ids for `leaf`:
  * - drops any id that is no longer a web tab in `leaf.tabs`;
- * - records the currently active tab when it is a web tab.
+ * - records the currently active tab when it is a web tab;
+ * - evicts the oldest inactive web tab when the count exceeds `maxKept`, preserving stable order
+ *   for surviving tabs so native WebViews are never reparented.
  * Returns `kept` unchanged when nothing was added or removed so callers avoid redundant writes.
  */
-export function syncKeptWebTabs(kept: readonly string[], leaf: LeafNode): readonly string[] {
+export function syncKeptWebTabs(
+  kept: readonly string[],
+  leaf: LeafNode,
+  maxKept: number = MAX_KEPT_WEB_TABS,
+): readonly string[] {
   const liveWebIds = new Set(leaf.tabs.filter((tab) => tab.kind === "web").map((tab) => tab.id));
   const activeWebId = leaf.activeTabId && liveWebIds.has(leaf.activeTabId) ? leaf.activeTabId : null;
 
@@ -39,6 +48,13 @@ export function syncKeptWebTabs(kept: readonly string[], leaf: LeafNode): readon
   }
   if (activeWebId && !next.includes(activeWebId)) {
     next.push(activeWebId);
+    changed = true;
+  }
+  const limit = Math.max(1, maxKept);
+  while (next.length > limit) {
+    const evictIdx = next.findIndex((id) => id !== activeWebId);
+    if (evictIdx < 0) break;
+    next.splice(evictIdx, 1);
     changed = true;
   }
   return changed ? next : kept;

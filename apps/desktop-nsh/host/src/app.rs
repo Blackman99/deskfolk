@@ -94,7 +94,9 @@ define_class!(
             }
             crate::wheel::install(mtm);
             crate::press::install(mtm);
-            deskfolk_native_web::warm_up(mtm);
+            // WebKit XPC processes (`WebContent`, `Networking`, `GPU`) and the spare `WKWebView`
+            // warm lazily on first link hover, preload, or web tab open (`deskfolk_native_web`),
+            // keeping memory free of WebKit processes when the user never opens web tabs.
             crate::notify::setup(notification_clicked);
             if let Some(endpoint) = CONFIG.with(|c| c.get().map(|config| config.endpoint.clone())) {
                 crate::notification_loop::start(endpoint);
