@@ -12,6 +12,7 @@ pub fn params(config: &Config, window_id: u32) -> Map<String, Value> {
     params.insert("origin".into(), config.endpoint.origin.clone().into());
     params.insert("token".into(), config.endpoint.token.clone().into());
     params.insert("windowId".into(), window_id.into());
+    params.insert("daemonHub".into(), true.into());
     params.insert("material".into(), material().into());
     #[cfg(target_os = "macos")]
     params.insert("nativeWeb".into(), true.into());
@@ -86,8 +87,38 @@ pub fn channel(config: &Config, window_id: u32) -> HostChannel {
         call.resolve(endpoint())
     });
     host.handle("shell.app_version", |call: HostCall| call.resolve(json!(crate::config::product_version())));
+    install_daemon_hub(&host, window_id);
     install_portable(&host);
     host
+}
+
+fn install_daemon_hub(host: &HostChannel, window_id: u32) {
+    let channel = host.clone();
+    host.handle("shell.hub.subscribe", move |call: HostCall| {
+        let data = call.data();
+        let origin = data["origin"].as_str().unwrap_or_default().to_owned();
+        let token = data["token"].as_str().unwrap_or_default().to_owned();
+        if origin.is_empty() || token.is_empty() {
+            call.reject("missing origin or token");
+            return;
+        }
+        crate::daemon_hub::subscribe(window_id, channel.clone(), origin, token, call);
+    });
+    host.handle("shell.hub.unsubscribe", move |call: HostCall| {
+        crate::daemon_hub::unsubscribe(window_id);
+        call.resolve(Value::Null);
+    });
+    host.handle("shell.hub.snapshot", |call: HostCall| {
+        let data = call.data();
+        let origin = data["origin"].as_str().unwrap_or_default().to_owned();
+        let token = data["token"].as_str().unwrap_or_default().to_owned();
+        let force = data["force"].as_bool().unwrap_or(false);
+        if origin.is_empty() || token.is_empty() {
+            call.reject("missing origin or token");
+            return;
+        }
+        crate::daemon_hub::fetch_snapshot(origin, token, force, call);
+    });
 }
 
 /// The update check answers the same on every desktop (`updates::check`, on a thread of its own:

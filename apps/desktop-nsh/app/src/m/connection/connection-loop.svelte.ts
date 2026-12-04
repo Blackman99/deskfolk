@@ -19,6 +19,7 @@ import { EventSync } from "../event-sync.ts";
 import { classifyHealth } from "../health.ts";
 import type { LocalApi } from "../local-api.ts";
 import type { MessengerApi } from "../messenger-api.ts";
+import { fetchDaemonHubSnapshot, hasDaemonHub, openDaemonHubSocket, type HubSocketHandle } from "../../platform/daemon-hub.ts";
 import { parseNotificationCapabilities, parseNotificationPolicy, parseNotificationSummary } from "../notifications/parse.ts";
 import { supportsWebLocks, type TabRole } from "../notifications/tab-owner.ts";
 import type {
@@ -142,6 +143,7 @@ export class ConnectionLoop {
   /** How long to wait before the next relay handshake; grows while the Mac is unreachable. */
   remoteRetryMs = REMOTE_RETRY_MIN_MS;
   private ws: WebSocket | null = null;
+  private hubSocket: HubSocketHandle | null = null;
   timer: ReturnType<typeof setTimeout> | null = null;
   /** When the loop owes its next attempt. A wake-up may bring the timer here, never past it. */
   nextAttemptAt = 0;
@@ -320,7 +322,9 @@ export class ConnectionLoop {
     this.host.sync = sync;
     this.host.hostUnreachable = "runtime";
     await this.openSocket(api, sync);
-    const snapshot = await api.snapshot();
+    const snapshot = hasDaemonHub()
+      ? await fetchDaemonHubSnapshot(api.endpoint.origin, api.endpoint.token).catch(() => api.snapshot())
+      : await api.snapshot();
     await this.host.installSnapshot(api, sync, snapshot);
   }
 
@@ -418,6 +422,9 @@ export class ConnectionLoop {
   }
 
   private openSocket(api: LocalApi, sync: EventSync): Promise<void> {
+    if (hasDaemonHub()) {
+      return this.openHubSocket(api, sync);
+    }
     const ws = new WebSocket(api.eventsUrl());
     try {
       ws.binaryType = "arraybuffer";
@@ -527,7 +534,56 @@ export class ConnectionLoop {
     }
   }
 
+  private openHubSocket(api: LocalApi, sync: EventSync): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let ready = false;
+      const onFrame = (raw: string) => {
+        if (this.hubSocket !== handle) return;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+        if (this.host.acceptEphemeral(parsed)) return;
+        const frame = api.parseSyncFrameValue(parsed);
+        if (!frame || (!ready && frame.type !== "ready")) {
+          reject(new Error("invalid event stream"));
+          this.host.markDisconnected();
+          return;
+        }
+        if (frame.type === "ready") {
+          ready = true;
+          resolve();
+          return;
+        }
+        const frames = sync.receive(frame);
+        if (!frames) {
+          reject(new Error("event gap"));
+          this.host.markDisconnected();
+          return;
+        }
+        for (const event of frames) this.host.ingest(event.payload, event);
+      };
+      const { handle, ready: readyPromise } = openDaemonHubSocket(api.endpoint.origin, api.endpoint.token, {
+        onFrame,
+        onClose: () => {
+          reject(new Error("event socket closed"));
+          if (this.hubSocket === handle) this.host.markDisconnected();
+        },
+      });
+      this.hubSocket = handle;
+      void readyPromise.catch((err) => {
+        reject(err);
+        if (this.hubSocket === handle) this.host.markDisconnected();
+      });
+    });
+  }
+
   private teardownSocket(): void {
+    const hub = this.hubSocket;
+    this.hubSocket = null;
+    hub?.close();
     if (!this.ws) return;
     const ws = this.ws;
     this.ws = null;

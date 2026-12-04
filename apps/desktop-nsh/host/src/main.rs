@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 mod app;
 mod config;
+mod daemon_hub;
 #[cfg(target_os = "macos")]
 mod dev_build;
 mod endpoint;

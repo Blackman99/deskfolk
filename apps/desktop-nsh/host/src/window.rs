@@ -622,6 +622,7 @@ fn closed(window: &NSWindow) {
     });
     if let Some(entry) = gone {
         remember_size(window, true);
+        crate::daemon_hub::unsubscribe(entry.id);
         log::info!("window {} closed", entry.id);
         // Stopped after NSH's own handling of the close.
         STOPPING.with_borrow_mut(|s| s.push(entry));
@@ -1214,6 +1215,7 @@ pub fn snapshot_all(dir: &Path) {
 /// already borrowed" panic inside an AppKit callback, which aborted the quit before
 /// `applicationWillTerminate` stopped the runtime (the release smoke's daemon outlived the quit).
 pub fn stop_all() {
+    crate::daemon_hub::shutdown_all();
     let entries = WINDOWS.with_borrow_mut(std::mem::take);
     for entry in entries {
         entry.view.stop();
