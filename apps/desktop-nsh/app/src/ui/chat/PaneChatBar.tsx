@@ -131,7 +131,7 @@ export function PaneChatBar(props: {
         >
           <If
             when={kind() === "project"}
-            else={<SessionAvatar session={props.session} bots={botsById()} size="top" botStatus={botStatusOf} />}
+            else={<SessionAvatar session={props.session} bots={botsById()} size="top" botStatus={botStatusOf} hideStatusDot />}
           >
             <View accessible={false} class="shrink-0 overflow-hidden" style={{ borderRadius: 10 }}>
               <AgentLogo runner={projectAgentOf(props.session)} size={32} />

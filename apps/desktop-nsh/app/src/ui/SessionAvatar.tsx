@@ -108,7 +108,7 @@ export function SessionAvatar(props: {
   const pulse = createMotion();
   effect(() => {
     const s = status();
-    if (!held() && (s?.isBusy || s?.kind === "running" || s?.kind === "replying")) {
+    if (!props.hideStatusDot && !held() && (s?.isBusy || s?.kind === "running" || s?.kind === "replying")) {
       void pulse.play({ duration: 1000, iterations: "infinite", keyframes: { opacity: [0.35, 1, 0.35], scale: [0.85, 1.15, 0.85] } });
       cleanup(() => pulse.reset());
     } else pulse.reset();

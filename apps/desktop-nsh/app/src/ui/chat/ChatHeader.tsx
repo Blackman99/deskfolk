@@ -23,7 +23,7 @@ import { AgentLogo } from "../settings/AgentLogo";
 import { tip } from "../tip";
 import { BotElsewhere, elsewhereState } from "./BotElsewhere";
 import { BotFace } from "./BotFace";
-import { pulseMotion, rosterLabelsOf, statusColor, statusLabelsOf } from "./labels";
+import { pulseMotion, rosterLabelsOf, statusLabelsOf } from "./labels";
 import { ProjectContextTop } from "./ProjectContextTop";
 
 export function ChatHeader(props: {
@@ -85,7 +85,7 @@ export function ChatHeader(props: {
     action();
   };
   // Its dots breathe only while one that does shows: this conversation's work, or its Bot's.
-  const pulse = pulseMotion(() => Boolean(work()?.isBusy || directStatus()?.isBusy || (kind() === "you-bot" && peerBot() && botStatusOf(peerBot()!.id).isBusy)), 1000);
+  const pulse = pulseMotion(() => Boolean(kind() === "you-bot" ? !narrow() && directStatus()?.isBusy : work()?.isBusy), 1000);
   const elsewhere = elsewhereState(() => peerBot()?.id ?? "", () => props.selected!);
   const hasElsewhere = () => Boolean(props.selected && kind() === "you-bot" && peerBot() && elsewhere.line());
 
@@ -120,7 +120,7 @@ export function ChatHeader(props: {
         when={kind() === "you-bot" ? peerBot() : null}
         else={
           <View accessible={false} class="relative shrink-0" style={{ width: 36, height: 36 }}>
-            <SessionAvatar session={props.selected!} bots={botsById()} size="top" botStatus={botStatusOf} ringColor={token("pane")} />
+            <SessionAvatar session={props.selected!} bots={botsById()} size="top" botStatus={botStatusOf} ringColor={token("pane")} hideStatusDot />
             <If when={Boolean(work()?.isBusy)}>
               <View
                 testID="top-status-dot"
@@ -144,23 +144,6 @@ export function ChatHeader(props: {
                 letterSize={14}
                 motion={bot().archived_at ? "idle" : folkMotion(status().kind)}
               />
-              <If when={!bot().archived_at && status().kind !== "idle"}>
-                <View
-                  testID="top-status-dot"
-                  tooltip={tip(`${bot().name}: ${status().label}`)}
-                  class="absolute rounded-full"
-                  style={{
-                    right: 0,
-                    bottom: 0,
-                    width: 9,
-                    height: 9,
-                    borderWidth: 2,
-                    borderColor: token("pane"),
-                    backgroundColor: statusColor(status().kind),
-                    opacity: status().isBusy ? pulse.opacity : 1,
-                  }}
-                />
-              </If>
             </View>
           );
         }}

@@ -172,8 +172,11 @@ test("a Bot that works in another conversation is said on the direct, and only t
   await app.waitUntil(() => state(app).includes("elsewhere:on"));
   await app.waitFor("id:header-direct >> id:top-elsewhere", { timeout: 10_000 });
   await app.waitFor("id:elsewhere");
-  // Its face shows the work as well.
-  expect(app.shows("id:header-direct >> id:top-status-dot")).toBe(true);
+  // Status shows in the header's subtitle rather than a duplicate dot on the avatar; the tab keeps its dot.
+  expect(app.shows("id:header-direct >> id:top-status >> text:思考中")).toBe(true);
+  expect(app.count("id:header-direct >> id:top-status-dot")).toBe(0);
+  expect(app.count("id:bar-direct >> id:avatar-status-dot")).toBe(0);
+  expect(app.shows("id:tab-direct >> id:avatar-status-dot")).toBe(true);
   await app.press("id:toggle-elsewhere");
   await app.waitFor("id:header-direct >> id:top-elsewhere", { state: "gone" });
 });
