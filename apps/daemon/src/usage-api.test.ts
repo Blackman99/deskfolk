@@ -107,17 +107,21 @@ test("wait=0 answers at once, each account still asked pending, and fills one ac
   const first = await get("?wait=0");
   expect(first.agents.map((agent) => agent.runner)).toEqual(["codex", "opencode"]);
   expect(codexOf(first)).toEqual([[null, true, null, true], ["/opt/codex-b", true, null, true]]);
-  await Bun.sleep(5);
+  const waitFor = async (ready: () => boolean, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!ready() && Date.now() < deadline) await Bun.sleep(5);
+  };
+  await waitFor(() => asked === 2);
   expect(asked).toBe(2);
   // Asked again while they run: still pending, nothing asked twice.
   expect(codexOf(await get("?wait=0"))).toEqual([[null, true, null, true], ["/opt/codex-b", true, null, true]]);
   expect(asked).toBe(2);
   // The second account answers first: its card fills, the first still waits.
   answers.get("/opt/codex-b")!();
-  await Bun.sleep(5);
+  await Bun.sleep(10);
   expect(codexOf(await get("?wait=0"))).toEqual([[null, true, null, true], ["/opt/codex-b", false, "pro", false]]);
   answers.get("")!();
-  await Bun.sleep(5);
+  await Bun.sleep(10);
   expect(codexOf(await get("?wait=0"))).toEqual([[null, false, "plus", false], ["/opt/codex-b", false, "pro", false]]);
   // The waiting answer stays as it was: no `pending` in it.
   const plain = await get("");
