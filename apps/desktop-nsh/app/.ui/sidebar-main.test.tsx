@@ -91,7 +91,10 @@ test("a project directory is one row with its sessions under it: fold, unfold, i
     await app.waitFor(`id:session-${id}`, { state: "gone" });
     await app.press(dirHead);
     await app.waitFor(`id:session-${id}`);
-    // The directory's +: the same agents right there, the directory itself and a terminal.
+    // The directory's + floats on hover: the same agents right there, the directory itself and a terminal.
+    expect(app.shows(`id:project-dir-add:${dir}`)).toBe(false);
+    await app.hover(dirHead);
+    await app.waitFor(`id:project-dir-add:${dir}`);
     await app.press(`id:project-dir-add:${dir}`);
     await app.waitFor("id:project-add-menu");
     expect(app.shows("id:project-add-open-dir")).toBe(true);
@@ -124,6 +127,11 @@ test("a project directory is one row with its sessions under it: fold, unfold, i
     await app.press(gitBadge);
     await app.waitUntil(() => logged(app, `git:${dir}:changes`));
     expect(app.shows(`id:session-${id}`)).toBe(true);
+    // Hovering the directory floats the pill carrying both git status and +.
+    await app.hover(dirHead);
+    await app.waitFor(`id:project-dir-actions:${dir}`);
+    expect(app.shows(`id:project-dir-actions:${dir} >> ${gitBadge}`)).toBe(true);
+    expect(app.shows(`id:project-dir-actions:${dir} >> id:project-dir-add:${dir}`)).toBe(true);
     // Multi-repo parent folder opens the repo/worktree picker instead.
     await app.press("id:seed-git-multi");
     await app.waitFor(`${gitBadge} >> text:${t.git.reposCount(2)}`);

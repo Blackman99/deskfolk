@@ -226,6 +226,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
     let head: ViewRef | null = null;
     let add: ViewRef | null = null;
     let swallowUntil = 0;
+    const hovered = signal(false);
     const rowNode = signal<ViewRef | null>(null);
     effect(() => {
       const node = rowNode();
@@ -234,72 +235,133 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
       return reorder.registerRow(row.key, node);
     });
     const group = () => p.row.group;
-    const hoverOnly = () => platform.desktop && !phone();
     const dirDimmed = () => reorder.isRowDimmed("dir", group().dir);
+    const showHoverActions = () =>
+      platform.desktop && !phone() && !reorder.active() && (hovered() || e.dirAddExpanded(group().dir));
+    const showFoldedMeta = () => p.row.live || (!p.row.open && p.row.count > 0);
     return (
       <View
         ref={(node: ViewRef) => rowNode.set(node)}
         testID="project-dir"
-        class="group flex-row items-center mt-[2px]"
+        class="relative mt-[2px]"
         style={{ ...fold?.text, ...(dirDimmed() ? { opacity: 0.45 } : {}) }}
+        onMouseEnter={() => hovered.set(true)}
+        onMouseLeave={() => hovered.set(false)}
         onContextMenu={(ev) => e.onDirMenu(group(), head, { x: ev.pagePosition.x, y: ev.pagePosition.y })}
       >
         <View
-          role="button"
-          testID={`project-dir-head:${group().dir}`}
-          ref={(node: ViewRef) => {
-            head = node;
-          }}
-          tooltip={tip(group().dir)}
-          accessibilityLabel={t().project.toggleDir(group().label)}
-          accessibilityState={{ expanded: p.row.open }}
-          onPress={() => {
-            if (Date.now() < swallowUntil) return;
-            e.toggleDir(group().dir);
-          }}
-          {...sessionPan(
-            () =>
-              canReorder() && e.onReorderDir && e.projectGroups().length > 1
-                ? (phase, point) => reorder.handleDrag({ kind: "dir", key: group().dir, label: group().label }, phase, point)
-                : undefined,
-            () => (swallowUntil = Date.now() + 300),
-          )}
-          class={`cursor-pointer select-none group flex-1 min-w-[92px] flex-row items-center gap-[5px] pl-[8px] pr-[4px] py-[3px] rounded-(--radius-sm) hover:bg-row-hover ${phone() ? "min-h-[44px] pl-[14px]" : "min-h-[28px]"}`}
+          class={`flex-row items-center rounded-(--radius-sm) hover:bg-row-hover ${
+            phone() ? "min-h-[44px]" : "min-h-[28px] pr-[2px]"
+          }`}
         >
-          <Icon name={p.row.open ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
-          <Icon name="folder" size={16} class="tint-ink-secondary" />
-          <Text testID="project-dir-name" class="flex-1 min-w-0 line-clamp-1 text-[12.5px] font-semibold text-ink-secondary">{group().label}</Text>
-          <If when={p.row.live}>
-            <View testID="project-dir-live" accessible={false} class="shrink-0 w-[6px] h-[6px] rounded-full bg-brand" />
+          <View
+            role="button"
+            testID={`project-dir-head:${group().dir}`}
+            ref={(node: ViewRef) => {
+              head = node;
+            }}
+            tooltip={tip(group().dir)}
+            accessibilityLabel={t().project.toggleDir(group().label)}
+            accessibilityState={{ expanded: p.row.open }}
+            onPress={() => {
+              if (Date.now() < swallowUntil) return;
+              e.toggleDir(group().dir);
+            }}
+            {...sessionPan(
+              () =>
+                canReorder() && e.onReorderDir && e.projectGroups().length > 1
+                  ? (phase, point) => reorder.handleDrag({ kind: "dir", key: group().dir, label: group().label }, phase, point)
+                  : undefined,
+              () => (swallowUntil = Date.now() + 300),
+            )}
+            class={`cursor-pointer select-none flex-1 min-w-[92px] flex-row items-center gap-[5px] pl-[8px] pr-[4px] py-[3px] ${phone() ? "min-h-[44px] pl-[14px]" : "min-h-[28px]"}`}
+          >
+            <Icon name={p.row.open ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
+            <Icon name="folder" size={16} class="tint-ink-secondary" />
+            <Text testID="project-dir-name" class="flex-1 min-w-0 line-clamp-1 text-[12.5px] font-semibold text-ink-secondary">{group().label}</Text>
+          </View>
+          <If when={!showHoverActions()}>
+            <If when={e.onOpenDirGit}>
+              {(openGit) => (
+                <DirGitBadge
+                  dir={group().dir}
+                  phone={phone()}
+                  onOpen={(target) => openGit()(group(), target)}
+                />
+              )}
+            </If>
+            <If when={showFoldedMeta()}>
+              <View
+                role="button"
+                accessibilityLabel={t().project.toggleDir(group().label)}
+                onPress={() => e.toggleDir(group().dir)}
+                class={`cursor-pointer select-none shrink-0 flex-row items-center gap-[5px] pl-[4px] ${
+                  phone() ? "min-h-[44px] pr-[4px]" : "h-[28px] pr-[5px]"
+                }`}
+              >
+                <If when={p.row.live}>
+                  <View testID="project-dir-live" accessible={false} class="shrink-0 w-[6px] h-[6px] rounded-full bg-brand" />
+                </If>
+                <If when={!p.row.open && p.row.count > 0}>
+                  <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(p.row.count)}</Text>
+                </If>
+              </View>
+            </If>
           </If>
-          <If when={!p.row.open && p.row.count > 0}>
-            <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(p.row.count)}</Text>
+          <If when={phone()}>
+            <View
+              role="button"
+              testID={`project-dir-add:${group().dir}`}
+              ref={(node: ViewRef) => {
+                add = node;
+              }}
+              tooltip={tip(t().project.newHere(group().label))}
+              accessibilityLabel={t().project.newHere(group().label)}
+              accessibilityState={{ expanded: e.dirAddExpanded(group().dir) }}
+              onPress={() => e.onDirAdd(group(), add)}
+              class="cursor-pointer select-none group shrink-0 items-center justify-center rounded-(--radius-sm) hover:bg-line-subtle w-[40px] h-[40px] mr-[4px]"
+            >
+              <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
+            </View>
           </If>
         </View>
-        <If when={e.onOpenDirGit}>
-          {(openGit) => (
-            <DirGitBadge
-              dir={group().dir}
-              phone={phone()}
-              hoverOnly={hoverOnly()}
-              onOpen={(target) => openGit()(group(), target)}
-            />
-          )}
+        <If when={showHoverActions()}>
+          <View
+            testID={`project-dir-actions:${group().dir}`}
+            class="absolute right-[6px] top-0 bottom-0 justify-center"
+            style={{ pointerEvents: "box-none" }}
+          >
+            <View
+              class="flex-row items-center gap-[2px] p-[2px] rounded-(--radius-pill-group) bg-pane border border-line"
+              style={{ boxShadow: shadow("md") }}
+            >
+              <If when={e.onOpenDirGit}>
+                {(openGit) => (
+                  <DirGitBadge
+                    dir={group().dir}
+                    phone={false}
+                    inPill
+                    onOpen={(target) => openGit()(group(), target)}
+                  />
+                )}
+              </If>
+              <View
+                role="button"
+                testID={`project-dir-add:${group().dir}`}
+                ref={(node: ViewRef) => {
+                  add = node;
+                }}
+                tooltip={tip(t().project.newHere(group().label))}
+                accessibilityLabel={t().project.newHere(group().label)}
+                accessibilityState={{ expanded: e.dirAddExpanded(group().dir) }}
+                onPress={() => e.onDirAdd(group(), add)}
+                class="cursor-pointer select-none group w-[22px] h-[22px] rounded-(--radius-control-sm) items-center justify-center hover:bg-row-hover active:scale-[0.9]"
+              >
+                <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
+              </View>
+            </View>
+          </View>
         </If>
-        <View
-          role="button"
-          testID={`project-dir-add:${group().dir}`}
-          ref={(node: ViewRef) => {
-            add = node;
-          }}
-          tooltip={tip(t().project.newHere(group().label))}
-          accessibilityLabel={t().project.newHere(group().label)}
-          accessibilityState={{ expanded: e.dirAddExpanded(group().dir) }}
-          onPress={() => e.onDirAdd(group(), add)}
-          class={`cursor-pointer select-none group shrink-0 items-center justify-center rounded-(--radius-sm) hover:bg-line-subtle ${phone() ? "w-[40px] h-[40px] mr-[4px]" : "w-[22px] h-[22px] mr-[2px]"} ${hoverOnly() ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""}`}
-        >
-          <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
-        </View>
       </View>
     );
   }

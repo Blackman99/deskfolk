@@ -1,8 +1,9 @@
 /**
  * Inline Git status badge (`main ⇡6 *1`) shown on the right side of a sidebar project directory
- * row. Colors follow Deskfolk's semantic Git palette: quiet muted branch name, brand-teal dirty
- * count (`*N`), restrained green ahead (`⇡N`), amber behind (`⇣N`), and danger red on conflicts.
- * Clicking opens that project's Git view (or repo/worktree picker for multi-repo folders).
+ * row (and carried into its hover pill on desktop). Colors stay within Deskfolk's soft tonal
+ * palette: quiet muted branch name, brand-teal dirty count (`*N`), soft sage ahead (`⇡N`),
+ * warm amber behind (`⇣N`), and danger red on conflicts. Clicking opens that project's Git view
+ * (or repo/worktree picker for multi-repo folders).
  */
 import { computed, Text, View } from "nsh";
 import type { GitPaneView } from "@real-bot/protocol";
@@ -27,7 +28,8 @@ function dirtyInk(state: DirGitBadgeState): string {
 export function DirGitBadge(props: {
   dir: string;
   phone: boolean;
-  hoverOnly?: boolean;
+  /** Rendered inside the floating hover pill rather than inline on the resting row. */
+  inPill?: boolean;
   onOpen: (target: GitPaneView | "picker") => void;
 }) {
   const t = () => copy();
@@ -41,6 +43,12 @@ export function DirGitBadge(props: {
       {(b) => {
         const branchFont = () => (b().multiParent ? "" : "font-mono");
         const sizeClass = () => (props.phone ? "text-[12px] leading-[16px]" : "text-[11px] leading-[15px]");
+        const boxClass = () =>
+          props.inPill
+            ? "shrink min-w-0 max-w-[160px] h-[22px] px-[6px] rounded-(--radius-control-sm) hover:bg-row-hover active:scale-[0.95]"
+            : props.phone
+              ? "shrink min-w-0 max-w-[46%] min-h-[34px] px-[8px] rounded-(--radius-xs) hover:bg-row-hover active:scale-[0.97]"
+              : "shrink min-w-0 max-w-[48%] h-[22px] px-[5px] rounded-(--radius-xs) hover:bg-row-hover active:scale-[0.97]";
         return (
           <View
             role="button"
@@ -48,9 +56,7 @@ export function DirGitBadge(props: {
             accessibilityLabel={b().ariaLabel}
             tooltip={tip(b().tooltip)}
             onPress={() => props.onOpen(b().target)}
-            class={`cursor-pointer select-none group shrink min-w-0 max-w-[48%] overflow-hidden flex-row items-center gap-[5px] mr-[2px] rounded-(--radius-xs) hover:bg-row-hover active:scale-[0.97] ${
-              props.phone ? "min-h-[34px] px-[8px]" : "h-[22px] px-[5px]"
-            } ${props.hoverOnly ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""}`}
+            class={`cursor-pointer select-none group overflow-hidden flex-row items-center gap-[5px] ${boxClass()}`}
           >
             <Text
               testID="project-dir-git-branch"
@@ -60,14 +66,14 @@ export function DirGitBadge(props: {
             </Text>
             <If when={b().ahead}>
               {(ahead) => (
-                <Text testID="project-dir-git-ahead" class={`shrink-0 font-mono ${sizeClass()} font-medium text-ok-text`}>
+                <Text testID="project-dir-git-ahead" class={`shrink-0 font-mono ${sizeClass()} font-medium text-av-4-text`}>
                   {ahead()}
                 </Text>
               )}
             </If>
             <If when={b().behind}>
               {(behind) => (
-                <Text testID="project-dir-git-behind" class={`shrink-0 font-mono ${sizeClass()} font-medium text-warn-text`}>
+                <Text testID="project-dir-git-behind" class={`shrink-0 font-mono ${sizeClass()} font-medium text-av-2-text`}>
                   {behind()}
                 </Text>
               )}
