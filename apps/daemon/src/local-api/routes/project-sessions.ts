@@ -8,6 +8,7 @@ import { readThread } from "../../agents/codex-sessions";
 import { codexSubagentTrail } from "../../agents/codex-task-detail";
 import { projectCodexOf } from "../../project-runner-codex";
 import { readAgyReplay } from "../../agents/agy-replay";
+import { agyCommandList } from "../../agents/agy-acp";
 import { readCodexReplay } from "../../agents/codex-replay";
 import { readAgentReplay } from "../../claude-code/replay";
 import { projectAgyOf } from "../../project-runner-agy";
@@ -280,8 +281,10 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       case "claude_code":
         return options.claudeCommands ? options.claudeCommands.list(project.configDir, project.dir).then((list) => jsonResponse(list, 200, null)) : none();
       case "antigravity":
-        // What `agy` offered the last run in this directory: none before its first.
-        return jsonResponse({ commands: options.agyCommands?.get(project.dir) ?? [], checked_at: new Date().toISOString(), error: null }, 200, null);
+        // What a run in this directory last heard, else asked of a short-lived `agy` (ADR 0111).
+        return options.agyCommands
+          ? agyCommandList(options.projectAgy ?? projectAgyOf(store), options.agyCommands, project.dir, project.agentSession).then((list) => jsonResponse(list, 200, null))
+          : none();
       case "grok":
         // What a run in this directory last heard, else asked of a Grok that opens no session (ADR 0115).
         return options.grokCommands

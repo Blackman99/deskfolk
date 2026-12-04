@@ -558,7 +558,8 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
 
     rpc.onNotification((method, params) => {
       const p = (params ?? {}) as { sessionId?: string; update?: Record<string, unknown> };
-      if (method !== "session/update" || !p.update || replaying) return;
+      if (method !== "session/update" || !p.update) return;
+      if (replaying && p.update.sessionUpdate !== "available_commands_update") return;
       if (live.acpSession && p.sessionId && p.sessionId !== live.acpSession) return;
       const u = p.update;
       switch (u.sessionUpdate) {
@@ -586,9 +587,11 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
             else selfStepText = "";
           }
           return onToolUpdate(u);
-        case "available_commands_update":
-          commands.set(project.dir, acpCommandsOf(u.availableCommands));
+        case "available_commands_update": {
+          const listed = acpCommandsOf(u.availableCommands);
+          if (listed.length > 0) commands.set(project.dir, listed);
           return;
+        }
         case "current_mode_update":
           if (typeof u.currentModeId === "string") live.mode = u.currentModeId === "plan" ? "plan" : "default";
           return;

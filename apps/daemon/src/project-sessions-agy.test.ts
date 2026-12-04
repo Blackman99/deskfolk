@@ -11,7 +11,9 @@ import { PLAN_APPROVAL_KIND, type AgentRun, type AgentSessionList, type AgentUsa
 import { ulid } from "./ids";
 import { createLocalApi } from "./local-api";
 import { mountedAgentMcp } from "./agent-mcp/bridge";
+import { agyCommandList } from "./agents/agy-acp";
 import { agyBrainDir } from "./engine/agent/drivers/agy";
+import { createCommandMemory } from "./project-acp";
 import { agyResetOf, overstepLine } from "./project-runner-agy";
 import { validateBusiness } from "./remote/routes";
 import { memoryKeyStore } from "./secrets";
@@ -703,4 +705,65 @@ test("with the consultant switch on, the agent reads whom to ask after your line
   expect(text).toStartWith("看看方案\n\n[参谋开着]");
   expect(text).toContain("1. Codex · gpt-5.6-terra —— 新请： agent=codex, model=gpt-5.6-terra");
   expect(h.lines(id)[0]!.body).toBe("看看方案");
+});
+
+test("the `/` list works before the first run, deduplicates concurrent asks, caches, and cleans up the throwaway probe session", async () => {
+  const h = start([{ prompts: [], commands: [{ name: "compact", description: "Compact" }, { name: "plan", description: "Plan" }] }]);
+  const id = await h.open();
+  const [first, second] = await Promise.all([
+    h.call<ClaudeCodeCommandList>("GET", `/v1/project-sessions/${id}/commands`),
+    h.call<ClaudeCodeCommandList>("GET", `/v1/project-sessions/${id}/commands`),
+  ]);
+  expect(first.status).toBe(200);
+  expect(first.body.commands.map((one) => one.name)).toEqual(["compact", "plan"]);
+  expect(second.body.commands.map((one) => one.name)).toEqual(["compact", "plan"]);
+  // Concurrent asks shared a single agy process, opened a session, closed it, and never prompted a model.
+  expect(h.sent(0, "session/new")).toEqual([{ cwd: h.dir, mcpServers: [] }]);
+  expect(h.sent(0, "session/close")).toEqual([{ sessionId: "agy-session-1" }]);
+  expect(h.sent(0, "session/prompt")).toEqual([]);
+  expect(h.log(1)).toEqual([]);
+  // Subsequent ask reads from memory without spawning agy again.
+  const cached = await h.call<ClaudeCodeCommandList>("GET", `/v1/project-sessions/${id}/commands`);
+  expect(cached.body.commands.map((one) => one.name)).toEqual(["compact", "plan"]);
+  expect(h.log(1)).toEqual([]);
+  // The session itself is still untouched (no agentSession recorded by a GET).
+  expect(h.store.projectOf(id)?.agentSession).toBeNull();
+
+  // Direct unit check on the cleanup hook when `session/new` is used vs `session/resume`.
+  const cleaned: string[] = [];
+  const memory = createCommandMemory();
+  const resolveFake = (script: Record<string, unknown>) => async () => ({
+    ok: true as const, executable: process.execPath, source: "known" as const, args: [FAKE, "acp"], proxy: null,
+    env: { ...process.env as Record<string, string>, FAKE_AGY_SCRIPT: JSON.stringify(script) },
+  });
+  const fresh = await agyCommandList(resolveFake({ prompts: [], commands: [{ name: "grill-me", description: "Grill" }] }), memory, h.dir, null, {
+    clean: async (_agy, sessionId) => { cleaned.push(sessionId); },
+  });
+  expect(fresh.commands.map((one) => one.name)).toEqual(["grill-me"]);
+  expect(cleaned).toEqual(["agy-session-1"]);
+});
+
+test("after cache expiry or restart, an existing Antigravity session resumes to read `/` commands without creating a new session, falling back if gone", async () => {
+  const h = start([
+    { prompts: [], commands: [{ name: "compact", description: "Compact" }, { name: "boost", description: "Boost" }] },
+    { prompts: [], gone: ["missing-session"], commands: [{ name: "plan", description: "Plan" }] },
+  ]);
+  const id = await h.open();
+  h.store.recordProjectAgentSession(id, "existing-agy-session");
+  const resumed = await h.call<ClaudeCodeCommandList>("GET", `/v1/project-sessions/${id}/commands`);
+  expect(resumed.body.commands.map((one) => one.name)).toEqual(["compact", "boost"]);
+  expect(h.sent(0, "session/resume")).toEqual([{ sessionId: "existing-agy-session", cwd: h.dir, mcpServers: [] }]);
+  expect(h.sent(0, "session/new")).toEqual([]);
+  expect(h.sent(0, "session/close")).toEqual([{ sessionId: "existing-agy-session" }]);
+
+  // When a stored session is no longer on disk (`gone`), falls back to `session/new` + `session/close`.
+  const dir2 = realpathSync(mkdtempSync(join(tmpdir(), "agy-project-gone-")));
+  closes.push(() => rmSync(dir2, { recursive: true, force: true }));
+  const made2 = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "antigravity", dir: dir2 });
+  h.store.recordProjectAgentSession(made2.body.id, "missing-session");
+  const fallback = await h.call<ClaudeCodeCommandList>("GET", `/v1/project-sessions/${made2.body.id}/commands`);
+  expect(fallback.body.commands.map((one) => one.name)).toEqual(["plan"]);
+  expect(h.sent(1, "session/resume")).toEqual([{ sessionId: "missing-session", cwd: dir2, mcpServers: [] }]);
+  expect(h.sent(1, "session/new")).toEqual([{ cwd: dir2, mcpServers: [] }]);
+  expect(h.sent(1, "session/close")).toEqual([{ sessionId: "agy-session-1" }]);
 });

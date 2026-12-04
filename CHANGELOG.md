@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Antigravity project sessions now list `/` commands on demand
+
+- Typing `/` in an Antigravity project session previously only showed commands remembered from a recent run in that directory (10-minute memory cache), so a fresh session before its first turn, an imported session, or a session after a restart or idle period could not open the command menu. The daemon now asks a short-lived `agy acp` process for the directory's commands on a cache miss (resuming an existing session without writing to disk, or opening and cleaning up a temporary session before the first turn, never prompting a model).
+
 ### Built on NSH's 0.8.0 release
 
 - The desktop app and the phone's page now build on NSH's published 0.8.0 release, instead of a commit of NSH's main branch from 20 November, and from here on move with NSH's releases. NSH's release notes for 0.7 and 0.8 list the fixes and speed-ups this brings.
