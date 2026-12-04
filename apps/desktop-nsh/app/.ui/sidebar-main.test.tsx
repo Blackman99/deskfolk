@@ -110,6 +110,25 @@ test("a project directory is one row with its sessions under it: fold, unfold, i
     await app.waitFor("id:project-add-menu");
     expect(app.shows("id:project-add-import")).toBe(true);
     expect(app.shows("id:project-add-open-dir")).toBe(false);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:project-add-menu", { state: "gone" });
+    // Non-repo directory shows no inline git badge; once a git summary is present it shows
+    // branch/ahead/dirty and clicking it opens Git directly without folding the directory.
+    const gitBadge = `id:project-dir-git:${dir}`;
+    expect(app.shows(gitBadge)).toBe(false);
+    await app.press("id:seed-git");
+    await app.waitFor(gitBadge);
+    expect(app.shows(`${gitBadge} >> text:main`)).toBe(true);
+    expect(app.shows(`${gitBadge} >> text:⇡6`)).toBe(true);
+    expect(app.shows(`${gitBadge} >> text:*1`)).toBe(true);
+    await app.press(gitBadge);
+    await app.waitUntil(() => logged(app, `git:${dir}:changes`));
+    expect(app.shows(`id:session-${id}`)).toBe(true);
+    // Multi-repo parent folder opens the repo/worktree picker instead.
+    await app.press("id:seed-git-multi");
+    await app.waitFor(`${gitBadge} >> text:${t.git.reposCount(2)}`);
+    await app.press(gitBadge);
+    await app.waitUntil(() => logged(app, `git:${dir}:picker`));
   } finally {
     await cleanup(app);
   }

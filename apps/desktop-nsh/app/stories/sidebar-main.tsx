@@ -6,7 +6,8 @@
  * reach the network itself.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
-import type { Hold, SessionSummary, Turn } from "@real-bot/protocol";
+import type { GitRepoSummary, Hold, SessionSummary, Turn } from "@real-bot/protocol";
+import { projectGitStore } from "../src/m/git/git-store.svelte";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
 import { classifySession } from "../src/m/sidebar/session-groups";
 import { sidebarOrder } from "../src/m/sidebar/sidebar-order.svelte";
@@ -169,6 +170,85 @@ export default function SidebarMainStory() {
         <StoryButton id="toggle-collapse" label="collapse btn" onPress={() => collapsible.set(!collapsible())} />
         <StoryButton id="toggle-bench" label="workbench" onPress={() => workbench.set(!workbench())} />
         <StoryButton id="toggle-drag" label="drag" onPress={() => dragEnabled.set(!dragEnabled())} />
+        <StoryButton
+          id="seed-git"
+          label="seed git"
+          onPress={() => {
+            const dir = lastProject()?.project_dir;
+            if (!dir) return;
+            const summary: GitRepoSummary = {
+              is_repo: true,
+              git_available: true,
+              git_error: null,
+              repo_id: ".",
+              repo_root: dir,
+              common_root: `${dir}/.git`,
+              worktree_root: dir,
+              project_boundary: dir,
+              default_worktree: dir,
+              relative_prefix: "",
+              repos: [{ id: ".", path: dir, name: "repo" }],
+              branch: "main",
+              head_oid: "abc1234567890",
+              detached: false,
+              upstream: "origin/main",
+              ahead: 6,
+              behind: 0,
+              staged_count: 0,
+              unstaged_count: 1,
+              untracked_count: 0,
+              conflicted_count: 0,
+              dirty_count: 1,
+              operation: null,
+              other_dirty_worktrees: 0,
+              signature: "seed-1",
+              checked_at: new Date().toISOString(),
+            };
+            projectGitStore.seed(dir, summary);
+            say(`git-seeded:${dir}`);
+          }}
+        />
+        <StoryButton
+          id="seed-git-multi"
+          label="seed git multi"
+          onPress={() => {
+            const dir = lastProject()?.project_dir;
+            if (!dir) return;
+            const summary: GitRepoSummary = {
+              is_repo: true,
+              git_available: true,
+              git_error: null,
+              repo_id: "a",
+              repo_root: `${dir}/a`,
+              common_root: `${dir}/a/.git`,
+              worktree_root: `${dir}/a`,
+              project_boundary: dir,
+              default_worktree: null,
+              relative_prefix: "",
+              repos: [
+                { id: "a", path: `${dir}/a`, name: "a" },
+                { id: "b", path: `${dir}/b`, name: "b" },
+              ],
+              branch: null,
+              head_oid: null,
+              detached: false,
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              staged_count: 0,
+              unstaged_count: 0,
+              untracked_count: 0,
+              conflicted_count: 0,
+              dirty_count: 0,
+              operation: null,
+              other_dirty_worktrees: 0,
+              signature: "seed-multi",
+              checked_at: new Date().toISOString(),
+            };
+            projectGitStore.seed(dir, summary);
+            say(`git-seeded-multi:${dir}`);
+          }}
+        />
         <StoryButton id="clear-select" label="clear" onPress={() => void runtime.selectSession("")} />
       </View>
       <View class="flex-1 min-h-0 flex-row">
@@ -200,6 +280,7 @@ export default function SidebarMainStory() {
               say(`pin:${idOf(id)}:${isSessionPinned(pinned(), id) ? "on" : "off"}`);
             }}
             onOpenProjectDir={(session) => say(`dir:${session.project_dir ?? ""}`)}
+            onOpenProjectGit={(session, target) => say(`git:${session.project_dir ?? ""}:${target}`)}
             onToggleWorkspace={() => say("workspace")}
             onOpenRoutines={() => say("routines")}
             onOpenSpend={() => say("spend")}

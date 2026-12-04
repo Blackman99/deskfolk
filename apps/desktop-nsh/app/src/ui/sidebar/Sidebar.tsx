@@ -58,6 +58,7 @@ import { ToolsMenu, type TerminalToReattach } from "./ToolsMenu";
 import { ToolsToggle } from "./ToolsToggle";
 import { WorkingFilter } from "./WorkingFilter";
 import { SidebarList, type SidebarListEnv } from "./sidebar-list";
+import { useSidebarGitSync } from "./sidebar-git-sync";
 import { createListRowKeeper, listRows } from "./sidebar-list-model";
 import { previewIndex, previewOf as lineOf, statusMessages } from "./sidebar-previews";
 import type { SessionDragHandler } from "./session-drag";
@@ -253,6 +254,12 @@ export function Sidebar(props: {
   /** Roles (ADR 0083) where there is no workbench to hold its tab: a page in place of the list. */
   const viewingRoles = () => runtime.listPage === "roles";
 
+  useSidebarGitSync({
+    groups: projectGroups,
+    active: () => showProjects() && !viewingArchived() && !viewingUsage() && !viewingRoles(),
+    selectedId: () => runtime.selectedId,
+  });
+
   function openArchived(): void {
     if (phone()) runtime.openListPage("archived");
     else archivedInList.set(true);
@@ -444,6 +451,12 @@ export function Sidebar(props: {
     onDirMenu: (group, anchor, at) => {
       dirMenuFor.set({ dir: group.dir, label: group.label, anchor, point: at });
       dirMenuOpen.set(true);
+    },
+    get onOpenDirGit() {
+      const open = props.onOpenProjectGit;
+      return open
+        ? (group: ProjectDirGroup, target: GitPaneView | "picker") => open(dirSession(group, runtime.selectedId), target)
+        : undefined;
     },
     dirAddExpanded: (dir) => dirMenuOpen() && dirMenuFor()?.dir === dir && !dirMenuFor()?.point,
     onCreateBot: () => props.onCreateBot(),

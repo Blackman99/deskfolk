@@ -6,7 +6,7 @@
  */
 import { cleanup, computed, effect, List, Overlay, platform, signal, Text, View, type ViewRef } from "nsh";
 import { sessionPan, type SessionDragHandler } from "./session-drag";
-import type { Bot, ProjectAgent, SessionSummary } from "@real-bot/protocol";
+import type { Bot, GitPaneView, ProjectAgent, SessionSummary } from "@real-bot/protocol";
 import { HOSTED_MESSENGER } from "../../m/remote/mode.ts";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
 import { PROJECT_AGENTS, projectAgentOf, type ProjectDirGroup } from "../../m/sidebar/project-groups";
@@ -22,6 +22,7 @@ import { shadow } from "../styles";
 import { tip } from "../tip";
 import type { DragPhase, DragPoint } from "../workbench/types";
 import { dismissRailTips } from "./RailTooltip";
+import { DirGitBadge } from "./DirGitBadge";
 import { ProjectSessionRow } from "./ProjectSessionRow";
 import { SessionRow, type MenuAt } from "./SessionRow";
 import type { ListRow } from "./sidebar-list-model";
@@ -68,6 +69,8 @@ export type SidebarListEnv = {
   onDirAdd: (group: ProjectDirGroup, anchor: ViewRef | null) => void;
   /** A right-click on a directory's row, where the pointer was. */
   onDirMenu: (group: ProjectDirGroup, anchor: ViewRef | null, at: MenuAt) => void;
+  /** Open a project directory's Git view (or repo/worktree picker) from its inline status badge. */
+  onOpenDirGit?: (group: ProjectDirGroup, target: GitPaneView | "picker") => void;
   dirAddExpanded: (dir: string) => boolean;
   onCreateBot: () => void;
   onCreateGroup: () => void;
@@ -261,7 +264,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
                 : undefined,
             () => (swallowUntil = Date.now() + 300),
           )}
-          class={`cursor-pointer select-none group flex-1 min-w-0 flex-row items-center gap-[5px] px-[8px] py-[3px] rounded-(--radius-sm) hover:bg-row-hover ${phone() ? "min-h-[44px] pl-[14px]" : "min-h-[28px]"}`}
+          class={`cursor-pointer select-none group flex-1 min-w-[92px] flex-row items-center gap-[5px] pl-[8px] pr-[4px] py-[3px] rounded-(--radius-sm) hover:bg-row-hover ${phone() ? "min-h-[44px] pl-[14px]" : "min-h-[28px]"}`}
         >
           <Icon name={p.row.open ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
           <Icon name="folder" size={16} class="tint-ink-secondary" />
@@ -273,6 +276,16 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
             <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(p.row.count)}</Text>
           </If>
         </View>
+        <If when={e.onOpenDirGit}>
+          {(openGit) => (
+            <DirGitBadge
+              dir={group().dir}
+              phone={phone()}
+              hoverOnly={hoverOnly()}
+              onOpen={(target) => openGit()(group(), target)}
+            />
+          )}
+        </If>
         <View
           role="button"
           testID={`project-dir-add:${group().dir}`}
@@ -283,7 +296,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
           accessibilityLabel={t().project.newHere(group().label)}
           accessibilityState={{ expanded: e.dirAddExpanded(group().dir) }}
           onPress={() => e.onDirAdd(group(), add)}
-          class={`cursor-pointer select-none group shrink-0 items-center justify-center mr-[4px] rounded-(--radius-sm) hover:bg-line-subtle ${phone() ? "w-[40px] h-[40px]" : "w-[24px] h-[24px]"} ${hoverOnly() ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""}`}
+          class={`cursor-pointer select-none group shrink-0 items-center justify-center rounded-(--radius-sm) hover:bg-line-subtle ${phone() ? "w-[40px] h-[40px] mr-[4px]" : "w-[22px] h-[22px] mr-[2px]"} ${hoverOnly() ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""}`}
         >
           <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
         </View>
