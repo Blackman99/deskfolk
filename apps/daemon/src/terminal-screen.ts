@@ -18,7 +18,7 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 
 /** As much history as a pane gets back on attach and a restart keeps. */
-export const SCREEN_SCROLLBACK = 2000;
+export const SCREEN_SCROLLBACK = 1000;
 
 /**
  * The most a snapshot may weigh. It has to fit one remote message (1 MiB, base64 on top); past

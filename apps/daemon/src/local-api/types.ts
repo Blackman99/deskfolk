@@ -28,6 +28,7 @@ import type { TrashMover } from "../workspace-trash";
 export type SocketData = {
   authed: boolean;
   sync?: boolean;
+  binaryStreams?: boolean;
 };
 
 export type LocalApiOptions = {

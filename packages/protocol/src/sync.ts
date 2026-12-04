@@ -194,8 +194,10 @@ export type StreamFrame = {
   id: string;
   /** Byte offset of the first byte of `data` within the stream. */
   offset: number;
-  /** base64 */
+  /** base64 (empty when delivered in binary form with {@link rawBytes}). */
   data: string;
+  /** Raw payload bytes when delivered over a binary WebSocket frame (zero base64/JSON copy). */
+  rawBytes?: Uint8Array;
   /** Bytes the ring dropped before `offset`; the reader fell behind. */
   skipped?: number;
   /** The producer is done. No more frames for this id. */
@@ -212,4 +214,102 @@ export type WsAuthMessage = {
   token: string;
   /** Omit for the original, unsequenced local event stream. */
   protocol?: "sync-v1";
+  /** Opt in to binary WebSocket frames for {@link StreamFrame} payloads (no base64/JSON overhead). */
+  binary_streams?: boolean;
 };
+
+/** Magic header byte for binary {@link StreamFrame} WebSocket messages. */
+const BINARY_STREAM_MAGIC = 0x01;
+const BINARY_STREAM_FIXED = 1 + 1 + 2 + 8 + 8; // magic + flags + idLen + offset + skipped
+
+function utf8Encode(text: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    let cp = text.charCodeAt(i);
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = ((cp - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        i += 1;
+      }
+    }
+    if (cp < 0x80) out.push(cp);
+    else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+  }
+  return new Uint8Array(out);
+}
+
+function utf8Decode(bytes: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i++]!;
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (bytes[i++]! & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+      out += String.fromCharCode(((b0 & 0x0f) << 12) | ((bytes[i++]! & 0x3f) << 6) | (bytes[i++]! & 0x3f));
+    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+      const cp = (((b0 & 0x07) << 18) | ((bytes[i++]! & 0x3f) << 12) | ((bytes[i++]! & 0x3f) << 6) | (bytes[i++]! & 0x3f)) - 0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    } else {
+      out += "\ufffd";
+    }
+  }
+  return out;
+}
+
+/**
+ * Encodes a stream chunk into a compact binary WebSocket frame:
+ * `[0x01][flags:u8][idLen:u16BE][offset:f64BE][skipped:f64BE][idUtf8][payload]`.
+ */
+export function encodeBinaryStreamFrame(input: {
+  id: string;
+  offset: number;
+  bytes: Uint8Array;
+  skipped?: number;
+  closed?: boolean;
+}): Uint8Array {
+  const idBytes = utf8Encode(input.id);
+  const out = new Uint8Array(BINARY_STREAM_FIXED + idBytes.byteLength + input.bytes.byteLength);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint8(0, BINARY_STREAM_MAGIC);
+  view.setUint8(1, input.closed ? 1 : 0);
+  view.setUint16(2, idBytes.byteLength, false);
+  view.setFloat64(4, input.offset, false);
+  view.setFloat64(12, input.skipped ?? 0, false);
+  out.set(idBytes, BINARY_STREAM_FIXED);
+  out.set(input.bytes, BINARY_STREAM_FIXED + idBytes.byteLength);
+  return out;
+}
+
+/** Decodes a binary WebSocket message produced by {@link encodeBinaryStreamFrame}, or null if invalid. */
+export function decodeBinaryStreamFrame(raw: ArrayBuffer | ArrayBufferView): StreamFrame | null {
+  const bytes = raw instanceof ArrayBuffer
+    ? new Uint8Array(raw)
+    : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (bytes.byteLength < BINARY_STREAM_FIXED) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint8(0) !== BINARY_STREAM_MAGIC) return null;
+  const flags = view.getUint8(1);
+  const idLen = view.getUint16(2, false);
+  const payloadStart = BINARY_STREAM_FIXED + idLen;
+  if (idLen === 0 || payloadStart > bytes.byteLength) return null;
+  const offset = view.getFloat64(4, false);
+  const skipped = view.getFloat64(12, false);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(skipped) || skipped < 0) return null;
+  const id = utf8Decode(bytes.subarray(BINARY_STREAM_FIXED, payloadStart));
+  const rawBytes = bytes.subarray(payloadStart);
+  return {
+    type: "stream",
+    id,
+    offset,
+    data: "",
+    rawBytes,
+    ...(skipped ? { skipped } : {}),
+    ...(flags & 1 ? { closed: true } : {}),
+  };
+}

@@ -27,6 +27,20 @@ const hashes = new Map<string, { stamp: string; etag: string }>();
  * reads as "no change yet".
  */
 export function fileStat(abs: string, now: number = Date.now()): WorkspaceFileStat {
+  return readFileStat(abs, { settleAt: now });
+}
+
+/**
+ * The file's quoted SHA-256 ETag and byte size, reusing the stat-keyed hash cache and chunked
+ * reader so `fileResponse` can stream the file body via `Bun.file(abs)` without loading multi-MB
+ * files into the JSC heap. Never rejects recently written large files as `file_changing`.
+ */
+export function fileEtagCached(abs: string): { etag: string; size: number } {
+  const { etag, size } = readFileStat(abs, { settleAt: null });
+  return { etag, size };
+}
+
+function readFileStat(abs: string, opts: { settleAt: number | null }): WorkspaceFileStat {
   let fd: number;
   try {
     fd = openSync(abs, "r");
@@ -42,7 +56,7 @@ export function fileStat(abs: string, now: number = Date.now()): WorkspaceFileSt
     if (kept && kept.stamp === stamp) {
       etag = kept.etag;
       hashes.delete(abs);
-    } else if (st.size > SETTLING_BYTES && now - st.mtimeMs < SETTLING_MS) {
+    } else if (opts.settleAt !== null && st.size > SETTLING_BYTES && opts.settleAt - st.mtimeMs < SETTLING_MS) {
       throw new HttpError(409, "file_changing", "file is still being written");
     } else {
       etag = hashOpen(fd);

@@ -2,7 +2,7 @@ import { handleAgentMcp, isAgentMcpPath } from "./agent-mcp/bridge";
 import { createAgentProbe } from "./agents/status";
 import { accountsInUse, accountsShown, connectedAccounts, createAgentUsageProbe } from "./agents/usage";
 import { createUsageOverview } from "./agents/usage-overview";
-import { isNonReceiptPath, LOCAL_API_NAME, type CapabilitiesResponse, type ClientEvent, type HealthResponse, type NotificationFilter, type RuntimeSnapshot, type SessionSnapshot, type StreamFrame, type ToolFrame, type WsAuthMessage } from "@real-bot/protocol";
+import { encodeBinaryStreamFrame, isNonReceiptPath, LOCAL_API_NAME, type CapabilitiesResponse, type ClientEvent, type HealthResponse, type NotificationFilter, type RuntimeSnapshot, type SessionSnapshot, type StreamFrame, type ToolFrame, type WsAuthMessage } from "@real-bot/protocol";
 import { warmDisplayAvatar } from "./avatar-display";
 import { createClaudeCodeProbe } from "./claude-code/probe";
 import { createClaudeUsageProbe } from "./claude-code/usage";
@@ -119,7 +119,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
   const sockets = new Set<Bun.ServerWebSocket<SocketData>>();
   const timers = new Map<Bun.ServerWebSocket<SocketData>, ReturnType<typeof setTimeout>>();
 
-  function send(ws: Bun.ServerWebSocket<SocketData>, payload: string): void {
+  function send(ws: Bun.ServerWebSocket<SocketData>, payload: string | Uint8Array): void {
     try {
       if (ws.send(payload) === 0) ws.close(1013, "event delivery failed");
     } catch {
@@ -138,9 +138,8 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     fetch: options.gotifyFetch,
     now: options.now ? () => options.now!().getTime() : undefined,
   });
-  events.subscribe((frame) => {
-    const payload = JSON.stringify(frame);
-    for (const ws of sockets) if (ws.data.authed && ws.data.sync) send(ws, payload);
+  events.subscribe((frame, serialized) => {
+    for (const ws of sockets) if (ws.data.authed && ws.data.sync) send(ws, serialized);
     if (frame.type === "event") gotify.notify(frame.payload);
   });
   const credentialEvents = new Set(["settings.changed", "provider.upsert", "provider.removed", "mcp.upsert", "mcp.removed"]);
@@ -169,17 +168,35 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     const watching = streamWatchers.get(id);
     if (!watching?.size) return;
     const targets = to === undefined ? watching : new Set([to]);
-    const frame: StreamFrame = {
-      type: "stream",
-      id,
-      offset: read.offset,
-      data: Buffer.from(read.bytes).toString("base64"),
-      ...(read.skipped ? { skipped: read.skipped } : {}),
-      ...(read.closed ? { closed: true } : {}),
-    };
     if (targets.has(LOCAL_WATCHER)) {
-      const payload = JSON.stringify(frame);
-      for (const ws of sockets) if (ws.data.authed && ws.data.sync) send(ws, payload);
+      let binaryPayload: Uint8Array | null = null;
+      let jsonPayload: string | null = null;
+      for (const ws of sockets) {
+        if (!ws.data.authed || !ws.data.sync) continue;
+        if (ws.data.binaryStreams) {
+          binaryPayload ??= encodeBinaryStreamFrame({
+            id,
+            offset: read.offset,
+            bytes: read.bytes,
+            skipped: read.skipped,
+            closed: read.closed,
+          });
+          send(ws, binaryPayload);
+        } else {
+          if (jsonPayload === null) {
+            const frame: StreamFrame = {
+              type: "stream",
+              id,
+              offset: read.offset,
+              data: Buffer.from(read.bytes).toString("base64"),
+              ...(read.skipped ? { skipped: read.skipped } : {}),
+              ...(read.closed ? { closed: true } : {}),
+            };
+            jsonPayload = JSON.stringify(frame);
+          }
+          send(ws, jsonPayload);
+        }
+      }
     }
     if (!streamListeners.size) return;
     const list = [...targets];
@@ -882,6 +899,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
         }
         ws.data.authed = true;
         ws.data.sync = parsed.protocol === "sync-v1";
+        ws.data.binaryStreams = parsed.binary_streams === true;
         if (ws.data.sync) send(ws, JSON.stringify({ type: "ready", ...events.cursor() }));
         const timer = timers.get(ws);
         if (timer) clearTimeout(timer);

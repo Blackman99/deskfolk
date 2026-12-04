@@ -75,7 +75,7 @@ export type TerminalsOptions = {
   shellIntegrationDir?: string | null;
 };
 
-type Entry = { row: Terminal; pty: Pty | null; screen: TerminalScreen | null };
+type Entry = { row: Terminal; pty: Pty | null; screen: TerminalScreen | null; frozenScreen?: ScreenSnapshot };
 
 export class Terminals {
   private readonly entries = new Map<string, Entry>();
@@ -238,6 +238,17 @@ export class Terminals {
       // Stopping keeps the row: the process died with the daemon, and the next one starts it again.
       if (!this.stopping) this.remember(entry);
       this.emit(entry);
+      // Release the headless xterm emulator once the shell exits, keeping only its frozen final
+      // snapshot so late-attaching panes still see the last screen without holding JSC memory.
+      const liveScreen = entry.screen;
+      if (liveScreen && !this.stopping) {
+        void liveScreen.snapshot().then((snap) => {
+          if (this.entries.get(id) !== entry || entry.screen !== liveScreen) return;
+          entry.frozenScreen = snap;
+          entry.screen = null;
+          liveScreen.dispose();
+        }).catch(() => {});
+      }
     });
   }
 
@@ -304,10 +315,9 @@ export class Terminals {
    */
   screen(id: string): Promise<ScreenSnapshot> {
     const entry = this.entry(id);
-    if (!entry.screen) {
-      return Promise.resolve({ offset: this.options.streams.end(id), data: "", rows: entry.row.rows, cols: entry.row.cols });
-    }
-    return entry.screen.snapshot();
+    if (entry.screen) return entry.screen.snapshot();
+    if (entry.frozenScreen) return Promise.resolve(entry.frozenScreen);
+    return Promise.resolve({ offset: this.options.streams.end(id), data: "", rows: entry.row.rows, cols: entry.row.cols });
   }
 
   /** ⌘K, for every pane: history and screen go, the cursor's line stays. */

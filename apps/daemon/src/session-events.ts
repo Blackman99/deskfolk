@@ -11,7 +11,7 @@ export class EventStream {
   private seq = 0;
   private bytes = 0;
   private ring: { frame: SequencedEvent; bytes: number }[] = [];
-  private readonly listeners = new Set<(frame: SyncFrame) => void>();
+  private readonly listeners = new Set<(frame: SyncFrame, serialized: string) => void>();
 
   constructor(private readonly limits = { count: EVENT_RING_COUNT, bytes: EVENT_RING_BYTES }) {}
 
@@ -19,13 +19,13 @@ export class EventStream {
     return { event_instance_id: this.instance, watermark_seq: this.seq };
   }
 
-  subscribe(listener: (frame: SyncFrame) => void): () => void {
+  subscribe(listener: (frame: SyncFrame, serialized: string) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  private send(frame: SyncFrame): void {
-    for (const listener of this.listeners) listener(frame);
+  private send(frame: SyncFrame, serialized: string): void {
+    for (const listener of this.listeners) listener(frame, serialized);
   }
 
   publish(payload: ClientEvent): void {
@@ -36,16 +36,19 @@ export class EventStream {
     let frame: SequencedEvent = {
       type: "event", event_instance_id: this.instance, seq: this.seq + 1, payload,
     };
-    const bytes = Buffer.byteLength(JSON.stringify(frame));
+    let serialized = JSON.stringify(frame);
+    let bytes = Buffer.byteLength(serialized);
     if (this.ring.length >= this.limits.count || this.bytes + bytes > this.limits.bytes || this.seq === Number.MAX_SAFE_INTEGER) {
       this.resnapshot();
       frame = { ...frame, event_instance_id: this.instance, seq: 1 };
+      serialized = JSON.stringify(frame);
+      bytes = Buffer.byteLength(serialized);
     }
     if (bytes > this.limits.bytes) return;
     this.seq = frame.seq;
     this.bytes += bytes;
     this.ring.push({ frame, bytes });
-    this.send(frame);
+    this.send(frame, serialized);
   }
 
   /**
@@ -57,7 +60,8 @@ export class EventStream {
     this.seq = 0;
     this.bytes = 0;
     this.ring = [];
-    this.send({ type: "resnapshot", ...this.cursor() });
+    const frame: SyncFrame = { type: "resnapshot", ...this.cursor() };
+    this.send(frame, JSON.stringify(frame));
   }
 
   catchup(cursor: EventCursor): CatchupResponse {

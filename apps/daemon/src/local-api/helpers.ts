@@ -1,11 +1,12 @@
 /** Helpers shared by the local API's request handling and its route groups. */
 
 import { REACTION_EMOJI, SPEND_CATEGORY_OF, type ClientEvent, type SpendFilter, type SpendLine } from "@real-bot/protocol";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { displayAvatar } from "../avatar-display";
 import { HttpError } from "../errors";
 import { fileEtag } from "../file-integrity";
 import { fileRangeResponse } from "../file-range";
+import { fileEtagCached } from "../file-stat";
 import { isUlid } from "../ids";
 import { reduceImage, type ImageVariant } from "../image-variant";
 import type { Store } from "../store";
@@ -85,15 +86,28 @@ export async function fileResponse(abs: string, mime: string, filename: string, 
     return fileRangeResponse(abs, mime, filename, range);
   }
   const reduced = variant ? await reduceImage(abs, mime, variant) : null;
-  const file = reduced?.bytes ?? readFileSync(abs);
-  return new Response(file, {
+  if (reduced) {
+    return new Response(reduced.bytes, {
+      status: 200,
+      headers: {
+        "ETag": fileEtag(reduced.bytes),
+        "Content-Type": reduced.mime,
+        "Content-Length": String(reduced.bytes.byteLength),
+        "Content-Disposition": `inline; filename="${encodeURIComponent(filename)}"`,
+        "X-Original-Size": String(statSync(abs).size),
+      },
+    });
+  }
+  // Stream directly from disk via `Bun.file` instead of `readFileSync` buffering whole multi-MB
+  // files into the JSC heap, while keeping the exact SHA-256 `ETag` contract via the chunked cache.
+  const { etag, size } = fileEtagCached(abs);
+  return new Response(Bun.file(abs), {
     status: 200,
     headers: {
-      "ETag": fileEtag(file),
-      "Content-Type": reduced?.mime ?? mime,
-      "Content-Length": String(file.byteLength),
+      "ETag": etag,
+      "Content-Type": mime,
+      "Content-Length": String(size),
       "Content-Disposition": `inline; filename="${encodeURIComponent(filename)}"`,
-      ...(reduced ? { "X-Original-Size": String(statSync(abs).size) } : {}),
     },
   });
 }

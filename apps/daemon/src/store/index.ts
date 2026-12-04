@@ -213,6 +213,8 @@ export class Store {
     this.db.run("PRAGMA foreign_keys = ON");
     if (options.filename && options.filename !== ":memory:") {
       this.db.run("PRAGMA journal_mode = WAL");
+      this.db.run("PRAGMA cache_size = -4000");
+      this.db.run("PRAGMA journal_size_limit = 16777216");
     }
     this.db.run("PRAGMA synchronous = FULL");
     // The version gate has to run before `SCHEMA_SQL`, not after: that statement creates indexes
