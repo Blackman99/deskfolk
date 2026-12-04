@@ -127,6 +127,9 @@ test("narrow: the three parts are one at a time behind the switch, and a pick co
 test("the rail's lane has a hint over each gap saying how long the job sat still", async () => {
   const { app } = await job();
   expect(app.shows("id:rail-row-tk-1 >> id:rail-lane-gap")).toBe(true);
+  // The pointer comes to the gap from elsewhere, as a real one does: on NSH 0.8.0 a slow runner (CI's
+  // Linux and Windows) can lose a hover that is the just-opened story's first step.
+  await app.hover("id:rail-stage-tk-2");
   await app.hover("id:rail-row-tk-1 >> id:rail-lane-gap");
   // A tooltip shows after its delay, which a loaded machine stretches: wait for it, not a fixed time.
   await app.waitUntil(() => app.texts().includes("停了 44 分钟"), { timeout: 4000 });
