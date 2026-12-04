@@ -41,6 +41,8 @@ pub struct Options {
     pub include_loopback: bool,
     pub target: SocketAddr,
     pub gather_timeout: Duration,
+    #[cfg(target_os = "macos")]
+    pub screen_helper: Option<std::path::PathBuf>,
 }
 
 impl Options {
@@ -52,6 +54,8 @@ impl Options {
             include_loopback: false,
             target,
             gather_timeout: Duration::from_millis(900),
+            #[cfg(target_os = "macos")]
+            screen_helper: None,
         }
     }
 }
@@ -80,6 +84,8 @@ struct Handler {
     video_claimed: Arc<AtomicBool>,
     rfb_authenticated: Arc<AtomicBool>,
     target: SocketAddr,
+    #[cfg(target_os = "macos")]
+    screen_helper: Option<std::path::PathBuf>,
     output: Output,
 }
 
@@ -132,8 +138,9 @@ impl PeerConnectionEventHandler for Handler {
                     return;
                 }
                 let video_claimed = self.video_claimed.clone();
+                let screen_helper = self.screen_helper.clone();
                 tokio::spawn(async move {
-                    bridge_video(channel, video_claimed).await;
+                    bridge_video(channel, video_claimed, screen_helper).await;
                 });
                 return;
             }
@@ -177,6 +184,8 @@ pub async fn answer(offer: Offer, options: Options, output: Output) -> Result<Pe
             video_claimed: Arc::new(AtomicBool::new(false)),
             rfb_authenticated: Arc::new(AtomicBool::new(false)),
             target: options.target,
+            #[cfg(target_os = "macos")]
+            screen_helper: options.screen_helper,
             output,
         }))
         .with_udp_addrs(options.udp_addrs)
@@ -362,7 +371,11 @@ fn sibling_screen_helper() -> Option<std::path::PathBuf> {
 /// Ending this bridge kills the capture helper and closes only the `video` channel, leaving the
 /// peer connection and RFB channel alive for seamless fallback.
 #[cfg(target_os = "macos")]
-async fn bridge_video(channel: Arc<dyn DataChannel>, video_claimed: Arc<AtomicBool>) {
+async fn bridge_video(
+    channel: Arc<dyn DataChannel>,
+    video_claimed: Arc<AtomicBool>,
+    screen_helper: Option<std::path::PathBuf>,
+) {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
 
@@ -381,7 +394,7 @@ async fn bridge_video(channel: Arc<dyn DataChannel>, video_claimed: Arc<AtomicBo
             _ => {}
         }
     }
-    let Some(helper_path) = sibling_screen_helper() else {
+    let Some(helper_path) = screen_helper.or_else(sibling_screen_helper) else {
         let _ = channel.close().await;
         return;
     };
@@ -523,6 +536,8 @@ mod tests {
             include_loopback: true,
             target,
             gather_timeout: Duration::from_secs(2),
+            #[cfg(target_os = "macos")]
+            screen_helper: None,
         };
         let peer = answer(
             Offer {
@@ -615,6 +630,24 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(5), gathered_rx.recv()).await;
         let sdp = phone.local_description().await.unwrap().sdp;
 
+        // Self-contained mock screen helper so this test never depends on a pre-built Swift binary
+        // or ScreenCaptureKit permissions (e.g., on headless macOS CI runners).
+        let mock_helper = std::env::temp_dir().join(format!(
+            "real-bot-mock-screen-{}.sh",
+            std::process::id()
+        ));
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &mock_helper,
+                "#!/bin/sh\ndd bs=1 count=5 of=/dev/null 2>/dev/null\nprintf '\\001\\000\\000\\000\\007{\"v\":2}'\ncat >/dev/null\n",
+            )
+            .unwrap();
+            let mut perms = std::fs::metadata(&mock_helper).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&mock_helper, perms).unwrap();
+        }
+
         let peer = answer(
             Offer { sdp, ice_servers: vec![] },
             Options {
@@ -622,6 +655,7 @@ mod tests {
                 include_loopback: true,
                 target,
                 gather_timeout: Duration::from_secs(2),
+                screen_helper: Some(mock_helper.clone()),
             },
             Output::new(tokio::io::sink()),
         )
@@ -698,5 +732,6 @@ mod tests {
         assert!(outcome.is_ok() && got_hello, "secondary video channel must open and deliver HELLO (0x01)");
         peer.close().await;
         let _ = phone.close().await;
+        let _ = std::fs::remove_file(&mock_helper);
     }
 }

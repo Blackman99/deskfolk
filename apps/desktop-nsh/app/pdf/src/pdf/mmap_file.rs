@@ -167,6 +167,8 @@ mod tests {
         let (ro_bytes, _) = read_local_pdf(&work).unwrap();
         assert!(matches!(*ro_bytes, PdfBytes::Mapped(_)));
 
+        drop(att_bytes);
+        drop(ro_bytes);
         let mut rw = fs::metadata(&work).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         rw.set_readonly(false);

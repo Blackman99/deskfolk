@@ -43,6 +43,7 @@ mod tests {
         assert!(reader.read_line(1, &mut line));
         assert_eq!(char::from_u32(line[0].ch), Some('r'));
 
+        drop(reader);
         drop(engine);
         assert!(!path.exists(), "shm file is unlinked on drop");
     }

@@ -156,10 +156,19 @@ fn create_shm_file(path: &Path, size: usize) -> std::io::Result<File> {
 
 pub struct ShmWriter {
     path: PathBuf,
-    mmap: MmapMut,
+    mmap: Option<MmapMut>,
     stride_cols: u32,
     capacity_lines: u32,
     remap_seq: u64,
+}
+
+fn gen_path(base: &Path, epoch: u64) -> PathBuf {
+    if epoch == 0 {
+        return base.to_path_buf();
+    }
+    let mut os = base.as_os_str().to_os_string();
+    os.push(format!(".g{epoch}"));
+    PathBuf::from(os)
 }
 
 impl ShmWriter {
@@ -173,7 +182,7 @@ impl ShmWriter {
         init_header(&mut mmap, rows, cols, stride_cols, capacity_lines);
         Ok(Self {
             path,
-            mmap,
+            mmap: Some(mmap),
             stride_cols,
             capacity_lines,
             remap_seq: 0,
@@ -189,22 +198,43 @@ impl ShmWriter {
         let new_cap = need_lines.max(self.capacity_lines);
         let size = byte_size(new_cap, new_stride);
         self.remap_seq += 1;
-        let tmp = self.path.with_extension(format!("shm.tmp.{}", self.remap_seq));
-        let file = create_shm_file(&tmp, size)?;
-        // SAFETY: freshly created private temp file sized to match header + grid.
+        let next_gen = self.remap_seq;
+
+        #[cfg(unix)]
+        let (target_path, remap_flag) = {
+            let tmp = self.path.with_extension(format!("shm.tmp.{next_gen}"));
+            (tmp, FLAG_REMAP)
+        };
+        #[cfg(not(unix))]
+        let (target_path, remap_flag) = {
+            // Windows cannot rename over or unlink a file while any reader holds a mapping on it,
+            // so each resize publishes a sibling generation file and advertises its number in the
+            // upper bits of `flags` alongside `FLAG_REMAP`.
+            let next = gen_path(&self.path, next_gen);
+            let encoded = FLAG_REMAP | (((next_gen as u32) & 0x00ff_ffff) << 8);
+            (next, encoded)
+        };
+
+        let file = create_shm_file(&target_path, size)?;
+        // SAFETY: freshly created private file sized to match header + grid.
         let mut new_mmap = unsafe { MmapMut::map_mut(&file)? };
         init_header(&mut new_mmap, rows, cols, new_stride, new_cap);
         // Carry over an even generation higher than the old one so readers always see change.
         let old_seq = self.header().seq.load(Ordering::Acquire);
         let next_even = (old_seq + 2) & !1u64;
         header_mut(&mut new_mmap).seq.store(next_even, Ordering::Release);
-        fs::rename(&tmp, &self.path)?;
-        // Signal any existing reader on the old inode to reopen and remap.
-        self.header().flags.fetch_or(FLAG_REMAP, Ordering::Release);
+        #[cfg(unix)]
+        fs::rename(&target_path, &self.path)?;
+        // Signal any existing reader on the old mapping to reopen and remap.
+        self.header().flags.fetch_or(remap_flag, Ordering::Release);
         self.header().seq.fetch_add(2, Ordering::Release);
-        self.mmap = new_mmap;
+        self.mmap = Some(new_mmap);
         self.stride_cols = new_stride;
         self.capacity_lines = new_cap;
+        #[cfg(not(unix))]
+        if next_gen >= 2 {
+            let _ = fs::remove_file(gen_path(&self.path, next_gen - 2));
+        }
         Ok(())
     }
 
@@ -228,7 +258,8 @@ impl ShmWriter {
         let clamped_lines = (total_lines as usize).min(cap);
         let clamped_cols = (cols as usize).min(stride);
 
-        let hdr = header_mut(&mut self.mmap);
+        let mmap = self.mmap.as_mut().expect("shm writer active");
+        let hdr = header_mut(mmap);
         // Odd seq announces write in progress.
         let cur = hdr.seq.load(Ordering::Relaxed);
         let writing = (cur | 1).wrapping_add(if cur & 1 == 1 { 2 } else { 0 });
@@ -244,8 +275,7 @@ impl ShmWriter {
         hdr.flags.store(flags & !FLAG_REMAP, Ordering::Relaxed);
 
         let cells_ptr = unsafe {
-            self.mmap
-                .as_mut_ptr()
+            mmap.as_mut_ptr()
                 .add(std::mem::size_of::<ShmHeader>()) as *mut ShmCell
         };
         for line_idx in 0..clamped_lines {
@@ -254,21 +284,30 @@ impl ShmWriter {
         }
 
         // Even seq publishes the consistent frame.
-        header_mut(&mut self.mmap)
+        header_mut(mmap)
             .seq
             .store(writing.wrapping_add(1), Ordering::Release);
     }
 
     fn header(&self) -> &ShmHeader {
         // SAFETY: `self.mmap` is >= 64 bytes and 8-byte aligned (page aligned).
-        unsafe { &*(self.mmap.as_ptr() as *const ShmHeader) }
+        unsafe { &*(self.mmap.as_ref().expect("shm writer active").as_ptr() as *const ShmHeader) }
     }
 }
 
 impl Drop for ShmWriter {
     fn drop(&mut self) {
-        self.header().flags.fetch_or(FLAG_EXITED, Ordering::Release);
+        if let Some(mmap) = &self.mmap {
+            // SAFETY: `mmap` is >= 64 bytes and page-aligned.
+            let hdr = unsafe { &*(mmap.as_ptr() as *const ShmHeader) };
+            hdr.flags.fetch_or(FLAG_EXITED, Ordering::Release);
+        }
+        // Unmap before removing files so Windows releases our section handle first.
+        self.mmap = None;
         let _ = fs::remove_file(&self.path);
+        for g in 1..=self.remap_seq {
+            let _ = fs::remove_file(gen_path(&self.path, g));
+        }
     }
 }
 
@@ -307,10 +346,16 @@ impl ShmReader {
     }
 
     fn try_remap_if_needed(&mut self) {
-        let flags = self.header().flags.load(Ordering::Acquire);
-        if flags & FLAG_REMAP != 0 {
-            if let Ok(fresh) = map_readonly(&self.path) {
-                self.mmap = fresh;
+        for _ in 0..8 {
+            let flags = self.header().flags.load(Ordering::Acquire);
+            if flags & FLAG_REMAP == 0 {
+                break;
+            }
+            let epoch = (flags >> 8) as u64;
+            let target = gen_path(&self.path, epoch);
+            match map_readonly(&target) {
+                Ok(fresh) => self.mmap = fresh,
+                Err(_) => break,
             }
         }
     }

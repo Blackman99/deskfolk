@@ -156,22 +156,39 @@ test("every tricky text reads the same under every option set", () => {
   });
 });
 
-test("generated texts read the same: short, and long with many pieces", () => {
-  check("generated", (add) => {
+test("generated texts read the same: short", () => {
+  check("generated-short", (add) => {
     generated(2500, 12, 7).forEach((source, k) => {
       add(compare(source, CONFIGS[k % CONFIGS.length]!, HIDDEN[k % HIDDEN.length]!));
       add(compare(source, CONFIGS[(k * 3 + 1) % CONFIGS.length]!, HIDDEN[(k + 2) % HIDDEN.length]!));
     });
+  });
+});
+
+test("generated texts read the same: long with many pieces", () => {
+  check("generated-long", (add) => {
     generated(800, 60, 99).forEach((source, k) => add(compare(source, CONFIGS[k % CONFIGS.length]!, HIDDEN[(k + 2) % HIDDEN.length]!)));
   });
 });
 
-test("empty, very long and unusual inputs read the same", () => {
+const LONG_INPUT = `${"x".repeat(2000)} \`a/b.md\` @Bob [l](out/a.md) ${"中文😀 ".repeat(300)}`.repeat(40);
+
+test("empty and unusual inputs read the same", () => {
   check("edges", (add) => {
-    const long = `${"x".repeat(2000)} \`a/b.md\` @Bob [l](out/a.md) ${"中文😀 ".repeat(300)}`.repeat(40);
-    for (const source of ["", "\n", "\u0000", "@", "`", "[", "](", long, long + "\n```\nunclosed"]) {
+    for (const source of ["", "\n", "\u0000", "@", "`", "[", "]("]) {
       CONFIGS.forEach((options, i) => add(compare(source, options, HIDDEN[i % HIDDEN.length]!)));
     }
+  });
+});
+
+// Each config runs in its own test so a slow CI runner stays well under the engine's 2 s per-call budget.
+CONFIGS.forEach((options, i) => {
+  test(`very long inputs read the same (config ${i})`, () => {
+    check(`long-${i}`, (add) => {
+      for (const source of [LONG_INPUT, LONG_INPUT + "\n```\nunclosed"]) {
+        add(compare(source, options, HIDDEN[i % HIDDEN.length]!));
+      }
+    });
   });
 });
 

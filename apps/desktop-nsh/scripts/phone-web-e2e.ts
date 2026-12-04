@@ -396,7 +396,7 @@ try {
       ...screen,
       channel: "chromium",
       headless: true,
-      args: ["--ignore-certificate-errors", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+      args: ["--ignore-certificate-errors", "--touch-events=enabled", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
     });
     backWorker = context.serviceWorkers().find((w) => w.url().startsWith("chrome-extension:")) ?? (await context.waitForEvent("serviceworker", { predicate: (w) => w.url().startsWith("chrome-extension:") }));
   }
@@ -581,6 +581,31 @@ try {
   await until("the Writer's reply in the conversation", 15_000, () => shownIn(page, "conversation", "这是摘要"));
   step("opened the Writer's conversation over the roster: its entry was written while the roster showed, and its history came over the relay");
 
+  /**
+   * Drives a real touch drag via CDP `Input.dispatchTouchEvent` instead of `synthesizeScrollGesture`
+   * (which drops touch scrolls on headless Linux Chromium). Moving the finger by `(dx, dy)` still
+   * exercises Blink's `overscroll-behavior` scroll-chaining rules identically to a phone.
+   */
+  const touchSwipe = async (
+    cdp: Awaited<ReturnType<BrowserContext["newCDPSession"]>>,
+    at: { x: number; y: number; dx?: number; dy?: number; steps?: number },
+  ) => {
+    const x0 = Math.round(at.x);
+    const y0 = Math.round(at.y);
+    const dx = at.dx ?? 0;
+    const dy = at.dy ?? 0;
+    const steps = at.steps ?? 20;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0 }] });
+    for (let i = 1; i <= steps; i += 1) {
+      await Bun.sleep(16);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: Math.round(x0 + (dx * i) / steps), y: Math.round(y0 + (dy * i) / steps) }],
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+
   // The reply's code block and table are wider than a phone: each scrolls sideways in a scroll view
   // of its own. A vertical swipe that starts on one still scrolls the conversation (NSH's
   // `overscroll-behavior: contain` kept it there, and the conversation stood still), a sideways one
@@ -628,15 +653,17 @@ try {
       const { x, y } = await bring(n);
       const before = await transcript();
       if (before === null) throw new Error("the conversation has nothing to scroll: the reply's history did not fill it");
-      await cdp.send("Input.synthesizeScrollGesture", { x, y, yDistance: 200, gestureSourceType: "touch", speed: 800 });
+      await touchSwipe(cdp, { x, y, dy: 240 });
       await Bun.sleep(400);
       const after = (await transcript())!;
-      if (Math.abs(after - before) < 100) throw new Error(`a vertical swipe on the reply's ${what} moved the conversation ${Math.round(after - before)} px`);
+      if (Math.abs(after - before) < 100) {
+        throw new Error(`a vertical swipe on the reply's ${what} moved the conversation ${Math.round(after - before)} px (before=${Math.round(before)}, after=${Math.round(after)}, at=${Math.round(x)},${Math.round(y)})`);
+      }
     }
     const { x, y } = await bring(0);
     const left = () => page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((el) => el.scrollWidth > el.clientWidth + 4)[0]!.scrollLeft, sideways);
     const leftBefore = await left();
-    await cdp.send("Input.synthesizeScrollGesture", { x, y, xDistance: -200, gestureSourceType: "touch", speed: 800 });
+    await touchSwipe(cdp, { x, y, dx: -240 });
     await Bun.sleep(400);
     if ((await left()) - leftBefore < 100) throw new Error(`a sideways swipe on the code block moved it ${Math.round((await left()) - leftBefore)} px`);
     await cdp.detach();
@@ -699,7 +726,7 @@ try {
       await Bun.sleep(400);
       const box = (await testid(page, id).first().boundingBox())!;
       const before = (await conversationTop())!;
-      await cdp.send("Input.synthesizeScrollGesture", { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20), yDistance: 200, gestureSourceType: "touch", speed: 800 });
+      await touchSwipe(cdp, { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20), dy: 240 });
       await Bun.sleep(400);
       const moved = (await conversationTop())! - before;
       if (Math.abs(moved) < 100) throw new Error(`a vertical swipe on the ${id} moved the conversation ${Math.round(moved)} px`);
@@ -1842,7 +1869,7 @@ try {
     const before = await until("a line of the second page at the top of the view", 60_000, async () => {
       const now = await reading();
       if (now?.paged && now.first && lineNumber(now.first.line) <= 20 && now.fromEnd > 1500) return now;
-      await cdp.send("Input.synthesizeScrollGesture", { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 3), yDistance: 300, gestureSourceType: "touch", speed: 1200 });
+      await touchSwipe(cdp, { x: box.x + box.width / 2, y: box.y + box.height / 3, dy: 300, steps: 15 });
       await Bun.sleep(500);
       return null;
     });

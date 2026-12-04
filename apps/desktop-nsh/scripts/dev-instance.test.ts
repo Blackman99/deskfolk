@@ -132,7 +132,7 @@ describe("--restart-runtime: stopping the runtime that answers", () => {
       if (process.env.FAKE_EXIT === "1") setTimeout(() => process.exit(0), 50);
       return new Response(null, { status: 204 });
     } });
-    console.log(server.port);
+    console.log(String(server.port));
   `;
 
   async function fakeRuntime(exitOnQuit = true) {
