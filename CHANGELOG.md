@@ -6,6 +6,47 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+(none)
+
+## 0.8.0 — 2026-12-05
+
+Deskfolk adds an in-app desktop WebView pane, a File drop Browse view (with side pane, category/device filters, image gallery, and one-click "Send to Bot…"), and hardware-accelerated HEVC remote Mac screen streaming with a 1:1 pixel canvas and floating HUD. Engines gain regex command guards, per-step retries, autofix, appended system rules, Bot edit proposals behind approval cards, and one-click undo; project sessions get full mobile Git & GitHub views with inline PR/issue images and tree worktree pickers. Settings › Interface adds global Style presets (corners, shadows, conversation width, font), Usage loads card by card with a unified animated switch across the app, notifications add self-hosted Gotify push and project session alerts, the sidebar supports drag-and-drop reordering and persistent Git badges, and the desktop & runtime upgrade to NSH 0.8.0, a lock-free shared-memory Rust VT engine (`vt-shm`), single-connection `DaemonHub`, and mmap PDF/Office sharing. Signed and notarized for macOS; the Windows and Linux packages are unsigned.
+
+### File drop Browse view, side pane, mobile file picker, and per-receiver unread
+
+- File drop now offers an in-place **Chat / Browse** mode switch (and a desktop **Open browse in side pane** action) that classifies every dropped item into **Images**, **Files**, **Links**, and **Text**, with origin filters (**All devices / Computer / Phone**), keyword search, a square-tile image gallery with zoom lightbox, and **Send to Bot…** to stage workspace file paths directly into any Bot's composer without copying.
+- Messages record their originating device and track unread counts per receiver (`desktop` vs `remote`), and the phone composer adds quick **Send photos** and **Send files** actions.
+
+### Built-in desktop WebView pane for links and web tabs
+
+- External links clicked in conversations can now open directly inside a native desktop **Web page** (`WebView`) pane alongside your sessions (configurable in Settings › Behavior, with a right-click menu on conversation links to open in the system browser or copy the URL), and blank web tabs can be opened from the tab bar or Tools menu.
+- On macOS, the native `WKWebView` pane adds Chrome-caliber navigation, omnibox search/URL bar, Find in page (`⌘F`), page zoom, downloads, preconnect/preload optimizations, and a lazy-warmed WebKit tab pool that keeps tabs mounted across switches.
+
+### Remote Mac screen HEVC hardware video v2, 1:1 physical-pixel canvas, and live HUD
+
+- Overhauled remote screen streaming with a macOS hardware HEVC video-v2 pipeline alongside native-scale 1:1 RFB pointer mapping, RTT/BDP rate control, 5K dirty-tile draining, faster ICE gathering, and unlocked 16 Mbps TURN throughput.
+- The phone's remote screen canvas now renders at 1:1 physical pixels with a floating live HUD showing codec, frame rate, latency, and connection mode.
+
+### Self-hosted Gotify push and project session notifications
+
+- Added a self-hosted **Gotify** push channel in Settings › Notifications with deep-links straight to the target conversation.
+- Project sessions now emit notifications for replies, asks, approval requests, and failures, matching Bot conversations.
+
+### Sidebar drag-and-drop reordering and always-visible project Git status
+
+- Bots, project directories, and project sessions in the sidebar can now be reordered via drag and drop.
+- Sidebar project rows now display an always-visible Git status badge (synchronized with the pane header badge) with a softer palette and floating hover pill.
+
+### Cascading runner & model picker, Gemini connector, glass panes, and mobile/UI refinements
+
+- Merged the runner and model selectors into a single cascading picker when creating or editing Bots, and added **Gemini** as a built-in connector.
+- Every pane (including terminal panes) now honours interface tokens and `content_glass` glass cards; project sessions gain composer suggestions (`✨`), mobile chat gets an inline rounded composer pill with phone-model-aware safe-area insets and a long-press **Select text** sheet, Spend's custom date picker is styled and localized, and delete confirmation dialogs show the target item and agent logo.
+
+### Faster desktop & runtime internals: `vt-shm`, `DaemonHub`, and mmap PDF/Office sharing
+
+- Replaced the terminal's JS VT emulator with a single lock-free shared-memory Rust VT engine (`vt-shm`) shared between Bun and NSH.
+- Desktop windows now share one localhost sync WebSocket and snapshot cache via `DaemonHub`, read local PDF/Office files via zero-copy `mmap` shared across windows (`Weak<Pdf>`), and use shallow `Snapshot` reactivity, binary WebSocket streams, and bounded session/command/SQLite caches, alongside stalled local-agent turn sweeping and seamless same-device relay reconnects.
+
 ### Antigravity project sessions now list `/` commands on demand
 
 - Typing `/` in an Antigravity project session previously only showed commands remembered from a recent run in that directory (10-minute memory cache), so a fresh session before its first turn, an imported session, or a session after a restart or idle period could not open the command menu. The daemon now asks a short-lived `agy acp` process for the directory's commands on a cache miss (resuming an existing session without writing to disk, or opening and cleaning up a temporary session before the first turn, never prompting a model).
