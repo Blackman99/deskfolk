@@ -250,21 +250,23 @@ export function UsageBoard(props: {
         {(row) => <View testID="usage-board-row" class="flex-row gap-[12px] items-stretch min-w-0">{() => row().map((agent) => band(agent))}</View>}
       </Each>
       <If when={split().todayOnly.length > 0}>
-        <View testID="usage-today-only" class="gap-[10px] pt-[20px] border-t border-line">
-          <View class="flex-row flex-wrap items-baseline gap-x-[10px] gap-y-[4px]">
-            <Text class="text-[13px] font-semibold text-ink-secondary">{copy().usage.todayOnly}</Text>
-            <Text class="text-[12px] text-ink-muted">{copy().usage.todayOnlyHint}</Text>
+        <View testID="usage-today-only" class="gap-[10px] pt-[20px] border-t border-line min-w-0">
+          {/* Children of a flex row default to flex-shrink: 0 in NSH; `shrink min-w-0` lets the hint wrap
+              within narrow panes instead of overflowing the right edge. */}
+          <View class="flex-row flex-wrap items-baseline gap-x-[10px] gap-y-[4px] min-w-0">
+            <Text testID="usage-today-only-title" class="shrink min-w-0 text-[13px] font-semibold text-ink-secondary">{copy().usage.todayOnly}</Text>
+            <Text testID="usage-today-only-hint" class="shrink min-w-0 text-[12px] leading-[18px] text-ink-muted">{copy().usage.todayOnlyHint}</Text>
           </View>
-          <View class="flex-row flex-wrap gap-[8px]">
+          <View class="flex-row flex-wrap gap-[8px] min-w-0">
             <Each of={split().todayOnly} key={key}>
               {(agent) => (
                 <View
                   testID={`usage-chip-${agent().runner}`}
-                  class="flex-row items-center gap-[8px] min-w-0 py-[6px] pl-[8px] pr-[12px] border border-line rounded-full bg-pane"
+                  class="flex-row items-center gap-[8px] shrink max-w-full min-w-0 py-[6px] pl-[8px] pr-[12px] border border-line rounded-full bg-pane"
                 >
                   <AgentLogo runner={agent().runner} size={18} />
-                  <Text class="text-[13px] text-ink">{agent().label}</Text>
-                  <Text testID="usage-agent-today" class="text-[12px] text-ink-muted line-clamp-1">{today(agent())}</Text>
+                  <Text class="shrink min-w-0 text-[13px] text-ink line-clamp-1">{agent().label}</Text>
+                  <Text testID="usage-agent-today" class="shrink min-w-0 text-[12px] text-ink-muted line-clamp-1">{today(agent())}</Text>
                 </View>
               )}
             </Each>
