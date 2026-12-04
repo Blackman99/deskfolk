@@ -106,3 +106,15 @@ test("a confirmation keeps its box with the caller and holds while it runs", asy
   await app.press("id:danger-cancel");
   await app.waitFor("text:删除这个小组？", { state: "gone" });
 });
+
+test("a project session confirmation shows the agent logo alongside the session target", async () => {
+  const app = await openStory("shared");
+  await app.waitFor("id:open-project-danger", { timeout: 10_000 });
+  await app.press("id:open-project-danger");
+  await app.waitFor("id:danger-dialog");
+  expect(app.shows("id:danger-target >> id:agent-logo-antigravity")).toBe(true);
+  expect(app.shows("id:danger-target >> text:antigravity 的项目会话无法通过 / 带出命令")).toBe(true);
+  expect(app.shows("id:danger-target >> text:Antigravity · real-bot")).toBe(true);
+  await app.press("id:modal-close");
+  await app.waitFor("id:danger-dialog", { state: "gone" });
+});

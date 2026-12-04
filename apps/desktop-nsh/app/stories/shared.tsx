@@ -50,6 +50,7 @@ export default function Shared() {
   const enlarged = signal<{ path: string; origin: ImageOrigin | null; shown: string | null } | null>(null);
   const modal = signal(false);
   const danger = signal(false);
+  const projectDanger = signal(false);
   const busy = signal(false);
   const option = signal(false);
   return (
@@ -95,6 +96,7 @@ export default function Shared() {
         </View>
         <Button testID="open-modal" onPress={() => modal.set(true)}>打开对话框</Button>
         <Button testID="open-danger" variant="danger-soft" onPress={() => danger.set(true)}>删除小组</Button>
+        <Button testID="open-project-danger" variant="danger-soft" onPress={() => projectDanger.set(true)}>删除项目会话</Button>
         <Text testID="danger-state" class="text-[12px] text-ink-muted">{`option:${option() ? "on" : "off"}`}</Text>
       </View>
       <If when={modal()}>
@@ -132,6 +134,22 @@ export default function Shared() {
               danger.set(false);
             }, 300);
           }}
+        />
+      </If>
+      <If when={projectDanger()}>
+        <DangerDialog
+          copy={{
+            title: "删除项目会话",
+            target: "antigravity 的项目会话无法通过 / 带出命令",
+            targetDetail: "Antigravity · real-bot",
+            targetAgent: "antigravity",
+            body: "删除后，这个会话和里面的消息都去掉，Agent 自己的会话记录还在。正在跑的那一轮会 Stop。目录里的文件不受影响。",
+            confirm: "确认删除",
+            cancel: "取消",
+            busy: "正在删除…",
+          }}
+          onDismiss={() => projectDanger.set(false)}
+          onConfirm={() => projectDanger.set(false)}
         />
       </If>
     </View>

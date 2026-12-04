@@ -139,7 +139,10 @@ test("dangerTarget names what is about to be deleted or cleared for every kind",
       [dm.id, dm],
       [proj.id, proj],
     ]),
-    bots: new Map([["writer", { name: "Writer" }]]),
+    bots: new Map([
+      ["writer", { name: "Writer" }],
+      ["coder", { name: "Coder", runner: "claude_code" as const }],
+    ]),
     providers: new Map([
       ["prov-1", { name: "OpenAI", base_url: "https://api.openai.com/v1" }],
       ["prov-2", { name: "本地端点", base_url: null }],
@@ -149,13 +152,20 @@ test("dangerTarget names what is about to be deleted or cleared for every kind",
   };
 
   expect(dangerTarget({ kind: "bot", botId: "writer" }, targetCtx)).toEqual({ target: "Writer" });
+  expect(dangerTarget({ kind: "bot", botId: "coder" }, targetCtx)).toEqual({ target: "Coder", targetAgent: "claude_code" });
   expect(dangerTarget({ kind: "group", sessionId: "g1" }, targetCtx)).toEqual({ target: "产品评审群" });
   expect(dangerTarget({ kind: "project", sessionId: "p1" }, targetCtx)).toEqual({
     target: "修复登录超时",
     targetDetail: "Codex · real-bot",
+    targetAgent: "codex",
   });
   expect(dangerTarget({ kind: "history" }, targetCtx)).toEqual({ target: "Writer" });
   expect(dangerTarget({ kind: "history", sessionId: "g1" }, targetCtx)).toEqual({ target: "产品评审群" });
+  expect(dangerTarget({ kind: "history", sessionId: "p1" }, targetCtx)).toEqual({
+    target: "修复登录超时",
+    targetDetail: "Codex · real-bot",
+    targetAgent: "codex",
+  });
   expect(dangerTarget({ kind: "provider", providerId: "prov-1" }, targetCtx)).toEqual({
     target: "OpenAI",
     targetDetail: "https://api.openai.com/v1",
@@ -178,5 +188,16 @@ test("dangerCopy includes target details and uses specific titles for bot and pr
     expect(providerCopy.title).toBe(t.settings.providerDeleteTitle);
     expect(providerCopy.target).toBe("OpenAI");
     expect(providerCopy.targetDetail).toBe("https://api.openai.com/v1");
+    expect(providerCopy.targetAgent).toBeUndefined();
+
+    const projectCopy = dangerCopy("project", t, {
+      target: "修复登录超时",
+      targetDetail: "Antigravity · real-bot",
+      targetAgent: "antigravity",
+    });
+    expect(projectCopy.title).toBe(t.project.deleteTitle);
+    expect(projectCopy.target).toBe("修复登录超时");
+    expect(projectCopy.targetDetail).toBe("Antigravity · real-bot");
+    expect(projectCopy.targetAgent).toBe("antigravity");
   }
 });

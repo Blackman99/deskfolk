@@ -1,4 +1,4 @@
-import type { Bot, ProjectAgent, Provider, SessionSummary } from "@real-bot/protocol";
+import type { Bot, BotRunner, ProjectAgent, Provider, SessionSummary } from "@real-bot/protocol";
 import type { Copy } from "../copy.ts";
 import { projectAgentOf, projectDirLabel } from "../sidebar/project-groups.ts";
 
@@ -26,6 +26,8 @@ export type DangerTarget = {
   target?: string;
   /** Optional second line under `target` (e.g. a project's folder, an endpoint's URL). */
   targetDetail?: string;
+  /** Optional local agent whose logo identifies the target (e.g. a project session's agent or a local-agent Bot's runner). */
+  targetAgent?: BotRunner;
 };
 
 export type DangerCopy = {
@@ -37,6 +39,8 @@ export type DangerCopy = {
   target?: string;
   /** Optional secondary context under `target`. */
   targetDetail?: string;
+  /** Optional local agent whose logo identifies `target`. */
+  targetAgent?: BotRunner;
   /**
    * A box to tick before confirming, off by default. Clearing a history or deleting a group keeps
    * what you said there (ADR 0040); this is where you ask for it to be erased as well.
@@ -90,13 +94,14 @@ export function visibleDangerKind(
   return confirm.kind;
 }
 
-function cleanTarget(target?: string, targetDetail?: string): DangerTarget | undefined {
+function cleanTarget(target?: string, targetDetail?: string, targetAgent?: BotRunner): DangerTarget | undefined {
   const cleanName = target?.trim() || undefined;
   const cleanDetail = targetDetail?.trim() || undefined;
-  if (!cleanName && !cleanDetail) return undefined;
+  if (!cleanName && !cleanDetail && !targetAgent) return undefined;
   return {
     ...(cleanName ? { target: cleanName } : {}),
     ...(cleanDetail ? { targetDetail: cleanDetail } : {}),
+    ...(targetAgent ? { targetAgent } : {}),
   };
 }
 
@@ -120,7 +125,7 @@ export function dangerTarget(
   ctx: {
     selectedId: string | null;
     sessions: ReadonlyMap<string, SessionSummary>;
-    bots: ReadonlyMap<string, Pick<Bot, "name">>;
+    bots: ReadonlyMap<string, Pick<Bot, "name" | "runner">>;
     providers?: ReadonlyMap<string, Pick<Provider, "name" | "base_url">>;
     titleOf: (session: SessionSummary) => string;
     projectAgentName?: (agent: ProjectAgent) => string;
@@ -130,7 +135,7 @@ export function dangerTarget(
   switch (confirm.kind) {
     case "bot": {
       const bot = confirm.botId ? ctx.bots.get(confirm.botId) : undefined;
-      return cleanTarget(bot?.name ?? confirm.target);
+      return cleanTarget(bot?.name ?? confirm.target, undefined, bot?.runner ?? undefined);
     }
     case "group":
     case "project":
@@ -138,7 +143,8 @@ export function dangerTarget(
       const id = confirm.sessionId ?? ctx.selectedId;
       const session = id ? ctx.sessions.get(id) : undefined;
       if (!session) return cleanTarget(confirm.target);
-      return cleanTarget(ctx.titleOf(session), projectSessionDetail(session, ctx.projectAgentName));
+      const agent = session.kind === "project" ? projectAgentOf(session) : undefined;
+      return cleanTarget(ctx.titleOf(session), projectSessionDetail(session, ctx.projectAgentName), agent);
     }
     case "provider": {
       const provider = confirm.providerId ? ctx.providers?.get(confirm.providerId) : undefined;
@@ -153,7 +159,7 @@ export function dangerTarget(
 }
 
 export function dangerCopy(kind: DangerKind, t: Copy, target?: DangerTarget): DangerCopy {
-  const extra = cleanTarget(target?.target, target?.targetDetail);
+  const extra = cleanTarget(target?.target, target?.targetDetail, target?.targetAgent);
   switch (kind) {
     case "bot":
       return {
