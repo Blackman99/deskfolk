@@ -20,6 +20,7 @@ import { forgetQualitySources } from "./quality";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { notBotOnlyLine, voidCheckBacks } from "./check-backs";
+import { fileDropUnreadByReceiver, markFileDropRead } from "./filedrop-cursors";
 import { cancelDelegationsForSession } from "./delegations";
 import { forgetHoldLines, holdPlansLeavingSession } from "./holds";
 import { forgetInboxSources } from "./inbox";
@@ -167,6 +168,7 @@ export function listSessions(ctx: StoreContext): SessionSummary[] {
       last_message: lastMessagesBySession.get(s.id) ?? null,
       live_turns: liveTurnsBySession.get(s.id) ?? [],
       unread_count: unreadBySession.get(s.id) ?? 0,
+      ...(s.id === FILE_DROP_SESSION_ID ? { unread_by_receiver: fileDropUnreadByReceiver(ctx) } : {}),
       waiting_on_you: waitingBySession.get(s.id) ?? null,
       notification_preference: getSessionNotificationPreference(ctx, s.id),
     }));
@@ -221,6 +223,7 @@ export function getSession(ctx: StoreContext, id: string, opts: { messageLimit?:
     messages,
     turns,
     unread_count: unreadCount(ctx, id),
+    ...(id === FILE_DROP_SESSION_ID ? { unread_by_receiver: fileDropUnreadByReceiver(ctx) } : {}),
     notification_preference: getSessionNotificationPreference(ctx, id),
   };
 }
@@ -228,7 +231,7 @@ export function getSession(ctx: StoreContext, id: string, opts: { messageLimit?:
 export function markSessionRead(
   ctx: StoreContext,
   id: string,
-  options?: { through_message_id?: string; at?: string } | string,
+  options?: { through_message_id?: string; at?: string; receiver_id?: string } | string,
 ): SessionDetail {
   sessionRow(ctx, id);
   const opts = typeof options === "string" ? { at: options } : options;
@@ -244,14 +247,18 @@ export function markSessionRead(
       if (!msg || msg.session_id !== id) {
         throw new HttpError(422, "invalid_args", "through_message_id not in this session");
       }
-      ctx.db.run(
-        `UPDATE sessions
-         SET read_through_seq = MAX(read_through_seq, ?),
-             last_read_at = CASE WHEN last_read_at IS NULL OR ? > last_read_at THEN ? ELSE last_read_at END
-         WHERE id = ?`,
-        [msg.message_seq, msg.created_at, msg.created_at, id],
-      );
-      markNotificationsReadThroughMessage(ctx, id, msg.message_seq, msg.created_at);
+      if (id === FILE_DROP_SESSION_ID) {
+        markFileDropRead(ctx, opts.receiver_id, msg.message_seq, msg.created_at);
+      } else {
+        ctx.db.run(
+          `UPDATE sessions
+           SET read_through_seq = MAX(read_through_seq, ?),
+               last_read_at = CASE WHEN last_read_at IS NULL OR ? > last_read_at THEN ? ELSE last_read_at END
+           WHERE id = ?`,
+          [msg.message_seq, msg.created_at, msg.created_at, id],
+        );
+        markNotificationsReadThroughMessage(ctx, id, msg.message_seq, msg.created_at);
+      }
     } else {
       const maxSeq =
         ctx.db
@@ -259,14 +266,18 @@ export function markSessionRead(
             "SELECT MAX(message_seq) as max_seq FROM messages WHERE session_id = ?",
           )
           .get(id)?.max_seq ?? 0;
-      ctx.db.run(
-        `UPDATE sessions
-         SET last_read_at = ?,
-             read_through_seq = MAX(read_through_seq, ?)
-         WHERE id = ?`,
-        [now, maxSeq, id],
-      );
-      markNotificationsReadThroughMessage(ctx, id, maxSeq, now);
+      if (id === FILE_DROP_SESSION_ID) {
+        markFileDropRead(ctx, opts?.receiver_id, maxSeq, now);
+      } else {
+        ctx.db.run(
+          `UPDATE sessions
+           SET last_read_at = ?,
+               read_through_seq = MAX(read_through_seq, ?)
+           WHERE id = ?`,
+          [now, maxSeq, id],
+        );
+        markNotificationsReadThroughMessage(ctx, id, maxSeq, now);
+      }
     }
   })();
   return getSession(ctx, id);

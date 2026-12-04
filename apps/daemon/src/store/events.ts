@@ -63,11 +63,11 @@ export function installChangeJournal(ctx: StoreContext): void {
     ctx.db.exec(`CREATE TEMP TRIGGER event_pending_keys_${op} AFTER ${op} ON main.pending_keys
       BEGIN INSERT INTO event_changes VALUES ('pending_keys', ${row}.name, '${op}', NULL); END`);
   }
-  for (const table of ["session_participants", "attachments", "reactions"]) {
+  for (const table of ["session_participants", "session_read_cursors", "attachments", "reactions"]) {
     for (const op of ["INSERT", "UPDATE", "DELETE"]) {
       const row = op === "DELETE" ? "OLD" : "NEW";
-      const entity = table === "session_participants" ? "sessions" : "messages";
-      const id = table === "session_participants" ? `${row}.session_id` : `${row}.message_id`;
+      const entity = table === "session_participants" || table === "session_read_cursors" ? "sessions" : "messages";
+      const id = table === "session_participants" || table === "session_read_cursors" ? `${row}.session_id` : `${row}.message_id`;
       ctx.db.exec(`CREATE TEMP TRIGGER event_${table}_${op} AFTER ${op} ON main.${table}
         BEGIN INSERT INTO event_changes VALUES ('${entity}', ${id}, 'UPDATE', NULL); END`);
     }

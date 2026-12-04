@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, posix, win32 } from "node:path";
 import {
   FILE_DROP_SESSION_ID,
+  FILEDROP_DESKTOP_RECEIVER,
   USER_MEMBER,
   isHiddenTranscriptKind,
+  normalizeOriginDevice,
   type AskAnswer,
   type AskSpec,
   type Attachment,
@@ -22,6 +24,7 @@ import { prepareFile, commitPreparedFile, discardFile, type FileCommit } from ".
 import { getBot, listBots } from "./bots";
 import { notBotOnlyLine } from "./check-backs";
 import { messageDelivery } from "./inbox";
+import { seedFileDropCursorsOnPost } from "./filedrop-cursors";
 import { createNotification } from "./notifications";
 import { recordQuote } from "./quotes";
 import {
@@ -101,7 +104,14 @@ export function listMessages(
 export function postMessage(
   ctx: StoreContext,
   sessionId: string,
-  input: { body: string; parent_id?: string | null; attachments?: AttachmentInput[]; paths?: string[] },
+  input: {
+    body: string;
+    parent_id?: string | null;
+    attachments?: AttachmentInput[];
+    paths?: string[];
+    origin_device?: string | null;
+    origin_name?: string | null;
+  },
 ): Message {
   // Refuse before staging: a post that is not allowed must not put its files anywhere, even briefly.
   assertUserMayPost(ctx, sessionId);
@@ -145,21 +155,42 @@ export function assertUserMayPost(ctx: StoreContext, sessionId: string): void {
   }
 }
 
-function postMessageRows(ctx: StoreContext, sessionId: string, input: { body: string; parent_id?: string | null; attachments?: AttachmentInput[]; paths: string[] }): Message {
+function resolveOriginName(ctx: StoreContext, originDevice: string | null, explicit?: string | null): string | null {
+  if (!originDevice || originDevice === FILEDROP_DESKTOP_RECEIVER) return null;
+  if (explicit && explicit.trim()) return explicit.trim();
+  const row = ctx.db.query<{ name: string | null }, [string]>(`SELECT name FROM remote_devices WHERE device_id = ?`).get(originDevice);
+  return row?.name?.trim() || null;
+}
+
+function postMessageRows(
+  ctx: StoreContext,
+  sessionId: string,
+  input: {
+    body: string;
+    parent_id?: string | null;
+    attachments?: AttachmentInput[];
+    paths: string[];
+    origin_device?: string | null;
+    origin_name?: string | null;
+  },
+): Message {
   assertUserMayPost(ctx, sessionId);
   const parentId = input.parent_id ?? null;
   const parent = parentId ? requireMainParent(ctx, sessionId, parentId) : null;
   const body = withReplyMention(ctx, requireString("body", input.body), parent, USER_MEMBER);
   const now = isoNow();
   const id = ulid();
+  const originDevice = input.origin_device ? normalizeOriginDevice(input.origin_device) : null;
+  const originName = resolveOriginName(ctx, originDevice, input.origin_name);
   ctx.db.run(
-    `INSERT INTO messages (id, session_id, turn_id, parent_id, kind, author, body, source_turn_id, created_at)
-     VALUES (?, ?, NULL, ?, 'user', ?, ?, NULL, ?)`,
-    [id, sessionId, parentId, USER_MEMBER, body, now],
+    `INSERT INTO messages (id, session_id, turn_id, parent_id, kind, author, body, source_turn_id, origin_device, origin_name, created_at)
+     VALUES (?, ?, NULL, ?, 'user', ?, ?, NULL, ?, ?, ?)`,
+    [id, sessionId, parentId, USER_MEMBER, body, originDevice, originName, now],
   );
   // Your words are kept in the same write (ADR 0040), and outlive the transcript. The file drop has
   // no Bot, so nothing said there is asked of anyone.
-  if (sessionId !== FILE_DROP_SESSION_ID) recordQuote(ctx, { via: "message", body, messageId: id, sessionId, now });
+  if (sessionId === FILE_DROP_SESSION_ID) seedFileDropCursorsOnPost(ctx, id, originDevice);
+  else recordQuote(ctx, { via: "message", body, messageId: id, sessionId, now });
 
   if (input.attachments && input.attachments.length > 0) {
     for (const att of input.attachments) {
@@ -529,9 +560,11 @@ export function hydrateMessage(ctx: StoreContext, row: MessageRow): Message {
     .query<Reaction, [string]>(`SELECT * FROM reactions WHERE message_id = ?`)
     .all(row.id);
   const { ask_spec, ask_answer, hidden_from_bots: _hiddenFromBots, bot_only: _botOnly, control,
-    filing_state, filing_candidates: _candidates, filing_reading: _reading, edited_at, taken_as, withdrawn_at, ...base } = row;
+    filing_state, filing_candidates: _candidates, filing_reading: _reading, edited_at, taken_as, withdrawn_at,
+    origin_device, origin_name, ...base } = row;
   // Only a line you changed, took back, or one the app took, says so: every other line reads as before.
   const rest = { ...base, ...(edited_at ? { edited_at } : {}), ...(taken_as ? { taken_as } : {}), ...(withdrawn_at ? { withdrawn_at } : {}),
+    ...(origin_device ? { origin_device } : {}), ...(origin_name ? { origin_name } : {}),
     ...(filing_state ? { filing_state, filings: filingsOfMessage(ctx, row.id).map((filing) => ({
     task_id: filing.taskId, ticket_id: filing.ticketId, part_key: filing.partKey,
     filed_by: filing.filedBy, strength: filing.strength, is_primary: filing.isPrimary,

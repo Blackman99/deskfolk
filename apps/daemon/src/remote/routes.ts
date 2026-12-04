@@ -107,7 +107,13 @@ get("agent-usage", { refresh: one("1") });
 get("usage", { refresh: one("1"), wait: one("0") });
 const pageLimit: Check = v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) && Number(v) <= 200;
 get("sessions/:id/snapshot", { limit: pageLimit });
-get("sessions/:id/messages", { cursor: v => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\|[0-9A-HJKMNP-TV-Z]{26}$/.test(v), limit: pageLimit });
+get("sessions/:id/messages", {
+  cursor: v => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\|[0-9A-HJKMNP-TV-Z]{26}$/.test(v),
+  limit: pageLimit,
+  category: one("all", "image", "file", "link", "text"),
+  q: v => typeof v === "string" && v.length <= 200,
+  origin: v => typeof v === "string" && v.length > 0 && v.length <= 128,
+});
 get("bots/:id/profile-revisions"); get("attachments/:id/content", { size: one("thumb", "preview"), range: string }); get("attachments/:id/stat");
 get("tasks/:id/artifacts");
 get("annotations", { relpath: v => typeof v === "string" && v.length <= 4096, session_id: id, target_session_id: id, message_id: id, target_message_id: id, status: one("draft", "open", "resolved") });

@@ -367,7 +367,11 @@ CREATE TABLE IF NOT EXISTS messages (
   -- answered) or took as your answer to a Bot's question ('answer'). Neither can be edited.
   taken_as TEXT CHECK (taken_as IS NULL OR taken_as IN ('app', 'answer')),
   -- When you took this line back, before any Bot read it (ADR 0069); null on every other line.
-  withdrawn_at TEXT
+  withdrawn_at TEXT,
+  -- Which device posted this user message ('desktop' or paired device_id); null on legacy lines.
+  origin_device TEXT,
+  -- Device display name recorded when posted (remote devices); null on desktop or legacy lines.
+  origin_name TEXT
 );
 
 -- What a line of yours said before each change you made to it (ADR 0063): the transcript's own
@@ -1453,5 +1457,14 @@ CREATE TABLE IF NOT EXISTS notification_delivery_items (
   delivery_id TEXT NOT NULL REFERENCES notification_deliveries (delivery_id) ON DELETE CASCADE,
   notification_id TEXT NOT NULL REFERENCES notifications (id) ON DELETE CASCADE,
   PRIMARY KEY (delivery_id, notification_id)
+);
+
+-- Per-receiver read cursors for the file-drop session (desktop + paired remote devices).
+CREATE TABLE IF NOT EXISTS session_read_cursors (
+  session_id TEXT NOT NULL,
+  receiver_id TEXT NOT NULL,
+  read_through_seq INTEGER NOT NULL DEFAULT 0,
+  last_read_at TEXT,
+  PRIMARY KEY (session_id, receiver_id)
 );
 `;

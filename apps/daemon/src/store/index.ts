@@ -58,6 +58,7 @@ import * as liveProcs from "./live-procs";
 import * as mcp from "./mcp";
 import * as memories from "./memories";
 import * as messages from "./messages";
+import * as filedropQuery from "./filedrop-query";
 import * as messageEdits from "./message-edits";
 import * as messageWithdraw from "./message-withdraw";
 import { migrateSchema } from "./migrate";
@@ -408,6 +409,8 @@ export class Store {
       messageEdits: true as const,
       // A line of yours no Bot has read yet can be taken back, or read by the working Bot now (ADR 0069).
       queuedLineActions: true as const,
+      // `GET /v1/sessions/filedrop/messages` accepts `category`, `q` and `origin`.
+      fileDropFilter: true as const,
       notificationSummary: notifications.getNotificationSummary(this.ctx),
       notificationPolicy: notifications.getNotificationPolicy(this.ctx),
     };
@@ -960,6 +963,7 @@ export class Store {
 
   // Transcript -----------------------------------------------------------------------------
   readonly listMessages = this.bind(messages.listMessages);
+  readonly listFileDropMessages = this.bind(filedropQuery.listFileDropMessages);
   readonly postMessage = (...args: Parameters<Bound<typeof messages.postMessage>>) => messages.postMessage(this.ctx, ...args);
   readonly assertUserMayPost = this.bind(messages.assertUserMayPost);
   readonly insertMessage = this.bind(messages.insertMessage);

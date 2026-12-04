@@ -1,4 +1,11 @@
-import { FILE_DROP_SESSION_ID, type CreateBotRequest, type PatchBotRequest } from "@real-bot/protocol";
+import {
+  FILE_DROP_SESSION_ID,
+  FILEDROP_CATEGORIES,
+  normalizeOriginDevice,
+  type CreateBotRequest,
+  type FileDropCategory,
+  type PatchBotRequest,
+} from "@real-bot/protocol";
 import { isDisplayAvatar, withoutDisplayMark } from "../../avatar-display";
 import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
@@ -8,7 +15,7 @@ import type { RouteCtx } from "../route-ctx";
 
 /** Local API routes: Bots, sessions, their messages, clearing and members. */
 export function botAndSessionRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
-  const { url, options, publish, engine, projects, input, store, method, path } = ctx;
+  const { url, options, publish, engine, projects, input, scope, store, method, path } = ctx;
   let params: ReturnType<typeof matchPath>;
 
   if (method === "GET" && path === "/v1/bots") {
@@ -104,6 +111,35 @@ export function botAndSessionRoutes(ctx: RouteCtx): Response | Promise<Response>
     const cursor = url.searchParams.get("cursor");
     const limitText = url.searchParams.get("limit");
     const limit = limitText ? Number(limitText) : undefined;
+    const categoryRaw = url.searchParams.get("category");
+    const qRaw = url.searchParams.get("q");
+    const originRaw = url.searchParams.get("origin");
+    const hasFilter = categoryRaw !== null || qRaw !== null || originRaw !== null;
+    if (hasFilter) {
+      if (params.id !== FILE_DROP_SESSION_ID) {
+        throw new HttpError(422, "invalid_args", "message filters are only supported on the file drop");
+      }
+      if (categoryRaw !== null && !(FILEDROP_CATEGORIES as readonly string[]).includes(categoryRaw)) {
+        throw new HttpError(422, "invalid_args", `unknown category: ${categoryRaw}`);
+      }
+      if (qRaw !== null && qRaw.length > 200) {
+        throw new HttpError(422, "invalid_args", "q must be at most 200 characters");
+      }
+      if (originRaw !== null && (originRaw.length === 0 || originRaw.length > 128)) {
+        throw new HttpError(422, "invalid_args", "origin must be 1..128 characters");
+      }
+      return jsonResponse(
+        store.listFileDropMessages({
+          cursor,
+          limit,
+          category: (categoryRaw as FileDropCategory | null) ?? undefined,
+          q: qRaw ?? undefined,
+          origin: originRaw ?? undefined,
+        }),
+        200,
+        null,
+      );
+    }
     return jsonResponse(store.listMessages(params.id!, { cursor, limit }), 200, null);
   }
   if (params && method === "POST") {
@@ -143,6 +179,7 @@ export function botAndSessionRoutes(ctx: RouteCtx): Response | Promise<Response>
       parent_id: parentId,
       attachments: fileInputs.length > 0 ? fileInputs : undefined,
       paths: paths.length > 0 ? paths : undefined,
+      origin_device: normalizeOriginDevice(scope?.deviceId),
     }));
     publish({ event: "message.created", occurred_at: occurred(), ...message });
     // A file dropped here is already in inbox/. Nothing is woken.

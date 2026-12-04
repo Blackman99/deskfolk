@@ -97,6 +97,7 @@ describe("schema", () => {
       "routines",
       "session_notification_preferences",
       "session_participants",
+      "session_read_cursors",
       "sessions",
       "settings",
       "shared_skills",

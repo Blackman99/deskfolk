@@ -1,4 +1,4 @@
-import type { LessonPatch, ModelLadderResponse, QualityCategory, SessionSummary, SharedSkillsResponse } from "@real-bot/protocol";
+import { normalizeOriginDevice, type LessonPatch, type ModelLadderResponse, type QualityCategory, type SessionSummary, type SharedSkillsResponse } from "@real-bot/protocol";
 import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
 import { isoNow, isUlid } from "../../ids";
@@ -162,10 +162,10 @@ export function qualityAndPromptRoutes(ctx: RouteCtx): Response | Promise<Respon
     ) {
       throw new HttpError(422, "invalid_args", "through_message_id must be a valid ULID");
     }
-    const session = store.markSessionRead(
-      params.id!,
-      body?.through_message_id ? { through_message_id: body.through_message_id } : undefined,
-    );
+    const session = store.markSessionRead(params.id!, {
+      ...(body?.through_message_id ? { through_message_id: body.through_message_id } : {}),
+      receiver_id: normalizeOriginDevice(scope?.deviceId),
+    });
     publish({
       event: "session.upsert",
       occurred_at: occurred(),

@@ -241,6 +241,10 @@ export type MessageRow = {
   taken_as?: "app" | "answer" | null;
   /** When you took this line of yours back, before any Bot read it (ADR 0069). */
   withdrawn_at?: string | null;
+  /** Which device posted this user message (`"desktop"` or paired device id). */
+  origin_device?: string | null;
+  /** Display name of the remote device when this message was posted. */
+  origin_name?: string | null;
   created_at: string;
 };
 

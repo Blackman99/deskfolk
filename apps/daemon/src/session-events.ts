@@ -99,6 +99,7 @@ export type SessionUpsertInput = {
   updated_at: string;
   participants: { member: string; joined_at: string; left_at: string | null }[];
   unread_count?: number;
+  unread_by_receiver?: Record<string, number>;
 };
 
 /** Legacy publishers share these fields so archive state and direct origins cannot drift. */
@@ -125,5 +126,6 @@ export function sessionUpsertFields(session: SessionUpsertInput) {
     updated_at: session.updated_at,
     participants: session.participants,
     unread_count: session.unread_count ?? 0,
+    ...(session.unread_by_receiver !== undefined ? { unread_by_receiver: session.unread_by_receiver } : {}),
   };
 }

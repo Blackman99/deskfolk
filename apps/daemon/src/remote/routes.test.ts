@@ -442,3 +442,20 @@ test("project session Git & GitHub read-only routes are whitelisted with strict 
   });
   expect(canonicalBytes({ v: 1, id, ok: true, status: 200, body: worst }).length).toBeLessThanOrEqual(MAX_LOGICAL_MESSAGE);
 });
+
+test("filedrop message filter query params are whitelisted and bounded", () => {
+  const ok = (query?: Record<string, string>) =>
+    expect(() => validateBusiness({ v: 1, id, method: "GET", path: "/v1/sessions/filedrop/messages", query })).not.toThrow();
+  const bad = (query: Record<string, string>) =>
+    expect(() => validateBusiness({ v: 1, id, method: "GET", path: "/v1/sessions/filedrop/messages", query })).toThrow();
+
+  ok();
+  ok({ category: "image", q: "report", origin: "desktop", limit: "50" });
+  ok({ category: "link", origin: "remote" });
+  ok({ category: "all", q: "" });
+  bad({ category: "video" });
+  bad({ q: "x".repeat(201) });
+  bad({ origin: "" });
+  bad({ origin: "x".repeat(129) });
+  bad({ unknown: "1" });
+});

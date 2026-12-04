@@ -23,6 +23,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   // Your interface profile and its history (ADR 0106): a Bot reads them through describe_interface.
   "interface_profile",
   "interface_revisions",
+  // Per-device read cursors for file-drop unread badges: internal device state.
+  "session_read_cursors",
 ]);
 
 /** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own. */
