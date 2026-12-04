@@ -59,6 +59,8 @@ export function PaneContentHost(props: {
   onUpdateContent?: (content: PaneContent) => void;
   /** Show something else in a tab of its own. */
   onOpenContent?: (content: PaneContent) => void;
+  /** Open a new web tab beside the active tab in this leaf (`target="_blank"`, Cmd+Click, middle-click). */
+  onOpenWebTab?: (url: string, opts?: { background?: boolean }) => void;
   onBindTerminal: (leafId: string, tabId: string, terminalId: string | null) => void;
   /** A preview mounted in this tab (or `null` once it is gone). */
   onPreviewPane?: (tabId: string, pane: PreviewHandle | null) => void;
@@ -443,8 +445,10 @@ export function PaneContentHost(props: {
           const web = () => c() as Extract<PaneContent, { kind: "web" }>;
           return (
             <WebPane
+              tabId={props.tab.id}
               url={web().url}
               title={web().title ?? null}
+              onOpenNewTab={props.onOpenWebTab}
               onNavigate={({ url, title }) => {
                 props.onUpdateContent?.({
                   kind: "web",

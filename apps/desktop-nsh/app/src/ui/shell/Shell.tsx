@@ -64,6 +64,7 @@ import { FoldMotionHere } from "../sidebar/fold-motion";
 import { SpendOverlay } from "../spend/SpendOverlay";
 import { ToastHost } from "../ToastHost";
 import { UsageWidget } from "../usage/UsageWidget";
+import { webTabMetaOf } from "../../m/workbench/web-tab-meta.svelte.ts";
 import { NewPaneMenu } from "../workbench/NewPaneMenu";
 import { PaneContentHost } from "../workbench/PaneContentHost";
 import { PaneTabLabel } from "../workbench/PaneTabLabel";
@@ -543,6 +544,7 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
           onBindTerminal={workbench.bindTerminalTab}
           onUpdateContent={(content) => workbench.commitLayout(replaceTabParams(workbench.layout, leafId, tab.id, contentToParams(content)))}
           onOpenContent={workbench.openGuarded}
+          onOpenWebTab={(url, opts) => workbench.openWebTabInLeaf(leafId, url, opts)}
           onPreviewPane={workbench.trackPreviewPane}
           onJump={s.jumpToTrace}
           onCloseSide={s.closePaneSide}
@@ -572,7 +574,16 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
           return content?.kind === "chat" ? s.sessionsById().get(content.sessionId) : undefined;
         };
         return (
-          <If when={session()} else={<PaneTabLabel kind={contentOfTab(tab)?.kind ?? null} title={workbench.paneTitle(tab)} />}>
+          <If
+            when={session()}
+            else={
+              <PaneTabLabel
+                kind={contentOfTab(tab)?.kind ?? null}
+                title={workbench.paneTitle(tab)}
+                favicon={webTabMetaOf(tab.id)?.favicon ?? null}
+              />
+            }
+          >
             {(row) => <ChatTabLabel session={row()} title={workbench.paneTitle(tab)} />}
           </If>
         );

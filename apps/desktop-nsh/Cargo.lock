@@ -1253,6 +1253,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskfolk-native-web"
+version = "0.0.0"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "libc",
+ "log",
+ "nsh-core",
+ "nsh-platform-macos",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "serde_json",
+]
+
+[[package]]
 name = "deskfolk-nsh"
 version = "0.0.0"
 dependencies = [
@@ -1263,6 +1279,7 @@ dependencies = [
  "deskfolk-app-pdf",
  "deskfolk-native-pdf",
  "deskfolk-native-terminal",
+ "deskfolk-native-web",
  "dispatch2",
  "embed-resource",
  "libc",

@@ -2,10 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import {
   EXTERNAL_LINK_OPEN_DEFAULT,
   forgetExternalLinkOpen,
+  formatWebZoom,
   isExternalLinkOpen,
   loadExternalLinkOpen,
   normalizeWebUrl,
   resolveWebAddressInput,
+  resolveWebOmniboxInput,
   saveExternalLinkOpen,
   webUrlLabel,
   webViewUserAgent,
@@ -43,10 +45,19 @@ test("normalizeWebUrl and resolveWebAddressInput accept http(s) and refuse unsaf
   expect(normalizeWebUrl("https://example.com/has space")).toBeNull();
 
   expect(resolveWebAddressInput("example.com/docs")).toBe("https://example.com/docs");
-  expect(resolveWebAddressInput("localhost:8080/health")).toBe("https://localhost:8080/health");
+  expect(resolveWebAddressInput("localhost:8080/health")).toBe("http://localhost:8080/health");
+  expect(resolveWebAddressInput("127.0.0.1:3000/api")).toBe("http://127.0.0.1:3000/api");
   expect(resolveWebAddressInput("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080/");
   expect(resolveWebAddressInput("javascript:alert(1)")).toBeNull();
   expect(resolveWebAddressInput("not a url")).toBeNull();
+
+  // Chrome-style omnibox resolves URLs directly, rejects dangerous schemes, and searches plain queries.
+  expect(resolveWebOmniboxInput("example.com/docs")).toBe("https://example.com/docs");
+  expect(resolveWebOmniboxInput("localhost:3000")).toBe("http://localhost:3000/");
+  expect(resolveWebOmniboxInput("rust objc2 kvo")).toBe("https://www.google.com/search?q=rust%20objc2%20kvo");
+  expect(resolveWebOmniboxInput("javascript:alert(1)")).toBeNull();
+  expect(resolveWebOmniboxInput("file:///etc/passwd")).toBeNull();
+  expect(formatWebZoom(1.25)).toBe("125%");
 });
 
 test("webUrlLabel returns a clean host without www", () => {

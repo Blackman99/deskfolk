@@ -20,6 +20,7 @@ import { orderTerminals, statusLabel, terminalNames } from "../overlays/terminal
 import { hideDesktopWindow, listenToWindow } from "../desktop-shell.ts";
 import {
   activateTab,
+  addTab,
   allLeaves,
   closeLeaf as closeWorkbenchPane,
   closeTab as closeWorkbenchTab,
@@ -51,6 +52,7 @@ import { endedTerminalsClosed } from "./terminal-tabs.ts";
 import { clampFrame, frameForOpen, stepPastFloats } from "./float-frame.ts";
 import { loadFloatFrames, openKindOf, rememberFloatFrame } from "./open-placement.ts";
 import { webUrlLabel } from "./external-link-open.ts";
+import { clearWebTabMeta } from "./web-tab-meta.svelte.ts";
 import { openPlacements } from "./open-placement-store.svelte.ts";
 import type { PreviewHandle } from "./preview-context.ts";
 import type { IncomingTab } from "./tab-drag.ts";
@@ -460,6 +462,26 @@ export class ShellWorkbench {
   };
 
   /**
+   * Opens a web link (`target="_blank"`, `window.open()`, Cmd+Click, middle-click) as a new tab
+   * directly beside the active tab in `leafId`, just like Chrome — either in front or in the
+   * background without stealing focus.
+   */
+  openWebTabInLeaf = (leafId: string, url: string, opts?: { background?: boolean }): void => {
+    const leaf = leafById(this.layout, leafId);
+    if (!leaf) {
+      this.openGuarded({ kind: "web", url });
+      return;
+    }
+    const activeIdx = leaf.activeTabId ? leaf.tabs.findIndex((t) => t.id === leaf.activeTabId) : -1;
+    const insertAt = activeIdx >= 0 ? activeIdx + 1 : leaf.tabs.length;
+    const nextTab = tabFor({ kind: "web", url }, this.freshPaneId());
+    const activate = !opts?.background;
+    let next = addTab(this.layout, leafId, nextTab, insertAt, activate);
+    if (activate) next = focusLeaf(next, leafId);
+    this.commitLayout(next);
+  };
+
+  /**
    * A session no tab shows (`untabbedTerminals`), in a tab where a new terminal would open: the
    * tools' 接回, which has no pane of its own to open into.
    */
@@ -586,6 +608,7 @@ export class ShellWorkbench {
   };
 
   onPaneCloseTab = (leafId: string, tabId: string): void => {
+    clearWebTabMeta(tabId);
     this.commitLayout(closeWorkbenchTab(this.layout, leafId, tabId, this.freshPaneId()));
   };
 
@@ -600,6 +623,7 @@ export class ShellWorkbench {
       pane.requestLeaveFromParent(() => this.onPaneCloseTabs(leafId, tabIds));
       return;
     }
+    for (const id of tabIds) clearWebTabMeta(id);
     this.commitLayout(closeWorkbenchTabs(this.layout, leafId, tabIds, this.freshPaneId()));
   };
 }

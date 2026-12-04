@@ -13,6 +13,8 @@ pub fn params(config: &Config, window_id: u32) -> Map<String, Value> {
     params.insert("token".into(), config.endpoint.token.clone().into());
     params.insert("windowId".into(), window_id.into());
     params.insert("material".into(), material().into());
+    #[cfg(target_os = "macos")]
+    params.insert("nativeWeb".into(), true.into());
     // Whether a tray shows the app's icon (`window-life.ts`: the close button hides the window only
     // where something can bring it back). Windows and macOS always have one.
     #[cfg(target_os = "linux")]

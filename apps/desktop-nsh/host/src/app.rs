@@ -94,6 +94,7 @@ define_class!(
             }
             crate::wheel::install(mtm);
             crate::press::install(mtm);
+            deskfolk_native_web::warm_up(mtm);
             crate::notify::setup(notification_clicked);
             if let Some(endpoint) = CONFIG.with(|c| c.get().map(|config| config.endpoint.clone())) {
                 crate::notification_loop::start(endpoint);

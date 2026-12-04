@@ -1,15 +1,19 @@
 /**
- * In-app WebView pane for external links opened from conversation output on desktop.
+ * In-app browser pane (`WebPane`) for external links and web tabs on desktop.
  *
- * Keeps a minimal native navigation toolbar (back, forward, reload/stop, address input, copy link,
- * open in system default browser) above NSH's `WebView`. Internal page navigations update the tab's
- * persisted URL and title without feeding the new URL back into `WebView`'s `src` prop (which would
- * trigger a duplicate load).
+ * On macOS desktop shell (`nativeWeb`), hosts our dedicated `deskfolk.web` native `WKWebView`
+ * component: pre-warmed WebKit XPC pool (0 ms cold-start), real `NSView.setHidden` suspension for
+ * background tabs, KVO `estimatedProgress` / SPA URL / live `<title>`, `target="_blank"` &
+ * Cmd+Click / middle-click new tabs, pinch & keyboard zoom, native Find in Page, downloads, Web
+ * Inspector, and native JS/file dialogs. Falls back cleanly to NSH's `<WebView>` on Windows
+ * (WebView2), Linux (WebKitGTK), and headless UI tests.
  */
 import {
   cleanup,
   Clipboard,
+  colorScheme,
   effect,
+  keymap,
   openUrl,
   platform,
   safeArea,
@@ -18,52 +22,97 @@ import {
   untracked,
   View,
   WebView,
+  type InputRef,
+  type NativeComponentRef,
   type WebViewNavigation,
   type WebViewRef,
 } from "nsh";
 import { Input } from "nsh/base";
-import { resolveWebAddressInput, webUrlLabel, webViewUserAgent } from "../../m/workbench/external-link-open.ts";
+import { nativeWeb } from "../../launch";
+import { showToast } from "../../m/toast.svelte.ts";
+import {
+  formatWebZoom,
+  resolveWebOmniboxInput,
+  webUrlLabel,
+  webViewUserAgent,
+} from "../../m/workbench/external-link-open.ts";
+import { setWebTabMeta } from "../../m/workbench/web-tab-meta.svelte.ts";
+import { NativeWeb, type NativeWebDownloadEvent, type NativeWebStateEvent } from "../../native";
 import { copy } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
 import { IconButton } from "../IconButton";
 import { onGlassCard } from "../glass";
+import { WebFindBar, type WebFindBarHandle } from "./WebFindBar";
+import { LeafTabContext } from "./WorkbenchLeaf";
 
 export function WebPane(props: {
+  tabId?: string;
   url: string;
   title?: string | null;
   /** `"page"` on a narrow desktop window (shows a Back button to return to the conversation). */
   host?: "pane" | "page";
   onClose?: () => void;
   onNavigate?: (next: { url: string; title: string | null }) => void;
+  onOpenNewTab?: (url: string, opts?: { background?: boolean }) => void;
 }) {
-  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
   const glassCard = onGlassCard();
+  const tabCtx = LeafTabContext();
   const t = () => copy().pane;
+  const useNative = nativeWeb && platform.os === "macos";
+
   let web: WebViewRef | null = null;
+  let nativeRef: NativeComponentRef | null = null;
+  let addressInput: InputRef | null = null;
+  let findHandle: WebFindBarHandle | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let progressFadeTimer: ReturnType<typeof setTimeout> | null = null;
   let lastReportedUrl = props.url;
   let lastReportedTitle: string | null = props.title ?? null;
 
-  /** The URL explicitly requested to load in `<WebView src={...}>`. */
+  /** The URL explicitly requested to load. */
   const loadedSrc = signal(props.url);
   /** The current URL shown in the address bar and used by Copy / Open in browser. */
   const currentUrl = signal(props.url);
   const addressDraft = signal(props.url);
+  const addressFocused = signal(false);
   const loading = signal(Boolean(props.url));
+  const progress = signal(props.url ? 0.15 : 0);
+  const showProgress = signal(Boolean(props.url));
   const canGoBack = signal(false);
   const canGoForward = signal(false);
+  const secure = signal(props.url.startsWith("https://"));
+  const zoom = signal(1.0);
+  const hoverUrl = signal("");
   const errorMessage = signal<string | null>(null);
-  const webviewAvailable = signal<boolean | null>(null);
+  const webviewAvailable = signal<boolean | null>(useNative ? true : null);
   const copied = signal(false);
+
+  // Find-in-page state
+  const findOpen = signal(false);
+  const findQuery = signal("");
+  const findActive = signal(0);
+  const findTotal = signal(0);
+
+  const isActive = () => (tabCtx ? tabCtx.active() : true);
+  const isFocused = () => (tabCtx ? tabCtx.focused() : true);
+  const isDark = () => colorScheme() === "dark";
 
   cleanup(() => {
     if (copyTimer) clearTimeout(copyTimer);
+    if (progressFadeTimer) clearTimeout(progressFadeTimer);
   });
 
-  void WebView.available()
-    .then((ok) => webviewAvailable.set(ok))
-    .catch(() => webviewAvailable.set(true));
+  if (!useNative) {
+    void WebView.available()
+      .then((ok) => webviewAvailable.set(ok))
+      .catch(() => webviewAvailable.set(true));
+  }
+
+  // Sync loading indicator into transient tab metadata.
+  effect(() => {
+    if (props.tabId) setWebTabMeta(props.tabId, { loading: loading() });
+  });
 
   // If the tab is retargeted externally to a different URL, load that URL.
   effect(() => {
@@ -74,49 +123,192 @@ export function WebPane(props: {
       untracked(() => {
         loadedSrc.set(incoming);
         currentUrl.set(incoming);
-        addressDraft.set(incoming);
-        loading.set(true);
+        if (!addressFocused()) addressDraft.set(incoming);
+        startProgress();
         errorMessage.set(null);
+        nativeRef?.command("load", { url: incoming });
       });
     }
   });
 
-  function applyNavigation(e: WebViewNavigation): void {
-    loading.set(e.loading);
+  function startProgress(): void {
+    if (progressFadeTimer) {
+      clearTimeout(progressFadeTimer);
+      progressFadeTimer = null;
+    }
+    loading.set(true);
+    progress.set(0.12);
+    showProgress.set(true);
+  }
+
+  function finishProgress(): void {
+    loading.set(false);
+    progress.set(1);
+    if (progressFadeTimer) clearTimeout(progressFadeTimer);
+    progressFadeTimer = setTimeout(() => {
+      showProgress.set(false);
+      progress.set(0);
+      progressFadeTimer = null;
+    }, 240);
+  }
+
+  function reportNav(nextUrl: string, nextTitle: string | null): void {
+    const urlChanged = nextUrl !== currentUrl();
+    currentUrl.set(nextUrl);
+    if (urlChanged && !addressFocused()) addressDraft.set(nextUrl);
+    if (nextUrl !== lastReportedUrl || nextTitle !== lastReportedTitle) {
+      lastReportedUrl = nextUrl;
+      lastReportedTitle = nextTitle;
+      props.onNavigate?.({ url: nextUrl, title: nextTitle });
+    }
+  }
+
+  function applyNativeState(e: NativeWebStateEvent): void {
     canGoBack.set(e.canGoBack);
     canGoForward.set(e.canGoForward);
+    secure.set(e.secure);
+    if (e.loading) {
+      if (progressFadeTimer) {
+        clearTimeout(progressFadeTimer);
+        progressFadeTimer = null;
+      }
+      loading.set(true);
+      showProgress.set(true);
+      progress.set(Math.max(0.12, Math.min(0.95, e.progress)));
+    } else if (loading() || showProgress()) {
+      finishProgress();
+    }
     const nextUrl = e.url?.trim();
     if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
-      const changed = nextUrl !== currentUrl();
-      currentUrl.set(nextUrl);
-      if (changed) addressDraft.set(nextUrl);
+      errorMessage.set(null);
       const nextTitle = e.title?.trim() || null;
-      if (nextUrl !== lastReportedUrl || nextTitle !== lastReportedTitle) {
-        lastReportedUrl = nextUrl;
-        lastReportedTitle = nextTitle;
-        props.onNavigate?.({ url: nextUrl, title: nextTitle });
-      }
+      reportNav(nextUrl, nextTitle);
     } else if (e.title?.trim() && e.title.trim() !== lastReportedTitle) {
       lastReportedTitle = e.title.trim();
       props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
     }
   }
 
+  function applyFallbackNavigation(e: WebViewNavigation): void {
+    if (e.loading) startProgress();
+    else finishProgress();
+    canGoBack.set(e.canGoBack);
+    canGoForward.set(e.canGoForward);
+    const nextUrl = e.url?.trim();
+    if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
+      secure.set(nextUrl.startsWith("https://"));
+      const nextTitle = e.title?.trim() || null;
+      reportNav(nextUrl, nextTitle);
+    } else if (e.title?.trim() && e.title.trim() !== lastReportedTitle) {
+      lastReportedTitle = e.title.trim();
+      props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
+    }
+  }
+
+  function handleDownload(e: NativeWebDownloadEvent): void {
+    if (e.state === "started") {
+      showToast(t().webDownloadStarted(e.filename));
+    } else if (e.state === "finished") {
+      showToast(t().webDownloadFinished(e.filename));
+    } else if (e.state === "failed") {
+      showToast(t().webDownloadFailed(e.filename));
+    }
+  }
+
+  function focusWeb(): void {
+    if (useNative) nativeRef?.command("focus");
+  }
+
+  function focusAddress(): void {
+    addressInput?.focus();
+    const len = addressDraft().length;
+    if (len > 0) addressInput?.setSelection(0, len);
+  }
+
   function submitAddress(): void {
-    const target = resolveWebAddressInput(addressDraft());
+    const target = resolveWebOmniboxInput(addressDraft());
     if (!target) {
       addressDraft.set(currentUrl());
       return;
     }
     errorMessage.set(null);
+    hoverUrl.set("");
     lastReportedUrl = target;
     lastReportedTitle = null;
     currentUrl.set(target);
     addressDraft.set(target);
-    loading.set(true);
-    if (target === loadedSrc() && web) web.reload();
-    else loadedSrc.set(target);
+    secure.set(target.startsWith("https://"));
+    if (props.tabId) setWebTabMeta(props.tabId, { favicon: null });
+    startProgress();
+    if (useNative) {
+      if (loadedSrc()) {
+        loadedSrc.set(target);
+        nativeRef?.command("load", { url: target });
+      } else {
+        loadedSrc.set(target);
+      }
+      addressInput?.blur();
+      focusWeb();
+    } else {
+      if (target === loadedSrc() && web) web.reload();
+      else loadedSrc.set(target);
+    }
     props.onNavigate?.({ url: target, title: null });
+  }
+
+  function goBack(): void {
+    if (!canGoBack()) return;
+    if (useNative) nativeRef?.command("goBack");
+    else web?.goBack();
+  }
+
+  function goForward(): void {
+    if (!canGoForward()) return;
+    if (useNative) nativeRef?.command("goForward");
+    else web?.goForward();
+  }
+
+  function reloadPage(hard = false): void {
+    if (!loadedSrc()) return;
+    errorMessage.set(null);
+    startProgress();
+    if (useNative) nativeRef?.command("reload", { hard });
+    else web?.reload();
+  }
+
+  function stopPage(): void {
+    if (useNative) nativeRef?.command("stopLoading");
+    else web?.stopLoading();
+    finishProgress();
+  }
+
+  function openFind(): void {
+    if (!useNative || !loadedSrc()) return;
+    if (findOpen()) {
+      findHandle?.focus();
+      return;
+    }
+    findOpen.set(true);
+  }
+
+  function closeFind(): void {
+    findOpen.set(false);
+    findQuery.set("");
+    findActive.set(0);
+    findTotal.set(0);
+    nativeRef?.command("clearFind");
+    focusWeb();
+  }
+
+  function runFind(query: string, backwards: boolean): void {
+    findQuery.set(query);
+    if (!query) {
+      findActive.set(0);
+      findTotal.set(0);
+      nativeRef?.command("clearFind");
+      return;
+    }
+    nativeRef?.command("find", { query, backwards, caseSensitive: false });
   }
 
   function openInBrowser(): void {
@@ -136,13 +328,96 @@ export function WebPane(props: {
     }, 1800);
   }
 
+  // Chrome-grade keyboard shortcuts, active only when this web tab is visible and its pane focused.
+  effect(() => {
+    if (!isActive() || !isFocused()) return;
+    const unbinds: Array<() => void> = [];
+    const bind = (chord: string, fn: () => void) => {
+      try {
+        unbinds.push(keymap.bind(chord, fn, { when: "always" }));
+      } catch {
+        // Platform does not allow binding this chord.
+      }
+    };
+    bind("mod+l", focusAddress);
+    bind("mod+r", () => reloadPage(false));
+    bind("mod+shift+r", () => reloadPage(true));
+    bind("mod+[", goBack);
+    bind("mod+]", goForward);
+    if (useNative) {
+      bind("mod+f", openFind);
+      bind("mod+=", () => nativeRef?.command("zoomIn"));
+      bind("mod+shift+=", () => nativeRef?.command("zoomIn"));
+      bind("mod+-", () => nativeRef?.command("zoomOut"));
+      bind("mod+0", () => nativeRef?.command("zoomReset"));
+      bind("mod+alt+i", () => nativeRef?.command("inspect"));
+    }
+    cleanup(() => {
+      for (const off of unbinds) off();
+    });
+  });
+
+  // Bind Find next/prev only while the Find bar is open.
+  effect(() => {
+    if (!isActive() || !isFocused() || !findOpen()) return;
+    const unbinds: Array<() => void> = [];
+    const bind = (chord: string, fn: () => void) => {
+      try {
+        unbinds.push(keymap.bind(chord, fn, { when: "always" }));
+      } catch {}
+    };
+    bind("mod+g", () => {
+      if (findQuery()) runFind(findQuery(), false);
+    });
+    bind("mod+shift+g", () => {
+      if (findQuery()) runFind(findQuery(), true);
+    });
+    cleanup(() => {
+      for (const off of unbinds) off();
+    });
+  });
+
+  // Bind Escape ONLY when we have our own UI to dismiss or a load to stop, so Escape inside web
+  // pages (modals, fullscreen video, editors) passes straight through untouched.
+  effect(() => {
+    if (!isActive() || !isFocused()) return;
+    const handleAddr = addressFocused();
+    const handleFind = findOpen();
+    const handleStop = loading();
+    if (!handleAddr && !handleFind && !handleStop) return;
+    let off: (() => void) | null = null;
+    try {
+      off = keymap.bind(
+        "escape",
+        () => {
+          if (addressFocused()) {
+            addressDraft.set(currentUrl());
+            addressInput?.blur();
+            focusWeb();
+          } else if (findOpen()) {
+            closeFind();
+          } else if (loading()) {
+            stopPage();
+          }
+        },
+        { when: "always" },
+      );
+    } catch {}
+    cleanup(() => off?.());
+  });
+
   const isPage = () => props.host === "page";
+  const isHttpInsecure = () => {
+    const u = currentUrl();
+    return Boolean(u && /^http:\/\//i.test(u) && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(u));
+  };
+  const zoomChanged = () => Math.abs(zoom() - 1.0) > 0.01;
 
   return (
     <View testID="web-pane" class={`flex-1 min-h-0 min-w-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       <View
         testID="web-pane-toolbar"
-        class={`flex-row items-center gap-[4px] px-2 py-[5px] border-b border-line shrink-0 ${glassCard() ? "" : "bg-pane"}`}
+        class={`relative flex-row items-center gap-[4px] px-2 py-[5px] border-b border-line shrink-0 ${glassCard() ? "" : "bg-pane"}`}
         style={isPage() ? { paddingTop: 5 + safeArea().top } : undefined}
       >
         <If when={isPage() && props.onClose}>
@@ -154,7 +429,7 @@ export function WebPane(props: {
           size="sm"
           label={t().webBack}
           disabled={!canGoBack()}
-          onPress={() => web?.goBack()}
+          onPress={goBack}
         />
         <IconButton
           testID="web-pane-forward"
@@ -162,7 +437,7 @@ export function WebPane(props: {
           size="sm"
           label={t().webForward}
           disabled={!canGoForward()}
-          onPress={() => web?.goForward()}
+          onPress={goForward}
         />
         <IconButton
           testID="web-pane-reload"
@@ -171,27 +446,49 @@ export function WebPane(props: {
           label={loading() ? t().webStop : t().webReload}
           disabled={!loadedSrc()}
           onPress={() => {
-            if (loading()) web?.stopLoading();
-            else {
-              errorMessage.set(null);
-              web?.reload();
-            }
+            if (loading()) stopPage();
+            else reloadPage(false);
           }}
         />
-        <View class="flex-1 min-w-0 mx-[4px]">
-          <Input
-            testID="web-pane-address"
-            value={addressDraft()}
-            onChange={(e) => addressDraft.set(e.value)}
-            onSubmit={submitAddress}
-            submitBehavior="submit"
-            autoFocus={!props.url}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={t().webAddressPlaceholder}
-            accessibilityLabel={t().webAddressLabel}
-            class="h-[28px] px-[10px] rounded-(--radius-control-sm) bg-chip border border-chip-line text-[12px] text-ink"
-          />
+        <View class="flex-1 min-w-0 mx-[4px] flex-row items-center h-[28px] px-[8px] gap-[6px] rounded-(--radius-control-sm) bg-chip border border-chip-line">
+          <View accessible={false} class="shrink-0 opacity-65">
+            <Icon
+              name={currentUrl() ? (isHttpInsecure() ? "alert-triangle" : secure() ? "lock" : "globe") : "search"}
+              size={12}
+              class={isHttpInsecure() ? "tint-danger" : "tint-ink-muted"}
+            />
+          </View>
+          <View class="flex-1 min-w-0">
+            <Input
+              ref={(node) => {
+                addressInput = node;
+              }}
+              testID="web-pane-address"
+              value={addressDraft()}
+              onChange={(e) => addressDraft.set(e.value)}
+              onFocus={() => addressFocused.set(true)}
+              onBlur={() => addressFocused.set(false)}
+              onSubmit={submitAddress}
+              submitBehavior="submit"
+              autoFocus={!props.url}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={t().webAddressPlaceholder}
+              accessibilityLabel={t().webAddressLabel}
+              class="h-[26px] text-[12px] text-ink"
+            />
+          </View>
+          <If when={useNative && zoomChanged()}>
+            <View
+              testID="web-pane-zoom"
+              role="button"
+              accessibilityLabel={t().webZoomReset}
+              onPress={() => nativeRef?.command("zoomReset")}
+              class="shrink-0 cursor-pointer px-[6px] py-[2px] rounded-[4px] bg-pane border border-line hover:bg-chip"
+            >
+              <Text class="text-[11px] font-mono text-ink-muted">{formatWebZoom(zoom())}</Text>
+            </View>
+          </If>
         </View>
         <IconButton
           testID="web-pane-copy"
@@ -209,11 +506,25 @@ export function WebPane(props: {
           disabled={!currentUrl()}
           onPress={openInBrowser}
         />
-      </View>
 
-      <If when={loading() && Boolean(loadedSrc()) && webviewAvailable() !== false && !errorMessage()}>
-        <View testID="web-pane-loading" class="h-[2px] bg-brand/70 shrink-0" />
-      </If>
+        {/* Smooth Chrome/Safari-style progress bar flush along the bottom edge (zero layout shift). */}
+        <If when={showProgress() && Boolean(loadedSrc()) && webviewAvailable() !== false && !errorMessage()}>
+          <View
+            testID="web-pane-loading"
+            accessible={false}
+            class="absolute left-0 right-0 bottom-0 h-[2px] overflow-hidden"
+            style={{ pointerEvents: "none" }}
+          >
+            <View
+              class="h-full bg-brand"
+              style={{
+                width: `${Math.round(Math.max(0.08, Math.min(1, progress())) * 100)}%`,
+                opacity: loading() ? 0.9 : 0,
+              }}
+            />
+          </View>
+        </If>
+      </View>
 
       <If
         when={webviewAvailable() !== false}
@@ -250,37 +561,122 @@ export function WebPane(props: {
         >
           {(src) => (
             <View class="relative flex-1 min-h-0 min-w-0">
-              <WebView
-                testID="web-pane-webview"
-                src={src()}
-                userAgent={webViewUserAgent(platform.os)}
-                accessibilityLabel={props.title || webUrlLabel(currentUrl())}
-                desktop={{ allowsBackForwardNavigationGestures: true }}
-                onLoadStart={(e) => {
-                  errorMessage.set(null);
-                  applyNavigation(e);
-                }}
-                onLoad={(e) => {
-                  errorMessage.set(null);
-                  applyNavigation(e);
-                }}
-                onNavigationStateChange={(e) => applyNavigation(e)}
-                onError={(e) => {
-                  loading.set(false);
-                  if (e.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
-                    webviewAvailable.set(false);
-                    return;
-                  }
-                  errorMessage.set(e.message || t().webLoadError);
-                }}
-                ref={(node) => {
-                  web = node;
-                }}
-                class="flex-1 w-full h-full"
-              />
+              <If
+                when={useNative}
+                else={
+                  <WebView
+                    testID="web-pane-webview"
+                    src={src()}
+                    userAgent={webViewUserAgent(platform.os)}
+                    accessibilityLabel={props.title || webUrlLabel(currentUrl())}
+                    desktop={{ allowsBackForwardNavigationGestures: true }}
+                    onLoadStart={(e) => {
+                      errorMessage.set(null);
+                      applyFallbackNavigation(e);
+                    }}
+                    onLoad={(e) => {
+                      errorMessage.set(null);
+                      applyFallbackNavigation(e);
+                    }}
+                    onNavigationStateChange={(e) => applyFallbackNavigation(e)}
+                    onError={(e) => {
+                      finishProgress();
+                      if (e.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+                        webviewAvailable.set(false);
+                        return;
+                      }
+                      // Ignore cancelled navigation errors (redirects, rapid clicks, Stop).
+                      if (e.message && /\bcancelled\b/i.test(e.message)) return;
+                      errorMessage.set(e.message || t().webLoadError);
+                    }}
+                    ref={(node) => {
+                      web = node;
+                    }}
+                    class="flex-1 w-full h-full"
+                  />
+                }
+              >
+                <NativeWeb
+                  testID="web-pane-webview"
+                  src={src()}
+                  active={isActive()}
+                  dark={isDark()}
+                  userAgent={webViewUserAgent(platform.os)}
+                  accessibilityLabel={props.title || webUrlLabel(currentUrl())}
+                  onState={applyNativeState}
+                  onFavicon={(e) => {
+                    if (props.tabId && e.url) setWebTabMeta(props.tabId, { favicon: e.url });
+                  }}
+                  onHover={(e) => hoverUrl.set(e.url || "")}
+                  onNewTab={(e) => {
+                    if (!e.url) return;
+                    if (props.onOpenNewTab) {
+                      props.onOpenNewTab(e.url, { background: e.background });
+                    } else {
+                      // Narrow page host has no tab bar: navigate in place.
+                      errorMessage.set(null);
+                      lastReportedUrl = e.url;
+                      lastReportedTitle = null;
+                      currentUrl.set(e.url);
+                      addressDraft.set(e.url);
+                      startProgress();
+                      nativeRef?.command("load", { url: e.url });
+                    }
+                  }}
+                  onZoom={(e) => zoom.set(e.level || 1.0)}
+                  onFindResult={(e) => {
+                    findActive.set(e.activeMatch);
+                    findTotal.set(e.totalMatches);
+                  }}
+                  onDownload={handleDownload}
+                  onError={(e) => {
+                    finishProgress();
+                    errorMessage.set(e.message || t().webLoadError);
+                  }}
+                  ref={(node) => {
+                    nativeRef = node;
+                  }}
+                  class="flex-1 w-full h-full"
+                />
+              </If>
+
+              {/* Floating Chrome-style Find-in-Page bar. */}
+              <If when={findOpen()}>
+                <WebFindBar
+                  query={findQuery()}
+                  activeMatch={findActive()}
+                  totalMatches={findTotal()}
+                  onQueryChange={(q) => runFind(q, false)}
+                  onFindNext={() => {
+                    if (findQuery()) runFind(findQuery(), false);
+                  }}
+                  onFindPrev={() => {
+                    if (findQuery()) runFind(findQuery(), true);
+                  }}
+                  onClose={closeFind}
+                  onHandle={(h) => {
+                    findHandle = h;
+                  }}
+                />
+              </If>
+
+              {/* Chrome-style bottom-left hovered link preview bubble. */}
+              <If when={hoverUrl() && !errorMessage()}>
+                {(url) => (
+                  <View
+                    testID="web-pane-hover"
+                    accessible={false}
+                    class="absolute left-0 bottom-0 max-w-[75%] px-[8px] py-[3px] rounded-tr-[6px] bg-pane border-t border-r border-line"
+                    style={{ zIndex: 20, pointerEvents: "none" }}
+                  >
+                    <Text class="text-[11px] text-ink-muted line-clamp-1">{url()}</Text>
+                  </View>
+                )}
+              </If>
+
               <If when={errorMessage()}>
                 {(msg) => (
-                  <View testID="web-pane-error" class="absolute inset-0 bg-pane items-center justify-center p-6 gap-3">
+                  <View testID="web-pane-error" class="absolute inset-0 bg-pane items-center justify-center p-6 gap-3" style={{ zIndex: 30 }}>
                     <View class="w-[40px] h-[40px] rounded-full bg-chip items-center justify-center">
                       <Icon name="alert-circle" size={20} class="tint-ink-muted" />
                     </View>
@@ -292,10 +688,7 @@ export function WebPane(props: {
                         variant="secondary"
                         icon="refresh"
                         testID="web-pane-retry"
-                        onPress={() => {
-                          errorMessage.set(null);
-                          web?.reload();
-                        }}
+                        onPress={() => reloadPage(false)}
                       >
                         {t().webReload}
                       </Button>

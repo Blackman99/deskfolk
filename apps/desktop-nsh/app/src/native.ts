@@ -20,3 +20,37 @@ export const Pdf = nativeComponent<
   props: ["path", "background"],
   events: ["loaded", "error"],
 });
+
+export type NativeWebStateEvent = {
+  url: string;
+  title: string;
+  loading: boolean;
+  progress: number;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  secure: boolean;
+};
+
+export type NativeWebDownloadEvent = {
+  state: "started" | "finished" | "failed";
+  filename: string;
+  path?: string;
+  message?: string;
+};
+
+export const NativeWeb = nativeComponent<
+  { src?: string; active?: boolean; dark?: boolean; userAgent?: string },
+  {
+    state: NativeWebStateEvent;
+    favicon: { url: string };
+    hover: { url: string };
+    newTab: { url: string; background: boolean };
+    zoom: { level: number };
+    findResult: { found: boolean; activeMatch: number; totalMatches: number };
+    download: NativeWebDownloadEvent;
+    error: { message: string; code?: string };
+  }
+>("deskfolk.web", {
+  props: ["src", "active", "dark", "userAgent"],
+  events: ["state", "favicon", "hover", "newTab", "zoom", "findResult", "download", "error"],
+});

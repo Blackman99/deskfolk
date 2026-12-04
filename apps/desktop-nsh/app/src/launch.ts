@@ -15,6 +15,7 @@ type Params = {
   pdfPath: string;
   scrollProbe: boolean;
   terminal: string;
+  nativeWeb: boolean;
 };
 
 const params = host.params as Partial<Params>;
@@ -27,3 +28,5 @@ export const initialPdf: string = params.pdfPath ?? "";
 export const scrollProbe: boolean = params.scrollProbe === true;
 /** Development comparison: the macOS NSView terminal (`--terminal native`) instead of NSH's own. */
 export const nativeTerminal: boolean = params.terminal === "native";
+/** Dedicated macOS WKWebView native component (`deskfolk.web`) with process pre-warming & KVO. */
+export const nativeWeb: boolean = params.nativeWeb === true;

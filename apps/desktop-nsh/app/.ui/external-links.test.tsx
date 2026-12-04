@@ -82,9 +82,20 @@ test("conversation external links carry the icon, open in WebView by default, an
   await app.waitUntil(() => app.count("id:web-pane-address") === 2, { timeout: 10_000 });
   expect(app.value(blankAddr)).toContain("https://example.net/start/unsaved-draft");
 
-  // Sidebar Tools also opens a fresh blank WebView tab on desktop.
+  // Sidebar Tools also opens a fresh blank WebView tab on desktop, and typing a search query in
+  // the omnibox turns it into a search URL just like Chrome.
   await app.press("工具");
   await app.waitFor("id:tools-web", { timeout: 5_000 });
   await app.press("id:tools-web");
   await app.waitFor("id:web-pane-empty", { timeout: 10_000 });
+  const searchAddr =
+    app.value("id:web-pane-address >> nth=0") === ""
+      ? "id:web-pane-address >> nth=0"
+      : app.value("id:web-pane-address >> nth=1") === ""
+        ? "id:web-pane-address >> nth=1"
+        : "id:web-pane-address >> nth=2";
+  await app.type(searchAddr, "rust webkit kvo");
+  await app.submit(searchAddr);
+  await app.waitFor("id:web-pane-empty", { state: "gone", timeout: 10_000 });
+  expect(app.value(searchAddr)).toContain("https://www.google.com/search?q=rust%20webkit%20kvo");
 });

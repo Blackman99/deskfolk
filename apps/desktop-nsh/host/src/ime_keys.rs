@@ -16,8 +16,8 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSTextInputClient, NSTextView};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, ProtocolType, define_class, msg_send};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSTextInputClient};
 
 define_class!(
     #[unsafe(super(NSApplication, NSResponder, objc2_foundation::NSObject))]
@@ -61,10 +61,12 @@ fn to_input_method(event: &NSEvent, mtm: MainThreadMarker) -> bool {
     let Some(window) = event.window(mtm) else {
         return false;
     };
-    let composing = window
-        .firstResponder()
-        .and_then(|r| r.downcast::<NSTextView>().ok())
-        .is_some_and(|t| t.hasMarkedText());
+    let composing = window.firstResponder().is_some_and(|r| {
+        if !r.conformsToProtocol(<dyn NSTextInputClient>::protocol().expect("NSTextInputClient")) {
+            return false;
+        }
+        unsafe { msg_send![&*r, hasMarkedText] }
+    });
     if !composing {
         return false;
     }

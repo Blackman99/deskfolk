@@ -369,6 +369,7 @@ fn make_view(mtm: MainThreadMarker, config: &Config, id: u32, size: &crate::wind
         deskfolk_native_terminal::Endpoint { port: config.endpoint.port, token: config.endpoint.token.clone() },
     );
     deskfolk_native_pdf::register(&view, mtm);
+    deskfolk_native_web::register(&view, mtm);
     Made { view, host: events }
 }
 

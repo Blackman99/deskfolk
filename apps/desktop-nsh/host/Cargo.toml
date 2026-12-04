@@ -68,6 +68,7 @@ ogg = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true
+deskfolk-native-web = { path = "../native/web" }
 # access(2), dlopen (the remote helper), dup2 (the daemon channel), getuid (launchctl domain).
 libc = "0.2"
 objc2.workspace = true

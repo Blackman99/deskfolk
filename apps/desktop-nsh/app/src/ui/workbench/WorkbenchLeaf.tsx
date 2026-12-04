@@ -13,7 +13,7 @@
  * Not carried over: the strip's edge fades (the arrows at its ends say there is more), and Delete /
  * Backspace / arrow keys moving along the tabs (Tab walks the controls).
  */
-import { signal, effect, untracked, View, type PressEvent, type ViewRef } from "nsh";
+import { context, signal, effect, untracked, View, type PressEvent, type ViewRef } from "nsh";
 import { copy } from "../../runtime";
 import type { LeafNode } from "../../m/workbench/layout-types.ts";
 import { contentGlassShare, GLASS_EDGE, glassOf, InPaneBody } from "../glass";
@@ -26,6 +26,13 @@ import { liveActiveTab, liveTab } from "./live-tab";
 import { PaneContextMenu } from "./PaneContextMenu";
 import { PaneMenu, type OpenPaneMenu } from "./pane-menu";
 import type { DragPhase, DragPoint, LeafRender, MenuRender, RowRegistry, TabAction, TabBody, TabClosing, TabLabel, WorkbenchTab } from "./types";
+
+/** Visibility and focus of a tab body inside its workbench leaf (used by `WebPane` to suspend hidden WebViews and scope shortcuts). */
+export const LeafTabContext = context<{
+  active: () => boolean;
+  focused: () => boolean;
+  leafId: string;
+} | null>(null);
 
 export type WorkbenchLeafProps = {
   leaf: LeafNode;
@@ -220,13 +227,16 @@ export function WorkbenchLeaf(props: WorkbenchLeafProps) {
                 // the layout again — a pane dragged in from the sidebar never stopped remounting.
                 const body = untracked(() => props.tabBody(id() === CHAT_BODY ? liveActiveTab(leaf) : liveTab(leaf, id()), leaf().id));
                 const active = () => id() === activeKey();
+                const tabCtx = { active, focused: () => props.focused, leafId: untracked(() => leaf().id) };
                 return (
-                  <View
-                    class={active() ? "flex-1 min-h-0" : "absolute inset-0"}
-                    style={active() ? undefined : { visibility: "hidden", pointerEvents: "none" }}
-                  >
-                    {body}
-                  </View>
+                  <LeafTabContext.Provider value={tabCtx}>
+                    <View
+                      class={active() ? "flex-1 min-h-0" : "absolute inset-0"}
+                      style={active() ? undefined : { visibility: "hidden", pointerEvents: "none" }}
+                    >
+                      {body}
+                    </View>
+                  </LeafTabContext.Provider>
                 );
               }}
             </Each>

@@ -46,18 +46,46 @@ export function normalizeWebUrl(raw: string): string | null {
   }
 }
 
+/** Whether a bare host targets a local/loopback address where dev servers typically speak HTTP. */
+function isLocalBareHost(trimmed: string): boolean {
+  return /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/|\?|#|$)/i.test(
+    trimmed,
+  );
+}
+
 /**
  * Turns what a person typed in the WebView address bar into an http(s) URL: accepts full http(s)
- * URLs as-is, and prepends `https://` to bare hosts like `example.com/docs`. Refuses non-http
- * schemes (`javascript:`, `file:`, `data:`).
+ * URLs as-is, prepends `http://` to bare local dev hosts (`localhost:3000`, `127.0.0.1:8080`),
+ * and prepends `https://` to bare domains like `example.com/docs`. Refuses non-http schemes
+ * (`javascript:`, `file:`, `data:`).
  */
 export function resolveWebAddressInput(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
   if (/^https?:\/\//i.test(trimmed)) return normalizeWebUrl(trimmed);
   if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:\/|\?|#|$))/i.test(trimmed)) return null;
-  if (!trimmed.includes(".") && !/^localhost(?::\d+)?(?:\/|\?|#|$)/i.test(trimmed)) return null;
+  if (isLocalBareHost(trimmed)) return normalizeWebUrl(`http://${trimmed}`);
+  if (!trimmed.includes(".")) return null;
   return normalizeWebUrl(`https://${trimmed}`);
+}
+
+/**
+ * Chrome-style omnibox resolution: navigates directly when the input is an http(s) URL or bare
+ * host, refuses dangerous schemes (`javascript:`, `file:`, `data:`), and turns plain search queries
+ * into a web search URL.
+ */
+export function resolveWebOmniboxInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (/^(?:javascript|data|file|vbscript|blob):/i.test(trimmed)) return null;
+  const direct = resolveWebAddressInput(trimmed);
+  if (direct) return direct;
+  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+}
+
+/** Formats a page zoom ratio (e.g. `1.25` -> `"125%"`). */
+export function formatWebZoom(level: number): string {
+  return `${Math.round(level * 100)}%`;
 }
 
 /** Compact label for a web tab before the page reports its `<title>` (the host without `www.`). */

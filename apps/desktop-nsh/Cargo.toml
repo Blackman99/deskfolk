@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["host", "native/terminal", "native/pdf", "app/native", "app/pdf"]
+members = ["host", "native/terminal", "native/pdf", "native/web", "app/native", "app/pdf"]
 
 [workspace.package]
 version = "0.0.0"

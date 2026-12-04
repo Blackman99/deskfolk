@@ -3,7 +3,7 @@
  * The pictures are the ones the app opens these from: the tools menu's terminal, calendar, ledger and
  * usage, the workspace button's folder, the header's flow board.
  */
-import { Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
 import { idleTabInk } from "../glass";
 import type { IconName } from "../Icon";
 import { Icon } from "../Icon";
@@ -32,14 +32,32 @@ export function PaneTabLabel(props: {
   /** Null for a tab this build cannot read, which keeps its bare name. */
   kind: PaneKind | null;
   title: string;
+  /** Optional favicon data URI for web tabs. */
+  favicon?: string | null;
 }) {
   const ink = idleTabInk();
+  const brokenUrl = signal<string | null>(null);
+  const iconSrc = () => {
+    const src = props.favicon;
+    return src && src !== brokenUrl() ? src : null;
+  };
   return (
     <View testID="pane-tab" tooltip={tip(props.title)} class="flex-row items-center gap-[6px] min-w-0 max-w-full">
       <If when={props.kind}>
         {(kind) => (
           <View testID={`pane-tab-icon-${kind()}`} accessible={false} class="items-center justify-center w-4 h-4 shrink-0">
-            <Icon name={ICON_NAMES[kind()] ?? "message"} size={16} />
+            <If
+              when={kind() === "web" ? iconSrc() : null}
+              else={<Icon name={ICON_NAMES[kind()] ?? "message"} size={16} />}
+            >
+              {(src) => (
+                <Image
+                  src={src()}
+                  class="w-[14px] h-[14px] rounded-[2px]"
+                  onError={() => brokenUrl.set(src())}
+                />
+              )}
+            </If>
           </View>
         )}
       </If>
