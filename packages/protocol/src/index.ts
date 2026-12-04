@@ -17,6 +17,7 @@ export * from "./github.ts";
 export * from "./bot-replay.ts";
 export * from "./sessions.ts";
 export * from "./messages.ts";
+export * from "./filedrop.ts";
 export * from "./control.ts";
 export * from "./admin.ts";
 export * from "./spend.ts";

@@ -95,6 +95,10 @@ export type Message = {
    * line, and from a daemon that cannot take a line back.
    */
   withdrawn_at?: string | null;
+  /** Which device posted this user message (`"desktop"` or a paired device id); null/absent on older lines. */
+  origin_device?: string | null;
+  /** Human-readable device name recorded when this user message was posted; null/absent on desktop or older lines. */
+  origin_name?: string | null;
 };
 
 /** What became of a line of yours that never reached a Bot as a line (`Message.taken_as`). */

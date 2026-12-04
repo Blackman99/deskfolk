@@ -98,6 +98,8 @@ export type RuntimeSnapshot = EventCursor & {
    * it, or have the working Bot read it now (ADR 0069).
    */
   queuedLineActions?: true;
+  /** Present from a daemon whose `GET /v1/sessions/filedrop/messages` supports `category`, `q` and `origin`. */
+  fileDropFilter?: true;
 };
 
 export type SessionSnapshot = EventCursor & {

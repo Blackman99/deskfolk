@@ -121,6 +121,8 @@ export type SessionSummary = Session & {
   live_turns?: Turn[];
   pending_judgements?: PendingJudgement[];
   unread_count?: number;
+  /** Per-receiver unread counts on the file-drop session (`"desktop"` and paired device ids); absent from older daemons. */
+  unread_by_receiver?: Record<string, number>;
   /**
    * A card here still waits on your press, read or not: a hand-over to approve or send back, or a
    * tool approval (`approval`); a question or a default-model pick (`ask`). The Dock badge counts
@@ -187,6 +189,8 @@ export type SessionDetail = Session & {
   turns: Turn[];
   pending_judgements?: PendingJudgement[];
   unread_count?: number;
+  /** Per-receiver unread counts on the file-drop session (`"desktop"` and paired device ids); absent from older daemons. */
+  unread_by_receiver?: Record<string, number>;
   notification_preference?: import("./notifications.ts").SessionNotificationPreference;
 };
 
