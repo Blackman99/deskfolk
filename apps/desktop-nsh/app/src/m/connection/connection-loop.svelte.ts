@@ -1,14 +1,15 @@
-import type {
-  CatchupResponse,
-  ClientEvent,
-  EventCursor,
-  Message,
-  RuntimeSnapshot,
-  SearchHit,
-  SequencedEvent,
-  StreamFrame,
-  SyncFrame,
-  ToolFrame,
+import {
+  decodeBinaryStreamFrame,
+  type CatchupResponse,
+  type ClientEvent,
+  type EventCursor,
+  type Message,
+  type RuntimeSnapshot,
+  type SearchHit,
+  type SequencedEvent,
+  type StreamFrame,
+  type SyncFrame,
+  type ToolFrame,
 } from "@real-bot/protocol";
 import { probeHealth } from "../api.ts";
 import { pruneComposerDrafts } from "../chat/composer-drafts.ts";
@@ -418,6 +419,11 @@ export class ConnectionLoop {
 
   private openSocket(api: LocalApi, sync: EventSync): Promise<void> {
     const ws = new WebSocket(api.eventsUrl());
+    try {
+      ws.binaryType = "arraybuffer";
+    } catch {
+      // Test mocks may omit or freeze `binaryType`.
+    }
     this.ws = ws;
     return new Promise((resolve, reject) => {
       let ready = false;
@@ -428,9 +434,15 @@ export class ConnectionLoop {
       ws.addEventListener("open", () => ws.send(api.authFrame()));
       ws.addEventListener("message", (ev) => {
         if (this.ws !== ws) return;
+        if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+          const binary = decodeBinaryStreamFrame(ev.data);
+          if (binary && this.host.acceptEphemeral(binary)) return;
+          return;
+        }
         const raw = String(ev.data);
         // Ephemeral frames ride the same socket but not the event cursor, so they have to leave
         // before the sequenced path, which reads anything without an instance id as a gap.
+        // Parse JSON once and validate the parsed object directly instead of parsing twice.
         let parsed: unknown;
         try {
           parsed = JSON.parse(raw);
@@ -438,7 +450,7 @@ export class ConnectionLoop {
           parsed = null;
         }
         if (this.host.acceptEphemeral(parsed)) return;
-        const frame = api.parseSyncFrame(raw);
+        const frame = api.parseSyncFrameValue(parsed);
         if (!frame || (!ready && frame.type !== "ready")) {
           reject(new Error("invalid event stream"));
           this.host.markDisconnected();

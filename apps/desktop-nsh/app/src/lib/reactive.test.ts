@@ -205,3 +205,13 @@ test("one reconciled set runs an effect that read two changed keys once", () => 
   box.set({ ...cur, settings: { locale: "en" }, rows: [...cur.rows, { id: "c", n: 3 }] });
   expect(runs).toBe(2);
 });
+
+test("reconciledState keeps nested arrays and objects raw without recursive Proxy wrapping", () => {
+  const row = { id: "a", n: 1 };
+  const rows = [row];
+  const settings = { locale: "zh" };
+  const box = reconciledState<Snap>({ rows, settings });
+  expect(box.get().rows).toBe(rows);
+  expect(box.get().rows[0]).toBe(row);
+  expect(box.get().settings).toBe(settings);
+});

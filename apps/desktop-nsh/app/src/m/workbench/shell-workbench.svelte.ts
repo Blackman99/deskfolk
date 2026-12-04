@@ -186,8 +186,19 @@ export class ShellWorkbench {
       const runtime = this.getRuntime();
       if (!this.getWide()) {
         runtime.paneOpener = null;
+        runtime.openSessionIds = null;
         return;
       }
+      runtime.openSessionIds = () => {
+        const ids = new Set<string>();
+        for (const leaf of allLeaves(untrack(() => this.layout))) {
+          for (const tab of leaf.tabs) {
+            const sid = tab.params.sessionId;
+            if (sid) ids.add(sid);
+          }
+        }
+        return ids;
+      };
       runtime.paneOpener = (content) => {
         untrack(() => {
           // A pane opens under a Bot↔Bot direct's popup, so the popup steps aside for it (ADR 0091).
@@ -199,6 +210,7 @@ export class ShellWorkbench {
       };
       return () => {
         runtime.paneOpener = null;
+        runtime.openSessionIds = null;
       };
     });
 

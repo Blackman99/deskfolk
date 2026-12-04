@@ -160,7 +160,7 @@ export function NshTerminal(props: {
   };
 
   const show = (frame: StreamFrame) => {
-    const bytes = bytesOf(frame.data);
+    const bytes = frame.rawBytes ?? bytesOf(frame.data);
     const fresh = unseen(next, frame.offset, bytes);
     if (!fresh) return;
     next = frame.offset + bytes.length;
@@ -208,7 +208,7 @@ export function NshTerminal(props: {
         ref={(r) => (term = r)}
         testID="terminal"
         accessibilityLabel="Terminal"
-        scrollback={10000}
+        scrollback={4000}
         fontSize={13}
         lineHeight={17}
         cursorClass="bg-brand/55"

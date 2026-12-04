@@ -9,12 +9,14 @@ import {
   type SessionSummary,
 } from "@real-bot/protocol";
 import { ApiError } from "../api.ts";
+import { deepEqual } from "../deep-equal.ts";
 import type { EventSync } from "../event-sync.ts";
 import type { MessengerApi } from "../messenger-api.ts";
 import type { NotificationCapabilities } from "../notifications/types.ts";
 import type { KeptHistory, SessionView } from "../session-view.svelte.ts";
 import { collectUntilMessage } from "../sidebar/search-jump.ts";
 import { classifySession } from "../sidebar/session-groups.ts";
+import { isLiveStatus } from "./transcript.ts";
 import { selectionGate } from "./selection-gate.ts";
 import type { Snapshot } from "../snapshot.ts";
 import type { PaneContent } from "../workbench/pane-content.ts";
@@ -55,6 +57,10 @@ export interface SessionHistoryHost {
   closeRemoteScreen(): void;
   closeListPage(): void;
   closeGit(): void;
+  readonly views: Map<string, SessionView>;
+  readonly openSessionIds: (() => ReadonlySet<string>) | null;
+  forgetTurnCommands(turnIds: Iterable<string>): void;
+  forgetAgentCalls(sessionId: string): void;
   closeSessionSettings(): void;
   openSpend(): void;
   openTerminal(): void;
@@ -90,6 +96,13 @@ export class SessionHistory {
    * message reads it again).
    */
   private readIn = new Map<string, number>();
+
+  /**
+   * LRU order of sessions whose full history was loaded into `snapshot.messages`. Sessions beyond
+   * {@link MAX_CACHED_SESSIONS} that are not open in any pane and have no live turns are trimmed
+   * back to their `last_message` so QuickJS memory stays bounded over long desktop sessions.
+   */
+  private readonly recentLoaded: string[] = [];
 
   /** Selections asked for so far: one that waited for its entry goes on only if none came after it. */
   private selections = 0;
@@ -436,6 +449,7 @@ export class SessionHistory {
     held?: KeptHistory,
   ): void {
     this.readIn.set(id, this.host.connectionSeq);
+    this.touchRecent(id);
     const page = firstPageOver(this.host.snapshot.messages, id, detail.messages.items, detail.messages.next ?? null, held);
     const view = detached ?? this.host.sessionView(id);
     view.kept = undefined;
@@ -502,8 +516,83 @@ export class SessionHistory {
       judgements: mergeSessionRows(current.judgements, id, judgements),
       pendingJudgements: mergeSessionRows(current.pendingJudgements, id, detail.pending_judgements ?? []),
     };
+    this.evictStaleSessions(id);
+  }
+
+  private touchRecent(id: string): void {
+    const at = this.recentLoaded.indexOf(id);
+    if (at >= 0) this.recentLoaded.splice(at, 1);
+    this.recentLoaded.push(id);
+  }
+
+  /**
+   * Evicts oldest loaded session histories beyond {@link MAX_CACHED_SESSIONS}, sparing the active
+   * session, any open workbench tab, any Bot↔Bot popup, and any session with a live turn.
+   */
+  private evictStaleSessions(keepId: string): void {
+    if (this.recentLoaded.length <= MAX_CACHED_SESSIONS) return;
+    const snap = this.host.snapshot;
+    const pinned = this.host.openSessionIds?.();
+    const liveSessions = new Set<string>();
+    for (const turn of snap.turns) {
+      if (isLiveStatus(turn.status)) liveSessions.add(turn.session_id);
+    }
+    const evict = new Set<string>();
+    const keptRecent: string[] = [];
+    let excess = this.recentLoaded.length - MAX_CACHED_SESSIONS;
+    for (const sid of this.recentLoaded) {
+      const protectedSession =
+        sid === keepId
+        || sid === this.host.selectedId
+        || sid === this.botDmSessionId
+        || (pinned?.has(sid) ?? false)
+        || liveSessions.has(sid);
+      if (excess > 0 && !protectedSession) {
+        evict.add(sid);
+        excess -= 1;
+      } else {
+        keptRecent.push(sid);
+      }
+    }
+    if (evict.size === 0) return;
+    this.recentLoaded.length = 0;
+    this.recentLoaded.push(...keptRecent);
+
+    const keepMessageIds = new Set<string>();
+    for (const session of snap.sessions) {
+      if (evict.has(session.id) && session.last_message) keepMessageIds.add(session.last_message.id);
+    }
+    const droppedTurnIds: string[] = [];
+    const nextMessages = snap.messages.filter((m) => !evict.has(m.session_id) || keepMessageIds.has(m.id));
+    const nextTurns = snap.turns.filter((t) => {
+      if (!evict.has(t.session_id) || isLiveStatus(t.status)) return true;
+      droppedTurnIds.push(t.id);
+      return false;
+    });
+    const nextJudgements = snap.judgements.filter((j) => !evict.has(j.session_id));
+
+    for (const sid of evict) {
+      this.readIn.delete(sid);
+      this.host.forgetAgentCalls(sid);
+      const view = this.host.views.get(sid);
+      if (view) {
+        view.detailLoaded = false;
+        view.messageNext = null;
+        view.kept = undefined;
+      }
+    }
+    if (droppedTurnIds.length > 0) this.host.forgetTurnCommands(droppedTurnIds);
+    this.host.snapshot = {
+      ...snap,
+      ...(nextMessages.length !== snap.messages.length ? { messages: nextMessages } : {}),
+      ...(nextTurns.length !== snap.turns.length ? { turns: nextTurns } : {}),
+      ...(nextJudgements.length !== snap.judgements.length ? { judgements: nextJudgements } : {}),
+    };
   }
 }
+
+/** Maximum closed/inactive conversations whose full message history stays resident in QuickJS memory. */
+export const MAX_CACHED_SESSIONS = 10;
 
 /**
  * A conversation's first page read again (a link that came back, a link to a line) over the history
@@ -540,7 +629,7 @@ function keepSame<T>(current: readonly T[], next: readonly T[]): T[] {
   let same = current.length === next.length;
   const out = next.map((item, index) => {
     const before = current[index];
-    if (before !== undefined && (before === item || JSON.stringify(before) === JSON.stringify(item))) return before;
+    if (before !== undefined && deepEqual(before, item)) return before;
     same = false;
     return item;
   });
@@ -561,7 +650,7 @@ function mergeSessionRows<T extends { id: string; session_id?: string | null }>(
   let same = before.size === incoming.length;
   const kept = incoming.map((row) => {
     const old = before.get(row.id);
-    if (old && (old === row || JSON.stringify(old) === JSON.stringify(row))) return old;
+    if (old && deepEqual(old, row)) return old;
     same = false;
     return row;
   });

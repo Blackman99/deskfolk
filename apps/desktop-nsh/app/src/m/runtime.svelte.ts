@@ -255,6 +255,9 @@ export class MessengerRuntime {
       get endpointKey() { return runtime.endpointKey; },
       set endpointKey(value) { runtime.endpointKey = value; },
       get views() { return runtime.views; },
+      get openSessionIds() { return runtime.openSessionIds; },
+      forgetTurnCommands: (turnIds) => runtime.chatActivity.forgetTurns(turnIds),
+      forgetAgentCalls: (sessionId) => runtime.chatActivity.agentCalls.forget(sessionId),
       get durablePending() { return runtime.durablePending; },
       set durablePending(value) { runtime.durablePending = value; },
       get uvReady() { return runtime.uvReady; },
@@ -622,6 +625,8 @@ export class MessengerRuntime {
   openSessionSettings(): void { this.overlayState.openSessionSettings(); }
   get paneOpener(): ((content: PaneContent) => void) | null { return this.overlayState.paneOpener; }
   set paneOpener(value: ((content: PaneContent) => void) | null) { this.overlayState.paneOpener = value; }
+  /** Registered by the desktop workbench so session-history LRU eviction never trims a visible tab. */
+  openSessionIds: (() => ReadonlySet<string>) | null = null;
   get terminalOpen(): boolean { return this.overlayState.terminalOpen; }
   set terminalOpen(value: boolean) { this.overlayState.terminalOpen = value; }
   openTerminal(): void { this.overlayState.openTerminal(); }

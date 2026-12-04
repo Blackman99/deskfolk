@@ -627,7 +627,7 @@ export class LocalApi extends ApiBase<PendingRequest> {
   }
 
   authFrame(): string {
-    return JSON.stringify({ type: "auth", token: this.endpoint.token, protocol: "sync-v1" });
+    return JSON.stringify({ type: "auth", token: this.endpoint.token, protocol: "sync-v1", binary_streams: true });
   }
 
   /** Ephemeral frames arrive as raw text here; the rule itself is shared with the remote link. */
@@ -647,17 +647,25 @@ export class LocalApi extends ApiBase<PendingRequest> {
     }
   }
 
+  /** Validates an already-parsed JSON object as a sync frame, avoiding a second `JSON.parse`. */
+  parseSyncFrameValue(value: unknown): SyncFrame | null {
+    const frame = value as Record<string, unknown> | null;
+    if (!frame || typeof frame !== "object" || typeof frame.event_instance_id !== "string" || !/^[0-9a-f]{32}$/.test(frame.event_instance_id)) return null;
+    if (frame.type === "event") {
+      const payload = frame.payload as Record<string, unknown> | undefined;
+      if (!Number.isSafeInteger(frame.seq) || (frame.seq as number) < 1 || !payload || typeof payload.event !== "string") return null;
+      if (payload.event === "turn.token" || payload.event === "turn.tool" || !validAttributionPayload(payload) || !validDelegationPayload(payload) || !validWorkQuestionPayload(payload)) return null;
+      return frame as unknown as SyncFrame;
+    }
+    if ((frame.type === "ready" || frame.type === "resnapshot") && Number.isSafeInteger(frame.watermark_seq) && (frame.watermark_seq as number) >= 0) {
+      return frame as unknown as SyncFrame;
+    }
+    return null;
+  }
+
   parseSyncFrame(raw: string): SyncFrame | null {
     try {
-      const frame = JSON.parse(raw);
-      if (!frame || typeof frame !== "object" || typeof frame.event_instance_id !== "string" || !/^[0-9a-f]{32}$/.test(frame.event_instance_id)) return null;
-      if (frame.type === "event") {
-        if (!Number.isSafeInteger(frame.seq) || frame.seq < 1 || !frame.payload || typeof frame.payload.event !== "string") return null;
-        if (frame.payload.event === "turn.token" || frame.payload.event === "turn.tool" || !validAttributionPayload(frame.payload) || !validDelegationPayload(frame.payload) || !validWorkQuestionPayload(frame.payload)) return null;
-        return frame;
-      }
-      if ((frame.type === "ready" || frame.type === "resnapshot") && Number.isSafeInteger(frame.watermark_seq) && frame.watermark_seq >= 0) return frame;
-      return null;
+      return this.parseSyncFrameValue(JSON.parse(raw));
     } catch {
       return null;
     }

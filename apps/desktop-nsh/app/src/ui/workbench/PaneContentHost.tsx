@@ -19,6 +19,7 @@ import { sanitizePreviewPath } from "../../m/session-url.ts";
 import { classifySession, isFileDropSession } from "../../m/sidebar/session-groups.ts";
 import type { WorkbenchTab } from "../../m/workbench/layout-types.ts";
 import { contentOfTab, contentsEqual, type PaneContent } from "../../m/workbench/pane-content.ts";
+import { deepEqual } from "../../m/deep-equal.ts";
 import { previewContext, type PreviewHandle } from "../../m/workbench/preview-context.ts";
 import { copy, runtime } from "../../runtime";
 import { RoutineCalendar } from "../calendar/RoutineCalendar";
@@ -87,7 +88,7 @@ export function PaneContentHost(props: {
       const c = content();
       return c?.kind === "preview" ? previewContext(c, snapshot().messages) : null;
     },
-    { equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b) },
+    { equals: (a, b) => deepEqual(a, b) },
   );
   const previewSessionId = () => {
     const c = content();

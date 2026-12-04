@@ -8,6 +8,7 @@
  * `content - size` at the newest, so the distance from the bottom is `content - size - offset`.
  */
 import type { ScrollEvent } from "nsh";
+import { deepEqual } from "../../m/deep-equal.ts";
 import { isDifferentDay, type TranscriptGroup } from "../../m/chat/chat-view.ts";
 import type { ReplyingEntry, TranscriptItem } from "../../m/chat/transcript.ts";
 import { STREAM_NEAR_BOTTOM_PX } from "../../m/chat/stream-scroll.ts";
@@ -103,7 +104,7 @@ function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
  * only when the objects differ; a different order of keys just makes the row anew.
  */
 function sameRecord(a: object, b: object): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  return deepEqual(a, b);
 }
 
 function sameEntries(a: readonly ReplyingEntry[] | undefined, b: readonly ReplyingEntry[] | undefined): boolean {

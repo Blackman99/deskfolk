@@ -16,7 +16,8 @@ export function parseStreamFrame(value: unknown): StreamFrame | null {
   if (frame.type !== "stream") return null;
   if (typeof frame.id !== "string" || !frame.id) return null;
   if (!Number.isSafeInteger(frame.offset) || (frame.offset as number) < 0) return null;
-  if (typeof frame.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data)) return null;
+  const hasRaw = frame.rawBytes instanceof Uint8Array;
+  if (!hasRaw && (typeof frame.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data))) return null;
   if (frame.skipped !== undefined && (!Number.isSafeInteger(frame.skipped) || (frame.skipped as number) < 0)) return null;
   if (frame.closed !== undefined && typeof frame.closed !== "boolean") return null;
   return frame as unknown as StreamFrame;

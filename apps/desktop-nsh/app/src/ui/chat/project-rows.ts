@@ -10,6 +10,7 @@
  * the top, kept only part of the way there and back. A reader scrolled up was moved towards the
  * newest line, often all the way down.
  */
+import { deepEqual } from "../../m/deep-equal.ts";
 import type { Message } from "@real-bot/protocol";
 import { isDifferentDay } from "../../m/chat/chat-view.ts";
 import type { ProjectRow } from "./project-chat-lines";
@@ -77,7 +78,7 @@ export function createProjectRowKeeper(): (rows: readonly ProjectRow[]) => Proje
   };
 }
 
-const sameMessage = (a: Message, b: Message) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const sameMessage = (a: Message, b: Message) => deepEqual(a, b);
 
 function sameRow(a: ProjectRow, b: ProjectRow): boolean {
   if (a.kind === "line" && b.kind === "line") return a.date === b.date && Boolean(a.fresh) === Boolean(b.fresh) && sameMessage(a.message, b.message);

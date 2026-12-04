@@ -25,6 +25,9 @@ export interface ChatActivityHost {
  * forwards every field and method here under the same names, and reaches back in through
  * {@link ChatActivityHost}.
  */
+/** Maximum finished turns whose shell command outputs stay cached in QuickJS memory (LRU). */
+export const MAX_KEPT_COMMAND_TURNS = 120;
+
 export class ChatActivity {
   constructor(private readonly host: ChatActivityHost) {}
 
@@ -69,7 +72,33 @@ export class ChatActivity {
   /** The commands a finished turn ran, as its reply's card shows them; empty until read. */
   commandsOf(turnId: string): CommandRow[] {
     void this.keptCommandsRevision;
-    return this.keptCommands.get(turnId) ?? [];
+    const rows = this.keptCommands.get(turnId);
+    if (rows !== undefined) {
+      // Touch LRU order without triggering a reactive write.
+      this.keptCommands.delete(turnId);
+      this.keptCommands.set(turnId, rows);
+      return rows;
+    }
+    return [];
+  }
+
+  /** Drops cached command outputs for evicted finished turns so QuickJS memory stays bounded. */
+  forgetTurns(turnIds: Iterable<string>): void {
+    let changed = false;
+    for (const id of turnIds) {
+      if (this.keptCommands.delete(id)) changed = true;
+      this.keptCommandsRead.delete(id);
+    }
+    if (changed) this.keptCommandsRevision += 1;
+  }
+
+  private trimKeptCommands(): void {
+    while (this.keptCommands.size > MAX_KEPT_COMMAND_TURNS) {
+      const oldest = this.keptCommands.keys().next().value;
+      if (oldest === undefined) break;
+      this.keptCommands.delete(oldest);
+      this.keptCommandsRead.delete(oldest);
+    }
   }
 
   /**
@@ -82,6 +111,7 @@ export class ChatActivity {
     this.keptCommandsRead.add(turnId);
     void api.turnCommands(turnId).then(
       (items) => {
+        this.keptCommands.delete(turnId);
         this.keptCommands.set(turnId, items.map((item) => ({
           id: `${turnId}:${item.id}`,
           turnId,
@@ -93,6 +123,7 @@ export class ChatActivity {
           durationMs: item.duration_ms,
           text: item.output ?? "",
         })));
+        this.trimKeptCommands();
         this.keptCommandsRevision += 1;
       },
       () => {},

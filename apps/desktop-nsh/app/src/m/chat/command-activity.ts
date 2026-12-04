@@ -74,7 +74,8 @@ export class CommandActivity {
   applyStream(frame: StreamFrame): void {
     const existing = this.rows.get(frame.id);
     if (!existing) return;
-    const taken = accept(existing.cursor, frame.offset, decodeBase64(frame.data));
+    const raw = frame.rawBytes ?? decodeBase64(frame.data);
+    const taken = accept(existing.cursor, frame.offset, raw);
     if (!taken) return;
     const text = existing.text + this.decoder.decode(taken.bytes, { stream: true });
     this.rows.set(frame.id, {
