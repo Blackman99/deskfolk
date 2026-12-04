@@ -53,11 +53,21 @@ export default function InterfaceStory() {
     bots: () => runtime.snapshot.bots,
     t: () => copy(),
   });
-  const edit = (patch: InterfacePatch) => () => void runtime.client?.patchInterface({ patch, reason: "interface story" });
+  // Serialize mutations so back-to-back presses (e.g. reset when already at defaults, followed
+  // immediately by apply-*) never hit local-api's 409 request_pending guard.
+  let editChain: Promise<void> = Promise.resolve();
+  const edit = (patch: InterfacePatch) => () => {
+    editChain = editChain
+      .catch(() => {})
+      .then(async () => {
+        await runtime.client?.patchInterface({ patch, reason: "interface story" });
+      });
+  };
   const line = (id: string, text: () => string) => <Text testID={id} class="text-[12px] text-ink">{text()}</Text>;
   /** What the daemon holds from this window's reports (ADR 0117), read on demand. */
   const reports = signal("");
   const readReports = async () => {
+    await editChain.catch(() => {});
     reports.set("");
     const state = await runtime.client?.getInterface();
     reports.set(JSON.stringify((state?.reports ?? []).map((report) => [report.surface, report.applied, report.bad_tokens])));

@@ -69,11 +69,21 @@ export default function SettingsRemoteUi() {
   const linux = signal(false);
 
   // The interface profile through the runtime, for tests to seed and read back (the daemon keeps one per run).
+  // Serialize seed mutations so back-to-back test presses (e.g. seed-reset + seed-style) never
+  // collide with local-api's 409 request_pending guard, and readProfile observes completed writes.
   const profileText = signal("");
-  const edit = (patch: Record<string, unknown>) => async () => {
-    await runtime.client?.patchInterface({ patch: patch as never });
+  let editChain: Promise<void> = Promise.resolve();
+  const edit = (patch: Record<string, unknown>) => () => {
+    const next = editChain
+      .catch(() => {})
+      .then(async () => {
+        await runtime.client?.patchInterface({ patch: patch as never });
+      });
+    editChain = next.catch(() => {});
+    return next;
   };
   const readProfile = async () => {
+    await editChain;
     profileText.set("");
     const state = await runtime.client?.getInterface();
     if (!state) return;
