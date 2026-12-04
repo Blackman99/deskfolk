@@ -7,7 +7,7 @@
  * the focus (as the model ladder's grips do).
  */
 import { Text, View, effect, keymap, signal, untracked, type ViewRef } from "nsh";
-import { DatePicker } from "nsh/base";
+import { DatePicker } from "../DatePicker";
 import type { MessengerApi } from "../../m/messenger-api.ts";
 import type { SpendCopy } from "../../m/spend/spend-copy.ts";
 import type { SpendLedger } from "../../m/spend/spend-ledger.svelte.ts";
@@ -25,6 +25,7 @@ const SECTIONS = ["overview", "details"] as const;
 
 export function SpendHeader(props: {
   copy: SpendCopy;
+  locale?: "zh" | "en";
   ledger: SpendLedger;
   api: MessengerApi | null;
   section: "overview" | "details";
@@ -60,6 +61,7 @@ export function SpendHeader(props: {
     return () => off.forEach((fn) => fn());
   });
   const copy = () => props.copy;
+  const locale = () => props.locale ?? (props.copy.from === "From" ? "en" : "zh");
 
   function rangeMessage(issue: SpendRangeIssue): string {
     if (issue === "blank") return copy().rangeBlank;
@@ -73,23 +75,17 @@ export function SpendHeader(props: {
       <View class={`min-w-0 flex-1 gap-1 ${narrow() ? "" : "flex-row items-center gap-2"}`}>
         <Text class="text-[12px] font-medium text-ink-muted shrink-0">{label}</Text>
         <DatePicker
+          class={narrow() ? "w-full" : "flex-1 min-w-0"}
+          testID={testID}
           value={value()}
-          accessibilityLabel={label}
-          itemClass="cursor-pointer select-none"
-          onChange={(e) => {
-            props.ledger.view[which] = typeof e.value === "string" ? e.value.slice(0, 10) : "";
+          placeholder={copy().dash}
+          locale={locale()}
+          ariaLabel={label}
+          error={Boolean(props.ledger.rangeIssue)}
+          tall={narrow()}
+          onChange={(next) => {
+            props.ledger.view[which] = next;
           }}
-          trigger={
-            <View
-              testID={testID}
-              role="button"
-              accessibilityLabel={label}
-              class={`cursor-pointer select-none flex-row items-center gap-2 w-full px-[10px] border rounded-(--radius-sm) bg-input-bg hover:border-line-hover ${narrow() ? "h-[40px]" : "h-[38px]"} ${props.ledger.rangeIssue ? "border-danger" : "border-line"}`}
-            >
-              <SpendIcon name="calendar" size={12} />
-              <Text class="flex-1 text-[12px] text-ink">{value() ?? copy().dash}</Text>
-            </View>
-          }
         />
       </View>
     );

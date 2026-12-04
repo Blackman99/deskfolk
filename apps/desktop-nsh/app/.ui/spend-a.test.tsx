@@ -96,6 +96,40 @@ test("the period picker changes the range; a custom range with its ends reversed
   expect(app.texts().some((t) => t.includes("开始日期"))).toBe(true);
 });
 
+test("custom range date pickers open a localized calendar and update the selected dates", async () => {
+  const app = await open();
+  await app.press("id:spend-period");
+  await app.press("text:自定义");
+  await app.waitFor("id:spend-custom-dates");
+  expect(state(app).range).toBe("custom");
+  expect(state(app).from).toBe("2026-10-10");
+  expect(state(app).to).toBe("2026-10-10");
+
+  // Open the start date picker: shows Chinese month/year toggles and weekday headers, not raw 0..6.
+  await app.press("id:spend-from");
+  await app.waitFor("text:10月");
+  const texts = app.texts();
+  const calStart = texts.indexOf("10月");
+  expect(texts.slice(calStart, calStart + 9)).toEqual(["10月", "2026年", "一", "二", "三", "四", "五", "六", "日"]);
+
+  // Pick a day from the calendar; it updates `from` and closes the popup.
+  await app.press("label:2026-10-05");
+  await app.waitUntil(() => state(app).from === "2026-10-05");
+  await app.waitFor("text:10月", { state: "gone" });
+
+  // Open the end date picker, navigate to September via the month view, and pick a day before `from`.
+  await app.press("id:spend-to");
+  await app.waitFor("text:10月");
+  await app.press("text:10月");
+  await app.waitFor("text:9月");
+  await app.press("text:9月");
+  await app.waitFor("label:2026-09-20");
+  await app.press("label:2026-09-20");
+  await app.waitUntil(() => state(app).to === "2026-09-20");
+  await app.waitFor("id:spend-range-error");
+  expect(app.texts().some((t) => t.includes("开始日期"))).toBe(true);
+});
+
 test("pointing at or pressing a bar reads the day out; money has two plots on one scale", async () => {
   const app = await open();
   // Seven days, one bar each, nothing read out yet.

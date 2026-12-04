@@ -212,6 +212,7 @@ export default function SpendA() {
     <View class="flex-1 bg-sidebar-bg">
       <SpendHeader
         copy={copy()}
+        locale={locale()}
         ledger={ledger}
         api={api}
         section={section()}

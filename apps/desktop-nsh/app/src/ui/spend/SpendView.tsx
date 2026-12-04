@@ -109,7 +109,7 @@ export function SpendView(props: {
 
   return (
     <View testID="spend-view" role="region" accessibilityLabel={copy().title} class={`flex-1 min-w-0 min-h-0 overflow-hidden ${glassCard() ? "" : "bg-sidebar-bg"}`} onLayout={(e) => width.set(e.bounds.size.width)}>
-      <SpendHeader copy={copy()} ledger={ledger} api={props.api} section={section()} switchSection={switchSection} onClose={props.onClose} backLabel={props.backLabel} narrow={narrow()} />
+      <SpendHeader copy={copy()} locale={locale()} ledger={ledger} api={props.api} section={section()} switchSection={switchSection} onClose={props.onClose} backLabel={props.backLabel} narrow={narrow()} />
 
       <Scroll
         testID="spend-scroll"
