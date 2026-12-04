@@ -39,8 +39,8 @@ impl WebBrowser {
             NSView::alloc(mtm),
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 100.0)),
         );
-        let (web, config) = match pool::take_or_build(false) {
-            Some(built) => {
+        let (web, config, loaded_src) = match pool::take_or_build(false) {
+            Some((built, preloaded_url)) => {
                 unsafe {
                     let content: Retained<AnyObject> = msg_send![&built.config, userContentController];
                     let _: () = msg_send![
@@ -52,9 +52,13 @@ impl WebBrowser {
                     let _: () = msg_send![&built.web, setUIDelegate: &*delegate];
                 }
                 delegate.attach_kvo(&built.web);
-                (Some(built.web), Some(built.config))
+                if preloaded_url.is_some() {
+                    delegate.mark_real_load();
+                    delegate.emit_state(&built.web);
+                }
+                (Some(built.web), Some(built.config), preloaded_url)
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         Self {
             web,
@@ -62,7 +66,7 @@ impl WebBrowser {
             fallback,
             delegate,
             context,
-            loaded_src: None,
+            loaded_src,
             active: true,
             dark: false,
             zoom: 1.0,

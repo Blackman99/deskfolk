@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use block2::Block;
 use nsh_platform_macos::ComponentContext;
@@ -51,6 +52,7 @@ pub struct DelegateIvars {
     context: ComponentContext,
     has_real_load: Cell<bool>,
     last_state: RefCell<Option<StateSnapshot>>,
+    last_progress_emit: Cell<Option<Instant>>,
     downloads: RefCell<HashMap<usize, DownloadEntry>>,
 }
 
@@ -89,6 +91,9 @@ define_class!(
             match parsed["type"].as_str() {
                 Some("hover") => {
                     let url = parsed["url"].as_str().unwrap_or_default();
+                    if is_http_url(url) {
+                        crate::pool::preconnect(url);
+                    }
                     self.ivars().context.emit("hover", json!({ "url": url }));
                 }
                 Some("favicon") => {
@@ -137,8 +142,9 @@ define_class!(
                 (has_target, main_frame, url_str, nav_type, mods, button, wants_dl)
             };
 
-            // target="_blank" or window.open() → open in a new workbench web tab.
+            // target="_blank" or window.open() → start loading immediately & open a new web tab.
             if !has_target && is_http_url(&url_str) {
+                crate::pool::start_preload(&url_str);
                 self.ivars()
                     .context
                     .emit("newTab", json!({ "url": url_str, "background": false }));
@@ -151,9 +157,13 @@ define_class!(
             let cmd = mods.contains(NSEventModifierFlags::Command);
             let shift = mods.contains(NSEventModifierFlags::Shift);
             if nav_type == 0 && (cmd || button == 2) && is_http_url(&url_str) {
+                let background = !shift;
+                if !background {
+                    crate::pool::start_preload(&url_str);
+                }
                 self.ivars()
                     .context
-                    .emit("newTab", json!({ "url": url_str, "background": !shift }));
+                    .emit("newTab", json!({ "url": url_str, "background": background }));
                 decide.call((0,));
                 return;
             }
@@ -262,6 +272,7 @@ define_class!(
                     .unwrap_or_default()
             };
             if is_http_url(&url_str) {
+                crate::pool::start_preload(&url_str);
                 self.ivars()
                     .context
                     .emit("newTab", json!({ "url": url_str, "background": false }));
@@ -435,6 +446,7 @@ impl WebDelegate {
             context,
             has_real_load: Cell::new(false),
             last_state: RefCell::new(None),
+            last_progress_emit: Cell::new(None),
             downloads: RefCell::new(HashMap::new()),
         });
         unsafe { msg_send![super(this), init] }
@@ -545,10 +557,30 @@ impl WebDelegate {
         };
         {
             let mut last = self.ivars().last_state.borrow_mut();
-            if last.as_ref() == Some(&next) {
-                return;
+            if let Some(prev) = last.as_ref() {
+                if prev == &next {
+                    return;
+                }
+                let only_progress = prev.url == next.url
+                    && prev.title == next.title
+                    && prev.loading == next.loading
+                    && prev.can_go_back == next.can_go_back
+                    && prev.can_go_forward == next.can_go_forward
+                    && prev.secure == next.secure;
+                if only_progress && next.progress_pct < 100 {
+                    let delta = next.progress_pct.abs_diff(prev.progress_pct);
+                    let too_soon = self
+                        .ivars()
+                        .last_progress_emit
+                        .get()
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(80));
+                    if delta < 8 && too_soon {
+                        return;
+                    }
+                }
             }
             *last = Some(next);
+            self.ivars().last_progress_emit.set(Some(Instant::now()));
         }
         self.ivars().context.emit(
             "state",

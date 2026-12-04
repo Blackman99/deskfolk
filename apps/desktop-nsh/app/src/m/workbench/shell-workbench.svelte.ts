@@ -52,7 +52,7 @@ import { endedTerminalsClosed } from "./terminal-tabs.ts";
 import { clampFrame, frameForOpen, stepPastFloats } from "./float-frame.ts";
 import { loadFloatFrames, openKindOf, rememberFloatFrame } from "./open-placement.ts";
 import { webUrlLabel } from "./external-link-open.ts";
-import { clearWebTabMeta } from "./web-tab-meta.svelte.ts";
+import { clearWebTabMeta, webTabMetaOf } from "./web-tab-meta.svelte.ts";
 import { openPlacements } from "./open-placement-store.svelte.ts";
 import type { PreviewHandle } from "./preview-context.ts";
 import type { IncomingTab } from "./tab-drag.ts";
@@ -334,7 +334,7 @@ export class ShellWorkbench {
         if (content.projectDir) return t.pane.projectFolderOf(projectDirLabel(content.projectDir));
         return content.sessionId ? t.pane.artifactsOf(this.sessionName(content.sessionId)) : t.pane.title;
       case "web":
-        return content.title?.trim() || webUrlLabel(content.url) || t.pane.newWeb;
+        return webTabMetaOf(tab.id)?.title?.trim() || content.title?.trim() || webUrlLabel(content.url) || t.pane.newWeb;
     }
   };
 

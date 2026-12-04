@@ -32,6 +32,7 @@ import { nativeWeb } from "../../launch";
 import { showToast } from "../../m/toast.svelte.ts";
 import {
   formatWebZoom,
+  resolveWebAddressInput,
   resolveWebOmniboxInput,
   webUrlLabel,
   webViewUserAgent,
@@ -43,6 +44,7 @@ import { Button } from "../Button";
 import { Icon } from "../Icon";
 import { IconButton } from "../IconButton";
 import { onGlassCard } from "../glass";
+import { preconnectWebUrl } from "../open-web-link";
 import { WebFindBar, type WebFindBarHandle } from "./WebFindBar";
 import { LeafTabContext } from "./WorkbenchLeaf";
 
@@ -67,6 +69,7 @@ export function WebPane(props: {
   let findHandle: WebFindBarHandle | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let progressFadeTimer: ReturnType<typeof setTimeout> | null = null;
+  let preconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let lastReportedUrl = props.url;
   let lastReportedTitle: string | null = props.title ?? null;
 
@@ -101,6 +104,7 @@ export function WebPane(props: {
   cleanup(() => {
     if (copyTimer) clearTimeout(copyTimer);
     if (progressFadeTimer) clearTimeout(progressFadeTimer);
+    if (preconnectTimer) clearTimeout(preconnectTimer);
   });
 
   if (!useNative) {
@@ -114,7 +118,7 @@ export function WebPane(props: {
     if (props.tabId) setWebTabMeta(props.tabId, { loading: loading() });
   });
 
-  // If the tab is retargeted externally to a different URL, load that URL.
+  // If the tab is retargeted externally to a different URL, load that URL (once via `src` prop).
   effect(() => {
     const incoming = props.url;
     if (incoming && incoming !== lastReportedUrl) {
@@ -126,7 +130,6 @@ export function WebPane(props: {
         if (!addressFocused()) addressDraft.set(incoming);
         startProgress();
         errorMessage.set(null);
-        nativeRef?.command("load", { url: incoming });
       });
     }
   });
@@ -152,14 +155,17 @@ export function WebPane(props: {
     }, 240);
   }
 
-  function reportNav(nextUrl: string, nextTitle: string | null): void {
+  function reportNav(nextUrl: string, nextTitle: string | null, persistTitle: boolean): void {
     const urlChanged = nextUrl !== currentUrl();
     currentUrl.set(nextUrl);
     if (urlChanged && !addressFocused()) addressDraft.set(nextUrl);
-    if (nextUrl !== lastReportedUrl || nextTitle !== lastReportedTitle) {
+    if (props.tabId && nextTitle) setWebTabMeta(props.tabId, { title: nextTitle });
+    const needPersistUrl = nextUrl !== lastReportedUrl;
+    const needPersistTitle = persistTitle && nextTitle !== lastReportedTitle;
+    if (needPersistUrl || needPersistTitle) {
       lastReportedUrl = nextUrl;
-      lastReportedTitle = nextTitle;
-      props.onNavigate?.({ url: nextUrl, title: nextTitle });
+      if (persistTitle || needPersistUrl) lastReportedTitle = nextTitle;
+      props.onNavigate?.({ url: nextUrl, title: lastReportedTitle });
     }
   }
 
@@ -179,13 +185,18 @@ export function WebPane(props: {
       finishProgress();
     }
     const nextUrl = e.url?.trim();
+    const nextTitle = e.title?.trim() || null;
     if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
       errorMessage.set(null);
-      const nextTitle = e.title?.trim() || null;
-      reportNav(nextUrl, nextTitle);
-    } else if (e.title?.trim() && e.title.trim() !== lastReportedTitle) {
-      lastReportedTitle = e.title.trim();
-      props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
+      // Persist title to workbench layout once loading finishes (live tab title updates immediately
+      // via `webTabMeta` without triggering mid-load layout/localStorage writes).
+      reportNav(nextUrl, nextTitle, !e.loading);
+    } else if (nextTitle) {
+      if (props.tabId) setWebTabMeta(props.tabId, { title: nextTitle });
+      if (!e.loading && nextTitle !== lastReportedTitle) {
+        lastReportedTitle = nextTitle;
+        props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
+      }
     }
   }
 
@@ -195,13 +206,16 @@ export function WebPane(props: {
     canGoBack.set(e.canGoBack);
     canGoForward.set(e.canGoForward);
     const nextUrl = e.url?.trim();
+    const nextTitle = e.title?.trim() || null;
     if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
       secure.set(nextUrl.startsWith("https://"));
-      const nextTitle = e.title?.trim() || null;
-      reportNav(nextUrl, nextTitle);
-    } else if (e.title?.trim() && e.title.trim() !== lastReportedTitle) {
-      lastReportedTitle = e.title.trim();
-      props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
+      reportNav(nextUrl, nextTitle, !e.loading);
+    } else if (nextTitle) {
+      if (props.tabId) setWebTabMeta(props.tabId, { title: nextTitle });
+      if (!e.loading && nextTitle !== lastReportedTitle) {
+        lastReportedTitle = nextTitle;
+        props.onNavigate?.({ url: currentUrl(), title: lastReportedTitle });
+      }
     }
   }
 
@@ -238,11 +252,12 @@ export function WebPane(props: {
     currentUrl.set(target);
     addressDraft.set(target);
     secure.set(target.startsWith("https://"));
-    if (props.tabId) setWebTabMeta(props.tabId, { favicon: null });
+    if (props.tabId) setWebTabMeta(props.tabId, { favicon: null, title: null });
     startProgress();
     if (useNative) {
-      if (loadedSrc()) {
-        loadedSrc.set(target);
+      // Never fire both `loadedSrc.set(target)` and `command("load")` for a new URL — doing both
+      // cancels the first request mid-TLS and restarts navigation from scratch.
+      if (target === loadedSrc()) {
         nativeRef?.command("load", { url: target });
       } else {
         loadedSrc.set(target);
@@ -465,7 +480,18 @@ export function WebPane(props: {
               }}
               testID="web-pane-address"
               value={addressDraft()}
-              onChange={(e) => addressDraft.set(e.value)}
+              onChange={(e) => {
+                const v = e.value;
+                addressDraft.set(v);
+                if (useNative) {
+                  if (preconnectTimer) clearTimeout(preconnectTimer);
+                  preconnectTimer = setTimeout(() => {
+                    preconnectTimer = null;
+                    const candidate = resolveWebAddressInput(v);
+                    if (candidate) preconnectWebUrl(candidate);
+                  }, 150);
+                }
+              }}
               onFocus={() => addressFocused.set(true)}
               onBlur={() => addressFocused.set(false)}
               onSubmit={submitAddress}

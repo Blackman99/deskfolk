@@ -59,6 +59,23 @@ pub fn install(host: &HostChannel, window_id: u32, identity: &Identity) {
         call.resolve(json!({ "id": window_id, "notifications": crate::notify::available() }));
     });
 
+    // Speculative WebKit preconnect (on link hover / omnibox typing) and early preload (on link
+    // click, in parallel with JS workbench tab creation) so pages open at Chrome speed.
+    host.handle("shell.web.preconnect", |call: HostCall| {
+        let url = call.data()["url"].as_str().map(str::to_owned);
+        call.resolve(Value::Null);
+        if let Some(url) = url {
+            on_main(move |mtm| deskfolk_native_web::preconnect(mtm, &url));
+        }
+    });
+    host.handle("shell.web.startLoad", |call: HostCall| {
+        let url = call.data()["url"].as_str().map(str::to_owned);
+        call.resolve(Value::Null);
+        if let Some(url) = url {
+            on_main(move |mtm| deskfolk_native_web::start_preload(mtm, &url));
+        }
+    });
+
     // The messenger's shell commands (`app/src/platform/shell-bridge.ts`).
     host.handle("shell.pick_workspace_folder", |call: HostCall| {
         on_main(move |mtm| crate::system::pick_folder(mtm, call));

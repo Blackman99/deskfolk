@@ -34,3 +34,13 @@ pub fn register(app_view: &nsh_platform_macos::AppView, mtm: objc2::MainThreadMa
 pub fn warm_up(mtm: objc2::MainThreadMarker) {
     pool::schedule_warm_up(mtm);
 }
+
+#[cfg(target_os = "macos")]
+pub fn preconnect(_mtm: objc2::MainThreadMarker, url: &str) {
+    pool::preconnect(url);
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_preload(_mtm: objc2::MainThreadMarker, url: &str) {
+    pool::start_preload(url);
+}

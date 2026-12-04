@@ -59,6 +59,9 @@ opt-level = 3
 [profile.dev.package.deskfolk-app-pdf]
 opt-level = 3
 
+[profile.dev.package.deskfolk-native-web]
+opt-level = 3
+
 # And Ghostty's terminal (the `ghostty` feature; `libghostty-vt-sys` builds it with Zig): its build
 # script picks Zig's Debug mode whenever the package carries debug info, and a Debug Ghostty is many
 # times slower.

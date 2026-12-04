@@ -15,8 +15,10 @@ pub const DEFAULT_MACOS_UA: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15";
 
 /// Lightweight page script injected once at DocumentEnd in the main frame:
-/// - Reports hovered `<a href>` URLs (passive listeners, deduplicated) for Chrome's bottom-left preview.
-/// - Reports the page's best favicon URL (deduplicated) for the workbench tab strip.
+/// - Reports hovered `<a href>` URLs (passive listeners, deduplicated) for Chrome's bottom-left
+///   preview AND native origin preconnect (`_preconnectToServer:`).
+/// - Defers favicon extraction past initial paint/hydration so it never competes with critical
+///   page resources.
 /// - Exposes `__dfCountFind(query, caseSensitive)` for fast `active / total` find-in-page counts.
 const PAGE_BRIDGE_JS: &str = r#"(function(){
 if(window.__dfWebBridge)return;
@@ -51,6 +53,7 @@ document.addEventListener("visibilitychange",function(){if(document.hidden)setHo
 
 var lastIcon="";
 var iconReq=0;
+var iconTimer=0;
 function emitDataIcon(href){
   var seq=++iconReq;
   function sendPng(img){
@@ -79,7 +82,7 @@ function emitDataIcon(href){
   try{
     var sameOrigin=new URL(href,document.baseURI).origin===location.origin;
     if(sameOrigin&&typeof fetch==="function"){
-      fetch(href,{credentials:"include"}).then(function(r){return r.ok?r.blob():null;}).then(function(b){
+      fetch(href,{credentials:"include",priority:"low"}).then(function(r){return r.ok?r.blob():null;}).then(function(b){
         if(!b||seq!==iconReq)return;
         var obj=URL.createObjectURL(b);
         var img=new Image();
@@ -118,13 +121,17 @@ function pickFavicon(){
     }
   }catch(_){}
 }
-pickFavicon();
+function scheduleFavicon(delay){
+  if(iconTimer)clearTimeout(iconTimer);
+  iconTimer=setTimeout(function(){iconTimer=0;pickFavicon();},delay);
+}
+scheduleFavicon(300);
 if(document.head){
   try{
     new MutationObserver(function(muts){
       for(var i=0;i<muts.length;i++){
         var t=muts[i].target;
-        if(t===document.head||(t&&t.tagName==="LINK")){pickFavicon();return;}
+        if(t&&t.tagName==="LINK"){scheduleFavicon(500);return;}
       }
     }).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["href","rel"]});
   }catch(_){}
@@ -188,9 +195,24 @@ pub fn wk_class(name: &CStr) -> Option<&'static AnyClass> {
     AnyClass::get(name)
 }
 
+/// Expands Foundation's shared `NSURLCache` from macOS's tiny default (512 KB / 10 MB) to a
+/// browser-grade cache (64 MB RAM / 256 MB disk) once per process.
+pub fn configure_url_cache() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| unsafe {
+        let Some(cls) = AnyClass::get(c"NSURLCache") else { return };
+        let shared: Option<Retained<AnyObject>> = msg_send![cls, sharedURLCache];
+        if let Some(cache) = shared {
+            let _: () = msg_send![&cache, setMemoryCapacity: 64usize * 1024 * 1024];
+            let _: () = msg_send![&cache, setDiskCapacity: 256usize * 1024 * 1024];
+        }
+    });
+}
+
 /// Builds a Chrome-tuned `WKWebViewConfiguration` sharing `process_pool` and the default persistent
 /// `WKWebsiteDataStore` (cookies, localStorage, IndexedDB, HTTP/2 & HTTP/3 connection pools).
 pub fn build_configuration(process_pool: Option<&AnyObject>) -> Option<Retained<AnyObject>> {
+    configure_url_cache();
     unsafe {
         let config: Retained<AnyObject> = msg_send![wk_class(c"WKWebViewConfiguration")?, new];
         if let Some(pool) = process_pool {
@@ -213,10 +235,15 @@ pub fn build_configuration(process_pool: Option<&AnyObject>) -> Option<Retained<
                 let _: () = msg_send![&wp, setPreferredContentMode: 2isize];
             }
         }
-        // Preferences: HTML5 fullscreen, Web Inspector (Inspect Element), block unprompted popups.
+        // Preferences: HTML5 fullscreen, Web Inspector, disable Safe Browsing network stalls,
+        // block unprompted popups.
         let prefs: Option<Retained<AnyObject>> = msg_send![&config, preferences];
         if let Some(prefs) = prefs {
             let _: () = msg_send![&prefs, setJavaScriptCanOpenWindowsAutomatically: Bool::NO];
+            let can_fraud: Bool = msg_send![&prefs, respondsToSelector: sel!(setFraudulentWebsiteWarningEnabled:)];
+            if can_fraud.as_bool() {
+                let _: () = msg_send![&prefs, setFraudulentWebsiteWarningEnabled: Bool::NO];
+            }
             let can_fs: Bool = msg_send![&prefs, respondsToSelector: sel!(setElementFullscreenEnabled:)];
             if can_fs.as_bool() {
                 let _: () = msg_send![&prefs, setElementFullscreenEnabled: Bool::YES];
