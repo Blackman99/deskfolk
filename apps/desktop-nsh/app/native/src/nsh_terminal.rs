@@ -14,6 +14,8 @@
 //! below it and leaves the ground to its parent (so a docked pane's glass card or a custom
 //! `--pane` shows through).
 
+use std::cell::{Cell, RefCell};
+
 use nsh_base::{
     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalLine,
     TerminalModes, TerminalSize, TerminalStyle,
@@ -21,6 +23,8 @@ use nsh_base::{
 use nsh_core::{element::Tokens, prelude::*};
 
 use crate::palette::{Palette, Rgb};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::shm_terminal::ShmTerminalReader;
 
 /// `E` as the runtime's terminals show it: its replies to the program dropped (the title and the
 /// bell kept), its lines in the app's palette for the appearance `dark` holds.
@@ -126,6 +130,10 @@ impl<E: TerminalEmulator> TerminalEmulator for RuntimeEmulator<E> {
         self.inner.cursor()
     }
 
+    fn cursor_position(&self) -> TerminalCursor {
+        self.inner.cursor_position()
+    }
+
     fn take_events(&mut self) -> Vec<TerminalEmulatorEvent> {
         without_replies(self.inner.take_events())
     }
@@ -135,11 +143,173 @@ impl<E: TerminalEmulator> TerminalEmulator for RuntimeEmulator<E> {
     }
 }
 
+/// Lazily-backed terminal emulator: on desktop, reads straight from the daemon's shared-memory
+/// grid when `shm_path` is provided (allocating no local VT engine at all), and falls back to
+/// constructing `E` on the first non-empty `feed` otherwise (remote, web, or older daemon).
+struct HybridEmulator<E> {
+    #[cfg(not(target_arch = "wasm32"))]
+    shm_path: Memo<Option<SharedString>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    shm: RefCell<Option<ShmTerminalReader>>,
+    fallback: RefCell<Option<E>>,
+    size: Cell<TerminalSize>,
+    scrollback: usize,
+    make_fallback: fn(TerminalSize, usize) -> E,
+}
+
+impl<E: TerminalEmulator> HybridEmulator<E> {
+    fn new(
+        size: TerminalSize,
+        scrollback: usize,
+        #[cfg(not(target_arch = "wasm32"))] shm_path: Memo<Option<SharedString>>,
+        make_fallback: fn(TerminalSize, usize) -> E,
+    ) -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            shm_path,
+            #[cfg(not(target_arch = "wasm32"))]
+            shm: RefCell::new(None),
+            fallback: RefCell::new(None),
+            size: Cell::new(size),
+            scrollback,
+            make_fallback,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ensure_shm(&self, reactive: bool) -> bool {
+        let want = if reactive { self.shm_path.get() } else { self.shm_path.get_untracked() };
+        let Some(path) = want.filter(|p| !p.is_empty()) else {
+            self.shm.borrow_mut().take();
+            return false;
+        };
+        let mut slot = self.shm.borrow_mut();
+        if let Some(existing) = slot.as_ref()
+            && existing.path() == path.as_ref()
+        {
+            return true;
+        }
+        match ShmTerminalReader::open(path.as_ref()) {
+            Some(reader) => {
+                *slot = Some(reader);
+                // Release any fallback emulator if we switched onto shared memory.
+                self.fallback.borrow_mut().take();
+                true
+            }
+            None => {
+                *slot = None;
+                false
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn ensure_shm(&self, _reactive: bool) -> bool {
+        false
+    }
+}
+
+impl<E: TerminalEmulator> TerminalEmulator for HybridEmulator<E> {
+    fn feed(&mut self, bytes: &[u8]) {
+        if self.ensure_shm(false) || bytes.is_empty() {
+            return;
+        }
+        let mut fb = self.fallback.borrow_mut();
+        let emu = fb.get_or_insert_with(|| (self.make_fallback)(self.size.get(), self.scrollback));
+        emu.feed(bytes);
+    }
+
+    fn resize(&mut self, size: TerminalSize) {
+        self.size.set(size);
+        if let Some(emu) = self.fallback.borrow_mut().as_mut() {
+            emu.resize(size);
+        }
+    }
+
+    fn line_count(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ensure_shm(true)
+            && let Some(reader) = self.shm.borrow_mut().as_mut()
+        {
+            return reader.line_count(self.size.get().rows as usize);
+        }
+        if let Some(emu) = self.fallback.borrow().as_ref() {
+            emu.line_count()
+        } else {
+            self.size.get().rows as usize
+        }
+    }
+
+    fn line(&self, index: usize) -> TerminalLine {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ensure_shm(true)
+            && let Some(reader) = self.shm.borrow_mut().as_mut()
+        {
+            return reader.line(index);
+        }
+        if let Some(emu) = self.fallback.borrow().as_ref() {
+            emu.line(index)
+        } else {
+            TerminalLine::default()
+        }
+    }
+
+    fn cursor(&self) -> Option<TerminalCursor> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ensure_shm(true)
+            && let Some(reader) = self.shm.borrow_mut().as_mut()
+        {
+            return reader.cursor();
+        }
+        self.fallback.borrow().as_ref().and_then(|emu| emu.cursor())
+    }
+
+    fn cursor_position(&self) -> TerminalCursor {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ensure_shm(true)
+            && let Some(reader) = self.shm.borrow_mut().as_mut()
+        {
+            return reader.cursor_position();
+        }
+        self.fallback
+            .borrow()
+            .as_ref()
+            .map_or_else(TerminalCursor::default, |emu| emu.cursor_position())
+    }
+
+    fn take_events(&mut self) -> Vec<TerminalEmulatorEvent> {
+        if self.ensure_shm(false) {
+            return Vec::new();
+        }
+        self.fallback
+            .borrow_mut()
+            .as_mut()
+            .map_or_else(Vec::new, |emu| emu.take_events())
+    }
+
+    fn modes(&self) -> TerminalModes {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ensure_shm(false)
+            && let Some(reader) = self.shm.borrow_mut().as_mut()
+        {
+            return reader.modes();
+        }
+        self.fallback
+            .borrow()
+            .as_ref()
+            .map_or_else(TerminalModes::default, |emu| emu.modes())
+    }
+}
+
 /// The props of [`RuntimeTerminals`].
 #[derive(Clone, PartialEq, Props)]
 pub struct RuntimeTerminalsProps {
     /// Shown on the dark ground: the palette's dark colours.
     pub dark: Prop<bool>,
+    /// Optional shared-memory grid path published by the local daemon (`libdeskfolk_vt_shm`).
+    /// When set on desktop, `Terminal` renders directly from shared pages with no local VT engine.
+    #[prop(default)]
+    pub shm_path: Prop<Option<SharedString>>,
     /// The terminals (and whatever holds them).
     pub children: Prop<Children>,
 }
@@ -156,14 +326,20 @@ fn emulator(size: TerminalSize, scrollback: usize) -> nsh_base::VtEmulator {
     nsh_base::VtEmulator::new(size, scrollback)
 }
 
-/// Gives the `Terminal`s below it the runtime's emulator ([`RuntimeEmulator`] over Ghostty's or
-/// `VtEmulator`); fills its parent and leaves the ground to it (solid `bg-pane`, custom `--pane`,
-/// or a docked card's frosted/clear glass).
+/// Gives the `Terminal`s below it the runtime's emulator ([`RuntimeEmulator`] over shared memory
+/// when `shmPath` is set, else Ghostty's or `VtEmulator`); fills its parent and leaves the ground
+/// to it (solid `bg-pane`, custom `--pane`, or a docked card's frosted/clear glass).
 #[component]
 pub fn RuntimeTerminals(props: RuntimeTerminalsProps, _cx: Scope<NoEvent>) -> impl IntoElement {
     let dark = computed(move || props.dark.get());
+    #[cfg(not(target_arch = "wasm32"))]
+    let shm_path = computed(move || props.shm_path.get());
     provide_context(TerminalEmulatorFactory::new(move |size, scrollback| {
-        Box::new(RuntimeEmulator::new(emulator(size, scrollback), dark))
+        #[cfg(not(target_arch = "wasm32"))]
+        let hybrid = HybridEmulator::new(size, scrollback, shm_path, emulator);
+        #[cfg(target_arch = "wasm32")]
+        let hybrid = HybridEmulator::new(size, scrollback, emulator);
+        Box::new(RuntimeEmulator::new(hybrid, dark))
     }));
     view().flex_1().min_h(px(0.0)).child(props.children)
 }

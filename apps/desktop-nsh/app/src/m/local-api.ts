@@ -12,6 +12,7 @@ import type {
   SessionSnapshot,
   SyncFrame,
   StreamFrame,
+  TerminalScreenSnapshot,
   ToolFrame,
   Bot,
   ErrorBody,
@@ -466,6 +467,12 @@ export class LocalApi extends ApiBase<PendingRequest> {
 
   async hostTree(_path = ""): Promise<WorkspaceTreePage & { parent?: string | null }> {
     throw new ApiError(404, "not_found", "host browse is remote-only");
+  }
+
+  /** Local-only override: allows `mode=shm` so desktop panes skip ANSI serialization when mapping shared memory. */
+  override async terminalScreen(id: string, options?: { mode?: "shm" }): Promise<TerminalScreenSnapshot> {
+    const query = options?.mode === "shm" ? "?mode=shm" : "";
+    return this.get<TerminalScreenSnapshot>(`/v1/terminals/${id}/screen${query}`);
   }
 
   async getWorkspaceFileBlob(path: string, onProgress?: FileProgressHandler, options?: FileLoadOptions): Promise<Blob> {

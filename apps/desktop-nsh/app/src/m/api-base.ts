@@ -639,7 +639,7 @@ export abstract class ApiBase<Row extends PendingRow> {
   }
 
   /** The screen as the daemon holds it, and the offset live bytes resume at. What a pane attaches to. */
-  async terminalScreen(id: string): Promise<TerminalScreenSnapshot> {
+  async terminalScreen(id: string, _options?: { mode?: "shm" }): Promise<TerminalScreenSnapshot> {
     return this.get<TerminalScreenSnapshot>(`/v1/terminals/${id}/screen`);
   }
 

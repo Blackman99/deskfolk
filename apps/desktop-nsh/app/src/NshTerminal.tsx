@@ -14,7 +14,7 @@
  */
 import { cleanup, colorScheme, effect, signal, token, untracked } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
-import { RuntimeTerminals } from "deskfolk/native";
+import { RuntimeTerminals, ShmTerminal } from "deskfolk/native";
 import type { StreamFrame, TerminalColors } from "@real-bot/protocol";
 import { bracketedPasteMode, cursorKeysMode } from "./m/overlays/terminal-keys.ts";
 import { runtime } from "./runtime";
@@ -141,6 +141,11 @@ export function NshTerminal(props: {
   let bracketed = false;
   const early: StreamFrame[] = [];
   const live = signal(false);
+  const shmPath = signal<string | null>(null);
+  let disposed = false;
+  let activeShm: string | null = null;
+  let shmTimer: ReturnType<typeof setInterval> | null = null;
+  let exitedNotified = false;
 
   effect(() => {
     if (!live()) return;
@@ -168,14 +173,33 @@ export function NshTerminal(props: {
   };
 
   const stop = runtime.onStream(id, (frame) => {
+    if (activeShm) {
+      if (frame.closed && !exitedNotified) {
+        exitedNotified = true;
+        props.onExit?.();
+      }
+      return;
+    }
     if (attached) show(frame);
     else early.push(frame);
-    if (frame.closed) props.onExit?.();
+    if (frame.closed && !exitedNotified) {
+      exitedNotified = true;
+      props.onExit?.();
+    }
   });
   cleanup(stop);
   // Off the screen, the bytes stop coming: over the relay they would cost a phone's data for
   // nothing. The next mount reads the screen again and watches from there.
   cleanup(() => {
+    disposed = true;
+    if (shmTimer) {
+      clearInterval(shmTimer);
+      shmTimer = null;
+    }
+    if (activeShm) {
+      ShmTerminal.close(activeShm);
+      activeShm = null;
+    }
     if (attached) void runtime.client?.unwatchTerminal(id).catch(() => undefined);
   });
   props.onHandle?.({ send, focus: () => term?.focus(), applicationCursorKeys: () => application, bracketedPaste: () => bracketed });
@@ -183,7 +207,47 @@ export function NshTerminal(props: {
   const attach = async () => {
     const client = runtime.client;
     if (!client) throw new Error("not connected");
-    const screen = await client.terminalScreen(id);
+    const wantShm = ShmTerminal.supported();
+    let screen = await client.terminalScreen(id, wantShm ? { mode: "shm" } : undefined);
+    if (disposed) return;
+
+    if (wantShm && screen.shm_path) {
+      const initial = ShmTerminal.poll(screen.shm_path);
+      if (initial.length >= 2) {
+        const path = screen.shm_path;
+        activeShm = path;
+        shmPath.set(path);
+        live.set(true);
+        let lastSeq = initial[0]!;
+        const syncFlags = (flags: number) => {
+          application = (flags & 4) !== 0;
+          bracketed = (flags & 8) !== 0;
+          if ((flags & 16) !== 0 && !exitedNotified) {
+            exitedNotified = true;
+            props.onExit?.();
+          }
+        };
+        syncFlags(initial[1]!);
+        term?.write("");
+        shmTimer = setInterval(() => {
+          const state = ShmTerminal.poll(path);
+          if (state.length < 2) return;
+          const seq = state[0]!;
+          syncFlags(state[1]!);
+          if (seq !== lastSeq) {
+            lastSeq = seq;
+            term?.write("");
+          }
+        }, 16);
+        return;
+      }
+      // Shared memory file could not be mapped — fall back seamlessly to the ANSI snapshot stream.
+      if (!screen.data) {
+        screen = await client.terminalScreen(id);
+        if (disposed) return;
+      }
+    }
+
     write(new TextDecoder().decode(bytesOf(screen.data)));
     next = screen.offset;
     attached = true;
@@ -203,7 +267,7 @@ export function NshTerminal(props: {
   };
 
   return (
-    <RuntimeTerminals dark={colorScheme() === "dark"}>
+    <RuntimeTerminals dark={colorScheme() === "dark"} shmPath={shmPath()}>
       <Terminal
         ref={(r) => (term = r)}
         testID="terminal"

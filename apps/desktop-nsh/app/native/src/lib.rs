@@ -30,6 +30,7 @@ mod markdown;
 mod nsh_terminal;
 mod palette;
 mod rfb;
+mod shm_terminal;
 
 pub use files::Files;
 pub use highlight::{CodeColors, CodeColorsElement, CodeColorsProps, Highlight, code_colors};
@@ -39,6 +40,7 @@ pub use markdown::{
 pub use nsh_terminal::{RuntimeEmulator, RuntimeTerminals, RuntimeTerminalsElement, RuntimeTerminalsProps, runtime_terminals};
 pub use office::Office;
 pub use rfb::Screens;
+pub use shm_terminal::ShmTerminal;
 
 /// What TSX may import from `deskfolk/native`.
 #[native_module("deskfolk/native")]
@@ -51,5 +53,6 @@ fn native(registry: &mut Registry) {
         .module::<Highlight>()
         .module::<Office>()
         .module::<Screens>()
-        .module::<Files>();
+        .module::<Files>()
+        .module::<ShmTerminal>();
 }

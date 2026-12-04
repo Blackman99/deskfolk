@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { handleAgentMcp, isAgentMcpPath } from "./agent-mcp/bridge";
 import { createAgentProbe } from "./agents/status";
 import { accountsInUse, accountsShown, connectedAccounts, createAgentUsageProbe } from "./agents/usage";
@@ -225,6 +226,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     now: options.now,
     store: options.store,
     shellIntegrationDir: options.dataDir ? ensureZshIntegration(options.dataDir) : null,
+    shmDir: options.dataDir ? join(options.dataDir, "vt-shm") : null,
     // Straight onto the sequenced ring: open / resize / exit / gone is a handful of frames, not
     // a firehose, and clients get ordering and catch-up for free. The bytes go elsewhere.
     publish: (event) => {
@@ -507,12 +509,15 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     // What a pane attaches to. The scrollback above stays for readers that predate it.
     const screen = matchPath(path, "/v1/terminals/:id/screen");
     if (screen && method === "GET") {
-      const snapshot = await terminals.screen(screen.id!);
+      const local = watcher === LOCAL_WATCHER;
+      const skipData = local && url.searchParams.get("mode") === "shm";
+      const snapshot = await terminals.screen(screen.id!, { skipData });
       return jsonResponse({
         offset: snapshot.offset,
-        data: Buffer.from(snapshot.data, "utf8").toString("base64"),
+        data: snapshot.data ? Buffer.from(snapshot.data, "utf8").toString("base64") : "",
         rows: snapshot.rows,
         cols: snapshot.cols,
+        ...(local && snapshot.shmPath ? { shm_path: snapshot.shmPath } : {}),
       }, 200, null);
     }
 

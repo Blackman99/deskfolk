@@ -12,7 +12,9 @@
  * ask yourself for permission to run a command on your own machine.
  */
 import type { Terminal } from "@real-bot/protocol";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
+import { join } from "node:path";
 import { HttpError } from "./errors";
 import { ulid } from "./ids";
 import { Pty, PtyUnavailable, shellCommand, type PtySignal } from "./pty";
@@ -73,6 +75,11 @@ export type TerminalsOptions = {
    * cwd reporting.
    */
   shellIntegrationDir?: string | null;
+  /**
+   * Directory for per-terminal shared-memory cell grids (`<id>.shm`) used by the native Rust VT
+   * engine so desktop NSH panes render directly from shared pages. Absent in pure-JS tests.
+   */
+  shmDir?: string | null;
 };
 
 type Entry = { row: Terminal; pty: Pty | null; screen: TerminalScreen | null; frozenScreen?: ScreenSnapshot };
@@ -86,6 +93,16 @@ export class Terminals {
   private rememberTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: TerminalsOptions) {
+    if (options.shmDir) {
+      try {
+        mkdirSync(options.shmDir, { recursive: true, mode: 0o700 });
+        for (const name of readdirSync(options.shmDir)) {
+          if (name.endsWith(".shm") || name.includes(".shm.tmp.")) {
+            try { rmSync(join(options.shmDir, name), { force: true }); } catch { /* ignore */ }
+          }
+        }
+      } catch { /* non-fatal: fall back to non-shm screen */ }
+    }
     for (const kept of options.store?.listKeptTerminals() ?? []) this.restore(kept);
   }
 
@@ -205,6 +222,7 @@ export class Terminals {
       rows: pty.rows,
       cols: pty.cols,
       start: this.options.streams.end(id),
+      shmPath: this.options.shmDir ? join(this.options.shmDir, `${id}.shm`) : null,
       reply: (data) => {
         if (entry.row.status === "live") entry.pty?.write(new TextEncoder().encode(data));
       },
@@ -313,9 +331,9 @@ export class Terminals {
    * What a pane attaches to: the screen now, and the stream offset live bytes resume at. A
    * session with no screen (one that could not be started again) is an empty one.
    */
-  screen(id: string): Promise<ScreenSnapshot> {
+  screen(id: string, options?: { skipData?: boolean }): Promise<ScreenSnapshot> {
     const entry = this.entry(id);
-    if (entry.screen) return entry.screen.snapshot();
+    if (entry.screen) return entry.screen.snapshot(options);
     if (entry.frozenScreen) return Promise.resolve(entry.frozenScreen);
     return Promise.resolve({ offset: this.options.streams.end(id), data: "", rows: entry.row.rows, cols: entry.row.cols });
   }

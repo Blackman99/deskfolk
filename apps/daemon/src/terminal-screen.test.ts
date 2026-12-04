@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Terminal } from "@xterm/headless";
 import { MAX_BACKLOG_BYTES, SNAPSHOT_MAX_BYTES, TerminalScreen } from "./terminal-screen";
+import { loadNativeVt } from "./terminal-screen-native";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -171,4 +175,29 @@ test("a cursor shape a program chose comes back with it, and the pane's own is l
   const plain = screen();
   plain.s.feed(bytes("$ "));
   expect(await plain.s.snapshot().then((x) => x.data)).not.toContain(" q");
+});
+
+test("native VT backend publishes a shared-memory file and unlinks it on dispose", async () => {
+  if (!loadNativeVt()) return;
+  const shmPath = join(tmpdir(), `deskfolk-vt-test-${Date.now()}-${Math.random().toString(36).slice(2)}.shm`);
+  try {
+    const s = new TerminalScreen({
+      rows: 10,
+      cols: 40,
+      shmPath,
+      reply: () => {},
+      history: () => ({ offset: 0, bytes: new Uint8Array(0) }),
+    });
+    expect(s.shmPath).toBe(shmPath);
+    expect(existsSync(shmPath)).toBe(true);
+    s.feed(bytes("hello shm"));
+    const fast = await s.snapshot({ skipData: true });
+    expect(fast.shmPath).toBe(shmPath);
+    expect(fast.data).toBe("");
+    expect(fast.offset).toBe("hello shm".length);
+    s.dispose();
+    expect(existsSync(shmPath)).toBe(false);
+  } finally {
+    rmSync(shmPath, { force: true });
+  }
 });

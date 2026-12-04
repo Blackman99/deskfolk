@@ -41,6 +41,7 @@ giallo = { version = "=0.6.0", features = ["dump"] }
 calamine = { version = "0.38", features = ["dates"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 memmap2 = "0.9"
+deskfolk-vt-shm = { path = "../../vt-shm" }
 # Ghostty's terminal emulator, behind the `ghostty` feature below. MIT OR Apache-2.0; Ghostty MIT.
 libghostty-vt = { version = "=0.2.2", optional = true }
 

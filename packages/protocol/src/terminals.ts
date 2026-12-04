@@ -56,6 +56,11 @@ export type TerminalScreenSnapshot = {
   data: string;
   rows: number;
   cols: number;
+  /**
+   * Local-only path to the daemon's shared-memory terminal grid (`libdeskfolk_vt_shm`).
+   * Absent over remote connections and when the daemon falls back to JS emulation.
+   */
+  shm_path?: string;
 };
 
 /**

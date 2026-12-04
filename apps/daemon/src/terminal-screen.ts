@@ -16,6 +16,7 @@
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { createNativeVtScreen, type NativeVtScreen } from "./terminal-screen-native";
 
 /** As much history as a pane gets back on attach and a restart keeps. */
 export const SCREEN_SCROLLBACK = 1000;
@@ -34,7 +35,7 @@ export const SNAPSHOT_MAX_BYTES = 640 * 1024;
 export const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
 const REBUILD_QUIET_MS = 150;
 
-export type ScreenSnapshot = { offset: number; data: string; rows: number; cols: number };
+export type ScreenSnapshot = { offset: number; data: string; rows: number; cols: number; shmPath?: string };
 
 /** A pane's colours, `#rrggbb`, so colour requests are answered with what is actually on screen. */
 export type ScreenColors = { foreground: string; background: string; cursor?: string; palette?: string[] };
@@ -48,6 +49,12 @@ export type TerminalScreenOptions = {
   history: () => { offset: number; bytes: Uint8Array };
   /** The stream offset this screen starts at. */
   start?: number;
+  /**
+   * Optional shared-memory backing path for the native Rust VT engine (`libdeskfolk_vt_shm`).
+   * When present and the native engine is loaded, the parsed cell grid is published lock-free
+   * here so local desktop panes render straight from shared pages.
+   */
+  shmPath?: string | null;
 };
 
 type Internals = {
@@ -73,8 +80,9 @@ function plainPenIntoAlternate(serialized: string): string {
 }
 
 export class TerminalScreen {
-  private term!: Terminal;
-  private serializer!: SerializeAddon;
+  private native: NativeVtScreen | null = null;
+  private term: Terminal | null = null;
+  private serializer: SerializeAddon | null = null;
   /** Stream offset of everything handed to the emulator, and of everything it has parsed. */
   private written: number;
   private parsed: number;
@@ -91,11 +99,16 @@ export class TerminalScreen {
   }
 
   get rows(): number {
-    return this.term.rows;
+    return this.native ? this.native.rows : (this.term?.rows ?? 0);
   }
 
   get cols(): number {
-    return this.term.cols;
+    return this.native ? this.native.cols : (this.term?.cols ?? 0);
+  }
+
+  /** Path to the shared-memory terminal grid when backed by the native Rust engine, else `null`. */
+  get shmPath(): string | null {
+    return this.native?.shmPath ?? null;
   }
 
   /** Live output: parsed, and whatever it asks is answered. */
@@ -111,7 +124,7 @@ export class TerminalScreen {
       this.scheduleRebuild();
       return;
     }
-    this.write(chunk);
+    this.write(chunk, false);
   }
 
   /** Bytes that are history — a screen a previous daemon left — parsed without answering anything. */
@@ -119,38 +132,59 @@ export class TerminalScreen {
     if (!bytes.length || this.disposed) return;
     this.written += bytes.length;
     this.quietUntil = this.written;
-    this.write(bytes);
+    this.write(bytes, true);
   }
 
   resize(rows: number, cols: number): void {
-    if (this.disposed || (rows === this.term.rows && cols === this.term.cols)) return;
-    this.term.resize(cols, rows);
+    if (this.disposed || (rows === this.rows && cols === this.cols)) return;
+    if (this.native) {
+      this.native.resize(rows, cols);
+    } else {
+      this.term?.resize(cols, rows);
+    }
   }
 
   /** ⌘K: history and screen, keeping the line the cursor is on. */
   clear(): void {
-    if (!this.disposed) this.term.clear();
+    if (this.disposed) return;
+    if (this.native) this.native.clear();
+    else this.term?.clear();
   }
 
   /** The colours of the pane that last attached, for the colour requests only a pane can answer. */
   setColors(colors: ScreenColors): void {
     this.colors = colors;
+    this.native?.setColors(colors);
   }
 
   /** The screen once everything handed over so far is parsed, and the offset live bytes resume at. */
-  snapshot(): Promise<ScreenSnapshot> {
+  snapshot(options?: { skipData?: boolean }): Promise<ScreenSnapshot> {
     if (this.lagging) this.rebuild();
+    if (this.native) {
+      const shmPath = this.native.shmPath;
+      const data = options?.skipData && shmPath ? "" : this.serialize();
+      return Promise.resolve({
+        offset: this.parsed,
+        data,
+        rows: this.rows,
+        cols: this.cols,
+        ...(shmPath ? { shmPath } : {}),
+      });
+    }
     return new Promise((resolve) => {
-      this.term.write("", () => resolve({ offset: this.parsed, data: this.serialize(), rows: this.rows, cols: this.cols }));
+      this.term!.write("", () => resolve({ offset: this.parsed, data: this.serialize(), rows: this.rows, cols: this.cols }));
     });
   }
 
   /** The screen as parsed so far, for a restart to put back. Output still queued is a few milliseconds' worth. */
   serialize(): string {
+    if (this.native) {
+      return this.native.serialize(SCREEN_SCROLLBACK, SNAPSHOT_MAX_BYTES);
+    }
     const extra = this.unserializedState();
     let text = "";
     for (const scrollback of [SCREEN_SCROLLBACK, 500, 0]) {
-      text = plainPenIntoAlternate(this.serializer.serialize({ scrollback })) + extra;
+      text = plainPenIntoAlternate(this.serializer!.serialize({ scrollback })) + extra;
       if (Buffer.byteLength(text) <= SNAPSHOT_MAX_BYTES) return text;
     }
     return text;
@@ -160,10 +194,20 @@ export class TerminalScreen {
     this.disposed = true;
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.rebuildTimer = null;
-    this.term.dispose();
+    this.native?.dispose();
+    this.native = null;
+    this.term?.dispose();
+    this.term = null;
+    this.serializer = null;
   }
 
   private create(rows: number, cols: number): void {
+    const native = createNativeVtScreen(rows, cols, SCREEN_SCROLLBACK, this.options.shmPath ?? null);
+    if (native) {
+      this.native = native;
+      if (this.colors) native.setColors(this.colors);
+      return;
+    }
     this.term = new Terminal({ rows, cols, scrollback: SCREEN_SCROLLBACK, allowProposedApi: true });
     this.serializer = new SerializeAddon();
     this.term.loadAddon(this.serializer as never);
@@ -179,9 +223,17 @@ export class TerminalScreen {
     this.term.parser.registerOscHandler(4, (data) => this.answerPaletteColor(data));
   }
 
-  private write(bytes: Uint8Array): void {
+  private write(bytes: Uint8Array, quiet: boolean): void {
+    if (this.native) {
+      const replies = this.native.feed(bytes, quiet, this.written);
+      this.parsed = this.written;
+      if (!quiet) {
+        for (const r of replies) this.options.reply(r);
+      }
+      return;
+    }
     const length = bytes.length;
-    this.term.write(bytes, () => {
+    this.term!.write(bytes, () => {
       this.parsed += length;
     });
   }
@@ -192,17 +244,18 @@ export class TerminalScreen {
    * one), and a scroll region, set last and around a saved cursor since setting one homes it.
    */
   private unserializedState(): string {
-    const core = (this.term as unknown as { _core?: Internals })._core;
+    const term = this.term!;
+    const core = (term as unknown as { _core?: Internals })._core;
     let out = "";
     // Only a shape a program chose: the pane's own (a blinking block) stays otherwise.
-    const { cursorStyle = "block", cursorBlink = false } = this.term.options;
+    const { cursorStyle = "block", cursorBlink = false } = term.options;
     if (cursorStyle !== "block" || cursorBlink) out += `\x1b[${CURSOR_SHAPE[cursorStyle] - (cursorBlink ? 1 : 0)} q`;
     if (core?.coreService?.isCursorHidden) out += "\x1b[?25l";
     const encoding = ENCODING_MODE[core?.coreMouseService?.activeEncoding ?? ""];
     if (encoding) out += `\x1b[?${encoding}h`;
     const top = core?.buffer?.scrollTop ?? 0;
-    const bottom = core?.buffer?.scrollBottom ?? this.term.rows - 1;
-    if (top !== 0 || bottom !== this.term.rows - 1) out += `\x1b7\x1b[${top + 1};${bottom + 1}r\x1b8`;
+    const bottom = core?.buffer?.scrollBottom ?? term.rows - 1;
+    if (top !== 0 || bottom !== term.rows - 1) out += `\x1b7\x1b[${top + 1};${bottom + 1}r\x1b8`;
     return out;
   }
 
@@ -253,8 +306,12 @@ export class TerminalScreen {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     this.rebuildTimer = null;
     if (!this.lagging || this.disposed) return;
-    const { rows, cols } = this.term;
-    this.term.dispose();
+    const { rows, cols } = this;
+    this.native?.dispose();
+    this.native = null;
+    this.term?.dispose();
+    this.term = null;
+    this.serializer = null;
     this.create(rows, cols);
     const history = this.options.history();
     this.lagging = false;

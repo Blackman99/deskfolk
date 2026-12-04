@@ -1151,12 +1151,14 @@ dependencies = [
  "calamine",
  "chrono",
  "des",
+ "deskfolk-vt-shm",
  "giallo",
  "image",
  "jpeg-decoder",
  "libghostty-vt",
  "markdown",
  "md-5",
+ "memmap2",
  "miniz_oxide 0.9.1",
  "nsh-base",
  "nsh-core",
@@ -1176,6 +1178,7 @@ dependencies = [
  "base64 0.23.1",
  "hayro",
  "md-5",
+ "memmap2",
  "nsh-core",
  "serde",
  "serde_json",
@@ -1266,9 +1269,20 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "tungstenite",
  "ureq 2.12.1",
  "windows",
  "windows-future",
+]
+
+[[package]]
+name = "deskfolk-vt-shm"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "unicode-width",
+ "vte",
 ]
 
 [[package]]
