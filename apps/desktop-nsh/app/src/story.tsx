@@ -3,6 +3,7 @@
  * as the window's does (it connects through the same bridge), then the screen mounts.
  */
 import { mount, type JSX } from "nsh";
+import { appRoot } from "./platform/app-window";
 import { loadStorage } from "./platform/globals";
 import { keepAppWindow } from "./platform/viewport";
 
@@ -14,10 +15,13 @@ export function story(load: () => Promise<() => JSX.Element>): void {
       return view;
     })
     .then((view) =>
-      mount(() => {
-        // As the app's root does (`Main.tsx`): the window's size is read from it on Windows and Linux.
-        keepAppWindow();
-        return view();
-      }),
+      mount(
+        // In the Mac shell's window, as the app's root is (`App.tsx`).
+        appRoot(() => {
+          // As the app's root does (`Main.tsx`): the window's size is read from it on Windows and Linux.
+          keepAppWindow();
+          return view();
+        }),
+      ),
     );
 }

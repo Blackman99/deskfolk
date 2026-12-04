@@ -1,6 +1,6 @@
 /**
  * Keeps the Rust target directories from growing without end. Cargo never removes what it built
- * for an earlier NSH `rev`, an earlier `nsh.json`, an earlier toolchain or another feature set, so
+ * for an earlier NSH release, an earlier `nsh.json`, an earlier toolchain or another feature set, so
  * `target` (the shell) and `app/target` (`nsh test` / `nsh build`'s generated workspace) only grow.
  *
  *   bun apps/desktop-nsh/scripts/trim-target.ts [--dry-run]
@@ -16,9 +16,10 @@
  *    then any remaining unreachable units regardless of age, then, still over, the whole
  *    directory: the next build starts from nothing (several minutes).
  *
- * Then the NSH CLI cache (`nsh-cli.ts`, one directory per NSH commit, shared by every checkout):
- * a commit other than this checkout's that no script has run for `DESKFOLK_NSH_CACHE_DAYS`
- * (default 7) goes; a checkout still on it builds it again (several minutes).
+ * Then the NSH CLI cache (`nsh-cli.ts`, one directory per NSH release tag and its patches, or per
+ * commit from before the shell built on releases, shared by every checkout): a release other than this
+ * checkout's that no script has run for `DESKFOLK_NSH_CACHE_DAYS` (default 7) goes; a checkout
+ * still on it builds it again (several minutes).
  *
  * Nothing is removed while cargo, rustc or the shell runs: on Windows the shell's executable is
  * locked, and a build would be left half-deleted. Removing whole units (`.fingerprint` + `deps` +
@@ -28,7 +29,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { nshCacheRoot, nshRev } from "./nsh-cli";
+import { nshCacheKey, nshCacheRoot } from "./nsh-cli";
 
 const root = resolve(import.meta.dir, "..");
 const HOUR = 60 * 60 * 1000;
@@ -504,7 +505,7 @@ export interface NshCacheOptions {
 
 const REMOVING = ".removing";
 
-/** When `<rev>`'s CLI was last run: its stamp, else (a cache from before stamps) the directory's. */
+/** When `<tag>`'s CLI was last run: its stamp, else (a cache from before stamps) the directory's. */
 function lastUsed(dir: string): number {
   try {
     return statSync(join(dir, "last-used")).mtimeMs;
@@ -514,10 +515,11 @@ function lastUsed(dir: string): number {
 }
 
 /**
- * Removes the NSH commits under `root` other than `keep` that nothing has used for `unusedMs`.
+ * Removes the NSH releases (and old commits) under `root` other than `keep` that nothing has
+ * used for `unusedMs`.
  * Each is renamed before it is removed: on Windows a running CLI locks its directory, so the
  * rename fails and it stays whole, instead of a removal stopping half-way through a checkout that
- * `nsh-cli.ts` would then take for built. What a removal left (`<rev>.removing`) goes next time.
+ * `nsh-cli.ts` would then take for built. What a removal left (`<tag>.removing`) goes next time.
  */
 export function trimNshCache(root: string, options: NshCacheOptions): void {
   const log = options.log ?? console.log;
@@ -533,7 +535,7 @@ export function trimNshCache(root: string, options: NshCacheOptions): void {
     }
   }
   for (const entry of entries) {
-    if (!/^[0-9a-f]{7,40}$/.test(entry.name) || entry.name === options.keep) continue;
+    if (!/^([0-9a-f]{7,40}|v\d+\.\d+\.\d+(-p[0-9a-f]{10})?)$/.test(entry.name) || entry.name === options.keep) continue;
     const dir = join(root, entry.name);
     const unused = now - lastUsed(dir);
     if (unused < options.unusedMs) continue;
@@ -585,7 +587,7 @@ export function trimTargets(options: { dryRun?: boolean } = {}): void {
     const deadAgeMs = envNumber("DESKFOLK_TARGET_DEAD_HOURS", 2) * HOUR;
     for (const target of TARGET_DIRS) trimTarget(target, { capBytes, incrementalAgeMs, deadAgeMs, dryRun: options.dryRun });
     trimNshCache(nshCacheRoot(), {
-      keep: nshRev(),
+      keep: nshCacheKey(),
       unusedMs: envNumber("DESKFOLK_NSH_CACHE_DAYS", 7) * DAY,
       dryRun: options.dryRun,
     });

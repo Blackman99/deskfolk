@@ -93,10 +93,12 @@ test("Backspace takes a chip away whole, with the space after it; text before it
   await pickEditor(app);
   await app.keyboard.press("backspace");
   await app.waitUntil(() => draft(app) === "请 ");
-  expect(await chipsOf(app)).toBe("none");
   // Plain text still goes one character at a time.
   await app.keyboard.press("backspace");
   await app.waitUntil(() => draft(app) === "请");
+  // Read last: the probe is a press outside the box, which ends its editing on a desktop since NSH
+  // 0.8 (longbridge/nsh#3846), so a key after it would reach no field.
+  expect(await chipsOf(app)).toBe("none");
 });
 
 test("the sent text carries the mention as @Name, as the messenger sends it", async () => {

@@ -32,9 +32,9 @@ on:
 permissions:
   contents: write
 
-# The `nsh` CLI comes from the NSH commit `apps/desktop-nsh/Cargo.toml` pins its crates to, built by
-# `scripts/nsh-cli.ts` (bundle format and engine must match), cached by that commit as in
-# nsh-desktop.yml.
+# The `nsh` CLI comes from the NSH release `apps/desktop-nsh/Cargo.toml` pins its crates to, built
+# from that release's tag by `scripts/nsh-cli.ts` (bundle format and engine must match), with the
+# upstream fixes in `scripts/nsh-patches/<tag>/`, cached by its key as in nsh-desktop.yml.
 env:
   DESKFOLK_NSH_CACHE: ${{ github.workspace }}/.nsh-cli-cache
 
@@ -105,32 +105,32 @@ jobs:
         with:
           workspaces: apps/desktop-nsh -> target
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         id: nsh-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build nsh at the pinned commit
+      - name: Build nsh of the pinned release
         run: |
           set -o pipefail
           nsh="$(bun apps/desktop-nsh/scripts/nsh-cli.ts | tail -1)"
           dirname "$nsh" >> "$GITHUB_PATH"
 
-      - name: Save the nsh CLI of that commit
+      - name: Save the nsh CLI of that release
         if: steps.nsh-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Rust tests (shell, components, the app's crate)
         working-directory: apps/desktop-nsh
@@ -188,15 +188,15 @@ jobs:
           workspaces: apps/desktop-nsh -> target
           key: ${{ matrix.triple }}
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
@@ -300,16 +300,16 @@ jobs:
             apps/conpty-helper -> target
             apps/rtc-helper -> target
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
       # The key nsh-desktop.yml saves under on main, where a tag can read it.
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
@@ -585,16 +585,16 @@ jobs:
             apps/desktop-nsh -> target
             apps/rtc-helper -> target
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
       # The key nsh-desktop.yml saves under on main (its Linux leg), where a tag can read it.
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install system libraries
         run: bash scripts/linux-desktop-deps.sh libsecret-1-dev dpkg-dev desktop-file-utils xvfb dbus-x11 xauth

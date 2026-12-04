@@ -245,10 +245,11 @@ fn tauri_size_dir(config: &Config) -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library").join("Application Support").join(&config.bundle_id))
 }
 
-/// The window NSH opens for the app (`nsh.json` `"window"`'s shape, given to the bundle): the title
-/// bar hidden with the content under it, the sidebar's material behind the app, no smaller than the
-/// 0.4.0 window went, at `size` and zoomed if it was. `activate`: it takes the keyboard and brings
-/// the app forward as it shows (never beside the person's work, nor when a reload makes it again).
+/// The window the app opens (`<Window>`'s options, handed over in `host.params.window`,
+/// `app/src/platform/app-window.tsx`): the title bar hidden with the content under it, the
+/// sidebar's material behind the app, no smaller than the 0.4.0 window went, at `size` and zoomed if
+/// it was. `activate`: it takes the keyboard and brings the app forward as it shows (never beside
+/// the person's work, nor when a reload makes it again).
 fn launch(name: &str, size: &crate::window_state::WindowSize, activate: bool, at: Position) -> serde_json::Value {
     let mut window = serde_json::json!({
         "title": name,
@@ -329,8 +330,8 @@ pub fn open(mtm: MainThreadMarker, config: &Config) -> Option<u32> {
         }
         _ => Position::Cascade,
     };
-    let json = launch(&config.app_name, &size, !config.background, at).to_string();
-    if !load_bundle(&made.view, &config.bundle, &json) {
+    let window = launch(&config.app_name, &size, !config.background, at);
+    if !load_bundle(&made.view, &made.host, &config.bundle, window) {
         WINDOWS.with_borrow_mut(|w| w.retain(|e| e.id != id));
         return None;
     }
@@ -373,12 +374,18 @@ fn make_view(mtm: MainThreadMarker, config: &Config, id: u32, size: &crate::wind
     Made { view, host: events }
 }
 
-/// Loads the bundle at `path` into `view`, its window opened as `window` (the JSON of `launch`).
-fn load_bundle(view: &AppView, path: &Path, window: &str) -> bool {
+/// Loads the bundle at `path` into `view`, the app to open its window as `window` says (the JSON of
+/// `launch`, in `host.params.window`). Since NSH 0.8 an embedded view mounts a plain root in itself
+/// (longbridge/nsh#3514), so the app's root is a `<Window>` here, the one `find` looks for, and an
+/// implicit window's options (`Bundle::with_main_window`) would go unread.
+fn load_bundle(view: &AppView, host: &HostChannel, path: &Path, window: serde_json::Value) -> bool {
     // SAFETY: the bundle is this app's own build output (`nsh build`), named on our command line.
     match unsafe { Bundle::read_trusted(path) } {
         Ok(bundle) => {
-            view.load(bundle.with_main_window(Some(window)).into());
+            let mut params = host.params();
+            params.insert("window".into(), window);
+            host.set_params(params);
+            view.load(bundle.into());
             true
         }
         Err(error) => {
@@ -722,7 +729,7 @@ fn reload(mtm: MainThreadMarker, config: &Config, id: u32) -> bool {
     // Back in its place in the list, so the newest window stays the newest.
     WINDOWS.with_borrow_mut(|entries| entries.sort_by_key(|e| e.id));
     let at = kept.map_or(Position::Cascade, |k| top_left(mtm, k.frame));
-    if !load_bundle(&made.view, &config.bundle, &launch(&config.app_name, &size, false, at).to_string()) {
+    if !load_bundle(&made.view, &made.host, &config.bundle, launch(&config.app_name, &size, false, at)) {
         give_up_reload(mtm, id);
         return true;
     }

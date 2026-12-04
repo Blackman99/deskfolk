@@ -14,8 +14,8 @@ updates:
     directory: /apps/desktop-nsh
     schedule:
       interval: weekly
-    # NSH's crates are pinned to one commit together with the CLI that builds the bundles
-    # (`apps/desktop-nsh/Cargo.toml`); they move by hand, all at once.
+    # NSH's crates are pinned to one release together with the CLI that builds the bundles
+    # (`apps/desktop-nsh/Cargo.toml`); they move by hand, all at once, with the app ported.
     ignore:
       - dependency-name: "nsh-*"
       # The line `windows` 0.62 uses (`apps/desktop-nsh/host/Cargo.toml`); it moves with `windows`

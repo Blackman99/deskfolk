@@ -1,21 +1,39 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { keepOnlyCli, nshCliPath, nshRev } from "./nsh-cli";
+import { keepOnlyCli, NSH_PATCHES, nshCacheKey, nshCliPath, nshPatches, nshTag, nshVersion } from "./nsh-cli";
 
 const root = resolve(import.meta.dir, "..");
 
 describe("the NSH the shell and the CLI come from", () => {
-  test("every nsh crate is taken from one commit of NSH's repository", () => {
-    const rev = nshRev();
-    expect(rev).toMatch(/^[0-9a-f]{40}$/);
+  test("every nsh crate is the same NSH release from crates.io, asked for exactly", () => {
+    const version = nshVersion();
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
     const manifest = readFileSync(join(root, "Cargo.toml"), "utf8");
     const lines = manifest.split("\n").filter((l) => /^nsh-[a-z-]+\s*=/.test(l.trim()));
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
-      expect(line).toContain('git = "https://github.com/longbridge/nsh"');
-      expect(line).toContain(`rev = "${rev}"`);
+      expect(line).toMatch(new RegExp(`^nsh-[a-z-]+ = (\\{ version = )?"=${version.replaceAll(".", "\\.")}"`));
+      expect(line).not.toMatch(/\b(git|path|rev|branch|tag)\s*=/);
+    }
+    expect(manifest).not.toContain("[patch");
+  });
+
+  test("the version is read whether the crate's line is a string or a table", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nsh-cli-"));
+    try {
+      const manifest = join(dir, "Cargo.toml");
+      writeFileSync(manifest, '[workspace.dependencies]\nnsh-core = "=1.2.3"\n');
+      expect(nshVersion(manifest)).toBe("1.2.3");
+      writeFileSync(manifest, '[workspace.dependencies]\nnsh-core = { version = "=1.2.3", default-features = false }\n');
+      expect(nshVersion(manifest)).toBe("1.2.3");
+      // A range would let Cargo.lock and the CLI drift apart.
+      writeFileSync(manifest, '[workspace.dependencies]\nnsh-core = "1.2.3"\n');
+      expect(() => nshVersion(manifest)).toThrow();
+      expect(nshTag("1.2.3")).toBe("v1.2.3");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -29,20 +47,52 @@ describe("the NSH the shell and the CLI come from", () => {
     }
   });
 
-  test("Cargo.lock resolves every nsh crate to that commit, and only to it", () => {
-    const rev = nshRev();
+  test("Cargo.lock resolves every nsh crate to that release on crates.io, and only to it", () => {
+    const version = nshVersion();
     const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
-    const sources = new Set<string>();
+    const resolved = new Set<string>();
     for (const block of lock.split("[[package]]")) {
       const name = block.match(/name = "(nsh-[a-z-]+)"/)?.[1];
       if (!name) continue;
-      sources.add(block.match(/source = "([^"]+)"/)?.[1] ?? "(none)");
+      resolved.add(`${block.match(/version = "([^"]+)"/)?.[1]} ${block.match(/source = "([^"]+)"/)?.[1] ?? "(none)"}`);
     }
-    expect([...sources]).toEqual([`git+https://github.com/longbridge/nsh?rev=${rev}#${rev}`]);
+    expect([...resolved]).toEqual([`${version} registry+https://github.com/rust-lang/crates.io-index`]);
   });
 
-  test("the CLI is looked for in the cache under that commit", () => {
-    expect(nshCliPath("abc123")).toContain(join("abc123", "source", "target", "release"));
+  test("the CLI is looked for in the cache under the release's tag, and its patches' digest", () => {
+    expect(nshTag()).toBe(`v${nshVersion()}`);
+    expect(nshCacheKey()).toStartWith(nshTag());
+    expect(nshCliPath("v1.2.3")).toContain(join("v1.2.3", "source", "target", "release"));
+  });
+
+  test("patches are kept for the pinned release only: a bump drops them or carries them on by hand", () => {
+    const dirs = existsSync(NSH_PATCHES) ? readdirSync(NSH_PATCHES).filter((name) => !name.startsWith(".")) : [];
+    expect(dirs.filter((name) => name !== nshTag())).toEqual([]);
+    for (const patch of nshPatches()) {
+      const text = readFileSync(patch, "utf8");
+      // Each says which upstream commit it is, before the diff.
+      expect(text.slice(0, text.indexOf("diff --git"))).toMatch(/longbridge\/nsh [0-9a-f]{10}/);
+    }
+  });
+
+  test("a release without patches is keyed by its tag; patches add a digest that follows their text", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nsh-patches-"));
+    try {
+      expect(nshPatches("v1.2.3", dir)).toEqual([]);
+      expect(nshCacheKey("v1.2.3", [])).toBe("v1.2.3");
+      mkdirSync(join(dir, "v1.2.3"));
+      writeFileSync(join(dir, "v1.2.3", "0002-b.patch"), "b");
+      writeFileSync(join(dir, "v1.2.3", "0001-a.patch"), "a");
+      writeFileSync(join(dir, "v1.2.3", "notes.md"), "not a patch");
+      const patches = nshPatches("v1.2.3", dir);
+      expect(patches.map((p) => p.slice(dir.length + 1))).toEqual([join("v1.2.3", "0001-a.patch"), join("v1.2.3", "0002-b.patch")]);
+      const key = nshCacheKey("v1.2.3", patches);
+      expect(key).toMatch(/^v1\.2\.3-p[0-9a-f]{10}$/);
+      writeFileSync(join(dir, "v1.2.3", "0002-b.patch"), "b, changed");
+      expect(nshCacheKey("v1.2.3", patches)).not.toBe(key);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("after the build, the checkout's target keeps the CLI alone", () => {

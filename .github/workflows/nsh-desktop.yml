@@ -20,9 +20,10 @@ concurrency:
 permissions:
   contents: read
 
-# The `nsh` CLI comes from the NSH commit `apps/desktop-nsh/Cargo.toml` pins its crates to, built
-# by `scripts/nsh-cli.ts` (the bundle format and the engine must match). Its cache is keyed by
-# that commit.
+# The `nsh` CLI comes from the NSH release `apps/desktop-nsh/Cargo.toml` pins its crates to, built
+# from that release's tag by `scripts/nsh-cli.ts` (the bundle format and the engine must match),
+# with the upstream fixes in `scripts/nsh-patches/<tag>/`. Its cache is keyed by `nsh-cli.ts --key`
+# (the tag, and a digest of those patches).
 env:
   DESKFOLK_NSH_CACHE: ${{ github.workspace }}/.nsh-cli-cache
 
@@ -60,19 +61,19 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: apps/desktop-nsh -> target
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
       # Restored and saved as two steps, so a build is kept even when a later step fails
       # (`actions/cache` saves only at the end of a job that passed): a cache hit skips the
       # ~30-minute release build.
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         id: nsh-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install system libraries (Linux)
         if: runner.os == 'Linux'
@@ -81,19 +82,19 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build nsh at the pinned commit
+      - name: Build nsh of the pinned release
         id: nsh-cli
         run: |
           set -o pipefail
           nsh="$(bun apps/desktop-nsh/scripts/nsh-cli.ts | tail -1)"
           dirname "$nsh" >> "$GITHUB_PATH"
 
-      - name: Save the nsh CLI of that commit
+      - name: Save the nsh CLI of that release
         if: steps.nsh-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: nsh version
         run: nsh --version

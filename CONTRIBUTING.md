@@ -41,7 +41,7 @@ pnpm typecheck
 cargo test --workspace --manifest-path apps/desktop-nsh/Cargo.toml
 ```
 
-原生应用的界面测试在 `apps/desktop-nsh/app` 里跑 `nsh check App.tsx && nsh test`（`nsh` 命令行由 `bun apps/desktop-nsh/scripts/nsh-cli.ts` 按锁定的 NSH 提交编出，不要用 `~/.local/bin/nsh`）。守护进程和终端 helper 由 `apps/desktop-nsh/scripts/build-native.ts --target <triple>` 编进 `apps/desktop-nsh/build/native`，正式版打包（`scripts/package.ts --release`）把它们放进应用；开发版（`pnpm dev`）用从源码起的运行时，不需要先手动编。
+原生应用的界面测试在 `apps/desktop-nsh/app` 里跑 `nsh check App.tsx && nsh test`（`nsh` 命令行由 `bun apps/desktop-nsh/scripts/nsh-cli.ts` 按锁定的 NSH 正式版（它的 tag）编出，不要用 `~/.local/bin/nsh`）。守护进程和终端 helper 由 `apps/desktop-nsh/scripts/build-native.ts --target <triple>` 编进 `apps/desktop-nsh/build/native`，正式版打包（`scripts/package.ts --release`）把它们放进应用；开发版（`pnpm dev`）用从源码起的运行时，不需要先手动编。
 
 改落地页时另跑 `pnpm --filter @real-bot/landing build`。GitHub Actions 的 CI 工作流会在 PR 与 `main` 上跑上述检查（含落地页 build，以及 macOS 和 Ubuntu 24.04 上原生应用的 `cargo test` 和 `nsh check` / `nsh test`），不能代替本机 UI 或原生桌面验证。`windows.yml` 也在 PR 与 `main` 上跑，在 `windows-latest` 上跑协议、守护进程和原生应用的脚本与逻辑测试、helper crate 和守护进程的 stdio 配置通道与宿主路径测试；其中完整 daemon 测试在 Windows 上只做参考，不让任务变红。原生应用在 Ubuntu 和 Windows 上的 `.ui` 屏幕测试、构建与冒烟由 `nsh-desktop.yml` 在推到 `main` 时跑；打 tag 时 `release.yml` 验证并打 Mac、Windows、Linux 的安装包。本机可运行 `pnpm hooks:install` 启用轻量 `pre-push` 检查，并在涉及桌面或跨平台路径改动时用 `pnpm land` 先在候选分支跑绿 CI 再快进到 `main`。快照发布与 Pages 见[开发说明](docs/development.md#ci落地页与快照发布)。
 

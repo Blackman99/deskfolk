@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 env:
-  # The nsh CLI the native app is checked with, built from the NSH commit its crates pin
-  # (`apps/desktop-nsh/scripts/nsh-cli.ts`) and cached by that commit, as in release.yml.
+  # The nsh CLI the native app is checked with, built from the tag of the NSH release its crates
+  # pin, with the upstream fixes in `apps/desktop-nsh/scripts/nsh-patches/<tag>/`
+  # (`apps/desktop-nsh/scripts/nsh-cli.ts`), and cached by its key, as in release.yml.
   DESKFOLK_NSH_CACHE: ${{ github.workspace }}/.nsh-cli-cache
 
 jobs:
@@ -122,16 +123,16 @@ jobs:
             apps/conpty-helper -> target
             apps/rtc-helper -> target
 
-      - name: The pinned NSH commit
+      - name: The pinned NSH release
         id: nsh
-        run: echo "rev=$(grep -m1 '^nsh-core' apps/desktop-nsh/Cargo.toml | sed -E 's/.*rev = "([0-9a-f]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(bun apps/desktop-nsh/scripts/nsh-cli.ts --key)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the nsh CLI of that commit
+      - name: Restore the nsh CLI of that release
         id: nsh-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       - name: Install system libraries (Linux)
         if: runner.os == 'Linux'
@@ -140,18 +141,18 @@ jobs:
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build nsh at the pinned commit
+      - name: Build nsh of the pinned release
         run: |
           set -o pipefail
           nsh="$(bun apps/desktop-nsh/scripts/nsh-cli.ts | tail -1)"
           dirname "$nsh" >> "$GITHUB_PATH"
 
-      - name: Save the nsh CLI of that commit
+      - name: Save the nsh CLI of that release
         if: steps.nsh-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
-          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.rev }}
+          key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
 
       # The native app's scripts on macOS (the native helpers' build plan, release notes, and the
       # darwin-only check that a compiled Bun signed with the daemon's entitlements still works).

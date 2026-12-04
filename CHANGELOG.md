@@ -6,6 +6,11 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Built on NSH's 0.8.0 release
+
+- The desktop app and the phone's page now build on NSH's published 0.8.0 release, instead of a commit of NSH's main branch from 20 November, and from here on move with NSH's releases. NSH's release notes for 0.7 and 0.8 list the fixes and speed-ups this brings.
+- On macOS, pressing outside the message box (a button, a row, blank space) now ends typing in it, as it already did on Windows (longbridge/nsh#3846): the keys after that go to the app's shortcuts, not into the box. Click in the box to go on typing.
+
 ### Finer custom steps, engine append instructions, revision undo, and Bot edit proposals
 
 - Custom steps on an engine now support matching shell commands by regex (`command_regex`, matched against the command line with nested-quantifier and length guards) and best-effort shell workspace path extraction, choosing a model per model step, independent per-step retry budgets at turn end (`max_retries`, 1–5, separate from the built-in end contract), once-only `ask_approval` cards before a call (never escalating a Bot's permission mode), and command-only `autofix` after a call or at turn end.

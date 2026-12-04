@@ -17,6 +17,7 @@
     "notifications": true,
     "statusBar": true,
     "application": true,
+    "windows": true,
     "picker": true,
     "fs": {
       "read": [

@@ -14,7 +14,7 @@
 
 - 用 `git worktree add` 开 worktree。从这个 checkout `cp -cR` 两样过去：`apps/desktop-nsh/app/.nsh` 和 `apps/desktop-nsh/app/target`。APFS 上是克隆，不占空间，也不用重编。根目录的 `node_modules` 用软链，各个包的 `node_modules` 用 `rsync -a` 拷过去。
 - 不要在 worktree 里跑 `pnpm`：`node_modules` 指回主 checkout，曾经把那边的依赖清掉过。类型检查、测试、脚本都直接跑：各包的 `tsc`、`bun test`、`bun <脚本>`。
-- `nsh` 命令行用 `bun apps/desktop-nsh/scripts/nsh-cli.ts --check` 给出的那个，它和 `Cargo.toml` 钉的 NSH 提交是同一个。宿主二进制可以直接用主 checkout 编好的 `apps/desktop-nsh/target/debug/deskfolk-nsh`，前提是两边 NSH 提交相同。
+- `nsh` 命令行用 `bun apps/desktop-nsh/scripts/nsh-cli.ts --check` 给出的那个，它和 `Cargo.toml` 钉的 NSH 正式版是同一个。宿主二进制可以直接用主 checkout 编好的 `apps/desktop-nsh/target/debug/deskfolk-nsh`，前提是两边 NSH 版本相同。
 
 ## 四种验证，按需挑
 

@@ -254,14 +254,16 @@ describe("trimTarget", () => {
 });
 
 describe("trimNshCache", () => {
-  const KEEP = "a".repeat(40);
-  const OLD = "b".repeat(40);
-  const RECENT = "c".repeat(40);
+  const KEEP = "v0.8.1";
+  const OLD = "v0.8.0-p0123456789";
+  const RECENT = "v0.7.2";
+  /** A commit's CLI, from before the shell built on NSH's releases. */
+  const COMMIT = "b".repeat(40);
 
-  /** A cache with this checkout's commit, one unused for 30 days, one used yesterday, Ghostty's. */
+  /** A cache with this checkout's release, one unused for 30 days, one used yesterday, an old commit's, Ghostty's. */
   function cache(): string {
     const root = join(target(), "..", "cache");
-    for (const [rev, days] of [[KEEP, 30], [OLD, 30], [RECENT, 1]] as const) {
+    for (const [rev, days] of [[KEEP, 30], [OLD, 30], [RECENT, 1], [COMMIT, 30]] as const) {
       file(join(root, rev, "source", "target", "release", "nsh"), 100);
       file(join(root, rev, "last-used"), 0, days);
     }
@@ -270,12 +272,13 @@ describe("trimNshCache", () => {
     return root;
   }
 
-  test("removes the commits other than this checkout's that nothing used lately", () => {
+  test("removes the releases and commits other than this checkout's that nothing used lately", () => {
     const root = cache();
     trimNshCache(root, { keep: KEEP, unusedMs: 7 * DAY, log: () => {} });
     expect(existsSync(join(root, KEEP))).toBe(true);
     expect(existsSync(join(root, OLD))).toBe(false);
     expect(existsSync(join(root, OLD + ".removing"))).toBe(false);
+    expect(existsSync(join(root, COMMIT))).toBe(false);
     expect(existsSync(join(root, RECENT))).toBe(true);
     expect(existsSync(join(root, "ghostty"))).toBe(true);
   });
@@ -301,6 +304,6 @@ describe("trimNshCache", () => {
     const lines: string[] = [];
     trimNshCache(root, { keep: KEEP, unusedMs: 7 * DAY, dryRun: true, log: (line) => lines.push(line) });
     expect(existsSync(join(root, OLD))).toBe(true);
-    expect(lines.join("\n")).toContain(OLD.slice(0, 12));
+    expect(lines.join("\n")).toContain(OLD);
   });
 });
