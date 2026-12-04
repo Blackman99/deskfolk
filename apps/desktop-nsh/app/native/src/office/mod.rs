@@ -82,15 +82,35 @@ impl Office {
     }
 
     /// Reads a local Office document directly from `path` on a blocking thread, bypassing the
-    /// daemon's HTTP server so large spreadsheets/decks never enter the Bun heap.
+    /// daemon's HTTP server so large spreadsheets/decks never enter the Bun heap. Immutable
+    /// spreadsheets (read-only or `inbox/` attachments) are read directly from a read-only `mmap`
+    /// (OS Page Cache) with zero heap allocation for the raw file bytes.
     pub async fn open_office_path(id: String, path: String, kind: String) -> Result<String, String> {
         let kind = Kind::parse(&kind)?;
         let (json, pkg) = blocking(move || {
-            let meta = std::fs::metadata(&path).map_err(|e| format!("cannot stat local office file: {e}"))?;
+            let p = std::path::Path::new(&path);
+            let file = std::fs::File::open(p).map_err(|e| format!("cannot read local office file: {e}"))?;
+            let meta = file.metadata().map_err(|e| format!("cannot stat local office file: {e}"))?;
             if meta.len() > OFFICE_MAX_BYTES as u64 {
                 return Err(archive::LIMIT.into());
             }
-            let body = std::fs::read(&path).map_err(|e| format!("cannot read local office file: {e}"))?;
+            let immutable = meta.permissions().readonly()
+                || p.components().any(|c| matches!(c, std::path::Component::Normal(name) if name == "inbox"));
+            if kind == Kind::Spreadsheet && immutable && meta.len() > 0 {
+                // SAFETY: immutable file (read-only or write-once `inbox/` attachment), read-only
+                // mapping consumed synchronously within this closure.
+                if let Ok(mmap) = unsafe { memmap2::Mmap::map(&file) } {
+                    let slice: &[u8] = &mmap;
+                    if slice.starts_with(b"PK") {
+                        archive::Package::validate_slice(slice, &["xl/workbook.xml", "xl/workbook.bin", "content.xml"])?;
+                    }
+                    let book = sheet::read(slice)?;
+                    let json = serde_json::to_string(&serde_json::to_value(book).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                    return Ok((json, None));
+                }
+            }
+            let body = std::fs::read(p).map_err(|e| format!("cannot read local office file: {e}"))?;
             model(kind, body)
         })
         .await

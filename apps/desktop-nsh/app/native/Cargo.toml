@@ -40,6 +40,7 @@ giallo = { version = "=0.6.0", features = ["dump"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 calamine = { version = "0.38", features = ["dates"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+memmap2 = "0.9"
 # Ghostty's terminal emulator, behind the `ghostty` feature below. MIT OR Apache-2.0; Ghostty MIT.
 libghostty-vt = { version = "=0.2.2", optional = true }
 

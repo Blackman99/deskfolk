@@ -130,6 +130,10 @@ fn open_bytes(id: &str, data: Vec<u8>) -> Rc<Doc> {
     doc(id).unwrap()
 }
 
+pub(crate) fn minimal_pdf() -> Vec<u8> {
+    build(&one_page("BT /F1 12 Tf 72 720 Td (hello) Tj ET", "", vec![]), "", None)
+}
+
 fn runs(doc: &Doc, index: usize) -> Vec<text::Run> {
     text::page_runs(doc, index).unwrap()
 }
