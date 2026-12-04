@@ -138,6 +138,8 @@ test("a file with the same text as the last one starts a history of its own", as
   const ts = path(app);
   await app.press("id:story-make-same");
   await app.waitUntil(() => current(app) === "current:sum-copy.ts", { timeout: LOAD_MS });
+  const copyName = path(app).split(/[\\/]/).pop()!;
+  await app.waitFor(`id:artifact-code-editor >> label:${copyName}`, { timeout: LOAD_MS });
   // An edit taken back leaves it to be done again, in this file only.
   await app.type("id:artifact-editor", "x");
   await app.waitFor("id:artifact-dirty-dot");
@@ -145,6 +147,8 @@ test("a file with the same text as the last one starts a history of its own", as
   await app.waitUntil(() => !app.shows("id:artifact-dirty-dot"));
   await app.press(`id:artifact-tree-row:${ts}`);
   await app.waitUntil(() => current(app) === "current:sum.ts", { timeout: LOAD_MS });
+  const tsName = ts.split(/[\\/]/).pop()!;
+  await app.waitFor(`id:artifact-code-editor >> label:${tsName}`, { timeout: LOAD_MS });
   await app.type("id:artifact-editor", "");
   await app.keyboard.press("mod+shift+z");
   await app.wait(100);
