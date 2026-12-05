@@ -812,6 +812,27 @@ test("clearing an Antigravity session's history discards agy's session: the next
   expect(h.sent(2, "session/resume")).toEqual([]);
 });
 
+test("clearing history while the first run's session/new is in flight discards that session without leaving its id on the row", async () => {
+  // The first agy delays `session/new` so clear lands mid-handshake; the second discards it; the third rejects resuming it.
+  const h = start([
+    { newDelayMs: 150, prompts: [[{ say: "One." }]] },
+    { prompts: [] },
+    { gone: ["agy-session-1"], prompts: [[{ say: "Two." }]] },
+  ]);
+  const id = await h.open();
+  await h.say(id, "first");
+  await h.until(() => h.sent(0, "session/new").length > 0);
+  expect((await h.call("POST", `/v1/sessions/${id}/clear`, {})).status).toBe(204);
+  await h.api.projects.idle();
+  expect(h.discarded.map((one) => one.sessionId)).toEqual(["agy-session-1"]);
+  expect(h.store.projectOf(id)?.agentSession).toBeNull();
+  await h.say(id, "again");
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(h.sent(2, "session/new")).toHaveLength(1);
+  expect(h.sent(2, "session/resume")).toEqual([]);
+  expect(h.lines(id).some((line) => line.kind === "bot" && line.body === "Two.")).toBe(true);
+});
+
 test("deleting a session that carried on your terminal's agy session leaves that session to the terminal", async () => {
   const ws = realpathSync(mkdtempSync(join(tmpdir(), "agy-carried-")));
   closes.push(() => rmSync(ws, { recursive: true, force: true }));

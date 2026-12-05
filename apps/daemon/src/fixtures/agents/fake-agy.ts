@@ -36,6 +36,8 @@ type Script = {
   afterTool?: Call;
   /** Sessions it no longer has: resuming one fails as `agy` says (any other id resumes, as agy keeps its sessions on disk). */
   gone?: string[];
+  /** Delay before answering `session/new` (ms), to test clearing or deleting while it is in flight. */
+  newDelayMs?: number;
   usage?: Record<string, number>;
   prompts: Step[][];
 };
@@ -142,6 +144,7 @@ rpc.onRequest(async (method, params) => {
       return { protocolVersion: 1, agentCapabilities: { loadSession: caps.load !== false, promptCapabilities: { image: true }, sessionCapabilities: session, ...meta }, authMethods: [] };
     }
     case "session/new": {
+      if (script.newDelayMs) await sleep(script.newDelayMs);
       opened = `agy-session-${++seq}`;
       offerCommands();
       return sessionAnswer(opened);

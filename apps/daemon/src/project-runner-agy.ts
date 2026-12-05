@@ -685,8 +685,12 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
         opened = await rpc.request<Opened>("session/new", { cwd: project.dir, mcpServers }, REQUEST_TIMEOUT_MS * 2);
         if (!opened?.sessionId) throw new Error(en ? "agy opened no session" : "agy 没有开出会话");
         live.acpSession = opened.sessionId;
+        // Stopped while `session/new` was in flight (e.g. clear history): keep `live.acpSession` for
+        // `discardAgentSession` to clean up once `agy` exits, without writing the discarded id back.
+        if (live.stopped) return;
         store.recordProjectAgentSession(live.sessionId, opened.sessionId);
       }
+      if (live.stopped) return;
       live.configOptions = Array.isArray(opened?.configOptions) ? opened.configOptions : [];
       live.models = (opened?.models?.availableModels ?? []).flatMap((entry) => (typeof entry.modelId === "string" ? [entry.modelId] : []));
       const optionModel = byCategory("model")?.currentValue;
