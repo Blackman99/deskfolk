@@ -111,6 +111,7 @@ gh secret set SIGNPATH_API_TOKEN -R Blackman99/deskfolk
 | --- | --- | --- |
 | `SIGNPATH_ORGANIZATION_ID` | Secret | Organization ID from the SignPath dashboard |
 | `SIGNPATH_API_TOKEN` | Secret | CI user API token with submit permission on `deskfolk` / `release-signing` |
+| `SIGNPATH_RELEASE_SIGNING` | Variable | Set to `true` once the production `release-signing` policy is active (keeps `v*` releases unsigned during onboarding while secrets are configured for `signpath_test`) |
 | `SIGNPATH_PROJECT_SLUG` | Variable (optional) | Defaults to `deskfolk` |
 | `SIGNPATH_POLICY_SLUG` | Variable (optional) | Defaults to `release-signing` |
 
@@ -120,5 +121,7 @@ Before SignPath Foundation issues the production release certificate, validate t
 
 1. In GitHub Actions, run **Release → Run workflow** with **`signpath_test: true`** (this skips macOS/Linux jobs, runs `test-signing` on both `windows-binaries` and `windows-installer`, smoke-tests the test-signed installer, and never creates a GitHub Release).
 2. Confirm both signing requests appear as verified GitHub Actions builds in the SignPath dashboard, then notify SignPath Foundation support so they review the setup and issue/import the production certificate.
+3. Once the production `release-signing` policy is active in SignPath, enable release signing on `v*` tags:
+   `gh variable set SIGNPATH_RELEASE_SIGNING --body true -R Blackman99/deskfolk`
 
-Once the production certificate is active and both secrets are set, the next `v*` tag release automatically stages the Windows binaries, signs them via SignPath (`release-signing`), builds the NSIS installer from the signed stage, signs the installer via SignPath, verifies every Authenticode signature is publicly `Valid`, runs the upgrade and fresh install smoke tests on the signed installer, and publishes the signed installer with SignPath attribution in the release notes.
+Once `SIGNPATH_RELEASE_SIGNING=true` and both secrets are set, the next `v*` tag release automatically stages the Windows binaries, signs them via SignPath (`release-signing`), builds the NSIS installer from the signed stage, signs the installer via SignPath, verifies every Authenticode signature is publicly `Valid`, runs the upgrade and fresh install smoke tests on the signed installer, and publishes the signed installer with SignPath attribution in the release notes.

@@ -337,6 +337,7 @@ jobs:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
           SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          SIGNPATH_RELEASE_SIGNING: ${{ vars.SIGNPATH_RELEASE_SIGNING }}
           SIGNPATH_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.signpath_test }}
         run: |
           if [ "$SIGNPATH_TEST" = "true" ]; then
@@ -350,7 +351,7 @@ jobs:
               echo "policy=test-signing"
             } >> "$GITHUB_OUTPUT"
             echo "SignPath Windows test-signing is enabled (workflow_dispatch)."
-          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -n "$SIGNPATH_API_TOKEN" ] && [ -n "$SIGNPATH_ORGANIZATION_ID" ]; then
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ "$SIGNPATH_RELEASE_SIGNING" = "true" ] && [ -n "$SIGNPATH_API_TOKEN" ] && [ -n "$SIGNPATH_ORGANIZATION_ID" ]; then
             {
               echo "enabled=true"
               echo "mode=release"
@@ -363,7 +364,7 @@ jobs:
               echo "mode=off"
               echo "policy="
             } >> "$GITHUB_OUTPUT"
-            echo "SignPath Windows code signing is not active (requires a v* tag or workflow_dispatch signpath_test=true, plus SIGNPATH_API_TOKEN + SIGNPATH_ORGANIZATION_ID secrets)."
+            echo "SignPath Windows code signing is not active (for v* tags, set repository variable SIGNPATH_RELEASE_SIGNING=true once SignPath's release-signing policy is active; workflow_dispatch signpath_test=true uses test-signing)."
           fi
 
       # Installed silently over each of them in turn (each in a folder of its own choosing), launched
