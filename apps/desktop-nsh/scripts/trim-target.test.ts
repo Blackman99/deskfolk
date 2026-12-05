@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseFingerprintDeps, sizeOf, trimNshCache, trimTarget } from "./trim-target";
+import { parseFingerprintDeps, removeUnusedAppTarget, sizeOf, trimNshCache, trimTarget } from "./trim-target";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -305,5 +305,20 @@ describe("trimNshCache", () => {
     trimNshCache(root, { keep: KEEP, unusedMs: 7 * DAY, dryRun: true, log: (line) => lines.push(line) });
     expect(existsSync(join(root, OLD))).toBe(true);
     expect(lines.join("\n")).toContain(OLD);
+  });
+});
+
+describe("removeUnusedAppTarget", () => {
+  test("removes a leftover stock-Cargo app/target under huacnlee/cargo and respects dryRun", () => {
+    const t = target();
+    file(join(t, "debug", "deps", "libnsh_core.rlib"), 400);
+    const lines: string[] = [];
+    expect(removeUnusedAppTarget(t, { dryRun: true, log: (line) => lines.push(line) })).toBe(400);
+    expect(existsSync(t)).toBe(true);
+    expect(lines.join("\n")).toContain("huacnlee/cargo");
+
+    expect(removeUnusedAppTarget(t, { log: () => {} })).toBe(400);
+    expect(existsSync(t)).toBe(false);
+    expect(removeUnusedAppTarget(t, { log: () => {} })).toBe(0);
   });
 });

@@ -21,6 +21,11 @@
  * checkout's that no script has run for `DESKFOLK_NSH_CACHE_DAYS` (default 7) goes; a checkout
  * still on it builds it again (several minutes).
  *
+ * When `huacnlee/cargo` is installed (`isHuacnleeCargo`), Cargo keeps intermediate build output in
+ * `~/.cargo/targets/` and cleans itself via `build.gc`, so steps 1–3 are skipped; any leftover
+ * stock-Cargo `app/target` is removed instead (otherwise `nsh-cli` checks `app/target` before
+ * `app/.nsh/rust/target` and loads stale artifacts). The NSH CLI cache is still trimmed as above.
+ *
  * Nothing is removed while cargo, rustc or the shell runs: on Windows the shell's executable is
  * locked, and a build would be left half-deleted. Removing whole units (`.fingerprint` + `deps` +
  * `build` + `examples` for one hash) or whole directories means cargo can't be left with a
@@ -29,7 +34,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { nshCacheKey, nshCacheRoot } from "./nsh-cli";
+import { isHuacnleeCargo, nshCacheKey, nshCacheRoot } from "./nsh-cli";
 
 const root = resolve(import.meta.dir, "..");
 const HOUR = 60 * 60 * 1000;
@@ -574,18 +579,42 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+/**
+ * Under `huacnlee/cargo`, `nsh`'s `CARGO_TARGET_DIR=app/target` is ignored and builds write to
+ * `app/.nsh/rust/target` instead. Any leftover `app/target` from stock Cargo wastes gigabytes and
+ * shadows `app/.nsh/rust/target` because `nsh-cli` checks `app/target` first.
+ */
+export function removeUnusedAppTarget(
+  appTarget: string,
+  options: { dryRun?: boolean; log?: (line: string) => void } = {},
+): number {
+  if (!existsSync(appTarget)) return 0;
+  const log = options.log ?? console.log;
+  const bytes = sizeOf(appTarget);
+  log(`trim-target: ${appTarget}: removing unused stock-Cargo target (${gb(bytes)}); huacnlee/cargo writes to app/.nsh/rust/target`);
+  if (!options.dryRun) rmSync(appTarget, { recursive: true, force: true });
+  return bytes;
+}
+
 /** The trim dev.ts, web-dev.ts and ui-tests.ts run first; never throws. */
-export function trimTargets(options: { dryRun?: boolean } = {}): void {
+export function trimTargets(options: { dryRun?: boolean; huacnleeCargo?: boolean } = {}): void {
   try {
     // A dry run removes nothing, so it may look while a build runs.
     if (!options.dryRun && rustBusy()) {
       console.log("trim-target: cargo, rustc or the shell is running; not trimming now");
       return;
     }
-    const capBytes = envNumber("DESKFOLK_TARGET_CAP_GB", 20) * GB;
-    const incrementalAgeMs = envNumber("DESKFOLK_TARGET_INCREMENTAL_DAYS", 2) * DAY;
-    const deadAgeMs = envNumber("DESKFOLK_TARGET_DEAD_HOURS", 2) * HOUR;
-    for (const target of TARGET_DIRS) trimTarget(target, { capBytes, incrementalAgeMs, deadAgeMs, dryRun: options.dryRun });
+    const huacnlee = options.huacnleeCargo ?? isHuacnleeCargo();
+    if (huacnlee) {
+      // huacnlee/cargo manages ~/.cargo/targets and ./target via build.gc; only remove leftover
+      // stock-Cargo `app/target` so it neither wastes space nor shadows app/.nsh/rust/target.
+      removeUnusedAppTarget(join(root, "app", "target"), { dryRun: options.dryRun });
+    } else {
+      const capBytes = envNumber("DESKFOLK_TARGET_CAP_GB", 20) * GB;
+      const incrementalAgeMs = envNumber("DESKFOLK_TARGET_INCREMENTAL_DAYS", 2) * DAY;
+      const deadAgeMs = envNumber("DESKFOLK_TARGET_DEAD_HOURS", 2) * HOUR;
+      for (const target of TARGET_DIRS) trimTarget(target, { capBytes, incrementalAgeMs, deadAgeMs, dryRun: options.dryRun });
+    }
     trimNshCache(nshCacheRoot(), {
       keep: nshCacheKey(),
       unusedMs: envNumber("DESKFOLK_NSH_CACHE_DAYS", 7) * DAY,

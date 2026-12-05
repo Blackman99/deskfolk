@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { keepOnlyCli, NSH_PATCHES, nshCacheKey, nshCliPath, nshPatches, nshTag, nshVersion } from "./nsh-cli";
+import { isHuacnleeCargo, keepOnlyCli, NSH_PATCHES, nshCacheKey, nshCliBuildEnv, nshCliPath, nshPatches, nshTag, nshVersion } from "./nsh-cli";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -114,5 +114,19 @@ describe("the NSH the shell and the CLI come from", () => {
     } finally {
       rmSync(source, { recursive: true, force: true });
     }
+  });
+
+  test("detects huacnlee/cargo and omits CARGO_TARGET_DIR only for it", () => {
+    expect(
+      isHuacnleeCargo("cargo", () => "cargo 1.102.0 (b5c018a28 2026-12-01) (huacnlee/cargo 0.103.0-2, https://huacnlee.github.io/cargo/)\n"),
+    ).toBe(true);
+    expect(isHuacnleeCargo("cargo", () => "cargo 1.99.1 (5f94df478 2026-08-27)\n")).toBe(false);
+    expect(isHuacnleeCargo("cargo", () => null)).toBe(false);
+
+    const stock = nshCliBuildEnv("/tmp/nsh", { PATH: "/bin", CARGO_TARGET_DIR: "/elsewhere" }, false);
+    expect(stock.CARGO_TARGET_DIR).toBe(join("/tmp/nsh", "target"));
+    const fork = nshCliBuildEnv("/tmp/nsh", { PATH: "/bin", CARGO_TARGET_DIR: "/elsewhere" }, true);
+    expect("CARGO_TARGET_DIR" in fork).toBe(false);
+    expect(fork.PATH).toBe("/bin");
   });
 });

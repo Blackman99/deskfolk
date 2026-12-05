@@ -116,6 +116,35 @@ export function cargoPath(env: Record<string, string | undefined> = process.env,
   return existsSync(rustup) ? rustup : "cargo";
 }
 
+function cargoVersion(bin: string): string | null {
+  const result = spawnSync(bin, ["--version"], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout : null;
+}
+
+/** Whether `cargo` is the `huacnlee/cargo` fork (shared targets in `~/.cargo/targets`, ignores `CARGO_TARGET_DIR`). */
+export function isHuacnleeCargo(
+  cargo = cargoPath(),
+  versionOf: (bin: string) => string | null = cargoVersion,
+): boolean {
+  return /\bhuacnlee\/cargo\b/.test(versionOf(cargo) ?? "");
+}
+
+/**
+ * Env for building `nsh-cli` in `source`: stock Cargo needs `CARGO_TARGET_DIR` pinned to
+ * `source/target` so the binary lands where `nshCliPath` looks; `huacnlee/cargo` always writes
+ * binaries to `./target` and warns if `CARGO_TARGET_DIR` is set, so strip it there.
+ */
+export function nshCliBuildEnv(
+  source: string,
+  base: Record<string, string | undefined> = process.env,
+  huacnlee = isHuacnleeCargo(),
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base };
+  if (huacnlee) delete env.CARGO_TARGET_DIR;
+  else env.CARGO_TARGET_DIR = join(source, "target");
+  return env;
+}
+
 function run(command: string, args: string[], cwd?: string): void {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed (${result.status ?? result.signal})`);
@@ -148,11 +177,10 @@ export function buildNshCli(tag = nshTag()): string {
   const patched = patches.length ? ` with ${patches.length} upstream fix${patches.length === 1 ? "" : "es"} (scripts/nsh-patches/${tag})` : "";
   console.log(`nsh: building the CLI of NSH ${tag}${patched} in ${source} (once per NSH release; several minutes)`);
   const cargo = cargoPath();
-  // Its own target directory, whatever the caller's CARGO_TARGET_DIR says: the path above is where it is looked for.
   const result = spawnSync(cargo, ["build", "--release", "--locked", "-p", "nsh-cli"], {
     cwd: source,
     stdio: "inherit",
-    env: { ...process.env, CARGO_TARGET_DIR: join(source, "target") },
+    env: nshCliBuildEnv(source, process.env, isHuacnleeCargo(cargo)),
   });
   if (result.status !== 0) throw new Error(`building nsh-cli at ${tag} with ${cargo} failed: ${result.error?.message ?? `exit ${result.status ?? result.signal}`}`);
   if (!existsSync(bin)) throw new Error(`no CLI at ${bin} after the build`);
