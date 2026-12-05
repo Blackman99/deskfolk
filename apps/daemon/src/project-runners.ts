@@ -7,6 +7,7 @@
  */
 import type { AgentUsageWindow, ProjectAgent } from "@real-bot/protocol";
 import type { ResolvedAgent } from "./agents/runtime";
+import type { AgyLaunch } from "./engine/agent/drivers/agy";
 import type { CommandMemory } from "./project-acp";
 import { createAgyProjectRunner } from "./project-runner-agy";
 import { createGrokProjectRunner } from "./project-runner-grok";
@@ -22,6 +23,8 @@ export type ProjectRunnersDeps = ProjectRunnerDeps & {
   resolveAgy?: () => Promise<ResolvedAgent>;
   agyVersion?: (executable: string, env: Record<string, string>) => Promise<string>;
   agyQuota?: (executable: string, env: Record<string, string>) => Promise<AgentUsageWindow[]>;
+  /** Discarding a session's own record from `agy`'s history; a test brings its stand-in. */
+  agyDiscard?: (agy: AgyLaunch, sessionId: string) => Promise<void>;
   /** The commands `agy` offered in each directory, kept for the `/` list. */
   agyCommands?: CommandMemory;
   /** The Grok a Grok session's run starts on an account (ADR 0115), how long a call waits on a card, its billing, and its `/` commands; a test brings stand-ins. */
@@ -47,7 +50,7 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
     antigravity: createAgyProjectRunner({
       store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}), ...(deps.resolveAgy ? { resolve: deps.resolveAgy } : {}),
       ...(deps.agyVersion ? { version: deps.agyVersion } : {}), ...(deps.agyCommands ? { commands: deps.agyCommands } : {}),
-      ...(deps.agyQuota ? { quota: deps.agyQuota } : {}),
+      ...(deps.agyQuota ? { quota: deps.agyQuota } : {}), ...(deps.agyDiscard ? { discard: deps.agyDiscard } : {}),
     }),
     grok: createGrokProjectRunner({
       store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}), ...(deps.resolveGrok ? { resolve: deps.resolveGrok } : {}),
@@ -72,6 +75,11 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
     stopSession: (sessionId) => {
       consult.stopConsultants(sessionId);
       of(sessionId).stopSession(sessionId);
+    },
+    // Its consultants' records go with it (ADR 0116): each on its own agent, a Claude Code session's Antigravity one too.
+    discardAgentSession: (sessionId) => {
+      for (const consultant of store.consultantsOf(sessionId)) of(consultant).discardAgentSession?.(consultant);
+      of(sessionId).discardAgentSession?.(sessionId);
     },
     // A consultant's task stops that consultant; any other is the agent's own.
     stopTask: (runId, taskId) => (consult.stopTask(runId, taskId) ? store.getAgentRun(runId) : ofRun(runId).stopTask(runId, taskId)),

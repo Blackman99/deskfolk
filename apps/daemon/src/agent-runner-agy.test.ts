@@ -5,8 +5,8 @@
  * calls reported only once under way and never asked about — and plays a script against the app's
  * side of the protocol.
  */
-import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClientEvent, PermissionMode } from "@real-bot/protocol";
@@ -15,7 +15,7 @@ import { handleAgentMcp, isAgentMcpPath, setAgentMcpPort } from "./agent-mcp/bri
 import { agyAnswersQuota } from "./agents/usage";
 import { agyServesAcp, agyTooOld } from "./agents/agy-version";
 import { AGENT_LAUNCH } from "./agents/registry";
-import { agyDriver, agyFailure, splitAgyFailure } from "./engine/agent/drivers/agy";
+import { agyDriver, agyFailure, discardAgySession, splitAgyFailure, type AgyLaunch } from "./engine/agent/drivers/agy";
 import { memoryKeyStore } from "./secrets";
 import { Store } from "./store";
 import { createTurnEngine } from "./turn-engine";
@@ -77,6 +77,7 @@ async function harness(prompts: Step[][], opts: {
   version?: string; permissionMode?: PermissionMode; model?: string | null; effort?: string | null;
   usage?: Record<string, number>; session?: Record<string, unknown>;
 } = {}) {
+  const discarded: Array<{ args: string[]; sessionId: string }> = [];
   const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-agy-")));
   const logFile = join(root, ".fake-acp.log");
   const store = new Store({ endpointKey: memoryKeyStore() });
@@ -97,7 +98,7 @@ async function harness(prompts: Step[][], opts: {
         return judged("");
       },
     },
-    agentDrivers: { antigravity: agyDriver({ version: async () => opts.version ?? "1.5.6" }) },
+    agentDrivers: { antigravity: agyDriver({ version: async () => opts.version ?? "1.5.6", discard: async (agy, sessionId) => { discarded.push({ args: agy.args, sessionId }); } }) },
     async resolveAgent() {
       return {
         ok: true, executable: process.execPath, source: "known", args: [FAKE], proxy: null,
@@ -145,7 +146,7 @@ async function harness(prompts: Step[][], opts: {
     }
     return null;
   };
-  return { store, engine, root, bot, session, events, post, lines, seen, asked, failKind, pendingApproval };
+  return { store, engine, root, bot, session, events, post, lines, seen, asked, failKind, pendingApproval, discarded };
 }
 
 /** The fake agent's log once it holds an entry the test waits for. */
@@ -414,3 +415,55 @@ test("a prompt agy ends with only its own ⚠ line fails the turn instead of pos
   expect(mid.failKind()).toBe("agent_exited");
   expect(mid.lines("system").join("\n")).toContain("NOT_FOUND (code 404): Requested entity was not found.");
 }, 30_000);
+
+test("the session agy opened for a Bot's turn is discarded from its own history once agy has exited, a failed turn's too", async () => {
+  const h = await harness([[{ say: "\n⚠ Agent execution terminated due to error.\n" }]]);
+  await h.post("帮我看看");
+  for (let i = 0; i < 250 && h.discarded.length === 0; i++) await Bun.sleep(20);
+  // The launch the turn used (a stand-in here, so the real discard would leave it alone) and the session it opened.
+  expect(h.discarded).toEqual([{ args: [FAKE], sessionId: "fake-session-1" }]);
+});
+
+describe("discardAgySession", () => {
+  const AGY: AgyLaunch = { executable: "agy", args: ["acp"], env: {} };
+  const MAIN = "3609272f-d651-42a6-a55d-07ccda81913b";
+  const SUB = "b1909eee-33e5-458e-b6a2-7924e9f4f9dc";
+  const OTHER = "1a516f63-95ca-4558-bbc7-69d47559157a";
+  function home() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-discard-")));
+    closes.push(async () => rmSync(root, { recursive: true, force: true }));
+    const brain = join(root, ".gemini", "antigravity-cli", "brain");
+    // Notes `clean` leaves behind (measured on agy 1.5.25), a subagent's record, and another session's notes.
+    mkdirSync(join(brain, MAIN, ".system_generated", "subagents"), { recursive: true });
+    writeFileSync(join(brain, MAIN, "plan.md"), "plan");
+    writeFileSync(join(brain, MAIN, ".system_generated", "subagents", `${SUB}.json`), JSON.stringify({ conversationId: SUB }));
+    mkdirSync(join(brain, SUB), { recursive: true });
+    writeFileSync(join(brain, SUB, "notes.md"), "notes");
+    mkdirSync(join(brain, OTHER), { recursive: true });
+    return { root, brain };
+  }
+
+  test("asks agy to clean the session (its subagents' go with it), then removes the notes clean leaves, its subagents' too", async () => {
+    const { root, brain } = home();
+    const ran: string[][] = [];
+    await discardAgySession(AGY, MAIN, { home: root, run: async (_agy, args) => { ran.push(args); return true; } });
+    expect(ran).toEqual([["conversations", "clean", "--yes", MAIN]]);
+    expect(existsSync(join(brain, MAIN))).toBe(false);
+    expect(existsSync(join(brain, SUB))).toBe(false);
+    expect(existsSync(join(brain, OTHER))).toBe(true);
+  });
+
+  test("leaves everything as it was when clean failed, and never runs for a stand-in or for anything but one of agy's ids", async () => {
+    const { root, brain } = home();
+    await discardAgySession(AGY, MAIN, { home: root, run: async () => false });
+    expect(existsSync(join(brain, MAIN, "plan.md"))).toBe(true);
+    const ran: string[][] = [];
+    const run = async (_agy: AgyLaunch, args: string[]) => { ran.push(args); return true; };
+    await discardAgySession({ ...AGY, args: ["/path/to/fake-agy.ts", "acp"] }, MAIN, { home: root, run });
+    await discardAgySession(AGY, "", { home: root, run });
+    await discardAgySession(AGY, "agy-session-1", { home: root, run });
+    await discardAgySession(AGY, `../${MAIN}`, { home: root, run });
+    expect(ran).toEqual([]);
+    expect(existsSync(join(brain, MAIN, "plan.md"))).toBe(true);
+  });
+});

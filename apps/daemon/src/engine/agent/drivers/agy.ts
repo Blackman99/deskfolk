@@ -22,13 +22,18 @@
  * An `agy` older than 1.5.4 is not started: before it, cancelling or closing a session mid-prompt
  * could hang (fixed in 1.5.1) and so could a call that asked for permission twice (1.5.4). Its turn
  * fails as `agent_outdated`, saying which version it found.
+ *
+ * A Bot's turn never goes on in a session `agy` keeps: each start opens a new one. So once `agy` has
+ * exited, the session it opened is discarded from its own history (`discardAgySession`), a built-in
+ * call's too (ADR 0079 addendum of 2026-12-05): the app keeps the conversation itself.
  */
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeLaunch } from "../../../claude-code/spawn";
 import { agyServesAcp, agyTooOld } from "../../../agents/agy-version";
+import type { ResolvedAgent } from "../../../agents/runtime";
 import type { AgentDriver } from "../driver";
 import { acpDriver, AgentStartError } from "./acp";
 
@@ -37,7 +42,12 @@ const VERSION_TIMEOUT_MS = 15_000;
 export type AgyDeps = {
   /** A test's stand-in for `agy --version`. */
   version?: (executable: string, env: Record<string, string>) => Promise<string>;
+  /** A test's stand-in for discarding the session `agy` opened, once it has exited. */
+  discard?: (agy: AgyLaunch, sessionId: string) => Promise<void>;
 };
+
+/** How the app starts your `agy`: the executable, its arguments (`acp` first for the real one) and environment. */
+export type AgyLaunch = Pick<Extract<ResolvedAgent, { ok: true }>, "executable" | "args" | "env">;
 
 /** `agy --version` per executable, kept while the file is the same one (an update replaces it). */
 const versions = new Map<string, { stamp: string; text: string }>();
@@ -50,6 +60,7 @@ export function agyDriver(deps: AgyDeps = {}): AgentDriver {
     mode: "default",
     checkUnaskedAtStart: true,
     failureIn: agyFailure,
+    discard: (host, sessionId) => (deps.discard ?? discardAgySession)({ executable: host.executable, args: host.launchArgs, env: host.env }, sessionId),
   });
   return {
     ...inner,
@@ -70,6 +81,76 @@ export function agyHomeDir(home = homedir()): string {
 /** Where `agy` keeps a session's own notes and plans (`brain/<session>`), under its default data folder. */
 export function agyBrainDir(session: string, home = homedir()): string {
   return join(agyHomeDir(home), "antigravity-cli", "brain", session);
+}
+
+/** A session id as `agy` gives one (a UUID): nothing else is ever handed to `clean` or joined into a path. */
+const AGY_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CLEAN_TIMEOUT_MS = 30_000;
+
+/**
+ * Removes a session the app opened from `agy`'s own history, with the sessions its subagents ran:
+ * `agy conversations clean --yes <id>` takes the conversations (and their annotations) but leaves
+ * each one's notes, plans and step outputs (`brain/<id>`, measured on 1.5.25), so those go here,
+ * and only once `clean` said it was done. Never for a stand-in (`acp` is the real one's first
+ * argument) and never for anything but one of its ids. Best effort: a failure leaves it as it was.
+ */
+export async function discardAgySession(
+  agy: AgyLaunch,
+  sessionId: string,
+  opts: { home?: string; run?: (agy: AgyLaunch, args: string[]) => Promise<boolean> } = {},
+): Promise<void> {
+  if (agy.args[0] !== "acp" || !AGY_SESSION_ID.test(sessionId)) return;
+  const brain = join(agyHomeDir(opts.home ?? homedir()), "antigravity-cli", "brain");
+  // Read before `clean`: the subagents' sessions are named in the parent's notes.
+  const sessions = new Set<string>();
+  subagentSessionsOf(brain, sessionId, sessions);
+  if (!(await (opts.run ?? runAgy)(agy, ["conversations", "clean", "--yes", sessionId]))) return;
+  for (const id of sessions) {
+    try {
+      rmSync(join(brain, id), { recursive: true, force: true });
+    } catch {
+      // what is left is agy's own folder's; nothing depends on it going
+    }
+  }
+}
+
+/** `id` and, through each subagent's record under its notes (`.system_generated/subagents/*.json`), every session it started. */
+function subagentSessionsOf(brain: string, id: string, into: Set<string>): void {
+  if (into.has(id)) return;
+  into.add(id);
+  const dir = join(brain, id, ".system_generated", "subagents");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const child = (JSON.parse(readFileSync(join(dir, name), "utf8")) as { conversationId?: unknown }).conversationId;
+      if (typeof child === "string" && AGY_SESSION_ID.test(child)) subagentSessionsOf(brain, child, into);
+    } catch {
+      // one it cannot read: `clean` still takes its conversation with the parent's
+    }
+  }
+}
+
+/** Runs `agy <args>` to its end; true when it exited cleanly. */
+function runAgy(agy: AgyLaunch, args: string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    const launch = claudeLaunch(agy.executable, args, agy.env);
+    const child = spawn(launch.command, launch.args, { env: agy.env, stdio: ["ignore", "ignore", "ignore"], windowsHide: true, windowsVerbatimArguments: launch.verbatim });
+    const timer = setTimeout(() => child.kill("SIGTERM"), CLEAN_TIMEOUT_MS);
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+  });
 }
 
 export async function agyVersionText(executable: string, env: Record<string, string>): Promise<string> {

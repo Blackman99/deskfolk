@@ -319,6 +319,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     ...(options.projectAgy ? { resolveAgy: options.projectAgy } : {}),
     ...(options.projectAgyVersion ? { agyVersion: options.projectAgyVersion } : {}),
     ...(options.projectAgyQuota ? { agyQuota: options.projectAgyQuota } : {}),
+    ...(options.projectAgyDiscard ? { agyDiscard: options.projectAgyDiscard } : {}),
     ...(options.projectGrok ? { resolveGrok: options.projectGrok } : {}),
     ...(options.projectGrokHoldMs !== undefined ? { grokHoldMs: options.projectGrokHoldMs } : {}),
     ...(options.projectGrokBilling ? { grokBilling: options.projectGrokBilling } : {}),

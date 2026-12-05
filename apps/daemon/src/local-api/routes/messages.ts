@@ -81,6 +81,8 @@ export function messageRoutes(ctx: RouteCtx): Response | Promise<Response> | nul
       engine.stop(t.id, { allowGroup: true });
     }
     projects.stopSession(params.id!);
+    // What its agent keeps of it goes too (Antigravity's), its consultants' with it: read before the rows go.
+    projects.discardAgentSession?.(params.id!);
     // Its consultants (ADR 0116) go with it: they were never conversations of their own.
     const consultants = session.kind === "project" ? store.consultantsOf(params.id!) : [];
     for (const consultant of consultants) {

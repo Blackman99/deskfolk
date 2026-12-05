@@ -198,6 +198,8 @@ export function botAndSessionRoutes(ctx: RouteCtx): Response | Promise<Response>
       engine.stop(t.id, { allowGroup: true });
     }
     projects.stopSession(params.id!);
+    // A project session starts over on a new session of its agent's: the one it had goes (Antigravity's).
+    projects.discardAgentSession?.(params.id!);
     const quoted = eraseQuotes ? plansQuotedIn(store, params.id!) : [];
     const dormant = store.clearSessionMessages(params.id!, { eraseQuotes });
     // Its plans are set aside: what was pending for them would fire into the cleared conversation.
@@ -216,6 +218,8 @@ export function botAndSessionRoutes(ctx: RouteCtx): Response | Promise<Response>
       engine.stop(t.id, { allowGroup: true });
     }
     projects.stopSession(params.id!);
+    // A project session starts over on a new session of its agent's: the one it had goes (Antigravity's).
+    projects.discardAgentSession?.(params.id!);
     const quoted = eraseQuotes ? plansQuotedIn(store, params.id!) : [];
     const dormant = store.clearSessionMessages(params.id!, { eraseQuotes });
     // Its plans are set aside: what was pending for them would fire into the cleared conversation.

@@ -111,6 +111,8 @@ export type LocalApiOptions = {
   projectAgy?: () => Promise<import("../agents/runtime").ResolvedAgent>;
   projectAgyVersion?: (executable: string, env: Record<string, string>) => Promise<string>;
   projectAgyQuota?: (executable: string, env: Record<string, string>) => Promise<import("@real-bot/protocol").AgentUsageWindow[]>;
+  /** A test's stand-in for discarding an Antigravity session's own record once the session is deleted or cleared. */
+  projectAgyDiscard?: (agy: import("../engine/agent/drivers/agy").AgyLaunch, sessionId: string) => Promise<void>;
   /** The commands Grok offered in each directory, as its project sessions' runs and `/` lists heard them (ADR 0115). */
   grokCommands?: import("../project-acp").CommandMemory;
   /** Project sessions' Grok on an account (ADR 0115), how long a call waits on a card before Grok is told it waits, and its billing; a test's stand-ins. */

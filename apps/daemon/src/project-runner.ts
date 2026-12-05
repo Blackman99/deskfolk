@@ -102,6 +102,12 @@ export type ProjectRunner = {
   /** Stops the session's live run, if any: its history is being cleared or the session deleted. */
   stopSession(sessionId: string): void;
   /**
+   * The session is being deleted or its history cleared: once its run has ended, what the agent
+   * keeps of the session the app opened goes too (Antigravity's: `discardAgySession`). A terminal
+   * session it carried on is the terminal's and stays. Called before the rows go: it reads them.
+   */
+  discardAgentSession?(sessionId: string): void;
+  /**
    * The session's model or thinking level changed: a live run takes it from its next step (null:
    * the agent's default); a key left out is not touched.
    */

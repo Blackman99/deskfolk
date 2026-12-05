@@ -6,7 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
-(none)
+### Antigravity no longer piles up sessions the app opened
+
+- Every Bot turn and built-in call that ran on Antigravity left a whole conversation in `agy`'s own history (`~/.gemini/antigravity-cli`): its conversation file plus its notes and step outputs, several megabytes each, about 300 of them in three weeks on one Mac. The app never goes on in such a session, so once that `agy` has exited, the session is now removed with `agy conversations clean`, along with the notes `clean` leaves behind (`brain/<id>`) and those of any subagents it started.
+- Deleting an Antigravity project session, or clearing its history, now does the same for the session `agy` kept for it, and for its Antigravity consultants' sessions, once the run has stopped. A session that carried on your terminal's own `agy` session is left alone: that session is your terminal's.
 
 ## 0.8.0 — 2026-12-05
 

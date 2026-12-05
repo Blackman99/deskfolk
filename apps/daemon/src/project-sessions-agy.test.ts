@@ -32,6 +32,7 @@ function start(scripts: Script[], opts: { version?: string; quota?: AgentUsageWi
   const store = new Store({ endpointKey: memoryKeyStore() });
   let runs = 0;
   let quotaAsks = 0;
+  const discarded: Array<{ args: string[]; sessionId: string }> = [];
   const frames: ToolFrame[] = [];
   const api = createLocalApi({
     store, token: "agy-test", schedule: false, projectSettleMs: 60,
@@ -41,6 +42,7 @@ function start(scripts: Script[], opts: { version?: string; quota?: AgentUsageWi
       quotaAsks += 1;
       return opts.quota ?? [];
     },
+    projectAgyDiscard: async (agy, sessionId) => { discarded.push({ args: agy.args, sessionId }); },
     projectAgy: async () => {
       const index = runs++;
       return {
@@ -92,7 +94,7 @@ function start(scripts: Script[], opts: { version?: string; quota?: AgentUsageWi
   const sent = (index: number, method: string) => log(index).filter((entry) => entry.method === method && entry.params).map((entry) => entry.params!);
   const lines = (sessionId: string) => store.db
     .query<{ kind: string; author: string; body: string }, [string]>(`SELECT kind, author, body FROM messages WHERE session_id = ? ORDER BY message_seq`).all(sessionId);
-  return { store, api, dir, frames, call, open, say, run, until, settled, log, sent, lines, quotaAsks: () => quotaAsks };
+  return { store, api, dir, frames, call, open, say, run, until, settled, log, sent, lines, quotaAsks: () => quotaAsks, discarded };
 }
 
 test("an Antigravity session: your own agy in its directory with the app's consult tool only; later lines resume its session", async () => {
@@ -766,4 +768,61 @@ test("after cache expiry or restart, an existing Antigravity session resumes to 
   expect(h.sent(1, "session/resume")).toEqual([{ sessionId: "missing-session", cwd: dir2, mcpServers: [] }]);
   expect(h.sent(1, "session/new")).toEqual([{ cwd: dir2, mcpServers: [] }]);
   expect(h.sent(1, "session/close")).toEqual([{ sessionId: "agy-session-1" }]);
+});
+
+test("deleting an Antigravity session discards the session agy kept for it once its run has ended, its Antigravity consultant's too", async () => {
+  const h = start([{ prompts: [[{ say: "Hi." }]] }, { prompts: [[{ say: "Looks fine." }]] }]);
+  const id = await h.open();
+  await h.say(id, "hi");
+  await h.settled(id);
+  const consultant = h.store.createConsultantSession({ parentId: id, agent: "antigravity", model: null, effort: null, name: "参谋 · Antigravity" }).id;
+  await h.say(consultant, "what do you think?");
+  await h.settled(consultant);
+  expect(h.discarded).toEqual([]);
+
+  expect((await h.call("DELETE", `/v1/sessions/${id}`)).status).toBe(204);
+  await h.api.projects.idle();
+  // Each agy process's first session is `agy-session-1`: the parent's and the consultant's, through your own agy.
+  expect(h.discarded.map((one) => one.sessionId)).toEqual(["agy-session-1", "agy-session-1"]);
+  expect(h.discarded.every((one) => one.args[1] === "acp")).toBe(true);
+});
+
+test("an Antigravity session deleted mid-run: the session its agy just opened goes once that agy has exited", async () => {
+  const h = start([{ prompts: [[{ tool: { kind: "execute", title: "sleep", rawInput: { CommandLine: "sleep 3" }, holdMs: 3_000 } }]] }]);
+  const id = await h.open();
+  await h.say(id, "wait a bit");
+  await h.until(() => h.sent(0, "session/prompt").length > 0);
+  expect((await h.call("DELETE", `/v1/sessions/${id}`)).status).toBe(204);
+  await h.api.projects.idle();
+  expect(h.discarded.map((one) => one.sessionId)).toEqual(["agy-session-1"]);
+});
+
+test("clearing an Antigravity session's history discards agy's session: the next line opens a new one", async () => {
+  // The second agy asked for is the one that discards; the third runs the next line.
+  const h = start([{ prompts: [[{ say: "One." }]] }, { prompts: [] }, { prompts: [[{ say: "Two." }]] }]);
+  const id = await h.open();
+  await h.say(id, "first");
+  await h.settled(id);
+  expect((await h.call("POST", `/v1/sessions/${id}/clear`, {})).status).toBe(204);
+  await h.api.projects.idle();
+  expect(h.discarded.map((one) => one.sessionId)).toEqual(["agy-session-1"]);
+  await h.say(id, "again");
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(h.sent(2, "session/new")).toHaveLength(1);
+  expect(h.sent(2, "session/resume")).toEqual([]);
+});
+
+test("deleting a session that carried on your terminal's agy session leaves that session to the terminal", async () => {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), "agy-carried-")));
+  closes.push(() => rmSync(ws, { recursive: true, force: true }));
+  const sessions = [{ sessionId: "term-1", cwd: ws, title: "Fix the build", updatedAt: "2026-11-17T08:00:00Z", history: [{ user: "Fix the build" }, { agent: "Fixed it." }] }];
+  const h = start([{ sessions, prompts: [] }, { sessions, prompts: [[{ say: "Still fixed." }]] }]);
+  const made = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "antigravity", import: { session_id: "term-1" } });
+  expect(made.status).toBe(201);
+  const id = made.body.id;
+  await h.say(id, "still?");
+  await h.settled(id);
+  expect((await h.call("DELETE", `/v1/sessions/${id}`)).status).toBe(204);
+  await h.api.projects.idle();
+  expect(h.discarded).toEqual([]);
 });

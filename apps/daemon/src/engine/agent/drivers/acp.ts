@@ -49,6 +49,12 @@ export type AcpProfile = {
    * the model. Such a prompt fails the turn instead of being posted.
    */
   failureIn?(reply: string): string | null;
+  /**
+   * What is left of the session in the agent's own history once it has exited: the app never goes
+   * on in an ACP agent's session (each start opens a new one), so one that keeps them all on disk
+   * (`agy`) discards it here. Best effort; nothing waits on it.
+   */
+  discard?(host: AgentHost, sessionId: string): Promise<void>;
 };
 
 type ToolRecord = {
@@ -431,6 +437,11 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
   if (!sessionId) {
     child.kill("SIGTERM");
     throw new Error("the agent opened no session");
+  }
+  if (profile.discard) {
+    const opened = sessionId;
+    // After the exit, not at close: a process still winding down could write the session back.
+    void done.then(() => profile.discard!(host, opened)).catch((error) => console.error("[acp] discarding the agent's session failed", error));
   }
   configOptions = Array.isArray(created.configOptions) ? created.configOptions : [];
   if (!profile.modelByFlag) await configure(created);

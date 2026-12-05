@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import type { ClaudeCodeCommand, ClaudeCodeCommandList } from "@real-bot/protocol";
 import daemonPackage from "../../package.json";
 import { claudeLaunch } from "../claude-code/spawn";
+import { discardAgySession } from "../engine/agent/drivers/agy";
 import { rpcPeer, type RpcPeer } from "../engine/agent/jsonrpc";
 import { acpCommandsOf, type CommandMemory } from "../project-acp";
 import type { ResolvedAgent } from "./runtime";
@@ -69,24 +70,12 @@ export async function withAgyAcp<T>(agy: Pick<Extract<ResolvedAgent, { ok: true 
   }
 }
 
-/** Removes a throwaway `session/new` probe session through `agy conversations clean --yes <id>`. */
-function cleanAgySession(agy: Pick<Extract<ResolvedAgent, { ok: true }>, "executable" | "args" | "env">, sessionId: string): Promise<void> {
-  if (agy.args[0] !== "acp") return Promise.resolve();
-  return new Promise((resolve) => {
-    const launch = claudeLaunch(agy.executable, ["conversations", "clean", "--yes", sessionId], agy.env);
-    const child = spawn(launch.command, launch.args, { env: agy.env, stdio: ["ignore", "ignore", "ignore"], windowsHide: true, windowsVerbatimArguments: launch.verbatim });
-    const timer = setTimeout(() => { child.kill("SIGTERM"); resolve(); }, 5_000);
-    child.once("error", () => { clearTimeout(timer); resolve(); });
-    child.once("exit", () => { clearTimeout(timer); resolve(); });
-  });
-}
-
 /**
  * What typing `/` offers in an Antigravity session (ADR 0111): what a run in the directory last
  * heard (`available_commands_update`), else asked of a short-lived `agy acp` in that directory
  * without prompting a model. Resumes the session when one exists (touching nothing on disk);
- * before the first run, opens a session, reads `available_commands_update`, closes it, and cleans
- * up the empty conversation.
+ * before the first run, opens a session, reads `available_commands_update`, closes it, and discards
+ * the empty conversation (`discardAgySession`).
  */
 export async function agyCommandList(
   resolve: () => Promise<ResolvedAgent>,
@@ -111,7 +100,7 @@ export async function agyCommandList(
   if (pending) return pending;
 
   const waitMs = opts.waitMs ?? AGY_COMMANDS_WAIT_MS;
-  const clean = opts.clean ?? cleanAgySession;
+  const clean = opts.clean ?? discardAgySession;
 
   const asking = (async (): Promise<ClaudeCodeCommandList> => {
     if (!existsSync(dir)) return { commands: [], checked_at: checkedAt(), error: `${dir} is no longer there` };

@@ -26,7 +26,7 @@ import { AGENT_CREDENTIALS_REFUSAL, AGENT_KEYCHAIN_REFUSAL, agentRecordDirs } fr
 import { READ_ONLY_REFUSAL } from "./permission-gate";
 import { placeOfCall } from "./claude-code/tool-place";
 import { classifyAcpError, offers, pathsOf, textOfContent, textOfRaw, usageOf } from "./engine/agent/drivers/acp";
-import { agyBrainDir, agyHomeDir, agyVersionText, splitAgyFailure } from "./engine/agent/drivers/agy";
+import { agyBrainDir, agyHomeDir, agyVersionText, discardAgySession, splitAgyFailure, type AgyLaunch } from "./engine/agent/drivers/agy";
 import { rpcPeer, type RpcPeer } from "./engine/agent/jsonrpc";
 import { absoluteFrom, decideAction, type AppAction, type AppActionName } from "./engine/agent/policy";
 import { RESUME_MARGIN_MS } from "./engine/agent/account-switch";
@@ -57,7 +57,12 @@ export type AgyProjectDeps = {
   commands?: CommandMemory;
   /** `agy -p "/quota"`'s windows, asked when a prompt fails (ADR 0110); a test brings its stand-in. */
   quota?: (executable: string, env: Record<string, string>) => Promise<AgentUsageWindow[]>;
+  /** Discarding a deleted or cleared session's own record from `agy`'s history; a test brings its stand-in. */
+  discard?: (agy: AgyLaunch, sessionId: string) => Promise<void>;
 };
+
+/** How long a deleted or cleared session's record waits for its `agy` to exit before it goes anyway. */
+const DISCARD_EXIT_WAIT_MS = 10_000;
 
 type Answer = "allow" | "deny" | "revise";
 
@@ -90,6 +95,8 @@ type Live = {
   done: Promise<void>;
   abort: AbortController;
   rpc: RpcPeer | null;
+  /** Its `agy` process's exit, once started. */
+  exited: Promise<void> | null;
   /** `agy`'s own session id, once opened or resumed. */
   acpSession: string | null;
   /** A prompt is under way. */
@@ -322,7 +329,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     let finish!: () => void;
     const fresh: Live = {
       runId: run.id, sessionId, queue: [lineOf()], waiting: [], said: "", stopped: false, closing: false,
-      done: new Promise<void>((resolve) => { finish = resolve; }), abort: new AbortController(), rpc: null, acpSession: null,
+      done: new Promise<void>((resolve) => { finish = resolve; }), abort: new AbortController(), rpc: null, exited: null, acpSession: null,
       prompting: false, wake: null, tasks: new Map(), outputs: new Map(), idle: false, configOptions: [], models: [], mode: "default", inTurn: [],
       questions: questionDesk(store, sessionId, (open) => {
         if (!fresh.stopped) update(run.id, { asks: open, status: open.length > 0 || fresh.waiting.length > 0 ? "waiting_approval" : "running" });
@@ -410,6 +417,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     const rpc = rpcPeer(child.stdout!, child.stdin!, { jsonrpc: true, trace: agentTrace(live.runId) });
     void exited.then(() => rpc.close(new Error("agy exited")));
     live.rpc = rpc;
+    live.exited = exited;
 
     const permission = store.projectPermissionMode(live.sessionId);
     // A session of yours gets the consult tool through a stdio shim; a consultant's run gets no tools of its own (ADR 0116).
@@ -927,6 +935,32 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     stopSession(sessionId) {
       const live = lives.get(sessionId);
       if (live && !live.stopped) this.stop(live.runId);
+    },
+    discardAgentSession(sessionId) {
+      const project = store.projectOf(sessionId);
+      if (!project) return;
+      const live = lives.get(sessionId);
+      const discarding = (async () => {
+        // Once its run has ended and its `agy` has exited: a live one could write the session back.
+        if (live) {
+          await live.done;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, DISCARD_EXIT_WAIT_MS);
+            void (live.exited ?? Promise.resolve()).then(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+        }
+        // A run may have opened it before the id was kept.
+        const own = live?.acpSession ?? project.agentSession;
+        // A terminal session it carried on is the terminal's (`agy` cannot branch one): it stays.
+        if (!own || own === project.source) return;
+        const agy = await resolve();
+        if (agy.ok) await (deps.discard ?? discardAgySession)(agy, own);
+      })().catch((error) => console.error(`[project ${sessionId}] discarding agy's session failed`, error));
+      settling.add(discarding);
+      void discarding.finally(() => settling.delete(discarding));
     },
     tune(sessionId, change) {
       const live = lives.get(sessionId);
