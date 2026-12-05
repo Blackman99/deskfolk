@@ -22,13 +22,11 @@ import {
 import { copy, runtime } from "../../runtime";
 import { loadAgentSessions, type ImportListing } from "../../m/sidebar/import-claude-session";
 import { PROJECT_AGENTS } from "../../m/sidebar/project-groups";
-import { claudeModelOptions, claudeModelsOf, loadClaudeModels } from "../../m/claude-models.svelte.ts";
-import { groupModels, type PickerData } from "../../m/model-picker.ts";
-import { agentPickerSources, claudePickerSource } from "../../m/model-picker-sources.ts";
+import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import { endpointSource } from "../../m/model-source.ts";
 import type { CreateBotDraft } from "../../m/panels/create-form.ts";
 import { agentLabelOf, agentModelsOf, agentReady, agentStatusOf, parseRunnerValue, runnerValueOf } from "../../m/runner-choice.ts";
-import { claudeAccountOptions, claudeReady } from "../../m/settings/claude-agent.ts";
+import { claudeReady } from "../../m/settings/claude-agent.ts";
 import { asksForWorkspace, planOrder, searchPlans } from "../../m/settings/connector-detect.ts";
 import {
   applyProbedModels,
@@ -79,6 +77,7 @@ export function createWizard(props: WizardProps) {
   const agentPick = signal("claude_code");
   const otherAgents = signal<AgentsStatusResponse | null>(null);
   const agentModel = signal("");
+  const agentConfigDir = signal("");
   const picked = () => parseRunnerValue(agentPick());
   const pickedOther = () => (picked().runner && picked().runner !== "claude_code" ? picked().runner : null);
   const pickedStatus = () => {
@@ -112,22 +111,6 @@ export function createWizard(props: WizardProps) {
     const dir = claudeConfigDir() || null;
     if (connectMode() === "claude") untracked(() => loadClaudeModels(api, dir));
   });
-  const claudeModelData = (): PickerData => ({
-    specials: [],
-    sources: [claudePickerSource(t(), (model) => model, claudeModelOptions(claudeModelsOf(claudeConfigDir() || null)))],
-  });
-  /** The picked agent's models, one source: what it lists, else its default, and a name typed as it spells it. */
-  const agentModelData = (): PickerData => {
-    const other = pickedOther();
-    const status = pickedStatus();
-    if (!other || !status) return { specials: [], sources: [] };
-    const offered = { items: [{ ...status, models: pickedModels() }], custom_agents: otherAgents()?.custom_agents ?? [] };
-    return {
-      specials: [],
-      sources: agentPickerSources(offered, t(), (_runner, model) => model, { only: { runner: other, customId: picked().customId }, typed: true }),
-    };
-  };
-  const claudeAccounts = () => claudeAccountOptions(claudeStatus(), claudeConfigDir(), t());
 
   const fieldErrors = signal<FieldErrors>({});
   const saveFailed = signal(false);
@@ -167,18 +150,7 @@ export function createWizard(props: WizardProps) {
       true,
     );
   const selectedModels = () => parseModelLines(runtime.endpointModelsText);
-  /** The default model's picker: the models chosen above, one source, marked with the endpoint being set up. */
-  const defaultModelData = (): PickerData => ({
-    specials: [],
-    sources: [
-      {
-        key: "endpoint",
-        label: providerName().trim() || t().settings.defaultModel,
-        mark: endpointSource({ base_url: runtime.endpointUrl, api_format: apiFormat() }, t()),
-        groups: groupModels(selectedModels().map((model) => ({ value: model, label: model }))),
-      },
-    ],
-  });
+  const defaultModelMark = () => endpointSource({ base_url: runtime.endpointUrl, api_format: apiFormat() }, t());
   const defaultModel = () => runtime.endpointDefaultModel.trim();
   const modelErrors = computed(() => {
     const errors: ProviderFieldErrors = {};
@@ -505,7 +477,7 @@ export function createWizard(props: WizardProps) {
     }
     const other = pickedOther();
     const choice = other
-      ? { runner: other, model: agentModel().trim(), config_dir: null, ...(picked().customId ? { custom_id: picked().customId } : {}) }
+      ? { runner: other, model: agentModel().trim(), config_dir: agentConfigDir() || null, ...(picked().customId ? { custom_id: picked().customId } : {}) }
       : { runner: "claude_code" as const, model: claudeModel(), config_dir: claudeConfigDir() || null };
     if (!choice.model) {
       step.set(3);
@@ -571,12 +543,11 @@ export function createWizard(props: WizardProps) {
 
   return {
     t, step, rosterEmpty, setupSaved, botStepReached, setupLocked, showBotStep, workspaceReadOnly,
-    connectMode, claudeStatus, claudeModel, claudeConfigDir, agentPick, otherAgents, agentModel,
+    connectMode, claudeStatus, claudeModel, claudeConfigDir, agentPick, otherAgents, agentModel, agentConfigDir,
     picked, pickedOther, pickedStatus, pickedLabel, readyAgents, claudeOk,
-    claudeModelData, agentModelData, claudeAccounts,
     fieldErrors, saveFailed, providerName, apiFormat, anthropicWorkspace, activePreset, fetchingModels, fetchError,
     availableDiscoveredModels, modelFilterQuery, showManualModelEdit, customModelInput,
-    clearError, workspacePlan, connectionPlan, selectedModels, defaultModelData, canCompleteSetup,
+    clearError, workspacePlan, connectionPlan, selectedModels, defaultModelMark, canCompleteSetup,
     allKnownModels, filteredModels, keyless,
     applyPreset, onEndpointOrKeyInput, fetchModels, advanceFromStep1, advanceFromStep2, goToStep,
     clearResolvedModelErrors, toggleModelSelection, selectAllModels, deselectAllModels, addCustomModel,

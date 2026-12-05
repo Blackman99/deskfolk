@@ -69,6 +69,10 @@ export function TunePicker(props: {
   cascade?: "right" | "left" | "auto";
   /** `"field"` sizes the trigger as a full-width form control (Bot settings), matching Select and ModelPicker. */
   variant?: "compact" | "field";
+  /** Trigger sizing; defaults to `"default"` for `"field"` and `"sm"` for `"compact"`. */
+  size?: "sm" | "default" | "lg";
+  /** Shown in muted ink when `value` is empty (e.g. an "add model" picker or unset default). */
+  placeholder?: string;
   /** Highlights the trigger with the field error border. */
   error?: boolean;
   /** Called as the picker opens: what it lists may have changed since (another sign-in). */
@@ -94,6 +98,8 @@ export function TunePicker(props: {
   cleanup(() => props.onHandle?.(null));
   const phone = phoneSheet;
   const field = () => props.variant === "field";
+  const triggerSize = () => props.size ?? (field() ? "default" : "sm");
+  const empty = () => !props.value && Boolean(props.placeholder);
   // The phone sheet's levels have history entries of their own on the hosted page; Back there steps up one.
   cleanup(holdLevels({ name: "tune-sheet", depth: () => tune.sheetDepth(), inModal: true, stepOut: () => tune.sheetBack() }));
   const frames = signal<Record<string, ColumnFrame | undefined>>({});
@@ -198,7 +204,7 @@ export function TunePicker(props: {
       disabled={props.disabled}
       onPress={() => (tune.open() ? tune.close() : tune.openPicker())}
       class={`cursor-pointer select-none disabled:cursor-default flex-row items-center gap-2 w-full bg-input-bg border rounded-(--radius-md) disabled:opacity-[0.55] disabled:bg-line-subtle ${
-        field() ? "px-[12px] py-[8px]" : "px-[10px] py-[6px]"
+        triggerSize() === "sm" ? "px-[10px] py-[6px]" : triggerSize() === "lg" ? "min-h-12 px-[12px] py-[10px]" : "px-[12px] py-[8px]"
       } ${
         props.error
           ? "border-danger-line"
@@ -209,8 +215,12 @@ export function TunePicker(props: {
       style={{ boxShadow: props.disabled ? undefined : shadow("xs") }}
     >
       <If when={props.mark}>{(mark) => <ModelSourceMark source={mark()} />}</If>
-      <Text class={`flex-1 min-w-0 line-clamp-1 font-medium text-ink ${field() ? "text-[14px]" : "text-[13px]"}`}>
-        <Text testID="tune-model">{props.value}</Text>
+      <Text
+        class={`flex-1 min-w-0 line-clamp-1 ${empty() ? "font-normal text-ink-muted" : "font-medium text-ink"} ${
+          triggerSize() === "sm" ? "text-[13px]" : triggerSize() === "lg" ? "text-[16px]" : "text-[14px]"
+        }`}
+      >
+        <Text testID="tune-model">{empty() ? props.placeholder! : props.value}</Text>
         <If when={props.level}>
           {(level) => (
             <>

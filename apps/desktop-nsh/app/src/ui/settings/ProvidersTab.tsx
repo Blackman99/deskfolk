@@ -17,12 +17,13 @@ import { Text, View } from "nsh";
 import { connectorFor, isLocalEndpoint } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
 import { botAvatarColor } from "../../m/avatar.ts";
-import { endpointPickerSources } from "../../m/model-picker-sources.ts";
+import { endpointSource } from "../../m/model-source.ts";
 import { rosterLetter } from "../../m/sidebar/roster-letter.ts";
+import { singleModelTree } from "../chat/model-tune-tree";
+import { TunePicker } from "../chat/TunePicker";
 import { EmptyState } from "../EmptyState";
 import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
-import { ModelPicker } from "../ModelPicker";
 import { cssColor, shadow } from "../styles";
 import { tip } from "../tip";
 import { ConnectorLogo } from "./ConnectorLogo";
@@ -188,6 +189,21 @@ function ProviderCard(props: {
     </View>
   );
 
+  const defaultModelTree = singleModelTree({
+    get heading() {
+      return t().settings.defaultModel;
+    },
+    get models() {
+      return provider().models;
+    },
+    get current() {
+      return provider().default_model ?? "";
+    },
+    onPick: (model) => {
+      if (model !== (provider().default_model ?? "")) void props.setProviderDefaultModel(provider().id, model);
+    },
+  });
+
   const rail = () => (
     <View class={`${phone() ? "flex-col items-stretch" : "flex-row items-center gap-[2px] shrink-0"}`}>
       <View class={`${phone() ? "flex-col items-stretch gap-2 px-4 pb-4" : "flex-row items-center"}`}>
@@ -195,16 +211,20 @@ function ProviderCard(props: {
           <Text class="text-[12px] font-medium text-ink-muted">{t().settings.defaultModel}</Text>
         </If>
         <View class={phone() ? "w-full" : "w-[168px]"}>
-          <ModelPicker
+          <TunePicker
             testID={`default-model-${provider().id}`}
-            size={phone() ? "lg" : "sm"}
+            tree={defaultModelTree}
+            label={`${t().settings.defaultModel}: ${provider().name}`}
+            mark={provider().default_model ? endpointSource(provider(), t()) : null}
             value={provider().default_model ?? ""}
-            data={{ specials: [], sources: endpointPickerSources([provider()], t(), (_id, model) => model) }}
-            title={t().settings.defaultModel}
             placeholder={provider().models.length ? t().settings.providerChooseDefault : t().settings.providerEnableFirst}
+            title={provider().default_model ?? (provider().models.length ? t().settings.providerChooseDefault : t().settings.providerEnableFirst)}
+            sheetTitle={t().settings.defaultModel}
             disabled={provider().models.length === 0 || props.saving}
-            ariaLabel={`${t().settings.defaultModel}: ${provider().name}`}
-            onChange={(model) => void props.setProviderDefaultModel(provider().id, model)}
+            variant="field"
+            size={phone() ? "lg" : "sm"}
+            placement="bottom"
+            cascade="auto"
           />
         </View>
       </View>

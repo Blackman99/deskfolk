@@ -185,14 +185,16 @@ test("the built-in call's model card follows the default until a model is picked
     await app.waitFor("id:side-model-reader");
     expect(app.texts().some((text) => text.includes("跟随默认"))).toBe(true);
     await app.press("id:side-model-picker");
-    await app.waitFor("id:model-picker-panel");
+    await app.waitFor("id:tune-panel");
+    await app.press("text:Default");
+    await app.waitFor("id:tune-column-model");
     await app.press("text:fixture");
     const got = await until((api) => (api.builtin?.reader ?? null) !== null, "model saved");
     expect(got.builtin?.reader).toMatchObject({ model: "fixture" });
-    await app.waitFor("id:model-picker-panel", { state: "gone" });
+    await app.waitFor("id:tune-panel", { state: "gone" });
     // Back to following the default.
     await app.press("id:side-model-picker");
-    await app.waitFor("id:model-picker-panel");
+    await app.waitFor("id:tune-panel");
     await app.press("text:跟随默认（fixture）");
     await until((api) => api.builtin?.reader === null, "follows the default again");
   } finally {

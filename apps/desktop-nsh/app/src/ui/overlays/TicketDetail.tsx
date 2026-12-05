@@ -5,15 +5,17 @@
  * a press to make the Bot that has been reviewing it in all but name its reviewer.
  */
 import { Text, View } from "nsh";
-import type { Bot, TaskDetail, TicketWithArtifacts } from "@real-bot/protocol";
+import { isTicketAgentModel, type Bot, type TaskDetail, type TicketModel, type TicketWithArtifacts } from "@real-bot/protocol";
+import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import type { MessengerApi } from "../../m/messenger-api.ts";
 import { badgeOf, describeCheck } from "../../m/overlays/acceptance-checks.ts";
 import { actorFace, actorName, dependsTags, ticketObligations, type TicketObligations } from "../../m/overlays/plan-board.ts";
 import type { TicketEdits } from "../../m/overlays/ticket-edits.svelte.ts";
 import { reviewerHint } from "../../m/overlays/ticket-lanes.ts";
 import { copy } from "../../runtime";
+import { modelChoiceLabels, modelChoiceTree, type ModelChoice, type ModelChoiceSource } from "../chat/model-tune-tree";
+import { TunePicker } from "../chat/TunePicker";
 import { Icon } from "../Icon";
-import { ModelPicker } from "../ModelPicker";
 import { Select } from "../Select";
 import { tip } from "../tip";
 import { ActorDot } from "./ticket-parts";
@@ -68,6 +70,52 @@ export function TicketDetail(props: {
     props.ranBy && props.api && props.detail.submissions_on
       ? reviewerHint(props.ticket, props.ranBy, new Set(reviewerOptions().map((option) => option.value)))
       : null;
+
+  function toTicketModel(next: ModelChoice | null): TicketModel | null {
+    if (!next) return null;
+    if ("runner" in next) {
+      return {
+        runner: next.runner,
+        model: next.model,
+        effort: next.effort ?? null,
+        config_dir: next.config_dir ?? null,
+        ...(next.custom_id ? { custom_id: next.custom_id } : {}),
+      };
+    }
+    return { provider_id: next.provider_id, model: next.model };
+  }
+
+  const modelSource: ModelChoiceSource = {
+    get t() {
+      return t();
+    },
+    get chosen() {
+      return props.ticket.model_override ?? null;
+    },
+    get providers() {
+      return props.edits.providers;
+    },
+    offerClaude: true,
+    offerAgents: true,
+    get claude() {
+      return props.edits.claude;
+    },
+    get agents() {
+      return props.edits.agents;
+    },
+    get client() {
+      return props.api;
+    },
+    get follow() {
+      return { label: t().plan.modelOwn };
+    },
+    withEffort: true,
+    onPick: (next) => {
+      void props.edits.changeModel(props.ticket, toTicketModel(next));
+    },
+  };
+  const modelTree = modelChoiceTree(modelSource);
+  const modelShown = () => modelChoiceLabels(modelSource);
 
   /** What every ticket meets from the spec, in words: 「验收 4 条、规则 13 条、你的要求 20 条」. */
   const planWideLine = (o: TicketObligations): string => {
@@ -153,18 +201,30 @@ export function TicketDetail(props: {
               </View>
             </View>
           </If>
-          <If when={props.detail.routing_on && props.edits.modelData.sources.length > 0}>
+          <If when={props.detail.routing_on && props.edits.hasModels}>
             <View class="flex-row items-center gap-[10px]">
               <View class="w-[64px]">{settingLabel(t().plan.modelShort)}</View>
               <View class="flex-1 min-w-0" testID="ticket-model">
-                <ModelPicker
-                  value={props.edits.modelValue(props.ticket)}
-                  data={props.edits.modelDataFor(props.ticket)}
-                  size="sm"
-                  ariaLabel={t().plan.modelOverride}
-                  title={t().plan.modelOverride}
+                <TunePicker
+                  testID="ticket-model-picker"
+                  tree={modelTree}
+                  label={t().plan.modelOverride}
+                  mark={modelShown().mark}
+                  value={modelShown().value}
+                  level={modelShown().level}
+                  aside={modelShown().aside}
+                  title={modelShown().title}
+                  sheetTitle={t().plan.modelOverride}
                   disabled={props.edits.patchingId === props.ticket.id}
-                  onChange={(value) => void props.edits.changeModel(props.ticket, value)}
+                  variant="field"
+                  size="sm"
+                  placement="bottom"
+                  cascade="auto"
+                  onOpen={() => {
+                    const over = props.ticket.model_override;
+                    const dir = isTicketAgentModel(over) && over.runner === "claude_code" ? over.config_dir : null;
+                    loadClaudeModels(props.api, dir);
+                  }}
                 />
               </View>
             </View>

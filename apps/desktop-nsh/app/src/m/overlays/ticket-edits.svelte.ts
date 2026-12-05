@@ -11,7 +11,6 @@ import { derived, state } from "../../lib/reactive";
 import {
   isTicketAgentModel,
   type AgentsStatusResponse,
-  type BotRunner,
   type ClaudeCodeStatus,
   type Provider,
   type TaskDetail,
@@ -22,9 +21,8 @@ import {
 } from "@real-bot/protocol";
 import type { Copy } from "../copy.ts";
 import type { MessengerApi } from "../messenger-api.ts";
-import { findPicked, type PickerData } from "../model-picker.ts";
-import { agentPickerSources, claudePickerSource, endpointPickerSources } from "../model-picker-sources.ts";
-import { claudeModelOptions, claudeModelsOf, loadClaudeModels } from "../claude-models.svelte.ts";
+import { loadClaudeModels } from "../claude-models.svelte.ts";
+import { agentModelsOf, agentReady } from "../runner-choice.ts";
 import { claudeReady } from "../settings/claude-agent.ts";
 import { enqueueMove, nextQueuedMove } from "./ticket-board.ts";
 
@@ -54,19 +52,21 @@ function errorStatus(err: unknown): number | undefined {
   return undefined;
 }
 
-/** A ticket's model as the picker holds it: which endpoint's or which agent's, and its name. */
-function modelKey(model: TicketModel): string {
-  return JSON.stringify(isTicketAgentModel(model)
-    ? { runner: model.runner, model: model.model, ...(model.custom_id ? { custom_id: model.custom_id } : {}) }
-    : { provider_id: model.provider_id, model: model.model });
-}
-
-/** What a picked value asks the daemon for: an endpoint's model, or an agent's at its default effort and account. */
-function modelOf(value: string): TicketModel {
-  const parsed = JSON.parse(value) as { provider_id?: string; runner?: BotRunner; model: string; custom_id?: string };
-  return parsed.runner
-    ? { runner: parsed.runner, model: parsed.model, effort: null, config_dir: null, ...(parsed.custom_id ? { custom_id: parsed.custom_id } : {}) }
-    : { provider_id: parsed.provider_id!, model: parsed.model };
+function sameTicketModel(a: TicketModel | null, b: TicketModel | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (isTicketAgentModel(a) || isTicketAgentModel(b)) {
+    return (
+      isTicketAgentModel(a) &&
+      isTicketAgentModel(b) &&
+      a.runner === b.runner &&
+      (a.custom_id ?? null) === (b.custom_id ?? null) &&
+      (a.config_dir ?? null) === (b.config_dir ?? null) &&
+      (a.effort ?? null) === (b.effort ?? null) &&
+      a.model === b.model
+    );
+  }
+  return a.provider_id === b.provider_id && a.model === b.model;
 }
 
 /** A stage a hand-over is still waiting in (ADR 0046). Moving it drops that hand-over, so it asks first. */
@@ -120,28 +120,22 @@ export class TicketEdits {
 	set claude(value: ClaudeCodeStatus | null) { this.#claude$s.set(value); }
   #askedAgents = false;
 
-  /**
-   * The models a ticket can be given (ADR 0049, level 7): every model an endpoint lists, Claude
-   * Code's own list when it is signed in (its aliases until the list comes), and those of your other
-   * local agents (ADR 0079), which then run the ticket's turns.
-   */
-  #modelData$s = derived<PickerData>(() => {
-    const t = this.#host.t();
-    return {
-      specials: [{ value: "", label: t.plan.modelOwn }],
-      sources: [
-        ...endpointPickerSources(this.#host.providers(), t, (provider_id, model) => modelKey({ provider_id, model })),
-        ...(claudeReady(this.claude) ? [claudePickerSource(t, (model) => modelKey({ runner: "claude_code", model, effort: null, config_dir: null }), claudeModelOptions(claudeModelsOf(null)))] : []),
-        ...agentPickerSources(this.agents, t, (runner, model, customId) => modelKey({ runner, model, effort: null, config_dir: null, ...(customId ? { custom_id: customId } : {}) }), { typed: true }),
-      ],
-    };
+  get providers(): readonly Provider[] {
+    return this.#host.providers();
+  }
+
+  /** Whether there is at least one endpoint or local agent model to offer on a ticket (ADR 0049, level 7). */
+  #hasModels$s = derived<boolean>(() => {
+    if (this.#host.providers().some((provider) => provider.models.length > 0)) return true;
+    if (claudeReady(this.claude)) return true;
+    return (this.agents?.items ?? []).some((status) => status.runner !== "claude_code" && agentReady(status) && agentModelsOf(status).length > 0);
   });
-	get modelData(): PickerData { return this.#modelData$s.get(); }
+	get hasModels(): boolean { return this.#hasModels$s.get(); }
 
   /** The picked ticket has a menu to show below it: a reviewer (level 5), a model (level 7) or what it waits for (level 4). */
   #hasSettings$s = derived(() => {
     const detail = this.#host.detail();
-    return Boolean(detail.submissions_on) || (Boolean(detail.routing_on) && this.modelData.sources.length > 0) || (Boolean(detail.supervision_on) && detail.tickets.length > 1);
+    return Boolean(detail.submissions_on) || (Boolean(detail.routing_on) && this.hasModels) || (Boolean(detail.supervision_on) && detail.tickets.length > 1);
   });
 	get hasSettings() { return this.#hasSettings$s.get(); }
 
@@ -176,17 +170,6 @@ export class TicketEdits {
     void api.agents?.().then((list) => (this.agents = list), () => undefined);
     void api.claudeCode?.().then((status) => (this.claude = status), () => undefined);
     loadClaudeModels(api, null);
-  }
-
-  /** The same, with the ticket's own model on top when nothing lists it any more, so it reads as its name. */
-  modelDataFor(ticket: TicketWithArtifacts): PickerData {
-    const value = this.modelValue(ticket);
-    if (!value || findPicked(this.modelData, value) || !ticket.model_override) return this.modelData;
-    return { ...this.modelData, specials: [...this.modelData.specials, { value, label: ticket.model_override.model, hint: this.#host.t().plan.modelUnlisted }] };
-  }
-
-  modelValue(ticket: TicketWithArtifacts): string {
-    return ticket.model_override ? modelKey(ticket.model_override) : "";
   }
 
   async changeReviewer(ticket: TicketWithArtifacts, reviewer: string): Promise<void> {
@@ -237,14 +220,14 @@ export class TicketEdits {
     void this.pump();
   }
 
-  async changeModel(ticket: TicketWithArtifacts, value: string): Promise<void> {
+  async changeModel(ticket: TicketWithArtifacts, next: TicketModel | null): Promise<void> {
     const api = this.#host.api();
-    if (!api || value === this.modelValue(ticket)) return;
+    if (!api || sameTicketModel(ticket.model_override ?? null, next)) return;
     this.patchingId = ticket.id;
     this.#requestsOut += 1;
     this.errorId = null;
     try {
-      const result = await api.patchTicket(ticket.id, { model_override: value ? modelOf(value) : null, if_revision: this.#host.detail().revision });
+      const result = await api.patchTicket(ticket.id, { model_override: next, if_revision: this.#host.detail().revision });
       this.#host.onPatched(result);
     } catch (err) {
       if (errorStatus(err) === 409) {

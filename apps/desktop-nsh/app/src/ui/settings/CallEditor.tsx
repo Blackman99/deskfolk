@@ -101,6 +101,7 @@ export function CallEditor(props: { role: BuiltinModelRole }) {
         pickable={pickable()}
         claudeStatus={claudeStatus()}
         agents={agents()}
+        claudeModels={runtime.client}
         promptsFailed={failed()}
         ui={ui()}
         botNames={botNames()}

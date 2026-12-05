@@ -6,9 +6,10 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { copy, runtime } from "../../runtime";
-import { Select } from "../Select";
-import { ModelPicker } from "../ModelPicker";
-import { Chip, Field, FieldError, FieldHint, TextAction, TextField, XsButton, fieldClass } from "../settings/provider-fields";
+import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
+import { singleAgentModelTree, singleModelTree } from "../chat/model-tune-tree";
+import { TunePicker } from "../chat/TunePicker";
+import { Field, FieldError, TextAction, XsButton, fieldClass } from "../settings/provider-fields";
 import { StepFooter, StepHead, StepPrimary, StepSecondary } from "./parts";
 import { fieldCopy, type Wizard } from "./wizard";
 
@@ -25,6 +26,64 @@ export function ModelsStep(props: { w: Wizard }) {
         ? `${t().onboarding.agentModelsDesc.replace("{agent}", w.pickedLabel())}\n\n${t().onboarding.agentLimits.replace("{agent}", w.pickedLabel())}`
         : `${t().onboarding.claudeModelsDesc}\n\n${t().onboarding.claudeLimits}`
       : t().onboarding.stepModelsDesc;
+  const claudePicker = singleAgentModelTree({
+    get t() {
+      return t();
+    },
+    runner: "claude_code",
+    customId: null,
+    get claude() {
+      return w.claudeStatus();
+    },
+    get agents() {
+      return w.otherAgents();
+    },
+    get client() {
+      return runtime.client;
+    },
+    get model() {
+      return w.claudeModel();
+    },
+    get configDir() {
+      return w.claudeConfigDir();
+    },
+    onPick: ({ model, configDir }) => {
+      w.claudeModel.set(model);
+      w.claudeConfigDir.set(configDir);
+    },
+  });
+
+  const agentPicker = singleAgentModelTree({
+    get t() {
+      return t();
+    },
+    get runner() {
+      return w.pickedOther() ?? "codex";
+    },
+    get customId() {
+      return w.picked().customId;
+    },
+    get claude() {
+      return w.claudeStatus();
+    },
+    get agents() {
+      return w.otherAgents();
+    },
+    get client() {
+      return runtime.client;
+    },
+    get model() {
+      return w.agentModel();
+    },
+    get configDir() {
+      return w.agentConfigDir();
+    },
+    onPick: ({ model, configDir }) => {
+      w.agentModel.set(model);
+      w.agentConfigDir.set(configDir);
+    },
+  });
+
   return (
     <View testID="onboarding-step-3" class="flex-col gap-[14px]">
       <StepHead title={t().onboarding.step3Title} desc={desc()} tipTestID="onboarding-tip-3" />
@@ -33,32 +92,42 @@ export function ModelsStep(props: { w: Wizard }) {
         <If
           when={other()}
           else={
-            <>
-              <Field label={t().onboarding.claudeModel}>
-                <ModelPicker
-                  testID="onboarding-claude-model"
-                  value={w.claudeModel()}
-                  data={w.claudeModelData()}
-                  title={t().onboarding.claudeModel}
-                  onChange={(value) => w.claudeModel.set(value)}
-                />
-              </Field>
-              <If when={w.claudeAccounts().length > 1}>
-                <Field label={t().onboarding.claudeAccount}>
-                  <Select testID="onboarding-claude-account" value={w.claudeConfigDir()} options={w.claudeAccounts()} onChange={(value) => w.claudeConfigDir.set(value)} />
-                </Field>
-              </If>
-            </>
+            <Field label={t().onboarding.claudeModel}>
+              <TunePicker
+                testID="onboarding-claude-model"
+                tree={claudePicker.tree}
+                label={t().onboarding.claudeModel}
+                mark={claudePicker.labels().mark}
+                value={claudePicker.labels().value}
+                level={claudePicker.labels().level}
+                aside={claudePicker.labels().aside}
+                title={claudePicker.labels().title}
+                sheetTitle={t().onboarding.claudeModel}
+                disabled={false}
+                variant="field"
+                placement="bottom"
+                cascade="auto"
+                onOpen={() => loadClaudeModels(runtime.client, w.claudeConfigDir() || null)}
+              />
+            </Field>
           }
         >
           <Field label={t().onboarding.claudeModel}>
-            <ModelPicker
+            <TunePicker
               testID="onboarding-agent-model"
-              value={w.agentModel()}
-              data={w.agentModelData()}
-              title={t().onboarding.claudeModel}
+              tree={agentPicker.tree}
+              label={t().onboarding.claudeModel}
+              mark={agentPicker.labels().mark}
+              value={agentPicker.labels().value}
+              level={agentPicker.labels().level}
+              aside={agentPicker.labels().aside}
+              title={agentPicker.labels().title || t().onboarding.agentModelPlaceholder}
               placeholder={t().onboarding.agentModelPlaceholder}
-              onChange={(value) => w.agentModel.set(value)}
+              sheetTitle={t().onboarding.claudeModel}
+              disabled={false}
+              variant="field"
+              placement="bottom"
+              cascade="auto"
             />
           </Field>
         </If>
@@ -88,6 +157,21 @@ function EndpointModels(props: { w: Wizard }) {
   const w = props.w;
   const t = () => copy();
   const errors = () => w.fieldErrors();
+  const defaultModelTree = singleModelTree({
+    get heading() {
+      return t().settings.defaultModel;
+    },
+    get models() {
+      return w.selectedModels();
+    },
+    get current() {
+      return runtime.endpointDefaultModel;
+    },
+    onPick: (value) => {
+      runtime.endpointDefaultModel = value;
+      w.clearError("defaultModel");
+    },
+  });
   return (
     <View class="flex-col gap-[14px]">
       <Field
@@ -181,17 +265,20 @@ function EndpointModels(props: { w: Wizard }) {
       </Field>
 
       <Field label={t().settings.defaultModel}>
-        <ModelPicker
+        <TunePicker
           testID="onboarding-default-model"
+          tree={defaultModelTree}
+          label={t().settings.defaultModel}
+          mark={runtime.endpointDefaultModel ? w.defaultModelMark() : null}
           value={runtime.endpointDefaultModel}
-          data={w.defaultModelData()}
-          title={t().settings.defaultModel}
           placeholder={t().settings.defaultModelEmpty}
+          title={runtime.endpointDefaultModel || t().settings.defaultModelEmpty}
+          sheetTitle={t().settings.defaultModel}
+          disabled={w.selectedModels().length === 0}
+          variant="field"
+          placement="bottom"
+          cascade="auto"
           error={!!errors().defaultModel}
-          onChange={(value) => {
-            runtime.endpointDefaultModel = value;
-            w.clearError("defaultModel");
-          }}
         />
         <If when={errors().defaultModel}>
           <FieldError testID="onboarding-default-model-error">

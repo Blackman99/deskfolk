@@ -78,13 +78,14 @@ test("a call's model is picked from what an endpoint lists and saved; the one th
     await app.waitFor("text:log:provider:added", { timeout: 15_000 });
     await app.waitFor("id:side-model-picker");
     await app.press("id:side-model-picker");
-    await app.waitFor("id:model-picker-panel");
+    await app.waitFor("id:tune-panel");
     await app.press("text:T-routing");
+    await app.waitFor("id:tune-column-model");
     await app.press("text:t-two");
     await until(app, (probe) => JSON.stringify(probe.builtin?.reader ?? null).includes("t-two"), "the reader runs on t-two");
     await app.waitUntil(() => app.texts().some((t) => t.startsWith("reader:{") && t.includes("t-two")));
     await app.press("id:side-model-picker");
-    await app.waitFor("id:model-picker-panel");
+    await app.waitFor("id:tune-panel");
     await app.press("text:跟随默认模型（fixture）");
     await until(app, (probe) => probe.builtin?.reader === null, "the reader follows the default again");
   } finally {
@@ -189,9 +190,9 @@ test("the model ladder reads weaker to stronger, each rung coming off by its ×,
   await app.waitFor("id:model-ladder", { timeout: 15_000 });
   await app.waitFor("id:ladder-rung-light");
   expect(app.shows("id:ladder-scale")).toBe(true);
-  expect(app.texts()).toContain("light");
-  // Two endpoints: the rung says whose model it is.
-  expect(app.shows("id:ladder-provider-light")).toBe(true);
+  // Two endpoints: the rung's picker shows both the model and whose model it is.
+  expect(app.shows("id:ladder-rung-picker-light")).toBe(true);
+  expect(app.texts().some((text) => text.includes("light") && text.includes("Alpha"))).toBe(true);
   expect(app.shows("id:ladder-add")).toBe(true);
   await app.press("id:ladder-remove-mid");
   await app.waitUntil(() => app.texts().includes('ladder:["light","other"]'));
@@ -226,8 +227,10 @@ test("a model is added at the strong end from what is listed and not on the ladd
   const app = await openPart("ladder");
   await app.waitFor("id:ladder-add", { timeout: 15_000 });
   await app.press("id:ladder-add");
-  await app.waitFor("id:model-picker-panel");
-  await app.press("text:heavy");
+  await app.waitFor("id:tune-panel");
+  await app.press("id:tune-row-endpoint-p-one");
+  await app.waitFor("id:tune-column-model");
+  await app.press("id:tune-row-model-heavy");
   await app.waitUntil(() => app.texts().includes('ladder:["light","mid","other","heavy"]'));
   expect(app.shows("id:ladder-rung-heavy")).toBe(true);
 });

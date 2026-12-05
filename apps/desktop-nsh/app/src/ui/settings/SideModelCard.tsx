@@ -2,7 +2,8 @@
  * The picker of one built-in call's model (ADR 0077; `settings/SideModelCard.svelte`): reading lines
  * (ADR 0055), organizing the board (ADR 0075) and the rest are all this card. Any model an endpoint
  * lists, or the default model; and, when `claude` is given, a Claude model run through your own Claude
- * Code (ADR 0061). The page that holds the card says what the call is for.
+ * Code (ADR 0061), or another local agent (ADR 0079) — all picked from one cascading `TunePicker`
+ * (runner → endpoint or account → model), matching Bot settings.
  *
  * Props: `kind` (which setting this is; the card's `testID` is `side-model-<kind>`); `providers`;
  * `chosen` (null follows the default); `defaultModel`; `patch(patch)` (resolves null when saved);
@@ -10,7 +11,7 @@
  * choice was not saved); `claude` (`{ status, note }`: offers the Claude models of your Claude Code);
  * `agents` (finds your other local agents); `claudeModels` (asks Claude Code for its model list);
  * `framed` (false drops the card's own chrome, for a picker that sits inside another card).
- * Test ids: `side-model-<kind>`, `side-model-picker`, `side-model-error`, `side-model-account`,
+ * Test ids: `side-model-<kind>`, `side-model-picker`, `side-model-error`,
  * `side-model-claude-note`, `side-model-agent-note`.
  */
 import { effect, signal, Text, untracked, View } from "nsh";
@@ -18,34 +19,36 @@ import {
   isReaderAgentModel,
   isReaderClaudeModel,
   type AgentsStatusResponse,
-  type BotRunner,
   type ClaudeCodeStatus,
   type Provider,
-  type ReaderAgentModel,
   type ReaderModel,
   type SettingsPatch,
 } from "@real-bot/protocol";
 import { copy } from "../../runtime";
-import { claudeModelOptions, claudeModelsOf, loadClaudeModels } from "../../m/claude-models.svelte.ts";
+import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import type { MessengerApi } from "../../m/messenger-api.ts";
-import { claudeAccountOptions, claudeReady } from "../../m/settings/claude-agent.ts";
-import type { PickerData, PickerRow, PickerSource } from "../../m/model-picker.ts";
-import { agentPickerSources, claudePickerSource, endpointPickerSources } from "../../m/model-picker-sources.ts";
-import { agentSource } from "../../m/model-source.ts";
-import { agentAccountOptions, agentAccountsOf, agentLabelOf, agentModelsOf, agentStatusOf } from "../../m/runner-choice.ts";
+import { claudeReady } from "../../m/settings/claude-agent.ts";
+import { agentLabelOf } from "../../m/runner-choice.ts";
+import { modelChoiceLabels, modelChoiceTree, type ModelChoice, type ModelChoiceSource } from "../chat/model-tune-tree";
+import { TunePicker } from "../chat/TunePicker";
 import { narrowWindow } from "../Modal";
-import { ModelPicker } from "../ModelPicker";
-import { Select } from "../Select";
 import { shadow } from "../styles";
 
-const FOLLOW = "";
-const key = (row: ReaderModel) =>
-  JSON.stringify(
-    isReaderAgentModel(row)
-      ? { runner: row.runner, model: row.model, ...(row.custom_id ? { custom_id: row.custom_id } : {}) }
-      : { provider_id: row.provider_id, model: row.model },
-  );
-const sameAgent = (row: ReaderAgentModel, runner: BotRunner, customId: string | null) => row.runner === runner && (row.custom_id ?? null) === customId;
+function sameReaderModel(a: ReaderModel | null, b: ReaderModel | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (isReaderAgentModel(a) || isReaderAgentModel(b)) {
+    return (
+      isReaderAgentModel(a) &&
+      isReaderAgentModel(b) &&
+      a.runner === b.runner &&
+      (a.custom_id ?? null) === (b.custom_id ?? null) &&
+      (a.config_dir ?? null) === (b.config_dir ?? null) &&
+      a.model === b.model
+    );
+  }
+  return a.provider_id === b.provider_id && a.model === b.model;
+}
 
 export function SideModelCard(props: {
   kind: string;
@@ -66,8 +69,6 @@ export function SideModelCard(props: {
   const failed = signal(false);
   const claudeStatus = signal<ClaudeCodeStatus | null>(null);
   const agentsFound = signal<AgentsStatusResponse | null>(null);
-  /** The account a Claude model is picked on: the one already chosen, else the computer's default (''). */
-  const pickedAccount = signal("");
   const framed = () => props.framed !== false;
   const phone = () => narrowWindow();
 
@@ -86,18 +87,7 @@ export function SideModelCard(props: {
       }
     })();
   }
-  effect(() => {
-    const chosen = props.chosen;
-    if (isReaderAgentModel(chosen)) pickedAccount.set(chosen.config_dir ?? "");
-  });
 
-  /** The Claude models Claude Code lists for this computer's account, the fastest first: a reading holds up your line. */
-  const claudeOptions = () => {
-    const listed = claudeModelOptions(claudeModelsOf(null));
-    const options = [...listed.filter((model) => model.value === "haiku"), ...listed.filter((model) => model.value !== "haiku")];
-    const chosen = props.chosen;
-    return isReaderClaudeModel(chosen) && !options.some((model) => model.value === chosen.model) ? [...options, { value: chosen.model, label: chosen.model }] : options;
-  };
   /** The agent whose model is chosen, whichever it is; Claude's is told apart where only it behaves differently. */
   const chosenAgent = () => (isReaderAgentModel(props.chosen) ? props.chosen : null);
   const claudeChosen = () => (isReaderClaudeModel(props.chosen) ? props.chosen : null);
@@ -105,71 +95,21 @@ export function SideModelCard(props: {
   const claudeOffered = () => (props.claude ?? null) !== null && (claudeReady(claudeStatus()) || claudeChosen() !== null);
   effect(() => {
     const source = props.claudeModels ?? null;
-    if (claudeOffered()) untracked(() => loadClaudeModels(source, null));
+    if (!claudeOffered()) return;
+    const dir = claudeChosen()?.config_dir ?? null;
+    untracked(() => {
+      loadClaudeModels(source, null);
+      if (dir) loadClaudeModels(source, dir);
+    });
   });
-  /** What the agents list, with the one chosen kept even when it is no longer listed. */
-  const agentsOffered = (): AgentsStatusResponse | null => {
-    const found = agentsFound();
-    if (!found) return null;
-    const agent = chosenAgent();
-    const other = agent && agent.runner !== "claude_code" ? agent : null;
-    return {
-      ...found,
-      items: found.items.map((status) => {
-        const models = agentModelsOf(status);
-        const isChosen = other !== null && sameAgent(other, status.runner, status.custom_id ?? null);
-        return isChosen && !models.some((model) => model.id === other.model) ? { ...status, models: [...models, { id: other.model, name: other.model, efforts: [] }] } : { ...status, models };
-      }),
-    };
-  };
-  /** The account picker's choices on the chosen agent, and how many accounts it has. */
-  const chosenAccounts = () => {
-    const agent = chosenAgent();
-    if (!agent) return { count: 0, options: [] as Array<{ value: string; label: string }> };
-    if (agent.runner === "claude_code") {
-      return { count: claudeStatus()?.accounts?.length ?? 0, options: claudeAccountOptions(claudeStatus(), pickedAccount(), copy()) };
-    }
-    const status = agentStatusOf(agentsFound(), agent.runner, agent.custom_id ?? null);
-    return { count: agentAccountsOf(status).length, options: agentAccountOptions(status, pickedAccount(), copy()) };
-  };
+
   const chosenLabel = () => {
     const agent = chosenAgent();
     return agent && agent.runner !== "claude_code" ? agentLabelOf(agent.runner, agent.custom_id ?? null, agentsFound()) : "";
   };
 
-  /**
-   * What the picker offers: the follow-default row on top, then each endpoint, Claude Code once it is
-   * there and signed in, and each other agent found and signed in. The model chosen stays shown when
-   * nothing lists it (the phone cannot ask the agents; an endpoint dropped a model).
-   */
-  const data = (): PickerData => {
-    const t = copy();
-    const chosen = props.chosen;
-    const specials: PickerRow[] = [{ value: FOLLOW, label: props.followDefault(props.defaultModel) }];
-    const sources: PickerSource[] = [
-      ...endpointPickerSources(props.providers, t, (provider_id, model) => key({ provider_id, model })),
-      ...(claudeOffered() ? [claudePickerSource(t, (model) => key({ runner: "claude_code", model, config_dir: null }), claudeOptions())] : []),
-      ...agentPickerSources(agentsOffered(), t, (runner, model, custom_id) => key({ runner, model, config_dir: null, custom_id }), { typed: true }),
-    ];
-    if (chosen) {
-      const value = key(chosen);
-      const listed = sources.some((source) => source.groups.some((group) => group.rows.some((row) => row.value === value)));
-      const agent = chosenAgent();
-      const other = agent && agent.runner !== "claude_code" ? agent : null;
-      if (!listed && other) {
-        // An agent that was not found or is signed out, or that the phone cannot ask: a source of its own with the one model.
-        const customId = other.custom_id ?? null;
-        const label = agentLabelOf(other.runner, customId, agentsFound());
-        sources.push({ key: `agent:${other.runner}${customId ? `:${customId}` : ""}`, label, mark: agentSource(other.runner, label), groups: [{ key: "", label: null, rows: [{ value, id: other.model, label: other.model }] }] });
-      } else if (!listed) {
-        specials.push({ value, id: chosen.model, label: chosen.model });
-      }
-    }
-    return { specials, sources };
-  };
-
   async function save(next: ReaderModel | null): Promise<void> {
-    if (busy()) return;
+    if (busy() || sameReaderModel(props.chosen, next)) return;
     busy.set(true);
     failed.set(false);
     try {
@@ -180,24 +120,55 @@ export function SideModelCard(props: {
     }
   }
 
-  function choose(value: string): Promise<void> {
-    if (value === FOLLOW) return save(null);
-    const row = JSON.parse(value) as { provider_id?: string; runner?: BotRunner; model: string; custom_id?: string };
-    if (row.runner) {
-      const customId = row.custom_id ?? null;
-      // The account carries over to another model of the same agent; a different agent starts on this computer's default.
-      const agent = chosenAgent();
-      const account = agent && sameAgent(agent, row.runner, customId) ? pickedAccount() : "";
-      return save({ runner: row.runner, model: row.model, config_dir: account || null, ...(customId ? { custom_id: customId } : {}) });
+  function toReaderModel(next: ModelChoice | null): ReaderModel | null {
+    if (!next) return null;
+    if ("runner" in next) {
+      return {
+        runner: next.runner,
+        model: next.model,
+        config_dir: next.config_dir ?? null,
+        ...(next.custom_id ? { custom_id: next.custom_id } : {}),
+      };
     }
-    return save({ provider_id: row.provider_id!, model: row.model });
+    return { provider_id: next.provider_id, model: next.model };
   }
 
-  function chooseAccount(value: string): Promise<void> {
-    pickedAccount.set(value);
-    const agent = chosenAgent();
-    return agent ? save({ ...agent, config_dir: value || null }) : Promise.resolve();
-  }
+  const source: ModelChoiceSource = {
+    get t() {
+      return copy();
+    },
+    get chosen() {
+      return props.chosen;
+    },
+    get providers() {
+      return props.providers;
+    },
+    get offerClaude() {
+      return (props.claude ?? null) !== null;
+    },
+    get offerAgents() {
+      return (props.agents ?? null) !== null;
+    },
+    get claude() {
+      return claudeStatus();
+    },
+    get agents() {
+      return agentsFound();
+    },
+    get client() {
+      return props.claudeModels ?? null;
+    },
+    get follow() {
+      return { label: props.followDefault(props.defaultModel) };
+    },
+    withEffort: false,
+    claudeFastFirst: true,
+    onPick: (next) => {
+      void save(toReaderModel(next));
+    },
+  };
+  const tree = modelChoiceTree(source);
+  const shown = () => modelChoiceLabels(source);
 
   const noteClass = "text-[12px] leading-[1.45] text-ink-muted";
   return (
@@ -214,44 +185,39 @@ export function SideModelCard(props: {
         </Text>
       </If>
       <View class={phone() ? "" : "max-w-[320px]"}>
-        <ModelPicker
+        <TunePicker
           testID="side-model-picker"
-          value={props.chosen ? key(props.chosen) : FOLLOW}
-          data={data()}
-          size="sm"
-          title={props.title}
-          ariaLabel={props.title}
+          tree={tree}
+          label={props.title}
+          mark={shown().mark}
+          value={shown().value}
+          level={shown().level}
+          aside={shown().aside}
+          title={shown().title}
+          sheetTitle={props.title}
           disabled={busy()}
-          onChange={(value) => void choose(value)}
+          variant="field"
+          size="sm"
+          placement="bottom"
+          cascade="auto"
+          onOpen={() => {
+            if (claudeOffered()) untracked(() => loadClaudeModels(props.claudeModels ?? null, claudeChosen()?.config_dir ?? null));
+          }}
         />
       </View>
-      {/* Only where an agent's model is chosen: nine rows of the same account picker say nothing. */}
       <If when={chosenAgent()}>
-        {() => {
-          const accountLabel = () => (claudeChosen() ? copy().sidebar.botAgentAccount : copy().sidebar.botAgentAccountOf(chosenLabel()));
-          return (
-            <>
-              <If when={chosenAccounts().count > 1}>
-                <View testID="side-model-account" class={`flex-col gap-1 ${phone() ? "" : "max-w-[320px]"}`}>
-                  <Text class={noteClass}>{accountLabel()}</Text>
-                  <Select value={pickedAccount()} options={chosenAccounts().options} size="sm" ariaLabel={accountLabel()} disabled={busy()} onChange={(value) => void chooseAccount(value)} />
-                </View>
-              </If>
-              <If
-                when={claudeChosen()}
-                else={
-                  <Text testID="side-model-agent-note" class={noteClass}>
-                    {copy().builtinModels.agentNote(chosenLabel())}
-                  </Text>
-                }
-              >
-                <Text testID="side-model-claude-note" class={noteClass}>
-                  {props.claude?.note}
-                </Text>
-              </If>
-            </>
-          );
-        }}
+        <If
+          when={claudeChosen()}
+          else={
+            <Text testID="side-model-agent-note" class={noteClass}>
+              {copy().builtinModels.agentNote(chosenLabel())}
+            </Text>
+          }
+        >
+          <Text testID="side-model-claude-note" class={noteClass}>
+            {props.claude?.note}
+          </Text>
+        </If>
       </If>
     </View>
   );
