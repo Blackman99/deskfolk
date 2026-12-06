@@ -2174,6 +2174,7 @@ Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `messag
   - 读游标，或者把快照当作已经追上的地方，先把队列应用掉：重置连接（远程续传要用游标）、装快照或续传之前、对话读历史 `sync.pause()` 之前（`SessionHistoryHost.flushEvents`）。
   - 装快照和续传时回放的帧也包进 `batch`。
   - 一帧抛错不影响其余的帧，也不打断调用 flush 的地方（重置连接要先 flush 再读游标）；错误在下一轮重新抛出，照样作为未捕获的错误出现。
+  - Mac 的每个回答在交给调用的地方之前，也先把队列应用掉（`ApiBase.answered`）。写完之后读快照的代码，以前靠的是事件一到就应用：建好端点就去 `snapshot.providers` 里找它的编辑器找不到，`settings-providers` 界面测试 10 条红了，加了这一步全过。
 - **测量**（同样的负载，App Nap 照常）：
   - 6 分钟 footprint 151–181 MB，不涨；commits 一直有，约每秒 3.5 次；没有丢帧。
   - 每批约 6 个事件，App Nap 下 85 ms（引擎 30%），不 App Nap 时 14 ms（8%）。
@@ -2201,6 +2202,7 @@ An isolated window (release build, a copy of real data, 1921×1290) with about 7
   - Whatever reads the cursor, or takes the snapshot as caught up, applies the queue first: a connection reset (a remote resume needs the cursor), before a snapshot or resume is installed, and before a conversation's read pauses the cursor (`SessionHistoryHost.flushEvents`).
   - The frames replayed when a snapshot or resume is installed are wrapped in a `batch` as well.
   - A frame that throws stops neither the other frames nor whoever flushed (a connection reset flushes before it reads the cursor); the error is thrown again on a turn of its own, so it still surfaces as uncaught.
+  - Every answer from the Mac applies the queue too, before it reaches the caller (`ApiBase.answered`). Code that reads the snapshot after a write relied on events applying as they arrived. The endpoint editor looks for the endpoint it just created in `snapshot.providers` and did not find it, so 10 of the `settings-providers` screen tests failed; with this step they all pass.
 - **Measured** (the same load, App Nap as usual):
   - Over 6 minutes, footprint 151–181 MB with no growth; commits throughout, about 3.5 a second; no frames dropped.
   - Batches of about 6 events took 85 ms under App Nap (engine 30%), 14 ms without it (8%).

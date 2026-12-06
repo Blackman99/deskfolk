@@ -157,6 +157,13 @@ type PendingRow = {
 export abstract class ApiBase<Row extends PendingRow> {
   protected abstract readonly pending: Map<string, Row>;
 
+  /**
+   * Called as each answer comes back, before whoever asked goes on. The connection applies the
+   * events still waiting in its inbox (`connection/event-inbox.ts`), so what reads the snapshot
+   * after a write finds what that write's own events did, as when every event applied on arrival.
+   */
+  answered: (() => void) | null = null;
+
   abstract credentialOperations(): Promise<{ items: CredentialOperation[] }>;
 
   abstract forgetResolvedRequest(id: string): void;

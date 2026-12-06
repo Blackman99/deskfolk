@@ -704,6 +704,14 @@ export class LocalApi extends ApiBase<PendingRequest> {
   }
 
   private async sendRequest(row: PendingRequest, signal?: AbortSignal): Promise<unknown> {
+    try {
+      return await this.exchange(row, signal);
+    } finally {
+      this.answered?.();
+    }
+  }
+
+  private async exchange(row: PendingRequest, signal?: AbortSignal): Promise<unknown> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.endpoint.token}`, ...row.headers };
     if (row.id) headers["X-Request-Id"] = row.id;
     if (row.payload !== undefined && !(row.payload instanceof FormData)) headers["Content-Type"] = "application/json";

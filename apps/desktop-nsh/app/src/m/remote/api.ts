@@ -913,6 +913,8 @@ export class RemoteApi extends ApiBase<PendingRemote> {
       }
       if (error instanceof ApiError) throw error;
       throw new ApiError(503, "request_unknown", "result unknown; explicitly retry the original request", row.id);
+    } finally {
+      this.answered?.();
     }
   }
 

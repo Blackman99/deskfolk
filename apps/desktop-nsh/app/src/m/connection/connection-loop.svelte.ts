@@ -341,6 +341,7 @@ export class ConnectionLoop {
     const { LocalApi } = await import("../local-api.ts");
     this.host.resetConnection();
     const api = new LocalApi(endpoint);
+    api.answered = () => this.inbox.flush();
     const sync = new EventSync();
     this.host.api = api;
     this.host.sync = sync;
@@ -355,6 +356,7 @@ export class ConnectionLoop {
   private async connectRemote(enrollment: StoredEnrollment): Promise<void> {
     this.host.resetConnection();
     const api = new RemoteApi(enrollment, {}, this.host.durablePending);
+    api.answered = () => this.inbox.flush();
     const sync = new EventSync();
     this.host.api = api;
     this.host.sync = sync;
