@@ -1,4 +1,5 @@
 import { getAgentRun } from "./project-sessions";
+import { getLivePage } from "./live-pages";
 import type { ClientEvent, Judgement, Locale, Spend } from "@real-bot/protocol";
 import { defaultPlaybookId } from "./playbooks";
 import { interfaceState } from "./interface";
@@ -31,7 +32,7 @@ type Change = { entity: string; id: string; op: string; session_id: string | nul
 /** TEMP triggers follow nested domain writes and roll back with the business transaction. */
 export function installChangeJournal(ctx: StoreContext): void {
   ctx.db.exec(`CREATE TEMP TABLE event_changes (entity TEXT, id TEXT, op TEXT, session_id TEXT)`);
-  const tables = ["settings", "bots", "sessions", "messages", "turns", "approvals", "mcp_servers", "providers", "skills", "memories", "routines", "spend", "judgements", "notifications", "annotations", "tasks", "tickets", "holds", "agent_runs"];
+  const tables = ["settings", "bots", "sessions", "messages", "turns", "approvals", "mcp_servers", "providers", "skills", "memories", "routines", "spend", "judgements", "notifications", "annotations", "tasks", "tickets", "holds", "agent_runs", "live_pages"];
   for (const table of tables) {
     for (const op of ["INSERT", "UPDATE", "DELETE"]) {
       if (table === "spend" && op === "UPDATE") continue;
@@ -41,7 +42,7 @@ export function installChangeJournal(ctx: StoreContext): void {
       // bookmark of how far the steps after approvals have looked (ADR 0105).
       const when = table === "settings" ? ` WHEN ${row}.key NOT IN (${[...GATE_SETTING_KEYS, STEPS_SEEN_KEY].map((key) => `'${key}'`).join(", ")})` : "";
       // A ticket's "session" slot carries its plan, so a removed ticket can still say which board it left.
-      const session = ["messages", "turns", "spend", "judgements", "notifications", "annotations", "tasks", "agent_runs"].includes(table)
+      const session = ["messages", "turns", "spend", "judgements", "notifications", "annotations", "tasks", "agent_runs", "live_pages"].includes(table)
         ? `${row}.session_id`
         : table === "tickets"
           ? `${row}.task_id`
@@ -218,7 +219,7 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
   }
   // One look at each annotated file per pass, however many of its annotations changed.
   let probe: FileProbe | undefined;
-  for (const { entity, id } of unique.values()) {
+  for (const { entity, id, session_id } of unique.values()) {
     switch (entity) {
       case "settings": break;
       case "playbooks":
@@ -275,6 +276,11 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
       // A project session's run (ADR 0095).
       case "agent_runs": {
         if (ctx.db.query("SELECT id FROM agent_runs WHERE id = ?").get(id)) out.push({ event: "agent_run.upsert", occurred_at, ...getAgentRun(ctx, id) });
+        break;
+      }
+      case "live_pages": {
+        const row = getLivePage(ctx, id);
+        out.push(row ? { event: "live_page.upsert", occurred_at, ...row } : { event: "live_page.removed", occurred_at, id, session_id });
         break;
       }
       case "approvals": {

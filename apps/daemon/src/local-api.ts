@@ -671,7 +671,9 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
         const session = options.store.getSession(id, { messageLimit });
         return {
           session: { ...session, turns: session.turns.map(withPartial), pending_judgements: engine.pendingJudgements(id) },
-          judgements: options.store.listJudgements(id), ...events.cursor(),
+          judgements: options.store.listJudgements(id),
+          live_pages: options.store.listLivePages(id),
+          ...events.cursor(),
         };
       })();
       return jsonResponse(snapshot, 200, null);

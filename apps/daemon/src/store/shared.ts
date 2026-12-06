@@ -357,6 +357,7 @@ export const KNOWN_SETTING_KEYS = [
   "endpoint_models",
   "endpoint_default_model",
   "default_provider_id",
+  "live_page_html_enabled",
   "launch_at_login",
   "locale",
   "theme",
@@ -375,6 +376,9 @@ export function settingsMap(ctx: StoreContext): Map<string, string> {
   if (!map.get("theme")) map.set("theme", "system");
   if (!map.has("launch_at_login") || map.get("launch_at_login") === "") {
     map.set("launch_at_login", "1");
+  }
+  if (!map.has("live_page_html_enabled") || map.get("live_page_html_enabled") === "") {
+    map.set("live_page_html_enabled", "0");
   }
   return map;
 }

@@ -90,6 +90,7 @@ export function settingsCached(ctx: StoreContext): Settings {
   const themeRaw = map.get("theme");
   const theme: Theme = themeRaw === "light" || themeRaw === "dark" ? themeRaw : "system";
   const launch_at_login = map.get("launch_at_login") !== "0";
+  const live_page_html_enabled = map.get("live_page_html_enabled") === "1";
   const builtin_models = Object.fromEntries(
     BUILTIN_MODEL_ROLES.map((role) => [role, builtinModelRead(map, providers, role)]),
   ) as BuiltinModels;
@@ -113,6 +114,7 @@ export function settingsCached(ctx: StoreContext): Settings {
     default_playbook: defaultPlaybookId(ctx),
     spend_cap_usd: spendCapUsd(ctx),
     permission_mode: appPermissionMode(ctx),
+    live_page_html_enabled,
     launch_at_login,
     locale,
     theme,
@@ -267,6 +269,7 @@ export function patchSettingsSync(ctx: StoreContext, patch: SettingsPatch | Reco
       key !== "reader_model" &&
       key !== "organizer_model" &&
       key !== "builtin_models" &&
+      key !== "live_page_html_enabled" &&
       key !== "launch_at_login" &&
       key !== "default_playbook" &&
       key !== "spend_cap_usd" &&
@@ -284,6 +287,12 @@ export function patchSettingsSync(ctx: StoreContext, patch: SettingsPatch | Reco
     if ("default_playbook" in patch) setDefaultPlaybook(ctx, patch.default_playbook);
     if ("spend_cap_usd" in patch) setSpendCapUsd(ctx, patch.spend_cap_usd);
     if ("permission_mode" in patch) setAppPermissionMode(ctx, patch.permission_mode);
+    if ("live_page_html_enabled" in patch) {
+      if (typeof patch.live_page_html_enabled !== "boolean") {
+        throw new HttpError(422, "invalid_args", "live_page_html_enabled must be a boolean");
+      }
+      setSetting(ctx, "live_page_html_enabled", patch.live_page_html_enabled ? "1" : "0");
+    }
     if ("launch_at_login" in patch) {
       if (typeof patch.launch_at_login !== "boolean") {
         throw new HttpError(422, "invalid_args", "launch_at_login must be a boolean");

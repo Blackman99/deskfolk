@@ -267,6 +267,7 @@ describe("empty roster and settings", () => {
       default_playbook: "general",
       spend_cap_usd: null,
       permission_mode: "auto",
+      live_page_html_enabled: false,
       launch_at_login: true,
       locale: "zh",
       theme: "system",

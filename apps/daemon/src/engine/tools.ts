@@ -246,8 +246,8 @@ export function createTools(deps: ToolsDeps): Tools {
     // `shell` now reports the files it left in the work dir; everything else among the workspace
     // tools only reads, and read paths are not artifacts.
     if (isWorkspaceTool(toolName) && toolName !== "write_file" && toolName !== "shell") return;
-    // Reading or resolving an annotation names a file; it does not write one.
-    if (toolName === "list_annotations" || toolName === "resolve_annotation") return;
+    // Reading or resolving an annotation (or presenting a live page) names a file; it does not write one.
+    if (toolName === "list_annotations" || toolName === "resolve_annotation" || toolName === "show_page") return;
     const root = store.workspacePath();
     if (!root) return;
     for (const raw of writtenPathFromToolData(result.data)) {
@@ -710,7 +710,7 @@ export function createTools(deps: ToolsDeps): Tools {
     // line was read as something done where it was asked (ADR 0057).
     turn = store.getTurn(turn.id);
     // create_direct where the user is not opens nothing (ADR 0093): it goes straight to its refusal.
-    const deskAllowed = NO_EFFECT_TOOLS.has(name) || name === "send_message" || name === "ask_user" || name === "work_on" || live.mcpTools.get(name)?.readOnly === true
+    const deskAllowed = NO_EFFECT_TOOLS.has(name) || name === "send_message" || name === "ask_user" || name === "work_on" || name === "show_page" || live.mcpTools.get(name)?.readOnly === true
       || (name === "create_direct" && !store.isPresent(turn.session_id, USER_MEMBER));
     const trigger = turn.mode === "desk" && !deskAllowed ? store.originalUserRequest(turn.id) ?? store.getMessage(turn.trigger_message_id) : null;
     // Read as done in place — a question, a look-up, a setting, a small action — its effects run at

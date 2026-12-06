@@ -25,6 +25,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "interface_revisions",
   // Per-device read cursors for file-drop unread badges: internal device state.
   "session_read_cursors",
+  // Live page presentation records (ADR 0120): UI projection, not a Bot query table.
+  "live_pages",
 ]);
 
 /** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own. */

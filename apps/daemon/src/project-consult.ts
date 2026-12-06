@@ -39,6 +39,7 @@ import { isoNow } from "./ids";
 import type { ProjectRunner } from "./project-runner";
 import { AGENT_NAMES } from "./store/project-sessions";
 import type { Store } from "./store";
+import { SHOW_PAGE_MCP_SPEC, SHOW_PAGE_TOOL, executeShowPage } from "./live-page-tool";
 
 /** The tool's name; the server it comes on is the app's own (`deskfolk`), as a Bot's tools are. */
 export const CONSULT_TOOL = "consult";
@@ -437,15 +438,52 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
     }
   }
 
+  function callShowPage(sessionId: string, runId: string, args: Record<string, unknown>): { text: string; isError: boolean } {
+    const project = store.projectOf(sessionId);
+    if (!project || project.parentId) return fail("show_page is not available in this session");
+    const outcome = executeShowPage({
+      store,
+      sessionId,
+      rootDir: project.dir,
+      storeRelative: false,
+      turnId: null,
+      runId,
+      rawPath: args.path,
+      rawTitle: args.title,
+    });
+    if (!outcome.ok) {
+      const detail = outcome.problems?.length
+        ? `\n${outcome.problems.map((p) => `- ${p.at || "/"} [${p.code}]: ${p.message}`).join("\n")}`
+        : "";
+      return fail(`${outcome.message}${detail}`);
+    }
+    return {
+      text: JSON.stringify({
+        ok: true,
+        id: outcome.record.id,
+        path: outcome.record.path,
+        title: outcome.record.title,
+        stats: outcome.stats,
+        warnings: outcome.warnings,
+      }),
+      isError: false,
+    };
+  }
+
   return {
     mount(sessionId, runId) {
       const project = store.projectOf(sessionId);
       if (!project || project.parentId) return null;
       const bridge: AgentToolBridge = {
-        tools: [CONSULT_TOOL_SPEC],
+        tools: [CONSULT_TOOL_SPEC, SHOW_PAGE_MCP_SPEC],
         // Grok keeps MCP tools behind its own search: this says what to search for.
-        instructions: "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok) or another model for its view on a plan. When the user asks you to bring in, consult or ask another agent or model, use the tool named consult.",
-        call: (name, args) => (name === CONSULT_TOOL ? call(sessionId, runId, args) : Promise.resolve(fail(`${name} is not a tool here`))),
+        instructions:
+          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok) or another model for its view on a plan. Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
+        call: (name, args) => {
+          if (name === CONSULT_TOOL) return call(sessionId, runId, args);
+          if (name === SHOW_PAGE_TOOL) return Promise.resolve(callShowPage(sessionId, runId, args));
+          return Promise.resolve(fail(`${name} is not a tool here`));
+        },
       };
       let token: string | null = null;
       return {

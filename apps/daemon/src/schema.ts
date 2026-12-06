@@ -232,6 +232,21 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 );
 CREATE INDEX IF NOT EXISTS agent_runs_session ON agent_runs (session_id, created_at);
 
+-- Live pages presented by an Agent or Bot in a conversation (ADR 0120). Pure text columns on
+-- turn_id / run_id so clearing or deleting a session never trips a foreign key rollback.
+CREATE TABLE IF NOT EXISTS live_pages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  title TEXT NOT NULL,
+  turn_id TEXT,
+  run_id TEXT,
+  shown_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_pages_session_path ON live_pages (session_id, path);
+CREATE INDEX IF NOT EXISTS live_pages_session_shown ON live_pages (session_id, shown_at);
+
 -- A shell you opened. The process dies with the daemon; the row is what the next one
 -- starts again, in the same place, so a split layout can put it back where it was.
 CREATE TABLE IF NOT EXISTS terminals (

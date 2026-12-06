@@ -49,6 +49,7 @@ describe("schema", () => {
       "interface_revisions",
       "judgements",
       "lessons",
+      "live_pages",
       "live_procs",
       "mcp_servers",
       "memories",

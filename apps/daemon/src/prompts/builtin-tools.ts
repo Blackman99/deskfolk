@@ -41,6 +41,7 @@ import {
 } from "./tools/catalog";
 import { DESCRIBE_DATA, QUERY_DATA, READ_DATA_LOG } from "./tools/data";
 import { DESCRIBE_INTERFACE, EDIT_INTERFACE } from "./tools/interface";
+import { SHOW_PAGE } from "./tools/livepage";
 
 export const TOOLS: ToolDef[] = [
   READ_FILE,
@@ -96,6 +97,7 @@ export const TOOLS: ToolDef[] = [
   READ_DATA_LOG,
   DESCRIBE_INTERFACE,
   EDIT_INTERFACE,
+  SHOW_PAGE,
 ];
 
 /**
@@ -123,7 +125,7 @@ const TOOLS_BY_KIND: Record<ToolKind, readonly ToolDef[]> = {
     DELETE_MCP_SERVER,
   ],
   prompts: [LIST_PROMPTS, READ_PROMPT, EDIT_PROMPT, RESET_PROMPT, LIST_PLAYBOOKS, DESCRIBE_PLAYBOOK, PROPOSE_PLAYBOOK_EDIT, DESCRIBE_DATA, QUERY_DATA, READ_DATA_LOG],
-  interface: [DESCRIBE_INTERFACE, EDIT_INTERFACE],
+  interface: [DESCRIBE_INTERFACE, EDIT_INTERFACE, SHOW_PAGE],
 };
 
 const KIND_OF: ReadonlyMap<string, ToolKind> = new Map(

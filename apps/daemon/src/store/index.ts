@@ -18,6 +18,7 @@ import { Database } from "bun:sqlite";
 import { SCHEMA_SQL } from "../schema";
 import { ulid } from "../ids";
 import * as annotations from "./annotations";
+import * as livePages from "./live-pages";
 import * as approvals from "./approvals";
 import * as bots from "./bots";
 import * as checkBacks from "./check-backs";
@@ -1099,4 +1100,10 @@ export class Store {
   readonly updateGotifyConfigSync = this.bind(gotify.updateGotifyConfigSync);
   readonly updateGotifyConfig = this.bind(gotify.updateGotifyConfig, true);
   readonly setGotifyDiagnostics = this.bind(gotify.setGotifyDiagnostics);
+
+  // Live pages (ADR 0120) ------------------------------------------------------------------
+  readonly getLivePage = this.bind(livePages.getLivePage);
+  readonly listLivePages = this.bind(livePages.listLivePages);
+  readonly upsertLivePage = this.bind(livePages.upsertLivePage);
+  readonly deleteLivePage = this.bind(livePages.deleteLivePage);
 }

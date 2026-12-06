@@ -459,3 +459,15 @@ test("filedrop message filter query params are whitelisted and bounded", () => {
   bad({ origin: "x".repeat(129) });
   bad({ unknown: "1" });
 });
+
+test("live_page_html_enabled cannot be toggled over remote access (ADR 0120)", () => {
+  expect(() =>
+    validateBusiness({
+      v: 1,
+      id,
+      method: "PATCH",
+      path: "/v1/settings",
+      body: { live_page_html_enabled: true },
+    }),
+  ).toThrow();
+});

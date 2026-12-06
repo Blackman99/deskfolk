@@ -39,6 +39,7 @@ import { continueNote, outOfUsageLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
+import { SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
 
 export type AgyProjectDeps = {
@@ -121,8 +122,10 @@ type Live = {
 const ACTIVITY_MAX = 160;
 /** How `agy` titles a call of an MCP tool: `Run mcp_<server>_<tool>`. */
 const MCP_CALL = "Run mcp_";
-/** The consult tool's call (ADR 0116): `Run mcp_deskfolk_consult`. */
+/** The consult & show_page tools' calls (ADR 0116, ADR 0120). */
 const CONSULT_CALL = `${MCP_CALL}${CONSULT_SERVER}_${CONSULT_TOOL}`;
+const SHOW_PAGE_CALL = `${MCP_CALL}${CONSULT_SERVER}_${SHOW_PAGE_TOOL}`;
+const APP_MCP_CALLS = new Set([CONSULT_CALL, SHOW_PAGE_CALL]);
 const PARTIAL_MAX = 4000;
 const STDERR_KEEP = 8 * 1024;
 const SETTLE_MS = 2500;
@@ -193,7 +196,7 @@ export function agyActionOf(tool: Pick<Tool, "kind" | "title" | "rawInput" | "lo
   const raw = tool.rawInput;
   // The app's own consult call is never a shell command or a file read, whatever its arguments are
   // called (ADR 0116); any other MCP tool is read by what it names, as before.
-  if (tool.title === CONSULT_CALL) return { appName: "other", vendorTool: tool.title, paths: [], cwd };
+  if (APP_MCP_CALLS.has(tool.title)) return { appName: "other", vendorTool: tool.title, paths: [], cwd };
   const command = typeof raw.CommandLine === "string" ? raw.CommandLine : typeof raw.command === "string" ? raw.command : null;
   const where = typeof raw.Cwd === "string" && raw.Cwd ? raw.Cwd : cwd;
   const paths = tool.locations.length > 0 ? tool.locations : pathsOf(raw);
@@ -456,7 +459,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       const action = agyActionOf(tool, project.dir);
       const own = brain();
       // The consult tool of a session of yours always passes; a consultant only looks, so no MCP tool passes for it (ADR 0116).
-      if (mount && tool.title === CONSULT_CALL) return { action, decision: { kind: "allow" as const, effect: false, appName: action.appName } };
+      if (mount && APP_MCP_CALLS.has(tool.title)) return { action, decision: { kind: "allow" as const, effect: false, appName: action.appName } };
       if (consultant && tool.title.startsWith(MCP_CALL)) {
         return { action, decision: { kind: "deny" as const, reason: en ? "a consultant only looks: it may not call tools" : "参谋只看不动：不能调用工具" } };
       }
