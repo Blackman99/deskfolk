@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { KEYCHAIN_SERVICE, LOCAL_API_BIND, LOCAL_API_PORT } from "../../../packages/protocol/src/index.ts";
@@ -17,6 +17,7 @@ import {
   isInstalledCommand,
   originOf,
   placeAppIcon,
+  publishLeanBuild,
   sharedRemoteHost,
   STABLE_INSTANCE_FLAG,
   stableDataDir,
@@ -250,15 +251,35 @@ describe("the app build dev.ts runs", () => {
     expect(appBuildPlan("App.tsx", "/b/app", false)).toEqual({
       args: ["build", "App.tsx", "--out", "/b/app"],
       bundle: "/b/app/bundle.js",
-      dropMap: null,
+      stage: null,
     });
   });
 
-  test("lean: the release package's bytecode, and the map the shell would read beside it goes", () => {
+  test("lean: the release package's bytecode, built aside and published into the shell's folder", () => {
     expect(appBuildPlan("App.tsx", "/b/app", true)).toEqual({
-      args: ["build", "App.tsx", "--out", "/b/app", "--release"],
+      args: ["build", "App.tsx", "--out", "/b/app-stage", "--release"],
       bundle: "/b/app/bundle.nshc",
-      dropMap: "/b/app/bundle.js.map",
+      stage: "/b/app-stage",
     });
+  });
+
+  test("a published lean build has no map or source beside the bytecode, a plain build's leftovers included", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lean-publish-"));
+    try {
+      const stage = join(dir, "app-stage");
+      const out = join(dir, "app");
+      mkdirSync(stage);
+      mkdirSync(out);
+      for (const [name, body] of [["bundle.nshc", "bytecode"], ["bundle.js", "source"], ["bundle.js.map", "{}"], ["app.json", "{}"], ["capabilities.json", "{}"]]) {
+        writeFileSync(join(stage, name), body);
+      }
+      writeFileSync(join(out, "bundle.js"), "old source");
+      writeFileSync(join(out, "bundle.js.map"), "old map");
+      publishLeanBuild(stage, out);
+      expect(readdirSync(out).sort()).toEqual(["app.json", "bundle.nshc", "capabilities.json"]);
+      expect(readFileSync(join(out, "bundle.nshc"), "utf8")).toBe("bytecode");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

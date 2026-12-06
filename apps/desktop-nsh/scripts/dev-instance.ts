@@ -9,7 +9,7 @@
  */
 import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -136,17 +136,35 @@ export const RESTART_RUNTIME_FLAG = "--restart-runtime";
 export const LEAN_FLAG = "--lean";
 
 /**
- * How `dev.ts` builds the app (`entry`, into `out`) and which file the shell loads. Plain: the
- * bundle as source, with its source map, so an error's stack names `src/…` lines. Lean
- * (`--lean`): what the release package ships, `nsh build --release` (minified bytecode without
- * debug info) and no map, which the shell would otherwise read in whole beside the bundle. The
- * window then holds about 40–50 MB less on a large history (ADR 0107 addendum 81), and an
- * error's stack has no source positions.
+ * How `dev.ts` builds the app (`entry`, for the shell to load from `out`) and which file the shell
+ * loads. Plain: the bundle as source, with its source map, so an error's stack names `src/…`
+ * lines. Lean (`--lean`): what the release package ships, `nsh build --release` (minified bytecode
+ * without debug information) and no map, which the shell would otherwise read in whole beside the
+ * bundle. The window then holds about 47 MB less heap on a large history (ADR 0107 addendum 81),
+ * and an error's stack has no source positions. A lean build goes to `stage` first and
+ * {@link publishLeanBuild} moves it into `out`: built straight into `out`, the map `nsh build`
+ * writes there could be read by a reload before it was removed.
  */
-export function appBuildPlan(entry: string, out: string, lean: boolean): { args: string[]; bundle: string; dropMap: string | null } {
-  const args = ["build", entry, "--out", out];
-  if (!lean) return { args, bundle: join(out, "bundle.js"), dropMap: null };
-  return { args: [...args, "--release"], bundle: join(out, "bundle.nshc"), dropMap: join(out, "bundle.js.map") };
+export function appBuildPlan(entry: string, out: string, lean: boolean): { args: string[]; bundle: string; stage: string | null } {
+  if (!lean) return { args: ["build", entry, "--out", out], bundle: join(out, "bundle.js"), stage: null };
+  const stage = `${out}-stage`;
+  return { args: ["build", entry, "--out", stage, "--release"], bundle: join(out, "bundle.nshc"), stage };
+}
+
+/**
+ * Moves a lean build from `stage` into `out` without the source map or the source bundle, the
+ * bytecode last and by rename: the shell watches `bundle.nshc`, so the files it reads beside it
+ * are in place before it sees a new one, and it never sees a half-written one. A map or source
+ * left in `out` by a plain build goes too.
+ */
+export function publishLeanBuild(stage: string, out: string): void {
+  mkdirSync(out, { recursive: true });
+  for (const stale of ["bundle.js", "bundle.js.map"]) rmSync(join(out, stale), { force: true });
+  const files = readdirSync(stage).filter((name) => !name.endsWith(".map") && name !== "bundle.js" && name !== "bundle.nshc");
+  for (const name of files) cpSync(join(stage, name), join(out, name), { recursive: true });
+  const next = join(out, "bundle.nshc.next");
+  copyFileSync(join(stage, "bundle.nshc"), next);
+  renameSync(next, join(out, "bundle.nshc"));
 }
 
 /**

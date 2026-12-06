@@ -22,7 +22,7 @@
  * Quitting the shell stops what this script started, and only that.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { LOCAL_API_NAME } from "../../../packages/protocol/src/index.ts";
@@ -36,6 +36,7 @@ import {
   LEAN_FLAG,
   originOf,
   placeAppIcon,
+  publishLeanBuild,
   registerAppIcon,
   RESTART_RUNTIME_FLAG,
   STABLE_INSTANCE_FLAG,
@@ -165,8 +166,9 @@ function infoPlist(): string {
 
 function buildApp(): boolean {
   const result = spawnSync(nsh, appPlan.args, { cwd: join(root, "app"), stdio: "inherit" });
-  if (appPlan.dropMap) rmSync(appPlan.dropMap, { force: true });
-  return result.status === 0;
+  if (result.status !== 0) return false;
+  if (appPlan.stage) publishLeanBuild(appPlan.stage, appBuild);
+  return true;
 }
 
 function watchApp(): void {
