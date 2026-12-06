@@ -199,8 +199,18 @@ function sse(chunks: unknown[]): Response {
   return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
 }
 
-function streamed(reply: Scripted): Response {
-  const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
+/**
+ * The prompt's size, messages and tool definitions, counted generously (three characters a token).
+ * A fixed small number read as an endpoint that silently cut the prompt to fit its context, and
+ * every turn failed with 「提示词超出了模型的上下文窗口」.
+ */
+function promptTokens(request: unknown): number {
+  return Math.max(1, Math.ceil(JSON.stringify(request).length / 3));
+}
+
+function streamed(reply: Scripted, request: unknown): Response {
+  const prompt = promptTokens(request);
+  const usage = { prompt_tokens: prompt, completion_tokens: 20, total_tokens: prompt + 20 };
   const chunks: unknown[] = [];
   if (reply.tool_calls?.length) {
     reply.tool_calls.forEach((call, index) => {
@@ -279,7 +289,7 @@ const server = Bun.serve({
         return Response.json({ choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } });
       }
       if (streamDelayMs > 0) await Bun.sleep(streamDelayMs);
-      return streamed(decide(messages));
+      return streamed(decide(messages), { messages, tools: body.tools });
     }
     return new Response("not found", { status: 404 });
   },
