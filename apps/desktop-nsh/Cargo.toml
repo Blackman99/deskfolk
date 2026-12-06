@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["host", "native/terminal", "native/pdf", "native/web", "app/native", "app/pdf", "vt-shm"]
+# Copies of crates.io crates with a change of ours (`vendor/README.md`), used through `[patch.crates-io]` below.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -67,3 +69,7 @@ opt-level = 3
 # times slower.
 [profile.dev.package.libghostty-vt-sys]
 debug = false
+
+# NSH's macOS platform with a smaller pool of text surfaces (`vendor/README.md`, ADR 0107 addendum 84).
+[patch.crates-io]
+nsh-platform-macos = { path = "vendor/nsh-platform-macos" }

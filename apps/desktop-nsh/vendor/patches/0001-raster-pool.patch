@@ -1,0 +1,20 @@
+--- a/src/text/raster.rs	2026-12-06 22:23:41
++++ b/src/text/raster.rs	2026-12-06 22:23:41
+@@ -378,11 +378,15 @@
+ static POOL: Pool = Pool::new();
+ 
+ /// At most this many surfaces of one size are kept to be reused.
+-const POOL_PER_SIZE: usize = 64;
++// Deskfolk: 8, not 64 (vendor/patches/0001-raster-pool.patch).
++const POOL_PER_SIZE: usize = 8;
+ 
+ /// At most this many bytes of surfaces are kept to be reused; past it, the
+ /// least recently used free ones are let go.
+-const POOL_BYTES: usize = 64 << 20;
++// Deskfolk: 8 MiB, not 64. Every surface stays in the pool, free or shown,
++// and the pool trims only past this cap, so it held 48–64 MiB of IOSurfaces
++// in a window that showed 15 MB of text (ADR 0107 addendum 84).
++const POOL_BYTES: usize = 8 << 20;
+ 
+ struct Pool(std::sync::Mutex<PoolState>);
+ 

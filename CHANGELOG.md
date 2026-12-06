@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Text keeps less in reserve
+
+- On macOS the window kept up to 64 MB of drawn text in reserve for reuse, whatever was on screen; it now keeps at most 8 MB, about 20 MB less in a long conversation.
+
 ### Code colours hold less memory
 
 - The desktop app now reads a smaller set of syntax grammars for code colours: 58 common languages and every theme, about 11 MB in place of 25. A block in another language still gets its colours (the full set is read for it, and set aside a minute after the last code was coloured), and the compiled patterns of the languages shown are let go when nothing is being coloured.

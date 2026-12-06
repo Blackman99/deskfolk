@@ -2130,3 +2130,19 @@ giallo's built-in dump (about 220 grammars, 60 themes), read whole, held 25 MB i
 - **Measured** (release shell, the same code-heavy conversation): 199 → 172 MB on opening, 190 → 173 MB at rest.
 - **Checks.** app/native's 106 Rust tests pass (three new: every listed language and theme is in the cut dump; a language it lacks reads the whole dump and gives way when idle; one neither knows does not read it again). The tests that swap the process's grammars run one at a time, as `Registry::load` replaces giallo's process-wide scope table. `scripts/giallo-subset.test.ts` checks the committed list against the script's lists; the dump's bytes differ a little from run to run (giallo keeps one set in a hash set), so `--check` compares the list.
 
+## 补记 2026-12-06（八十四）：NSH 的文字位图池上限从 64 MiB 降到 8 MiB / Addendum 2026-12-06 (84): NSH's pool of text surfaces capped at 8 MiB, not 64
+
+NSH 在 macOS 上把每段看得见的文字在引擎线程上画进一块 IOSurface（`nsh-platform-macos` 的 `text/raster.rs`），用完的位图放进一个进程级的池子等下次复用。池子把每块新建的位图都记在账上（显示中的和空闲的一起），只有总量超过 `POOL_BYTES`（64 MiB）时才把空闲的削到 48 MiB，每种尺寸最多留 64 块。窗口里屏幕上的文字不过十几 MB，IOSurface 却一直在 48 到 65 MB。
+
+- **改法。** `vendor/nsh-platform-macos` 是 crates.io 上的 0.8.0 原样拷贝，只打了 `vendor/patches/0001-raster-pool.patch`：`POOL_BYTES` 8 MiB、`POOL_PER_SIZE` 8；`apps/desktop-nsh/Cargo.toml` 用 `[patch.crates-io]` 换上它，`exclude = ["vendor"]` 不让它成为工作区成员。Apache-2.0，`vendor/README.md` 写了升 NSH 时怎么重新拷贝和打补丁；版本对不上 `=0.8.0` 时 cargo 会直接拒绝。
+- **实测**（正式宿主，同一个 808 条的长对话）：IOSurface 34 → 14 MB，footprint 204 → 182 MB。代价是新建位图更勤：每次新建是一次内核调用，比画一段短文字贵，池子小了，滚动时复用得少一些。
+- **上游。** 池子的上限不能配，也没有清理接口；应该让嵌入方能设上限，或在空闲时清掉空闲的位图（打成 purgeable 也行），之后报给 NSH。
+- **检查。** 宿主的 139 个测试通过。
+
+NSH on macOS paints each visible text into an IOSurface on the engine thread (`nsh-platform-macos`'s `text/raster.rs`) and puts surfaces it is done with into a process-wide pool to paint into again. The pool counts every surface it ever made (shown and free alike) and trims only past `POOL_BYTES` (64 MiB), down to 48 MiB of free ones, keeping up to 64 of a size. A window showing a dozen MB of text held 48 to 65 MB of IOSurfaces throughout.
+
+- **The change.** `vendor/nsh-platform-macos` is crates.io's 0.8.0 as published plus `vendor/patches/0001-raster-pool.patch`: `POOL_BYTES` 8 MiB, `POOL_PER_SIZE` 8; `apps/desktop-nsh/Cargo.toml` puts it in through `[patch.crates-io]`, and `exclude = ["vendor"]` keeps it out of the workspace's members. Apache-2.0; `vendor/README.md` says how to copy it again and re-apply the patch when NSH moves on, and cargo refuses the patch as soon as its version no longer matches `=0.8.0`.
+- **Measured** (release shell, the same 808-line conversation): IOSurface 34 → 14 MB, footprint 204 → 182 MB. The cost: surfaces are made more often, each a call into the kernel that costs more than painting a short text, as a smaller pool reuses less while scrolling.
+- **Upstream.** The pool has no setting and no purge; an embedder should be able to set its cap, or have idle free surfaces released (or made purgeable). To report to NSH.
+- **Checks.** The shell's 139 tests pass.
+
