@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### The window no longer grows with every line your Bots write
+
+- Every new line of every conversation stayed in the window's memory for as long as it ran, read or not. A conversation no pane shows now keeps its newest 100 lines in memory; scrolling up in it later reads the older ones from the Mac again.
+
 ### Text keeps less in reserve
 
 - On macOS the window kept up to 64 MB of drawn text in reserve for reuse, whatever was on screen; it now keeps at most 8 MB, about 20 MB less in a long conversation.

@@ -258,6 +258,7 @@ export class MessengerRuntime {
       set endpointKey(value) { runtime.endpointKey = value; },
       get views() { return runtime.views; },
       get openSessionIds() { return runtime.openSessionIds; },
+      get shownSessionIds() { return runtime.shownSessionIds; },
       forgetTurnCommands: (turnIds) => runtime.chatActivity.forgetTurns(turnIds),
       forgetAgentCalls: (sessionId) => runtime.chatActivity.agentCalls.forget(sessionId),
       get durablePending() { return runtime.durablePending; },
@@ -633,6 +634,8 @@ export class MessengerRuntime {
   #previewLivePageHtml$s = state(false);
   get previewLivePageHtml(): boolean { return this.#previewLivePageHtml$s.get(); }
   set previewLivePageHtml(value: boolean) { this.#previewLivePageHtml$s.set(value); }
+  /** Registered by the wide workbench: the conversations its panes show now, kept whole by the held-lines trim. */
+  shownSessionIds: (() => ReadonlySet<string>) | null = null;
   /** Registered by the desktop workbench so session-history LRU eviction never trims a visible tab. */
   openSessionIds: (() => ReadonlySet<string>) | null = null;
   get terminalOpen(): boolean { return this.overlayState.terminalOpen; }
@@ -1438,6 +1441,7 @@ export class MessengerRuntime {
     // the stop wrote and not refused as stale.
     if (event.event === "hold.upsert" && (this.traceOpen || this.traceWatchers.size > 0)) this.traceReload += 1;
     if (event.event === "message.created") {
+      this.sessionHistory.scheduleTrim();
       // Drafted for what was there before, in front or not; ✨ drafts again for what is there now.
       // An upsert is a reaction, an edit or an answer to a row already there: the talk has not moved.
       const view = this.views.get(event.session_id);

@@ -2146,3 +2146,15 @@ NSH on macOS paints each visible text into an IOSurface on the engine thread (`n
 - **Upstream.** The pool has no setting and no purge; an embedder should be able to set its cap, or have idle free surfaces released (or made purgeable). To report to NSH.
 - **Checks.** The shell's 139 tests pass.
 
+## 补记 2026-12-06（八十五）：没在屏幕上的对话只在内存里留最新 100 条 / Addendum 2026-12-06 (85): a conversation no pane shows keeps its newest 100 lines in memory
+
+每条新消息都作为事件进快照（`snapshot.ts` 的 `message.created` 追加到 `messages`），不管那个对话读过没有；读过的对话历史整段留着，历史缓存（10 个会话）只在读历史时淘汰，而且所有打开着的标签都豁免。Bot 一直在干活，窗口就留着打开以来写过的每一条：开着 `--fps` 看，别处每分钟 60 条新消息时 JS 堆每分钟涨约 0.3 MB，约 5 KB 一条，只涨不降。
+
+- **修法。** `m/chat/held-lines.ts`（纯函数）：屏幕上的对话（选中的、每个窗格当前显示的标签、Bot↔Bot 弹窗）全留；其余每个对话按时间留最新 100 条（`MAX_HELD_LINES`），并给出从保留的最早一条往前翻页的游标（daemon 的 `created_at|id`）。`SessionHistory.scheduleTrim()` 在新消息到达 5 秒后整理一次（一阵消息只整理一遍），读过的对话把 `messageNext` 改成这个游标，回到那个对话往上滚时从 Mac 再读。宽屏工作台登记 `shownSessionIds`（每个窗格的当前标签）；手机上只算选中的。
+- **检查。** `held-lines.spec.ts` 三条；`nsh test` 951 过，spec 1620 过；`nsh check App.tsx` 只剩主分支原有的错误。
+
+Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `message.created` appends to `messages`), whether its conversation was ever read or not; a conversation read is kept whole, and the history cache (10 conversations) evicts only when a history is read, sparing every open tab. With Bots at work the window kept every line written since it opened: under `--fps`, with 60 lines a minute arriving elsewhere, the JS heap grew by about 0.3 MB a minute, some 5 KB a line, and never came down.
+
+- **The fix.** `m/chat/held-lines.ts` (pure): a conversation on screen (the selected one, each pane's tab in front, the Bot↔Bot popup) keeps everything; any other keeps its newest 100 lines by time (`MAX_HELD_LINES`), with the cursor its next older page starts from (the daemon's `created_at|id` of the oldest kept). `SessionHistory.scheduleTrim()` trims 5 seconds after a new line (one pass for a burst); a conversation read before gets that cursor as its `messageNext`, so scrolling up there reads the rest from the Mac again. The wide workbench registers `shownSessionIds` (each pane's tab in front); on the phone only the selected one counts.
+- **Checks.** Three cases in `held-lines.spec.ts`; `nsh test` 951 pass, spec 1620 pass; `nsh check App.tsx` shows only main's existing errors.
+

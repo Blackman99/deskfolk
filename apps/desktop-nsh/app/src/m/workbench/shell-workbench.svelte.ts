@@ -192,9 +192,19 @@ export class ShellWorkbench {
       if (!this.getWide()) {
         runtime.paneOpener = null;
         runtime.openSessionIds = null;
+        runtime.shownSessionIds = null;
         runtime.livePageAutoOpener = null;
         return;
       }
+      // What each pane has in front: the conversations the held-lines trim keeps whole.
+      runtime.shownSessionIds = () => {
+        const ids = new Set<string>();
+        for (const leaf of allLeaves(untrack(() => this.layout))) {
+          const sid = leaf.tabs.find((tab) => tab.id === leaf.activeTabId)?.params.sessionId;
+          if (sid) ids.add(sid);
+        }
+        return ids;
+      };
       runtime.openSessionIds = () => {
         const ids = new Set<string>();
         for (const leaf of allLeaves(untrack(() => this.layout))) {
@@ -235,6 +245,7 @@ export class ShellWorkbench {
       return () => {
         runtime.paneOpener = null;
         runtime.openSessionIds = null;
+        runtime.shownSessionIds = null;
         runtime.livePageAutoOpener = null;
       };
     });

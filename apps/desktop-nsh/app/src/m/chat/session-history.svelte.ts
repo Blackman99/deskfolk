@@ -20,6 +20,7 @@ import { isLiveStatus } from "./transcript.ts";
 import { selectionGate } from "./selection-gate.ts";
 import type { Snapshot } from "../snapshot.ts";
 import type { PaneContent } from "../workbench/pane-content.ts";
+import { MAX_HELD_LINES, trimHeldLines } from "./held-lines.ts";
 
 /**
  * What this sub-store reaches back into the runtime for, read at call time: the client and the
@@ -59,6 +60,8 @@ export interface SessionHistoryHost {
   closeGit(): void;
   readonly views: Map<string, SessionView>;
   readonly openSessionIds: (() => ReadonlySet<string>) | null;
+  /** The conversations a pane shows now (each pane's tab in front), registered by the wide workbench. */
+  readonly shownSessionIds: (() => ReadonlySet<string>) | null;
   forgetTurnCommands(turnIds: Iterable<string>): void;
   forgetAgentCalls(sessionId: string): void;
   closeSessionSettings(): void;
@@ -106,6 +109,9 @@ export class SessionHistory {
 
   /** Selections asked for so far: one that waited for its entry goes on only if none came after it. */
   private selections = 0;
+
+  /** A trim of the conversations no pane shows, due a moment after new lines came in. */
+  private trimTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * The Bot↔Bot direct open in its popup over the conversation you are in, or null (ADR 0091). It is
@@ -522,6 +528,32 @@ export class SessionHistory {
     this.evictStaleSessions(id);
   }
 
+  /** New lines came in: trims the conversations no pane shows to their newest lines, a moment later. */
+  scheduleTrim(): void {
+    if (this.trimTimer) return;
+    this.trimTimer = setTimeout(() => {
+      this.trimTimer = null;
+      this.trimHeld();
+    }, TRIM_AFTER_MS);
+  }
+
+  /**
+   * Keeps every line of the conversations on screen and the newest {@link MAX_HELD_LINES} of every
+   * other (`held-lines.ts`); a conversation read before pages back from the oldest line it kept.
+   */
+  trimHeld(): void {
+    const shown = new Set<string>(this.host.shownSessionIds?.() ?? []);
+    if (this.host.selectedId) shown.add(this.host.selectedId);
+    if (this.botDmSessionId) shown.add(this.botDmSessionId);
+    const result = trimHeldLines(this.host.snapshot.messages, shown);
+    if (!result) return;
+    for (const [sessionId, cursor] of result.cut) {
+      const view = this.host.views.get(sessionId);
+      if (view?.detailLoaded) view.messageNext = cursor;
+    }
+    this.host.snapshot = { ...this.host.snapshot, messages: result.messages };
+  }
+
   private touchRecent(id: string): void {
     const at = this.recentLoaded.indexOf(id);
     if (at >= 0) this.recentLoaded.splice(at, 1);
@@ -598,6 +630,9 @@ export class SessionHistory {
 
 /** Maximum closed/inactive conversations whose full message history stays resident in QuickJS memory. */
 export const MAX_CACHED_SESSIONS = 10;
+
+/** How long after a new line the conversations no pane shows are trimmed: one pass for a burst. */
+export const TRIM_AFTER_MS = 5_000;
 
 /**
  * A conversation's first page read again (a link that came back, a link to a line) over the history
