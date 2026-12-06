@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### The desktop window no longer grows with every conversation switch
+
+- Each switch between a Bot's conversation and a project session kept the whole conversation view it left in memory, about 16 MB a switch, so the window only grew with use: one window in daily use reached 1.3 GB in under two days. The message box now lets go of it when it closes; on a copy of that data, 80 switches leave the window at about 420 MB in place of 1.6 GB, and further switches add nothing.
+
 ### Antigravity no longer piles up sessions the app opened
 
 - Every Bot turn and built-in call that ran on Antigravity left a whole conversation in `agy`'s own history (`~/.gemini/antigravity-cli`): its conversation file plus its notes and step outputs, several megabytes each, about 300 of them in three weeks on one Mac. The app never goes on in such a session, so once that `agy` has exited, the session is now removed with `agy conversations clean`, along with the notes `clean` leaves behind (`brain/<id>`) and those of any subagents it started.

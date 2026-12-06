@@ -131,8 +131,15 @@ export function ComposerEditor(props: {
     // A captured key's handler sits in a table of the engine's own, which lets it go only with its
     // plugin, and the handler reaches the plugin back (and, through this component, the whole
     // conversation around it): left to the collector, nothing ever went, and every conversation
-    // switch kept a whole stage's native views alive.
-    for (const entry of Object.values(keyPlugins)) entry.plugin.dispose();
+    // switch kept a whole stage's native views alive. Disposing the plugin alone stopped being
+    // enough (seen 2026-12-06: in the running app the table kept the handler past `dispose()`, and
+    // every switch between a Bot's conversation and a project session kept a stage again, about
+    // 16 MB each), so the handler is cut off from this component as well: whatever still holds it
+    // holds an empty function.
+    for (const entry of Object.values(keyPlugins)) {
+      entry.handler = () => {};
+      entry.plugin.dispose();
+    }
   });
   const composing = signal(false);
   const ime = { state: COMPOSER_IME_IDLE as ComposerImeState };

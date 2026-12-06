@@ -41,6 +41,15 @@
    - **帧率的局限**：无头 Chromium 的帧率看不到 GPU 开销（比如 `backdrop-filter`），所以说明不了真机流畅不流畅。
    - **发布前**：要在部署的那个提交上跑通 `bun apps/desktop-nsh/scripts/phone-web-e2e.ts --browser chromium`。
 
+## 查内存和泄漏
+
+- **看哪个数。** 活动监视器里的「内存」是 `footprint <pid>` 的 Footprint，不是 `ps` 的 RSS。`footprint` 按类别分：Malloc Small 是 JS 堆和 Rust 的分配，IOSurface、CoreAnimation 是图层。`heap -s <pid>` 按类数对象，其中 `NshView` 的个数就是原生视图数。这两条只读，但几百 MB 的进程会停几秒：用户的窗口最多抓一次，作为现场留底。
+- **起一扇真尺寸的窗口。** 照上面「真窗口的像素」起运行时和宿主，库用真实数据的副本。副本在内存钥匙串里取不到密钥，引导页会挡住外壳：给 `startRuntime` 一个 `endpointKey`，让它的 `get` 总返回一个假值。宿主加 `--snapshots`，写 `resize <宽> <高> 1 0`，拉到和用户的窗口一样大。后台窗口默认很小，列表只画几行，量出来偏低。
+- **用可重复的操作。** 坐标点击会随布局漂移，比如点到分组标题把分组收起来了。在 worktree 的 `Main.tsx` 里，`runtime.start()` 之后临时加一段驱动：从本机一个小服务取一张会话 id 表，循环调 `runtime.selectSession(id)`，每轮结束 `fetch` 一次，让服务去量（`footprint` 加 `heap -s`）。要看的是每轮的斜率：先涨后平是缓存，一直线性涨是泄漏。
+- **找脱离窗口的视图。** 用 `heap <pid> -addresses NshView` 拿到全部地址，再用 lldb 附上去（先 `@import AppKit`），在一个 Objective-C++ 表达式里挑出 `window` 和 `superview` 都为空的视图。对这些根取 `accessibilityIdentifier`（就是 `testID`），再数 `_subtreeDescription` 里有几个 `NshView`。这样一眼就能看出是哪个组件整棵留了下来。
+- **二分。** 在 worktree 里每次去掉组件的一块，重编，跑一轮，看斜率还在不在。这类泄漏多半是某个长命的东西里存着一个函数，经闭包连回组件。长命的东西包括引擎自己的表、全局 Map、计时器。只数 `dispose()` 调了几次的测试，在漏的时候照样是绿的。
+- **合入后在用户的窗口上核对。** 改动热加载进去以后，再量一次用户窗口的 footprint 和 `NshView` 个数。
+
 ## 看图
 
 - 截图先用 `sips -Z 1300` 缩小。几张要对比的图拼成一张，一次看完。看完马上用文字记下看到了什么，后面引用这段文字，不要反复读图。
