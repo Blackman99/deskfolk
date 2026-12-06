@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### `pnpm dev --lean`
+
+- From source, `pnpm dev --lean` (or `DESKFOLK_LEAN=1`, also with `--stable-instance`) builds the app as the release package does, minified bytecode without debug information and without its source map, so the window holds about 40–50 MB less on a large history. Hot reloads work as before; an error's stack then has no source positions.
+
 ### The desktop window no longer grows with every conversation switch
 
 - Each switch between a Bot's conversation and a project session kept the whole conversation view it left in memory, about 16 MB a switch, so the window only grew with use: one window in daily use reached 1.3 GB in under two days. The message box now lets go of it when it closes; on a copy of that data, 80 switches leave the window at about 420 MB in place of 1.6 GB, and further switches add nothing.

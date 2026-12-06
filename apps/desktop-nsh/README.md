@@ -54,6 +54,8 @@
 
 它是顶替，不是并存：装好的稳定版开着时（`local-api.json` 里的进程跑在某个 `.app` 里）两个脚本都拒绝启动，先退出稳定版；稳定版要是登录时自动启动，也会先占住 17890。数据库第一次被这一版的守护进程打开时补上这一版的迁移（几秒）。窗口自己的偏好（工作台布局、侧栏宽度、置顶）存在 `<数据目录>/nsh/com.real-bot.desktop.nsh-dev/storage.json`。`dev-runtime.ts --stable-instance` 可以单独起运行时，关窗口不影响它；由 `dev.ts` 顺带起的，关窗口时一起停。`dev.ts --stable-instance --restart-runtime` 先停掉正在跑的那一份（单独起的也算，进行中的轮次记成中断）再起一个新的，新的这个归这次 `dev.ts`，关窗口时一起停。
 
+日常用的窗口嫌内存大，可以加 `--lean`（或 `DESKFOLK_LEAN=1`）：界面按正式版那样编成去掉调试信息的字节码，也不再把 15 MB 的 source map 整个读进内存，在大量历史上少占 40–50 MB；热重载照旧，只是报错的堆栈里没有 `src/…` 的行号，查问题时去掉它重开一次。
+
 ## 正式版（macOS、Windows）
 
 `bun apps/desktop-nsh/scripts/package.ts --release [--target aarch64-apple-darwin|x86_64-apple-darwin] [--sign developer-id] [--notarize env|<钥匙串配置名>] [--smoke]` 打出 `build/release-<aarch64|x64>/Deskfolk.app` 和 `Deskfolk_<版本>_<aarch64|x64>.dmg`，`release.yml` 发版时就跑它。
@@ -80,6 +82,7 @@ bun apps/desktop-nsh/scripts/dev.ts            # 起开发运行时（没起的�
 bun apps/desktop-nsh/scripts/dev.ts --seed-from-stable   # 空数据目录时从稳定版的库拷一份快照（只读拷贝；Bot 仍指向你真实的工作区）
 bun apps/desktop-nsh/scripts/dev.ts --restart-runtime    # 改了 apps/daemon 之后：先停掉已在跑的运行时（进行中的轮次记成中断）再从源码起；可配 --stable-instance
 bun apps/desktop-nsh/scripts/dev.ts --stable-instance    # 当日常用的版本：顶替稳定版，用你自己的对话、设置和远程控制（见上面）
+bun apps/desktop-nsh/scripts/dev.ts --lean               # 界面按正式版的方式编（nsh build --release：压缩的字节码，不带调试信息和 source map），窗口少占 40–50 MB；报错的堆栈没有源码位置。也可设 DESKFOLK_LEAN=1；可配 --stable-instance
 bun apps/desktop-nsh/scripts/web-dev.ts        # 编 web 包（app/native 编成 wasm）并在 http://127.0.0.1:17991/ 提供，连开发运行时
 bun apps/desktop-nsh/scripts/phone-package.ts --build   # 手机页面：以正式名字 nsh package Hosted.tsx --target web，再加 `assets/phone/` 里的 /sw.js（推送、点通知、远程媒体）和主屏幕图标，清单沿用页面最初安装时的身份（id "./"），去掉只有本机窗口要的块，写进版本号（页面参数 + _app/version.json），加一条页面自己的样式（嵌在会话里的滚动区把自己滚不动的滑动交给会话），放进代码配色的语法和主题（giallo 的 builtin.zst，按内容命名为 nsh-giallo.<摘要>.bin）；打包后先核对首屏要下什么（`checkFirstScreen`：`Main.js` 只带 core、菜单、浮层、Select、Combobox，应用自己的 Rust 是单独的副模块，重的视图从 `src/ui/lazy-views.ts` 引）；中继提供的就是 build/phone/Deskfolk
 bun apps/desktop-nsh/scripts/phone-web-e2e.ts [--edge caddy] [--browser webkit]   # 手机页面端到端，带生产的头和 CSP；--edge caddy 走生产 Caddyfile

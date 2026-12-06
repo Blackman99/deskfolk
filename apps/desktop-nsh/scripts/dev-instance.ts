@@ -132,6 +132,23 @@ export function isInstalledCommand(command: string): boolean {
 /** `dev.ts` takes this to stop the runtime already answering and start it again from source. */
 export const RESTART_RUNTIME_FLAG = "--restart-runtime";
 
+/** `dev.ts` takes this (or `DESKFOLK_LEAN=1`) to build the app as the release package does. */
+export const LEAN_FLAG = "--lean";
+
+/**
+ * How `dev.ts` builds the app (`entry`, into `out`) and which file the shell loads. Plain: the
+ * bundle as source, with its source map, so an error's stack names `src/…` lines. Lean
+ * (`--lean`): what the release package ships, `nsh build --release` (minified bytecode without
+ * debug info) and no map, which the shell would otherwise read in whole beside the bundle. The
+ * window then holds about 40–50 MB less on a large history (ADR 0107 addendum 81), and an
+ * error's stack has no source positions.
+ */
+export function appBuildPlan(entry: string, out: string, lean: boolean): { args: string[]; bundle: string; dropMap: string | null } {
+  const args = ["build", entry, "--out", out];
+  if (!lean) return { args, bundle: join(out, "bundle.js"), dropMap: null };
+  return { args: [...args, "--release"], bundle: join(out, "bundle.nshc"), dropMap: join(out, "bundle.js.map") };
+}
+
 /**
  * Stops the runtime holding `instance` and returns its pid, so the start after it runs the current
  * source. It sends the window's own quit (`POST /v1/runtime/quit` with the token in

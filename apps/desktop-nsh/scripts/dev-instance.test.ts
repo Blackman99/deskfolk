@@ -7,6 +7,7 @@ import { KEYCHAIN_SERVICE, LOCAL_API_BIND, LOCAL_API_PORT } from "../../../packa
 import {
   APP_ICON,
   APP_ICON_FILE,
+  appBuildPlan,
   assertApartFromStable,
   chosenInstance,
   DEV_APP_NAME,
@@ -241,5 +242,23 @@ describe("the dev app wears the app's icon", () => {
     const packaging = readFileSync(join(import.meta.dir, "package.ts"), "utf8");
     expect(packaging).toContain(`entry("CFBundleIconFile", APP_ICON_FILE)`);
     expect(packaging.match(/placeAppIcon\(app\)/g)?.length).toBe(2);
+  });
+});
+
+describe("the app build dev.ts runs", () => {
+  test("plain: source with its map, so stacks name source lines", () => {
+    expect(appBuildPlan("App.tsx", "/b/app", false)).toEqual({
+      args: ["build", "App.tsx", "--out", "/b/app"],
+      bundle: "/b/app/bundle.js",
+      dropMap: null,
+    });
+  });
+
+  test("lean: the release package's bytecode, and the map the shell would read beside it goes", () => {
+    expect(appBuildPlan("App.tsx", "/b/app", true)).toEqual({
+      args: ["build", "App.tsx", "--out", "/b/app", "--release"],
+      bundle: "/b/app/bundle.nshc",
+      dropMap: "/b/app/bundle.js.map",
+    });
   });
 });

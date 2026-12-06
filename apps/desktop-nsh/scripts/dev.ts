@@ -2,7 +2,7 @@
  * One command for the NSH dev build, beside the installed stable Deskfolk:
  *
  *   bun apps/desktop-nsh/scripts/dev.ts [--schedule] [--seed-from-stable] [--restart-runtime]
- *   bun apps/desktop-nsh/scripts/dev.ts --stable-instance [--restart-runtime]
+ *   bun apps/desktop-nsh/scripts/dev.ts --stable-instance [--restart-runtime] [--lean]
  *
  * `--stable-instance` makes this the build you use: the same window, on the stable instance (your
  * conversations, settings and remote access on 17890; see dev-runtime.ts), in place of the installed
@@ -16,20 +16,24 @@
  *    permissions and window state stay apart.
  * 3. The app (`nsh build`), built again on every save under `app/`; the shell reloads it.
  *    `DESKFOLK_STORY=<name>` builds `Story.tsx` instead and opens that one screen (stories/index.ts).
+ *    `--lean` (or `DESKFOLK_LEAN=1`) builds it as the release package does (`appBuildPlan`): the
+ *    window holds 40–50 MB less, and an error's stack has no source positions.
  *
  * Quitting the shell stops what this script started, and only that.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { LOCAL_API_NAME } from "../../../packages/protocol/src/index.ts";
 import {
   APP_ICON_FILE,
+  appBuildPlan,
   chosenInstance,
   DEV_APP_NAME,
   DEV_BUNDLE_ID,
   installedRuntime,
+  LEAN_FLAG,
   originOf,
   placeAppIcon,
   registerAppIcon,
@@ -57,6 +61,8 @@ const nsh = nshCli({ build: true });
 const cargo = process.env.CARGO ?? join(homedir(), ".cargo", "bin", "cargo");
 const stable = process.argv.includes(STABLE_INSTANCE_FLAG);
 const restart = process.argv.includes(RESTART_RUNTIME_FLAG);
+const lean = process.argv.includes(LEAN_FLAG) || process.env.DESKFOLK_LEAN === "1";
+const appPlan = appBuildPlan(story ? "Story.tsx" : "App.tsx", appBuild, lean);
 const instance = chosenInstance();
 const origin = originOf(instance);
 const runtimeName = stable ? "stable-instance runtime" : "dev runtime";
@@ -106,7 +112,7 @@ async function startRuntime(): Promise<void> {
     const pid = await stopRuntime(instance);
     console.log(`stopped the ${runtimeName} (pid ${pid}) on ${origin}; starting it again from source`);
   }
-  const args = [join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2).filter((arg) => arg !== RESTART_RUNTIME_FLAG)];
+  const args = [join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2).filter((arg) => arg !== RESTART_RUNTIME_FLAG && arg !== LEAN_FLAG)];
   const env: Record<string, string | undefined> = { ...process.env, FORCE_COLOR: "" };
   const helper = ptyHelper();
   if (helper) env.REAL_BOT_PTY_HELPER = helper;
@@ -158,7 +164,8 @@ function infoPlist(): string {
 }
 
 function buildApp(): boolean {
-  const result = spawnSync(nsh, ["build", story ? "Story.tsx" : "App.tsx", "--out", appBuild], { cwd: join(root, "app"), stdio: "inherit" });
+  const result = spawnSync(nsh, appPlan.args, { cwd: join(root, "app"), stdio: "inherit" });
+  if (appPlan.dropMap) rmSync(appPlan.dropMap, { force: true });
   return result.status === 0;
 }
 
@@ -189,7 +196,7 @@ await startRuntime();
 buildShell();
 if (!buildApp()) throw new Error("nsh build failed");
 watchApp();
-const shellArgs = ["--bundle", join(appBuild, "bundle.js"), "--data-dir", instance.dataDir, "--watch"];
+const shellArgs = ["--bundle", appPlan.bundle, "--data-dir", instance.dataDir, "--watch"];
 if (stable) shellArgs.push(STABLE_INSTANCE_FLAG);
 if (process.env.DESKFOLK_BACKGROUND === "1") shellArgs.push("--background");
 if (process.env.DESKFOLK_SNAPSHOTS) shellArgs.push("--snapshots", process.env.DESKFOLK_SNAPSHOTS);

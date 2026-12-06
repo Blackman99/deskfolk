@@ -48,6 +48,8 @@
 - **用可重复的操作。** 坐标点击会随布局漂移，比如点到分组标题把分组收起来了。在 worktree 的 `Main.tsx` 里，`runtime.start()` 之后临时加一段驱动：从本机一个小服务取一张会话 id 表，循环调 `runtime.selectSession(id)`，每轮结束 `fetch` 一次，让服务去量（`footprint` 加 `heap -s`）。要看的是每轮的斜率：先涨后平是缓存，一直线性涨是泄漏。
 - **找脱离窗口的视图。** 用 `heap <pid> -addresses NshView` 拿到全部地址，再用 lldb 附上去（先 `@import AppKit`），在一个 Objective-C++ 表达式里挑出 `window` 和 `superview` 都为空的视图。对这些根取 `accessibilityIdentifier`（就是 `testID`），再数 `_subtreeDescription` 里有几个 `NshView`。这样一眼就能看出是哪个组件整棵留了下来。
 - **二分。** 在 worktree 里每次去掉组件的一块，重编，跑一轮，看斜率还在不在。这类泄漏多半是某个长命的东西里存着一个函数，经闭包连回组件。长命的东西包括引擎自己的表、全局 Map、计时器。只数 `dispose()` 调了几次的测试，在漏的时候照样是绿的。
+- **按分配者归类。** 宿主用 `MallocStackLogging=1` 起，`heap -s <pid>` 就按分配处的函数给没有类名的内存起名字：QuickJS 的堆、giallo 的反序列化、NSH 的结构各是多少，一眼分得开。`malloc_history <pid> -allBySize` 能给出每一类的调用栈，但它把字体映射、IOSurface 这些 VM 区域也算进去（有一条是 4 GB 的保留区），和 malloc 堆分开看。这个开关本身会多占约 65 MB（Performance Tool Data），不要拿开着它的数和不开的比。
+- **比的是构建方式时要对齐。** 开发版的宿主加载带调试信息的 `bundle.js`，还把旁边的 `bundle.js.map` 整个读进内存；正式包加载 `nsh build --release` 编出的 `bundle.nshc`，不带 map（`dev.ts --lean` 同此）。两者在同样的操作下差 40–50 MB，比较前先确认两边用的是同一种。
 - **合入后在用户的窗口上核对。** 改动热加载进去以后，再量一次用户窗口的 footprint 和 `NshView` 个数。
 
 ## 看图
