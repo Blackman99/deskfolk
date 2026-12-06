@@ -49,6 +49,8 @@ export interface SessionHistoryHost {
   markSessionRead(id: string): Promise<void>;
   setHighlightedMessage(messageId: string | null, sessionId?: string): void;
   ingest(event: ClientEvent, frame?: SequencedEvent): void;
+  /** Applies the events the socket brought that still wait (`connection/event-inbox.ts`). */
+  flushEvents(): void;
   loadAnnotations(filter: AnnotationFilter & { target_session_id?: string }): Promise<void>;
   markDisconnected(): void;
   toPane(content: PaneContent): boolean;
@@ -212,6 +214,9 @@ export class SessionHistory {
     this.sessionLoad = this.sessionLoad.catch(() => {}).then(async () => {
       if (selection !== view.loadSeq || this.host.connectionSeq !== connection ||
         this.host.api !== api || this.host.sync !== sync) return;
+      // Everything received so far is applied before the cursor holds still: the read installs
+      // over it and then applies only what came after its own watermark.
+      this.host.flushEvents();
       sync.pause();
       let readingDetail = true;
       try {
@@ -313,6 +318,7 @@ export class SessionHistory {
       this.host.connectionSeq !== connection || selection !== view.loadSeq;
     this.sessionLoad = this.sessionLoad.catch(() => {}).then(async () => {
       if (stale()) return;
+      this.host.flushEvents();
       sync.pause();
       let readingDetail = true;
       try {

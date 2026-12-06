@@ -320,6 +320,8 @@ test("a phone back on the same Mac replays what it missed instead of the snapsho
   await internals.tickRemote();
   expect(runtime.connection).toBe("connected");
   remote.hosts[0]!.event(botEvent(1, "bot-b", "B"));
+  // Events wait a moment to be applied together (`connection/event-inbox.ts`).
+  (runtime as unknown as { connectionLoop: { flushEvents(): void } }).connectionLoop.flushEvents();
   expect(snapshot(runtime.snapshot.bots.map((bot) => bot.name))).toEqual(["B"]);
 
   remote.sockets[0]!.drop();

@@ -50,6 +50,8 @@
 - **二分。** 在 worktree 里每次去掉组件的一块，重编，跑一轮，看斜率还在不在。这类泄漏多半是某个长命的东西里存着一个函数，经闭包连回组件。长命的东西包括引擎自己的表、全局 Map、计时器。只数 `dispose()` 调了几次的测试，在漏的时候照样是绿的。
 - **按分配者归类。** 宿主用 `MallocStackLogging=1` 起，`heap -s <pid>` 就按分配处的函数给没有类名的内存起名字：QuickJS 的堆、giallo 的反序列化、NSH 的结构各是多少，一眼分得开。`malloc_history <pid> -allBySize` 能给出每一类的调用栈，但它把字体映射、IOSurface 这些 VM 区域也算进去（有一条是 4 GB 的保留区），和 malloc 堆分开看。这个开关本身会多占约 65 MB（Performance Tool Data），不要拿开着它的数和不开的比。
 - **比的是构建方式时要对齐。** 开发版的宿主加载带调试信息的 `bundle.js`，还把旁边的 `bundle.js.map` 整个读进内存；正式包加载 `nsh build --release` 编出的 `bundle.nshc`，不带 map（`dev.ts --lean` 同此）。两者在同样的操作下差 40–50 MB，比较前先确认两边用的是同一种。
+- **压事件流。** 隔离运行时里加一个定时写入（`setInterval` 里调 `store.insertMessage`，写到几个指定的对话），按每秒 1 条和 10 条各跑几分钟，窗口开 `--fps`。commits 降到 0 而内存一直涨，说明引擎没在提交：NSH 要把排着的消息全部处理完才提交（ADR 0107 补记八十六）。`--fps` 里的 heap、objects、nodes 只在空闲回收时更新，引擎一直忙时这几个数停着不动，不能拿来判断。
+- **后台窗口会被 App Nap。** `--background` 起的窗口安静约 30 秒后被系统降速，JS 慢 5–6 倍，定时器也变稀。量每个事件的成本时，先给测试宿主写 `defaults write <宿主可执行文件名> NSAppSleepDisabled -bool YES`，量完 `defaults delete` 掉；要看用户窗口在后台的真实表现时，就不写。
 - **合入后在用户的窗口上核对。** 改动热加载进去以后，再量一次用户窗口的 footprint 和 `NshView` 个数。
 
 ## 看图

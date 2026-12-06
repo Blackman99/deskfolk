@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### A busy window keeps up, in the background too
+
+- Each update from the Mac was applied on its own as it arrived. With several Bots writing at once and the window in the background (where macOS slows apps down), updates could come faster than the window applied them: it stopped redrawing and its memory grew past a gigabyte. Updates that arrive together are now applied together, so a busy window keeps drawing and its memory stays flat.
+
 ### The window no longer grows with every line your Bots write
 
 - Every new line of every conversation stayed in the window's memory for as long as it ran, read or not. A conversation no pane shows now keeps its newest 100 lines in memory; scrolling up in it later reads the older ones from the Mac again.

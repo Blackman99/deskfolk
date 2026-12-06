@@ -319,6 +319,7 @@ export class MessengerRuntime {
       reconcilePendingMutation: (api) => runtime.reconcilePendingMutation(api),
       syncSettingsDraft: (settings) => runtime.syncSettingsDraft(settings),
       ingest: (event, frame) => runtime.ingest(event, frame),
+      flushEvents: () => runtime.connectionLoop.flushEvents(),
       resetConnection: () => runtime.resetConnection(),
       installSnapshot: (api, sync, snapshot) => runtime.installSnapshot(api, sync, snapshot),
       acceptEphemeral: (value) => runtime.chatActivity.acceptEphemeral(value),

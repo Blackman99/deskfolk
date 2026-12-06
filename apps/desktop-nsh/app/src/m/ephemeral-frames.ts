@@ -38,6 +38,6 @@ export function parseToolFrame(value: unknown): ToolFrame | null {
 }
 
 /** True when this frame is ephemeral and must never reach the sequenced reader. */
-export function isEphemeralFrame(value: unknown): boolean {
+export function isEphemeralFrame(value: unknown): value is StreamFrame | ToolFrame {
   return Boolean(parseStreamFrame(value) || parseToolFrame(value));
 }

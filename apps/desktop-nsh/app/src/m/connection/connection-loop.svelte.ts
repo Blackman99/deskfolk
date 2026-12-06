@@ -11,11 +11,14 @@ import {
   type SyncFrame,
   type ToolFrame,
 } from "@real-bot/protocol";
+import { batch } from "nsh";
 import { probeHealth } from "../api.ts";
 import { pruneComposerDrafts } from "../chat/composer-drafts.ts";
 import type { TurnActivity } from "../chat/turn-activity.ts";
 import type { LocalEndpoint } from "../discovery.ts";
+import { isEphemeralFrame } from "../ephemeral-frames.ts";
 import { EventSync } from "../event-sync.ts";
+import { EventInbox } from "./event-inbox.ts";
 import { classifyHealth } from "../health.ts";
 import type { LocalApi } from "../local-api.ts";
 import type { MessengerApi } from "../messenger-api.ts";
@@ -144,6 +147,8 @@ export class ConnectionLoop {
   remoteRetryMs = REMOTE_RETRY_MIN_MS;
   private ws: WebSocket | null = null;
   private hubSocket: HubSocketHandle | null = null;
+  /** What the socket brought since the engine last turned, applied together (`event-inbox.ts`). */
+  private readonly inbox = new EventInbox((owner) => !this.host.stopped && this.host.sync === owner);
   timer: ReturnType<typeof setTimeout> | null = null;
   /** When the loop owes its next attempt. A wake-up may bring the timer here, never past it. */
   nextAttemptAt = 0;
@@ -256,8 +261,25 @@ export class ConnectionLoop {
     this.remoteRetryMs = nextRemoteRetry(this.remoteRetryMs);
   }
 
+  /**
+   * Applies what the socket brought and is still waiting: before anything reads the cursor or takes
+   * the snapshot as caught up with it (a conversation's read pausing the cursor, a reset).
+   */
+  flushEvents(): void {
+    this.inbox.flush();
+  }
+
+  /** Queues a frame's events for the next turn; nothing to queue for one `EventSync` holds back. */
+  private deliver(sync: EventSync, frames: SequencedEvent[]): void {
+    if (frames.length === 0) return;
+    this.inbox.push(sync, () => {
+      for (const event of frames) this.host.ingest(event.payload, event);
+    });
+  }
+
   async installSnapshot(api: MessengerApi, sync: EventSync, snapshot: RuntimeSnapshot): Promise<void> {
     if (this.host.stopped || this.host.api !== api || this.host.sync !== sync) return;
+    this.inbox.flush();
     if (api instanceof RemoteApi) api.observeSnapshot(snapshot);
     const frames = sync.install(snapshot);
     if (!frames) throw new Error("event gap during snapshot");
@@ -297,7 +319,9 @@ export class ConnectionLoop {
     }
     this.host.reconcilePendingMutation(api);
     this.host.syncSettingsDraft(snapshot.settings);
-    for (const frame of frames) this.host.ingest(frame.payload, frame);
+    batch(() => {
+      for (const frame of frames) this.host.ingest(frame.payload, frame);
+    });
     this.host.endpointKey = "";
     this.host.connection = "connected";
     this.connectFailures = 0;
@@ -340,13 +364,16 @@ export class ConnectionLoop {
       // The relay carries stream and tool frames on the same channel as events. Letting one
       // reach `EventSync` reads as a cursor mismatch and drops the link, which is what "the
       // host is unreachable" looked like the moment a terminal was opened on a phone.
-      if (this.host.acceptEphemeral(frame)) return;
+      if (isEphemeralFrame(frame)) {
+        this.inbox.push(sync, () => void this.host.acceptEphemeral(frame));
+        return;
+      }
       const frames = sync.receive(frame);
       if (!frames) {
         this.host.markDisconnected();
         return;
       }
-      for (const event of frames) this.host.ingest(event.payload, event);
+      this.deliver(sync, frames);
     }, () => {
       // The link went without being asked to: the relay closed it, the Mac went away, the phone
       // changed network. Nobody is going to type to find out, so the page notices by itself and
@@ -395,9 +422,12 @@ export class ConnectionLoop {
       view.kept = undefined;
     }
     // A new link is a new client: it learns the revisions edits carry from what is on screen.
+    this.inbox.flush();
     api.observeSnapshot(this.host.snapshot);
     this.host.reconcilePendingMutation(api);
-    for (const frame of frames) this.host.ingest(frame.payload, frame);
+    batch(() => {
+      for (const frame of frames) this.host.ingest(frame.payload, frame);
+    });
     void this.host.refreshMaintenance();
     void this.host.loadPushState();
     this.host.endpointKey = "";
@@ -443,7 +473,7 @@ export class ConnectionLoop {
         if (this.ws !== ws) return;
         if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
           const binary = decodeBinaryStreamFrame(ev.data);
-          if (binary && this.host.acceptEphemeral(binary)) return;
+          if (binary) this.inbox.push(sync, () => void this.host.acceptEphemeral(binary));
           return;
         }
         const raw = String(ev.data);
@@ -456,7 +486,10 @@ export class ConnectionLoop {
         } catch {
           parsed = null;
         }
-        if (this.host.acceptEphemeral(parsed)) return;
+        if (isEphemeralFrame(parsed)) {
+          this.inbox.push(sync, () => void this.host.acceptEphemeral(parsed));
+          return;
+        }
         const frame = api.parseSyncFrameValue(parsed);
         if (!frame || (!ready && frame.type !== "ready")) {
           reject(new Error("invalid event stream"));
@@ -475,7 +508,7 @@ export class ConnectionLoop {
           this.host.markDisconnected();
           return;
         }
-        for (const event of frames) this.host.ingest(event.payload, event);
+        this.deliver(sync, frames);
       });
       ws.addEventListener("close", () => {
         clearTimeout(timeout);
@@ -487,6 +520,8 @@ export class ConnectionLoop {
   }
 
   resetConnection(): void {
+    // What this link brought counts in its cursor: it is applied before the cursor is kept.
+    this.inbox.flush();
     // Only a remote link that had applied events leaves a point to resume from; an attempt that
     // never got that far keeps the previous one.
     const cursor = this.host.api instanceof RemoteApi ? (this.host.sync?.snapshotCursor() ?? null) : null;
@@ -545,7 +580,10 @@ export class ConnectionLoop {
         } catch {
           parsed = null;
         }
-        if (this.host.acceptEphemeral(parsed)) return;
+        if (isEphemeralFrame(parsed)) {
+          this.inbox.push(sync, () => void this.host.acceptEphemeral(parsed));
+          return;
+        }
         const frame = api.parseSyncFrameValue(parsed);
         if (!frame || (!ready && frame.type !== "ready")) {
           reject(new Error("invalid event stream"));
@@ -563,7 +601,7 @@ export class ConnectionLoop {
           this.host.markDisconnected();
           return;
         }
-        for (const event of frames) this.host.ingest(event.payload, event);
+        this.deliver(sync, frames);
       };
       const { handle, ready: readyPromise } = openDaemonHubSocket(api.endpoint.origin, api.endpoint.token, {
         onFrame,

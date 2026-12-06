@@ -52,6 +52,7 @@ function setup(page?: (id: string) => Page) {
     markSessionRead: async () => {},
     setHighlightedMessage() {},
     ingest() {},
+    flushEvents() {},
     loadAnnotations: async () => {},
     markDisconnected() {},
     toPane: () => false,
