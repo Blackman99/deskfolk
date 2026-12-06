@@ -570,7 +570,7 @@ export class ArtifactLoader {
       this.reducedFrom = size ? originalSizeForBlob(blob) : null;
       // A scaled copy stands in for a picture that is already small enough; that copy is the file.
       if (!size || this.reducedFrom === null) this.original = { path, blob };
-      if (previewKind === "text" || previewKind === "markdown" || previewKind === "svg") {
+      if (previewKind === "text" || previewKind === "markdown" || previewKind === "svg" || previewKind === "livepage") {
         const read = previewKind === "svg" ? { text: await blob.text(), encoding: "utf-8" as const } : decodeFileText(new Uint8Array(await blob.arrayBuffer()));
         const raw = read.text;
         if (gen !== this.loadGen || keepEdit()) return;

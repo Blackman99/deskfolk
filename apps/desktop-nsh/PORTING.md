@@ -36,7 +36,7 @@
 - 底线（`data-floor`）：`ref={floor("x", { ink: "字或图标的令牌", ground: ["底下的令牌", …] })}`（`src/ui/interface/floor`，底从下往上写，颜色可以是函数、不是底线时返回 null）；`Button` 用 `floor="x"`（再加 `floorOn` 说它放在哪种底上，默认 `pane`）。
 - 拖动改宽：`PanResponder` 或 `nsh/base` 的 `ResizablePanelGroup`。
 - Markdown：`TextView`（`nsh/base`）的 `markdown`，不要拼 HTML。
-- 预览生成的 HTML 页面：`WebView`（`nsh`）的 `html`；页面和应用之间用 `injectedJavaScript` 和 `window.nsh.postMessage` / `onMessage`、ref 的 `postMessage`。**只有 HTML 产物预览和 HTML 批注能用 WebView**，别的界面一律原生。
+- 预览生成的 HTML 页面：`WebView`（`nsh`）的 `html`；页面和应用之间用 `injectedJavaScript` 和 `window.nsh.postMessage` / `onMessage`、ref 的 `postMessage`。**只有 HTML 产物预览、HTML 批注、桌面内置网页窗格（`WebPane`）以及默认关闭的隔离 HTML 活页（`LivePageHtmlView`，ADR 0120）能用 WebView**，别的界面一律原生。
 - 代码：`Editor`、`DiffView`（`nsh/base`）；聊天里的代码块由 `TextView` 画。
 
 ## 样式

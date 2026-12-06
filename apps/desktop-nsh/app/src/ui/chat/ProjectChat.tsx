@@ -146,7 +146,7 @@ export function ProjectChat(props: {
     const out: ProjectRow[] = [];
     if (hasOlder()) out.push({ id: "earlier", kind: "earlier" });
     out.push(...lineRows(state.shownLines(), newMarkId()));
-    if (state.placed().end.length > 0 && !focusMode.on) out.push({ id: "tasks", kind: "tasks" });
+    if ((state.placed().end.length > 0 && !focusMode.on) || state.placedLivePages().end.length > 0) out.push({ id: "tasks", kind: "tasks" });
     if (state.run() && state.live()) out.push({ id: "working", kind: "working" });
     return out;
   };
@@ -302,7 +302,7 @@ export function ProjectChat(props: {
                           {(group: () => Extract<ProjectRow, { kind: "asks" }>) => <ProjectAskGroup messages={group().messages} date={group().date} fresh={group().fresh} state={state} />}
                         </If>
                         <If when={row().kind === "tasks"}>
-                          <ProjectTasksEnd state={state} />
+                          <ProjectTasksEnd state={state} onOpenArtifact={(path) => props.onOpenArtifact(path)} />
                         </If>
                         <If when={row().kind === "working"}>
                           <ProjectWorking state={state} />

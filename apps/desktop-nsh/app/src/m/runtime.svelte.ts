@@ -1,4 +1,5 @@
 import { reconciledState, state } from "../lib/reactive";
+import { isLivePageHtmlFilename } from "@real-bot/protocol";
 import type {
   ApiFormat,
   Attachment,
@@ -626,6 +627,12 @@ export class MessengerRuntime {
   openSessionSettings(): void { this.overlayState.openSessionSettings(); }
   get paneOpener(): ((content: PaneContent) => void) | null { return this.overlayState.paneOpener; }
   set paneOpener(value: ((content: PaneContent) => void) | null) { this.overlayState.paneOpener = value; }
+  /** Registered by the wide workbench to open incoming live pages without stealing keyboard focus. */
+  livePageAutoOpener: ((record: import("@real-bot/protocol").LivePageRecord) => void) | null = null;
+  /** True when the phone/narrow preview sheet was opened specifically from an `.html` live-page chip. */
+  #previewLivePageHtml$s = state(false);
+  get previewLivePageHtml(): boolean { return this.#previewLivePageHtml$s.get(); }
+  set previewLivePageHtml(value: boolean) { this.#previewLivePageHtml$s.set(value); }
   /** Registered by the desktop workbench so session-history LRU eviction never trims a visible tab. */
   openSessionIds: (() => ReadonlySet<string>) | null = null;
   get terminalOpen(): boolean { return this.overlayState.terminalOpen; }
@@ -1359,6 +1366,15 @@ export class MessengerRuntime {
     let next = applyEvent(this.snapshot, event);
     this.snapshot = next;
     if (event.event === "annotation.upsert" || event.event === "annotation.removed") this.noteAnnotationWrite(event.id);
+    if (event.event === "live_page.upsert" && this.livePageAutoOpener && !isLivePageHtmlFilename(event.path)) {
+      const visible =
+        event.session_id === this.selectedId ||
+        (this.openSessionIds?.().has(event.session_id) ?? false);
+      if (visible) {
+        const { event: _e, occurred_at: _at, ...record } = event;
+        this.livePageAutoOpener(record);
+      }
+    }
     if (event.event === "notification.upsert") {
       this.notificationCenter.applyNotificationUpsert(event as unknown as NotificationItem);
     }

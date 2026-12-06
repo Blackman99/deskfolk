@@ -58,6 +58,7 @@ import { RELEASE_APP_NAME } from "./package";
 import { ALLOWED_QUERY, certificate, RELAY_ROUTES, startCaddyEdge, startEdge } from "./phone-edge";
 import { buildPhoneSite, LOCAL_ONLY_CHUNKS, PHONE_OUT, VERSION_FILE } from "./phone-package";
 import { FORBIDDEN_PORTS, freePort } from "./phone-runtime";
+import { verifyPhoneLivePages } from "./phone-livepage-e2e";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "../..");
@@ -201,7 +202,7 @@ async function startMac(certPath: string) {
   });
   const out = lines(child.stdout);
   const line = await out.next((l) => l.startsWith("{") && l.includes('"origin"'), 30_000);
-  const mac = JSON.parse(line) as { origin: string; token: string; dataDir: string; writerDirect: string; editorDirect: string; group: string; claudeProject: string };
+  const mac = JSON.parse(line) as { origin: string; token: string; dataDir: string; writerDirect: string; editorDirect: string; group: string; claudeProject: string; livePageNativeId: string; livePageHtmlId: string };
   if (FORBIDDEN_PORTS.has(Number(new URL(mac.origin).port))) throw new Error("the Mac took a reserved port");
   const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     const res = await fetch(`${mac.origin}${path}`, {
@@ -852,6 +853,7 @@ try {
     await testid(page, "conversation").waitFor({ timeout: 10_000 });
   }
   step(`a file pressed in a message covers the conversation; Back puts the file away and the conversation stays${walked ? ", and the next Back (nothing pressed between) the conversation, the page staying" : ""}`);
+  await verifyPhoneLivePages({ page, origin, writerDirect: mac.writerDirect, row, nativeId: mac.livePageNativeId, htmlId: mac.livePageHtmlId, testid, until, onTop, shownIn, back, backTwice, present, absent, shot, step });
 
   // A picture in a message enlarges over the conversation with an entry of its own, written before
   // it shows (`holdLevels`, `stepIn`): Back puts the picture away and the conversation stays with

@@ -28,6 +28,7 @@ import { tip } from "../tip";
 import { BotDmEntry } from "./BotDmEntry";
 import { CommandActivity } from "./CommandActivity";
 import { InterfaceChangeChip } from "./InterfaceChangeChip";
+import { LivePageChip } from "../pages/LivePageChip";
 import { MessageAttachments } from "./MessageAttachments";
 import { QuoteRef } from "./QuoteRef";
 import { ReactionRow } from "./ReactionRow";
@@ -84,6 +85,12 @@ export function TranscriptBotGroup(props: {
           </Each>
         </View>
         <InterfaceChangeChip turnIds={turnIds()} recent={stage().snapshot.interface?.recent ?? []} api={runtime.client} />
+        <LivePageChip
+          pages={stage().snapshot.livePages.filter(
+            (row) => row.session_id === stage().selected?.id && row.turn_id !== null && turnIds().includes(row.turn_id),
+          )}
+          onOpen={(page) => stage().onOpenArtifact(page.path)}
+        />
       </View>
     </View>
   );
@@ -228,7 +235,16 @@ function Reply(props: { item: MessageItem; last: boolean; stage: TranscriptStage
         />
         <If when={stage.messageShowsAttachments(msg())}>
           <MessageAttachments
-            attachments={msg().attachments}
+            attachments={msg().attachments.filter(
+              (att) =>
+                !stage.snapshot.livePages.some(
+                  (lp) =>
+                    lp.session_id === msg().session_id &&
+                    lp.turn_id !== null &&
+                    lp.turn_id === (msg().turn_id ?? msg().source_turn_id) &&
+                    lp.path === att.workspace_relpath,
+                ),
+            )}
             body={msg().body}
             api={runtime.client}
             onPreview={(att) => stage.onOpenArtifact(att.workspace_relpath, att, msg().id)}

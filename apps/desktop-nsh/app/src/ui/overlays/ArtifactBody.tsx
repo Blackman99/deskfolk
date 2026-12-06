@@ -55,6 +55,7 @@ import type { PdfViewerHandle } from "./PdfViewer";
 import { isAbsolutePath, mediaSource } from "./media-source";
 import { pdfSourceOf, type PdfSource } from "./pdf-source";
 import { settled } from "../workbench/drag-settle";
+import { LivePageView } from "../pages/LivePageView";
 
 export type { ArtifactEditorHandle };
 export type ArtifactPdfHandle = { openFind: () => void; closeFind: () => boolean };
@@ -128,6 +129,10 @@ export function ArtifactBody(props: {
   onOpenEntry?: (node: ArtifactTreeNode) => void;
   /** Whether this file can be saved from here (the workspace's, or a project session's); one elsewhere on the Mac is only read. */
   writable?: boolean;
+  /** Live page host metadata when opened in a standalone livepage tab or preview. */
+  livePageTabId?: string | null;
+  livePageSessionId?: string | null;
+  onLivePageTitle?: (title: string | null) => void;
 }) {
   const t = () => copy().stream;
   const loader = () => props.loader;
@@ -439,6 +444,19 @@ export function ArtifactBody(props: {
           }}
         />
       ));
+    }
+    if (props.kind === "livepage" && loader().text !== null) {
+      return (
+        <LivePageView
+          source={loader().text ?? ""}
+          pagePath={props.relpath}
+          tabId={props.livePageTabId ?? null}
+          sessionId={props.livePageSessionId ?? null}
+          api={props.api}
+          onOpenFile={props.openMarkdownPath}
+          onTitle={props.onLivePageTitle}
+        />
+      );
     }
     if (!isInAppPreviewKind(props.kind)) return scrolling(unsupported);
     return scrolling(() => muted(() => props.attachment?.original_filename ?? props.relpath));

@@ -100,7 +100,7 @@ export const TERM_GROUPS: Record<ManifestoTopic, readonly string[]> = {
     'Acceptance check',
     'Check from your words'
   ],
-  workspace: ['Workspace', 'Work dir', 'Artifact', 'Annotation', 'Attachment', 'Search', 'Mirror files'],
+  workspace: ['Workspace', 'Work dir', 'Artifact', 'Live page', 'Annotation', 'Attachment', 'Search', 'Mirror files'],
   runtime: [
     'Daemon',
     'App window',

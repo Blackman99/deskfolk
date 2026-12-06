@@ -20,6 +20,7 @@ import { pulseMotion } from "./labels";
 import { ProjectAsks } from "./project-chat-asks";
 import { ProjectPlanCard } from "./ProjectPlanCard";
 import { ProjectSubagentEntry } from "./ProjectSubagentEntry";
+import { LivePageChip } from "../pages/LivePageChip";
 import { ProjectTaskSteps } from "./ProjectTaskSteps";
 import type { ProjectState } from "./project-chat-state";
 import { StreamingCursor } from "./transcript-parts";
@@ -116,6 +117,10 @@ export function ProjectWorking(props: { state: ProjectState }) {
               {/* Subagents only, as under a line: the bubble's commands are the rows above and its last line. */}
               <ProjectSubagentEntry tasks={s().placed().bubble.filter((task) => task.kind === "subagent")} onOpen={(task) => s().subagentOpen.set(task.id)} />
             </If>
+            <LivePageChip
+              pages={s().placedLivePages().bubble}
+              onOpen={(page) => s().openCited(page.path)}
+            />
             <View testID="project-foot" class="flex-row self-stretch items-center gap-[6px] min-w-0 mt-[8px]">
               <View accessible={false} class="shrink-0 w-[7px] h-[7px] rounded-full bg-brand" style={{ opacity: pulse.opacity }} />
               {foot()}

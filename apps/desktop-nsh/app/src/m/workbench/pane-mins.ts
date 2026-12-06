@@ -38,6 +38,8 @@ export const PANE_MINS = {
   web: { width: 320, height: 240 },
   /** Side pane showing the categorized file-drop browser beside the file-drop chat. */
   filedrop: { width: 340, height: 240 },
+  /** Agent-driven native dynamic live page (ADR 0120). */
+  livepage: { width: 360, height: 280 },
 } as const satisfies Record<string, PaneMin>;
 
 export type PaneKind = keyof typeof PANE_MINS;

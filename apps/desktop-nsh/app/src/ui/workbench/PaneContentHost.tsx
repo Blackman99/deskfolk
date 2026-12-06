@@ -10,7 +10,7 @@
  * Differences from the Svelte: the terminal is NSH's own (`PaneTerminal`), not xterm.js; the
  * settings' scrim is a pressable strip beside the drawer rather than a click-outside test.
  */
-import type { Attachment } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, type Attachment } from "@real-bot/protocol";
 import { cleanup, computed, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { annotationsForFile, targetFor } from "../../m/annotations/model.ts";
 import { projectDirOf } from "../../m/overlays/artifact-lookup.ts";
@@ -21,6 +21,7 @@ import type { WorkbenchTab } from "../../m/workbench/layout-types.ts";
 import { contentOfTab, contentsEqual, type PaneContent } from "../../m/workbench/pane-content.ts";
 import { deepEqual } from "../../m/deep-equal.ts";
 import { previewContext, type PreviewHandle } from "../../m/workbench/preview-context.ts";
+import { setLivePageTabTitle } from "../../m/pages/livepage-tab-meta.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { RoutineCalendar } from "../calendar/RoutineCalendar";
 import { ChatStage } from "../chat/ChatStage";
@@ -39,6 +40,7 @@ import { PaneTerminal } from "./PaneTerminal";
 import { WebPane } from "./WebPane";
 import { FileDropArchiveView } from "../filedrop/FileDropArchiveView";
 import { FileDropPane } from "../filedrop/FileDropPane";
+import { LivePageHtmlView } from "../pages/LivePageHtmlView";
 
 type OpenArtifact = (
   relpath: string,
@@ -491,9 +493,48 @@ export function PaneContentHost(props: {
           );
         }}
       </If>
+      <If when={kind() === "livepage" ? content() : null}>
+        {(c) => {
+          const lp = () => c() as Extract<PaneContent, { kind: "livepage" }>;
+          return (
+            <If
+              when={isLivePageHtmlFilename(lp().path)}
+              else={
+                <ArtifactPreview
+                  relpath={lp().path}
+                  noTree
+                  projectDir={projectDirOf(snapshot().sessions, lp().sessionId)}
+                  api={runtime.client}
+                  workspacePath={snapshot().settings.workspace_path}
+                  bots={botsById()}
+                  locale={locale()}
+                  sessions={snapshot().sessions}
+                  viewedSessionId={lp().sessionId}
+                  livePageTabId={props.tab.id}
+                  onLivePageTitle={(title) => setLivePageTabTitle(props.tab.id, title)}
+                  onOpenTerminal={(dir) => void runtime.openTerminalAt(dir)}
+                  onClose={() => props.onRemoveTab(props.leafId, props.tab.id)}
+                  onSelect={(att) => {
+                    if (att.workspace_relpath) props.onOpenArtifact(att.workspace_relpath, att, null, false, null, null, lp().sessionId);
+                  }}
+                />
+              }
+            >
+              <LivePageHtmlView
+                path={lp().path}
+                sessionId={lp().sessionId}
+                sessionName={session()?.name ?? null}
+                api={runtime.client}
+                enabled={snapshot().settings.live_page_html_enabled === true}
+                onClose={() => props.onRemoveTab(props.leafId, props.tab.id)}
+              />
+            </If>
+          );
+        }}
+      </If>
       <If when={kind() !== null && !KNOWN.has(kind()!)}>{gone(t().pane.emptyHint)}</If>
     </View>
   );
 }
 
-const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "filedrop", "terminal", "workspace", "trace", "preview"]);
+const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "filedrop", "livepage", "terminal", "workspace", "trace", "preview"]);

@@ -922,3 +922,14 @@ Bot 能只读地查这台机器上应用自己存下的东西，拿依据分析�
 - **怎么接着做**：这条叫停不随你的下一句话结束，你对 Bot 说话，它只能只读地回答。它列在侧栏「叫停中」里，写着上限是多少；按「解除」才放开，被它停下的活和别的叫停解除时一样接着做。
 - **一天只拦一次**：解除之后当天不再拦，哪怕又花了更多；改了上限（调高或调低）就按新的数重新算，第二天零点也重新算。
 - **不做的**：按会话、按 Bot 或按一件事的上限；到了之前的提醒；把 MCP 工具另收的钱算进去。
+
+<a id="live-page"></a>
+## 活页（Live page）
+
+Bot 或项目会话 Agent 在运行时可以通过 `show_page({ path, title? })` 把自己写出的页面文件推成会话里的独立活页（[ADR 0120](adr/0120-live-pages.md)）：
+
+- **原生声明式主轨（`*.page.json`）**：顶层带 `"deskfolk_page": 1`、`title`、可选 `note`、`data`（内联行或同目录/子目录下的 `.json`/`.jsonl` 文件引用）与 `layout`（容器 `stack` / `row` / `grid` / `section` / `tabs` / `split` 与叶子 `text` / `metric` / `table` / `list` / `fields` / `actions`）。桌面与手机共用同一套 NSH 原生渲染器，自动继承主题令牌、明暗外观与毛玻璃，支持搜索、筛选、排序、分组、主从分栏钻取与多选批量动作。单页 ≤ 256 KiB、单数据文件 ≤ 4 MiB、数据集 ≤ 8、单表 ≤ 5000 行 / 16 列、节点 ≤ 200、深度 ≤ 6；外部数据与 `open_file` 禁止跳出活页所在目录及根边界。
+- **工具与同步**：守护进程将记录写入 `live_pages`（`UNIQUE(session_id, path)`，同路径重复调用原地更新），经 `live_page.upsert` / `live_page.removed` 增量事件与 `GET /v1/sessions/:id/snapshot` 的 `live_pages` 同步给所有窗口；清空或删除会话时一并清除。Bot 端受叫停（Hold）约束且允许在桌面段调用；项目会话端挂在 `project-consult.ts` 的同一 MCP 桥上（`readOnly: true`，仅主会话可见，参谋与子代理不可见）。调用时完成 Schema 与外部数据文件校验后立刻返回，不阻塞轮次。
+- **独立标签与不抢焦点**：桌面工作台使用独立的 `livepage` 标签种类（不进 `ONE_PER_SESSION`，同一会话可并排开多份活页，重复路径聚焦已有标签，打开位置沿用 `preview` 偏好）。宽屏桌面可在「设置 › 行为」选择收到原生活页时自动以「后台标签」（默认）、「右侧分栏」打开或「不自动打开」，自动打开均保持 `keepFocus` 不打断输入；窄屏和手机永不自动切屏。文件与旁路数据变更通过 `etag` 轮询原地热更新，若改到一半解析失败则保留上一份有效视图并显示提示条。
+- **动作与回流**：仅允许 `open_file`、`open_url`（仅 `http`/`https`）、`copy` 与 `quote_to_composer`（按模板插值填入当前会话输入框，经你查看确认后发出），不提供直接写文件或触发 Agent 的按钮。
+- **隔离 HTML 逃生口（`*.html`，默认关闭）**：仅当你在 Mac 本机「设置 › 行为」开启「允许 HTML 活页」（存在守护进程 `settings.live_page_html_enabled`，不进界面方案、不进远程白名单，Bot 和手机均无法开启）时，`show_page` 才接收单文件离线 `.html`（≤ 1 MiB）。HTML 活页**从不自动打开**，标签头由应用自绘文件名与会话来源（不采信页面 `<title>`），渲染时再次检查开关状态，并在 macOS 桌面使用 `<WebView incognito allowNavigation={[]} />` 与文档字节 0 处注入的严格禁网 CSP（无 `onMessage` / `baseUrl` / `onDownload` / `injectedJavaScript*`）。手机、远程网页与其它平台不挂载 WebView，直接展示降级提示页。

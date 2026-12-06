@@ -5,12 +5,14 @@
  */
 import { View } from "nsh";
 import { ExternalLinkCard } from "./ExternalLinkCard";
+import { LivePageSettingsCard } from "./LivePageSettingsCard";
 import { OpenPlacementCard } from "./OpenPlacementCard";
 
 export function BehaviorTab() {
   return (
     <View testID="settings-behavior" class="flex-col gap-[14px]">
       <ExternalLinkCard />
+      <LivePageSettingsCard />
       <OpenPlacementCard />
     </View>
   );

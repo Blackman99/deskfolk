@@ -8,11 +8,12 @@ import { derived, state } from "../../lib/reactive";
  * from that Shell instance, and never snapshots them. The actions are arrow fields because the
  * shell hands them to components as callbacks.
  */
-import type { Attachment, SessionSummary } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, type Attachment, type SessionSummary } from "@real-bot/protocol";
 import { targetFor } from "../annotations/model.ts";
 import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { sanitizeCitedPreviewPath, sanitizePreviewPath } from "../session-url.ts";
 import { findAttachmentById, findAttachmentByPath, projectDirOf, siblingsForPath, withOpenedPath } from "./artifact-lookup.ts";
+import { artifactKind } from "./artifacts.ts";
 import { clampPreviewWidth, loadPreviewWidth, savePreviewWidth } from "./preview-width.ts";
 import { trackPointerDrag } from "../pointer-drag.ts";
 import { baseName } from "../paths.ts";
@@ -131,6 +132,16 @@ export class ShellArtifact {
       // Whose preview this is decides which pane turns: every conversation has one, and a project
       // session's is its project's, the same one from every session in that directory.
       const owningSession = sessionId ?? owner?.session_id ?? selected?.id ?? null;
+      const isHtmlLivePage =
+        typeof path === "string" &&
+        !att &&
+        !messageId &&
+        isLivePageHtmlFilename(path) &&
+        snapshot.livePages.some((lp) => lp.session_id === owningSession && lp.path === path);
+      if (path && (artifactKind(att?.original_filename ?? path) === "livepage" || isHtmlLivePage)) {
+        runtime.paneOpener({ kind: "livepage", sessionId: owningSession, path });
+        return;
+      }
       const projectDir = projectDirOf(snapshot.sessions, owningSession);
       runtime.paneOpener({
         kind: "preview",
@@ -147,6 +158,14 @@ export class ShellArtifact {
       });
       return;
     }
+    const owningSession = sessionId ?? selected?.id ?? null;
+    const cleanTarget = sanitizeCitedPreviewPath(relpath);
+    runtime.previewLivePageHtml =
+      typeof cleanTarget === "string" &&
+      !att &&
+      !messageId &&
+      isLivePageHtmlFilename(cleanTarget) &&
+      snapshot.livePages.some((lp) => lp.session_id === owningSession && lp.path === cleanTarget);
     if (runtime.hosted) {
       // A remote URL never carries a file path, so the preview goes by attachment id. A path no
       // attachment backs — a link, or a file elsewhere on the Mac — goes by the row the tree
@@ -195,6 +214,7 @@ export class ShellArtifact {
 
   closeArtifactPreview = (): void => {
     const runtime = this.getRuntime();
+    runtime.previewLivePageHtml = false;
     runtime.previewRelpath = null;
     runtime.previewAttachmentId = null;
     runtime.previewMessageId = null;

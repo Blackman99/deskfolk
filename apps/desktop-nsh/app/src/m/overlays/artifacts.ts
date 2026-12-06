@@ -1,6 +1,7 @@
 import {
   attachmentLinePaths,
   extensionOf,
+  isLivePageFilename,
   looksLikeWorkspacePath,
   withoutAttachmentDeclarations,
 } from "@real-bot/protocol";
@@ -19,6 +20,7 @@ export type ArtifactKind =
   | "presentation"
   | "html"
   | "markdown"
+  | "livepage"
   | "text"
   | "directory"
   | "file";
@@ -177,6 +179,7 @@ export function artifactKind(filename: string, opts: { isDir?: boolean } = {}): 
   if (ext === "pptx") return "presentation";
   if (HTML.has(ext)) return "html";
   if (MARKDOWN.has(ext)) return "markdown";
+  if (isLivePageFilename(filename)) return "livepage";
   if (TEXT.has(ext)) return "text";
   const base = (filename.split(/[\\/]/).pop() ?? filename).toLowerCase();
   if (base === "dockerfile" || base === "makefile" || base.startsWith("makefile.")) return "text";
@@ -205,6 +208,7 @@ export function isInAppPreviewKind(kind: ArtifactKind): boolean {
     isOfficeKind(kind) ||
     kind === "html" ||
     kind === "markdown" ||
+    kind === "livepage" ||
     kind === "text"
   );
 }

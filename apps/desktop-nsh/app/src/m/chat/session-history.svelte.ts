@@ -220,7 +220,7 @@ export class SessionHistory {
         for (const frame of frames) this.host.ingest(frame.payload, frame);
         if (selection !== view.loadSeq || this.host.connectionSeq !== connection) return;
         const unread = this.host.notificationCapabilities.bounded_read_v1 ? detail.session.unread_count : 0;
-        this.applySessionDetail(id, { ...detail.session, unread_count: unread }, detail.judgements, undefined, held);
+        this.applySessionDetail(id, { ...detail.session, unread_count: unread }, detail.judgements, detail.live_pages ?? [], undefined, held);
         // Pulled, not in the snapshot: what was sent here, and what hangs on this conversation's
         // deliveries (drafts on a Bot↔Bot artifact live in your direct but belong to this view).
         // The file drop has no Bot, so nothing there can be annotated or annotated from.
@@ -320,7 +320,7 @@ export class SessionHistory {
         if (!frames) throw new Error("event gap");
         for (const frame of frames) this.host.ingest(frame.payload, frame);
         if (stale()) return;
-        this.applySessionDetail(id, detail.session, detail.judgements, view, held);
+        this.applySessionDetail(id, detail.session, detail.judgements, detail.live_pages ?? [], view, held);
         void this.host.loadAnnotations({ session_id: id });
         void this.host.loadAnnotations({ target_session_id: id });
         for (const frame of frames) {
@@ -445,6 +445,7 @@ export class SessionHistory {
     id: string,
     detail: SessionDetail,
     judgements: Snapshot["judgements"],
+    livePages: Snapshot["livePages"],
     detached?: SessionView,
     held?: KeptHistory,
   ): void {
@@ -515,6 +516,7 @@ export class SessionHistory {
       messages: mergeSessionRows(current.messages, id, page.items),
       turns: mergeSessionRows(current.turns, id, detail.turns),
       judgements: mergeSessionRows(current.judgements, id, judgements),
+      livePages: mergeSessionRows(current.livePages, id, livePages),
       pendingJudgements: mergeSessionRows(current.pendingJudgements, id, detail.pending_judgements ?? []),
     };
     this.evictStaleSessions(id);
@@ -571,6 +573,7 @@ export class SessionHistory {
       return false;
     });
     const nextJudgements = snap.judgements.filter((j) => !evict.has(j.session_id));
+    const nextLivePages = snap.livePages.filter((lp) => !evict.has(lp.session_id));
 
     for (const sid of evict) {
       this.readIn.delete(sid);
@@ -588,6 +591,7 @@ export class SessionHistory {
       ...(nextMessages.length !== snap.messages.length ? { messages: nextMessages } : {}),
       ...(nextTurns.length !== snap.turns.length ? { turns: nextTurns } : {}),
       ...(nextJudgements.length !== snap.judgements.length ? { judgements: nextJudgements } : {}),
+      ...(nextLivePages.length !== snap.livePages.length ? { livePages: nextLivePages } : {}),
     };
   }
 }

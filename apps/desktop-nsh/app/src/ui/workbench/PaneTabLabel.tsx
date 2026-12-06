@@ -27,6 +27,7 @@ const ICON_NAMES: Partial<Record<PaneKind, IconName>> = {
   git: "git-branch",
   web: "globe",
   filedrop: "file-down",
+  livepage: "layout",
 };
 
 export function PaneTabLabel(props: {

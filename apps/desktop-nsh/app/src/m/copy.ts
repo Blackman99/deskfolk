@@ -48,6 +48,7 @@ import * as projectText from "./copy/project.ts";
 import * as taskmapText from "./copy/taskmap.ts";
 import * as gitText from "./copy/git.ts";
 import * as filedropText from "./copy/filedrop.ts";
+import * as livepageText from "./copy/livepage.ts";
 import * as uiText from "./copy/ui.ts";
 
 /** What the workspace is for (ADR 0092): where Bots' work is kept together, not a permission boundary. */
@@ -105,6 +106,7 @@ const zh = {
   taskmap: taskmapText.zh,
   git: gitText.zh,
   filedrop: filedropText.zh,
+  livepage: livepageText.zh,
   ui: uiText.zh,
 };
 
@@ -157,6 +159,7 @@ const en: CopyShape<typeof zh> = {
   taskmap: taskmapText.en,
   git: gitText.en,
   filedrop: filedropText.en,
+  livepage: livepageText.en,
   ui: uiText.en,
 };
 

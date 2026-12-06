@@ -63,6 +63,7 @@ const KIND_TINT: Record<ArtifactKind, string> = {
   presentation: "#c2410c",
   html: "#e44d26",
   markdown: "#37444a",
+  livepage: "#2563eb",
   text: "#5f6d74",
   file: "#5f6d74",
 };
@@ -85,6 +86,7 @@ const KIND_GLYPH: Record<ArtifactKind, IconName> = {
   presentation: "presentation",
   html: "code",
   markdown: "markdown",
+  livepage: "layout",
   text: "code",
   file: "file",
 };

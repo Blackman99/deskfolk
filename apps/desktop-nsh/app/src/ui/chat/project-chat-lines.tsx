@@ -34,6 +34,7 @@ import { ProjectAsks } from "./project-chat-asks";
 import { MarkdownBody } from "../lazy-views";
 import { MessageAttachments } from "./MessageAttachments";
 import { ProjectSubagentEntry } from "./ProjectSubagentEntry";
+import { LivePageChip } from "../pages/LivePageChip";
 import { lineOf, type ProjectState } from "./project-chat-state";
 import { SendFlightOf } from "./send-flight";
 import { NewDivider } from "./stage-parts";
@@ -273,6 +274,10 @@ export function ProjectLine(props: {
           <If when={!focusMode.on}>
             <ProjectSubagentEntry tasks={hosted().filter((task) => task.kind === "subagent")} onOpen={(task) => s().subagentOpen.set(task.id)} />
           </If>
+          <LivePageChip
+            pages={s().placedLivePages().byLine.get(msg().id) ?? []}
+            onOpen={(page) => props.onOpenArtifact(page.path, undefined, msg().id)}
+          />
         </View>
       </If>
     </View>
@@ -300,13 +305,21 @@ export function ProjectAskGroup(props: { messages: Message[]; date: string | nul
 }
 
 /** What a run that ended with nothing said started, with no line to hang under. */
-export function ProjectTasksEnd(props: { state: ProjectState }) {
+export function ProjectTasksEnd(props: { state: ProjectState; onOpenArtifact?: (path: string) => void }) {
   const s = () => props.state;
+  const hasTasks = () => s().placed().end.length > 0 && !focusMode.on;
+  const endPages = () => s().placedLivePages().end;
   return (
-    <If when={s().placed().end.length > 0 && !focusMode.on}>
+    <If when={hasTasks() || endPages().length > 0}>
       <View testID="project-line-tasks" class="items-start w-full">
-        <CommandActivity rows={s().keptRows(s().placed().end)} />
-        <ProjectSubagentEntry tasks={s().placed().end.filter((task) => task.kind === "subagent")} onOpen={(task) => s().subagentOpen.set(task.id)} />
+        <If when={hasTasks()}>
+          <CommandActivity rows={s().keptRows(s().placed().end)} />
+          <ProjectSubagentEntry tasks={s().placed().end.filter((task) => task.kind === "subagent")} onOpen={(task) => s().subagentOpen.set(task.id)} />
+        </If>
+        <LivePageChip
+          pages={endPages()}
+          onOpen={(page) => (props.onOpenArtifact ? props.onOpenArtifact(page.path) : s().openCited(page.path))}
+        />
       </View>
     </If>
   );

@@ -122,7 +122,8 @@ export function isOpenPlacement(value: unknown): value is OpenPlacement {
 
 /** Which kind of window this content is, for its placement. */
 export function openKindOf(content: PaneContent): OpenKind {
-  return content.kind;
+  // Stage 2: live pages borrow the preview placement default until dedicated placement ships in Stage 4.
+  return content.kind === "livepage" ? "preview" : content.kind;
 }
 
 const STORAGE_KEY = "real-bot-open-placement";

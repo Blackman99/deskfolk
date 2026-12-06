@@ -13,6 +13,7 @@ import { traceViewOf, type TraceViewKind } from "../overlays/trace-view.ts";
 import { TICKET_STATUS_ORDER } from "../overlays/plan-board.ts";
 import type { WorkbenchTab } from "./layout-types.ts";
 import type { UrlOverlay } from "../session-url.ts";
+import { sanitizeCitedPreviewPath } from "../session-url.ts";
 
 /**
  * What a conversation pane has sliding over its transcript: the conversation's settings, or a
@@ -84,7 +85,9 @@ export type PaneContent =
   /** An external web page opened in the desktop in-app WebView. */
   | { kind: "web"; url: string; title?: string | null }
   /** Categorized file-drop browser opened as a side pane beside the file-drop chat. */
-  | { kind: "filedrop"; sessionId: string };
+  | { kind: "filedrop"; sessionId: string }
+  /** Agent-driven native dynamic live page (ADR 0120). Multiple live pages can stay open side-by-side. */
+  | { kind: "livepage"; sessionId: string | null; path: string };
 
 export type PaneKind = PaneContent["kind"];
 export type ChatContent = Extract<PaneContent, { kind: "chat" }>;
@@ -104,6 +107,7 @@ export const PANE_KINDS: readonly PaneKind[] = [
   "git",
   "web",
   "filedrop",
+  "livepage",
 ];
 
 export const PANE_KIND_SET: ReadonlySet<string> = new Set(PANE_KINDS);
@@ -177,6 +181,12 @@ export function contentToParams(content: PaneContent): Record<string, string> {
     }
     case "filedrop":
       return { sessionId: content.sessionId };
+    case "livepage": {
+      const path = sanitizeCitedPreviewPath(content.path) ?? content.path;
+      const params: Record<string, string> = { path };
+      if (content.sessionId) params.sessionId = content.sessionId;
+      return params;
+    }
   }
 }
 
@@ -233,6 +243,10 @@ export function contentOfTab(tab: WorkbenchTab): PaneContent | null {
     }
     case "filedrop":
       return p.sessionId ? { kind: "filedrop", sessionId: p.sessionId } : null;
+    case "livepage": {
+      const path = sanitizeCitedPreviewPath(p.path);
+      return path ? { kind: "livepage", sessionId: p.sessionId ?? null, path } : null;
+    }
     default:
       return null;
   }
@@ -252,6 +266,7 @@ export function contentSessionId(content: PaneContent): string | null {
     case "filedrop":
       return content.sessionId;
     case "preview":
+    case "livepage":
       return content.sessionId;
     default:
       return null;

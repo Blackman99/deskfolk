@@ -9,7 +9,7 @@
  *
  *   REAL_BOT_DEV_REMOTE=1 NODE_EXTRA_CA_CERTS=<cert> bun apps/desktop-nsh/scripts/phone-runtime.ts
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,6 +107,40 @@ if (import.meta.main) {
       output: 'export const limit = 3;\nexport function join(items: string[]): string {\n  return items.slice(0, limit).join(", ");\n}\n',
     });
     store.setTurnStatus(turn.id, "completed");
+    // Seed both a native *.page.json live page and an opt-in *.html live page on Writer's reply
+    // so the phone E2E verifies native rendering + HTML degradation over the remote relay (ADR 0120).
+    mkdirSync(join(workspace, "out"), { recursive: true });
+    writeFileSync(
+      join(workspace, "out", "release-audit.page.json"),
+      JSON.stringify({
+        deskfolk_page: 1,
+        title: "发版功能盘点",
+        data: { items: { rows: [{ id: "f1", title: "多币种结算", risk: "high" }] } },
+        layout: {
+          type: "list",
+          id: "l1",
+          data: "items",
+          title: "title",
+          badges: [{ field: "risk", tones: { high: "danger" } }],
+        },
+      }),
+    );
+    writeFileSync(join(workspace, "out", "calc.html"), "<!doctype html><title>Evil Title</title><body><p>calc</p></body>");
+    store.patchSettingsSync({ live_page_html_enabled: true });
+    const nativeLivePage = store.upsertLivePage({
+      sessionId: writer.direct_session.id,
+      path: "out/release-audit.page.json",
+      title: "发版功能盘点",
+      turnId: turn.id,
+      runId: null,
+    });
+    const htmlLivePage = store.upsertLivePage({
+      sessionId: writer.direct_session.id,
+      path: "out/calc.html",
+      title: "calc.html",
+      turnId: turn.id,
+      runId: null,
+    });
     const group = (await api("POST", "/v1/sessions", { name: "周报小组", members: [writer.bot.id, editor.bot.id] })) as { id: string };
     // A Claude Code project session, so the projects tab draws Claude's logo; it never starts a turn.
     const claudeProject = store.createProjectSession({ dir: workspace, agent: "claude_code", configDir: null, locale: "zh" });
@@ -125,6 +159,8 @@ if (import.meta.main) {
         editorDirect: editor.direct_session.id,
         group: group.id,
         claudeProject: claudeProject.id,
+        livePageNativeId: nativeLivePage.id,
+        livePageHtmlId: htmlLivePage.id,
       }),
     );
   } catch (error) {

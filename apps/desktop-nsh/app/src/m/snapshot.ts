@@ -14,6 +14,7 @@ import {
   type Hold,
   type InterfaceState,
   type Judgement,
+  type LivePageRecord,
   type McpServer,
   type Memory,
   type Message,
@@ -53,6 +54,8 @@ export type Snapshot = {
   searchHits: SearchHit[];
   /** Annotations pulled for each conversation opened and each file previewed, then followed by events. */
   annotations: Annotation[];
+  /** Live pages presented in opened conversations, then followed by events (ADR 0120). */
+  livePages: LivePageRecord[];
   /** Durable delegations fetched for opened peer threads, then followed by sequenced events. */
   delegations: DelegationView[];
   /** Your stops in force, newest first: the list and the board mark what they hold. */
@@ -112,6 +115,7 @@ export function emptySnapshot(): Snapshot {
     approvals: [],
     searchHits: [],
     annotations: [],
+    livePages: [],
     delegations: [],
     holds: [],
     holdsOn: false,
@@ -241,6 +245,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
         agentRuns,
         sessions: filterChanged(snapshot.sessions, (s) => s.id !== event.id),
         annotations: filterChanged(snapshot.annotations, (a) => a.session_id !== event.id && a.target_session_id !== event.id),
+        livePages: filterChanged(snapshot.livePages, (lp) => lp.session_id !== event.id),
         messages: filterChanged(snapshot.messages, (m) => m.session_id !== event.id),
         turns: filterChanged(snapshot.turns, (t) => t.session_id !== event.id),
         judgements: filterChanged(snapshot.judgements, (j) => j.session_id !== event.id),
@@ -254,6 +259,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
           s.id === event.id ? { ...s, last_message: null, live_turns: [], unread_count: 0 } : s,
         ),
         annotations: snapshot.annotations.filter((a) => a.session_id !== event.id && a.target_session_id !== event.id),
+        livePages: snapshot.livePages.filter((lp) => lp.session_id !== event.id),
         messages: snapshot.messages.filter((m) => m.session_id !== event.id),
         turns: snapshot.turns.filter((t) => t.session_id !== event.id),
         judgements: snapshot.judgements.filter((j) => j.session_id !== event.id),
@@ -373,6 +379,15 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
     case "annotation.upsert": {
       const { event: _e, occurred_at: _at, ...row } = event;
       return { ...snapshot, annotations: upsert(snapshot.annotations, row) };
+    }
+    case "live_page.removed":
+      return { ...snapshot, livePages: snapshot.livePages.filter((lp) => lp.id !== event.id) };
+    case "live_page.upsert": {
+      const { event: _e, occurred_at: _at, ...row } = event;
+      const next = upsert(snapshot.livePages, row).sort((a, b) =>
+        a.shown_at < b.shown_at ? -1 : a.shown_at > b.shown_at ? 1 : a.id.localeCompare(b.id),
+      );
+      return { ...snapshot, livePages: next };
     }
     case "approval.upsert": {
       const { event: _e, occurred_at: _at, ...row } = event;

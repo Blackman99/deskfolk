@@ -117,6 +117,8 @@ export type OpenOptions = {
   /** Where a new tab goes when nothing shows this yet. Left out, a new tab in front in the focused pane. */
   placement?: OpenPlacement;
   place?: PlaceContext;
+  /** Keep keyboard focus and the current pane's active tab unchanged (used by agent-initiated auto-open). */
+  keepFocus?: boolean;
 };
 
 const OPPOSITE: Readonly<Record<Direction, Direction>> = { up: "down", down: "up", left: "right", right: "left" };
@@ -212,6 +214,32 @@ export function openContent(
     // see it, not to move it. A message's card, or another view asking it to show a ticket, is a
     // request to move, so it is applied.
     return retarget(layout, existing, keepsJob(existing, content) ? null : content);
+  }
+  // A live page deduplicates by normalized path across the workbench so reopening it from another
+  // session focuses the existing tab instead of stacking duplicates. When `keepFocus` is set
+  // (agent-initiated auto-open), an already-open tab stays untouched and reloads in place.
+  if (content.kind === "livepage") {
+    const targetPath = contentToParams(content).path;
+    for (const leaf of focusedFirst(layout)) {
+      for (const tab of leaf.tabs) {
+        if (tab.kind !== "livepage") continue;
+        const its = contentOfTab(tab);
+        if (its?.kind === "livepage" && contentToParams(its).path === targetPath) {
+          if (opts.keepFocus) return layout;
+          const focused = focusLeaf(layout, leaf.id);
+          return activateTab(focused, leaf.id, tab.id);
+        }
+      }
+    }
+    const prevFocus = layout.focus.leafId;
+    const prevActive = leafById(layout, prevFocus)?.activeTabId ?? null;
+    const placed = placeNew(layout, content, opts);
+    if (!opts.keepFocus) return placed;
+    let restored = focusLeaf(placed, prevFocus);
+    if (prevActive && leafById(restored, prevFocus)?.tabs.some((t) => t.id === prevActive)) {
+      restored = activateTab(restored, prevFocus, prevActive);
+    }
+    return restored;
   }
   // Each new blank WebView starts a fresh tab; a concrete URL still focuses any tab already showing it.
   const found = content.kind === "web" && !content.url ? null : findContent(layout, content);

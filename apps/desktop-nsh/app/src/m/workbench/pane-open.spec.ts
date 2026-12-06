@@ -694,3 +694,54 @@ test("each blank web view opens a new tab while a concrete URL focuses its exist
   const again = openContent(concrete, { kind: "web", url: "https://example.com" }, ids);
   expect(leafById(again, "a")!.tabs.length).toBe(3);
 });
+
+test("live pages stay independent side by side, deduplicate by path, and are not replaced by preview", () => {
+  const start = layoutOf(makeLeaf("a", [tabFor({ kind: "livepage", sessionId: "s1", path: "reports/a.page.json" }, "lp1")]));
+  const second = openContent(start, { kind: "livepage", sessionId: "s1", path: "reports/b.page.json" }, ids);
+  expect(leafById(second, "a")!.tabs.map((tab) => [tab.kind, tab.params.path])).toEqual([
+    ["livepage", "reports/a.page.json"],
+    ["livepage", "reports/b.page.json"],
+  ]);
+
+  // Reopening the same path from another session focuses lp1 rather than opening a duplicate.
+  const focused = openContent(second, { kind: "livepage", sessionId: "s2", path: "reports/a.page.json" }, ids);
+  expect(leafById(focused, "a")!.tabs).toHaveLength(2);
+  expect(leafById(focused, "a")!.activeTabId).toBe("lp1");
+
+  // Preview with replace placement does not clobber an open livepage when kindOf separates them.
+  const kindOf = (content: Parameters<PlaceContext["kindOf"]>[0]) =>
+    content.kind === "livepage" ? "livepage" : content.kind;
+  const withPreview = openContent(focused, preview("s1", "notes.md"), {
+    ...ids,
+    placement: "replace",
+    place: noPlace({ kindOf }),
+  });
+  expect(leafById(withPreview, "a")!.tabs.map((tab) => tab.kind)).toEqual(["livepage", "livepage", "preview"]);
+  assertInvariants(withPreview);
+});
+
+test("agent auto-open with keepFocus opens livepage without moving keyboard focus or active tab", () => {
+  const layout = layoutOf(makeBranch("r", "row", [
+    makeLeaf("a", [tabFor(chat("s1"), "t-chat")]),
+    makeLeaf("b", [tabFor(preview("s1", "a.md"), "t-prev")]),
+  ]), "a");
+  // Auto-open side-right with keepFocus: tab lands in pane b, focus remains on pane a (t-chat).
+  const side = openContent(
+    layout,
+    { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
+    { ...placed("side-right"), keepFocus: true },
+  );
+  expect(side.focus.leafId).toBe("a");
+  expect(leafById(side, "a")!.activeTabId).toBe("t-chat");
+  expect(leafById(side, "b")!.tabs.map((t) => t.kind)).toEqual(["preview", "livepage"]);
+
+  // Auto-open again for the same path while already open: no-op, focus stays on pane a.
+  const again = openContent(
+    side,
+    { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
+    { ...placed("side-right"), keepFocus: true },
+  );
+  expect(again).toBe(side);
+  expect(again.focus.leafId).toBe("a");
+  assertInvariants(side);
+});

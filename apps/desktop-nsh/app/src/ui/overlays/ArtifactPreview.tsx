@@ -17,7 +17,7 @@ import { cleanup, colorScheme, computed, Clipboard, effect, keymap, PanResponder
 import { viewportSize } from "../../platform/viewport";
 import { workspaceDrag } from "../workspace-drag";
 import type { Annotation, Attachment, CreateAnnotationRequest, PatchAnnotationRequest, SessionSummary } from "@real-bot/protocol";
-import { ANNOTATION_BATCH_MAX } from "@real-bot/protocol";
+import { ANNOTATION_BATCH_MAX, isLivePageHtmlFilename } from "@real-bot/protocol";
 import { ApiError } from "../../m/api.ts";
 import { ADAPTER_ANCHOR_KIND, adapterFor, annotateGate, destinationLabel, drawnAnnotations, type AnnotationTarget } from "../../m/annotations/model.ts";
 import type { MessengerApi } from "../../m/messenger-api.ts";
@@ -49,6 +49,7 @@ import { mediaFilePath } from "./media-source";
 import { officeSourceOf } from "./office-source";
 import { pdfSourceOf } from "./pdf-source";
 import type { ArtifactPane } from "./ShellPreview";
+import { LivePageHtmlView } from "../pages/LivePageHtmlView";
 import { onGlassCard } from "../glass";
 
 type PendingNav = null | { kind: "close"; afterClose?: () => void } | { kind: "node"; node: ArtifactTreeNode } | { kind: "leave"; after: () => void };
@@ -85,6 +86,9 @@ export type ArtifactPreviewComponentProps = {
   onSendAnnotations?: (sessionId: string, summary: string, ids: string[]) => Promise<ApiError | null>;
   /** The pane is a whole screen of its own: the phone flow, whatever the window width. */
   sheet?: boolean;
+  /** Tab id and title callback when hosting a standalone livepage tab (ADR 0120). */
+  livePageTabId?: string | null;
+  onLivePageTitle?: (title: string | null) => void;
   /** The pane's handle, once it is up (null when it goes). */
   ref?: (pane: ArtifactPane | null) => void;
 };
@@ -551,11 +555,30 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
     fileNotice() === null &&
     !(hasResolved() && mode() !== "workspace") &&
     (showAnnotToggle() || showAnnotMode() || showSourceToggle());
+  const isHtmlLivePageSheet = () => runtime.previewLivePageHtml && isLivePageHtmlFilename(relpath());
+  const htmlLivePageSessionName = () => {
+    const sid = props.viewedSessionId ?? null;
+    return sid ? (props.sessions?.find((s) => s.id === sid)?.name ?? null) : null;
+  };
   const menu = () => treeSrc.treeMenu;
 
   return (
-    <View
-      role="region"
+    <If
+      when={!isHtmlLivePageSheet()}
+      else={
+        <LivePageHtmlView
+          path={relpath()}
+          sessionId={props.viewedSessionId ?? null}
+          sessionName={htmlLivePageSessionName()}
+          api={api()}
+          enabled={runtime.snapshot.settings.live_page_html_enabled === true}
+          sheet
+          onClose={() => requestClose()}
+        />
+      }
+    >
+      <View
+        role="region"
       testID="artifact-preview"
       accessibilityLabel={mode() === "workspace" ? t().stream.workspaceExplorer : t().stream.artifactPreview}
       class={`flex-1 min-w-0 min-h-0 ${glassCard() ? "" : "bg-pane"}`}
@@ -735,6 +758,9 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
           openMarkdownPath={openMarkdownPath}
           openOnDisk={openOnDisk}
           writable={writable()}
+          livePageTabId={props.livePageTabId ?? null}
+          livePageSessionId={props.viewedSessionId ?? null}
+          onLivePageTitle={props.onLivePageTitle}
         />
       </View>
       <If when={mode() !== "workspace"}>
@@ -802,5 +828,6 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
         <ArtifactDirtyDialog saving={saving()} onCancel={() => pendingNav.set(null)} onDiscard={confirmDiscard} onSave={() => void confirmSave()} />
       </If>
     </View>
+    </If>
   );
 }

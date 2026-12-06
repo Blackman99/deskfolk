@@ -1,0 +1,39 @@
+/**
+ * Local-only preference for whether an Agent/Bot `show_page` call auto-opens a desktop workbench
+ * tab (ADR 0120). Kept in local storage rather than the synced interface profile so older daemons
+ * never reject it and a Bot cannot toggle it via `edit_interface`.
+ *
+ * - `"background"` (default): opens a silent background tab in the current pane without stealing keyboard focus.
+ * - `"side"`: opens beside the conversation (`side-right`) without stealing keyboard focus.
+ * - `"off"`: never auto-opens; user clicks the reply chip to open.
+ */
+import { readStored, writeStored } from "../storage.ts";
+
+export type LivePageAutoOpenMode = "off" | "background" | "side";
+
+const STORAGE_KEY = "real-bot-livepage-auto-open";
+const VALID: ReadonlySet<string> = new Set(["off", "background", "side"]);
+
+export const DEFAULT_LIVE_PAGE_AUTO_OPEN: LivePageAutoOpenMode = "background";
+
+export function loadLivePageAutoOpen(): LivePageAutoOpenMode {
+  const raw = readStored(STORAGE_KEY);
+  return raw && VALID.has(raw) ? (raw as LivePageAutoOpenMode) : DEFAULT_LIVE_PAGE_AUTO_OPEN;
+}
+
+export function saveLivePageAutoOpen(mode: LivePageAutoOpenMode): void {
+  writeStored(STORAGE_KEY, mode);
+}
+
+const autoOpened = new Set<string>();
+
+/** Returns true the first time a given live page record id is seen for auto-opening in this window. */
+export function claimLivePageAutoOpen(recordId: string): boolean {
+  if (autoOpened.has(recordId)) return false;
+  autoOpened.add(recordId);
+  if (autoOpened.size > 512) {
+    const first = autoOpened.values().next().value;
+    if (first !== undefined) autoOpened.delete(first);
+  }
+  return true;
+}

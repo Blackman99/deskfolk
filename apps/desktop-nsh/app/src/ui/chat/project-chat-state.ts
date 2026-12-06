@@ -26,6 +26,7 @@ import { ProjectCitedPaths } from "../../m/chat/project-cited-path.ts";
 import { accountChoices, agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus } from "../../m/chat/project-agent-options.svelte.ts";
 import { agentAccountOptions, agentStatusOf } from "../../m/runner-choice";
 import { isCommandTask, placeTasks, sessionTasks, taskCommandRow, taskStepRow, type TaskStopItem } from "../../m/chat/project-tasks.ts";
+import { placeProjectLivePages } from "../../m/pages/livepage-placement.ts";
 import { describeStep, stepRow, type StepRow } from "../../m/chat/turn-activity.ts";
 import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import { isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups.ts";
@@ -191,6 +192,15 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
   // A question's line holds its card, not what the run did: tasks go under the agent's replies.
   const agentLines = computed(() => lines().filter((message) => lineOf(message) === "agent" && message.kind !== "ask"));
   const placed = computed(() => placeTasks(tasks(), agentLines(), live() ? (run()?.id ?? null) : null, view().hasOlderMessages ? (lines()[0]?.created_at ?? null) : null));
+  const sessionLivePages = computed(() => snapshot().livePages.filter((lp) => lp.session_id === selected().id));
+  const placedLivePages = computed(() =>
+    placeProjectLivePages(
+      sessionLivePages(),
+      agentLines(),
+      live() ? (run()?.id ?? null) : null,
+      view().hasOlderMessages ? (lines()[0]?.created_at ?? null) : null,
+    ),
+  );
   const keptRow = (task: AgentRunTask) => taskCommandRow(task, t().project.taskStatus.stopped);
   /** A run over: what a line hosts of its commands, in its card. */
   const keptRows = (hosted: readonly AgentRunTask[]) => hosted.filter((task) => isCommandTask(task) && !liveTasks().includes(task)).map(keptRow);
@@ -357,6 +367,7 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
     tasks,
     goingTasks,
     placed,
+    placedLivePages,
     keptRows,
     stepLine,
     commandRows,

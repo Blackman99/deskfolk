@@ -49,6 +49,8 @@ const samples: PaneContent[] = [
   { kind: "web", url: "https://example.com/docs" },
   { kind: "web", url: "https://example.com/docs", title: "Example Docs" },
   { kind: "filedrop", sessionId: "filedrop" },
+  { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
+  { kind: "livepage", sessionId: null, path: "/work/app/staging.page.json" },
 ];
 
 test("every kind round trips through a tab", () => {
@@ -103,6 +105,8 @@ test("a pane says which conversation it belongs to, so closing it can release th
   expect(contentSessionId({ kind: "terminal", terminalId: "t" })).toBeNull();
   expect(contentSessionId({ kind: "routines" })).toBeNull();
   expect(contentSessionId({ kind: "map", sessionId: "proj-1" })).toBe("proj-1");
+  expect(contentSessionId({ kind: "livepage", sessionId: "s1", path: "a.page.json" })).toBe("s1");
+  expect(contentSessionId({ kind: "livepage", sessionId: null, path: "a.page.json" })).toBeNull();
 });
 
 /**

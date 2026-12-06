@@ -6,6 +6,12 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Live pages: agent-driven dynamic native tabs (with opt-in isolated HTML escape hatch)
+
+- Bots and project-session agents (Claude Code, Codex, Antigravity, Grok) can now present structured dynamic pages (`*.page.json`, `"deskfolk_page": 1`, with inline data or sibling `.json`/`.jsonl` datasets) as independent **Live page** workbench tabs via `show_page`, without replacing the conversation's artifact preview pane.
+- Native live pages render directly with NSH components on both desktop and phone — supporting metrics, Markdown, collapsible sections, tabs, master-detail split views, virtualised tables/lists, live search, facet filters, sorting, grouping, multi-select bulk actions, live `etag` reload, and safe **Quote to composer** prefill — while silently opening in the background or side pane on desktop without stealing keyboard focus (configurable in Settings › Behavior).
+- For cases that strictly need custom client-side scripts or canvas, Settings › Behavior adds an opt-in **Allow HTML live pages** switch (off by default, local Mac only — never toggleable by Bots or over remote access). Enabled `.html` live pages never auto-open, render with an app-owned header (filename and session source, never trusting `<title>`), run on macOS inside an incognito, navigation-blocked WebView with a strict no-network CSP prepended at byte 0 and zero host bridges, and show an explicit degradation notice on phone, remote web, and other platforms.
+
 ### `pnpm dev --lean`
 
 - From source, `pnpm dev --lean` (or `DESKFOLK_LEAN=1`, also with `--stable-instance`) builds the app as the release package does, minified bytecode without debug information and without its source map, so the window holds about 40–50 MB less on a large history. Hot reloads work as before; an error's stack then has no source positions.

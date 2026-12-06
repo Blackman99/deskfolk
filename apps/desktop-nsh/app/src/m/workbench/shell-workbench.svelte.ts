@@ -9,7 +9,7 @@ import { derived, effect, state } from "../../lib/reactive";
  * takes getters for whatever it needs to read from that instance, and never snapshots them.
  */
 import { untrack } from "../../lib/reactive";
-import type { SessionSummary, Terminal } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, type SessionSummary, type Terminal } from "@real-bot/protocol";
 import type { Copy } from "../copy.ts";
 import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { classifySession, youBotPeer } from "../sidebar/session-groups.ts";
@@ -53,6 +53,11 @@ import { clampFrame, frameForOpen, stepPastFloats } from "./float-frame.ts";
 import { loadFloatFrames, openKindOf, rememberFloatFrame } from "./open-placement.ts";
 import { webUrlLabel } from "./external-link-open.ts";
 import { clearWebTabMeta, webTabMetaOf } from "./web-tab-meta.svelte.ts";
+import { clearLivePageTabTitle, livePageTabTitleOf } from "../pages/livepage-tab-meta.svelte.ts";
+import { clearLivePageUiState } from "../pages/livepage-state.svelte.ts";
+import { claimLivePageAutoOpen } from "../pages/livepage-auto-open.ts";
+import { livePageAutoOpen } from "../pages/livepage-auto-open-store.svelte.ts";
+import { baseName } from "../paths.ts";
 import { openPlacements } from "./open-placement-store.svelte.ts";
 import type { PreviewHandle } from "./preview-context.ts";
 import type { IncomingTab } from "./tab-drag.ts";
@@ -187,6 +192,7 @@ export class ShellWorkbench {
       if (!this.getWide()) {
         runtime.paneOpener = null;
         runtime.openSessionIds = null;
+        runtime.livePageAutoOpener = null;
         return;
       }
       runtime.openSessionIds = () => {
@@ -208,9 +214,28 @@ export class ShellWorkbench {
           else this.openGuarded(this.ownSettings(this.underBotDirect(content)));
         });
       };
+      runtime.livePageAutoOpener = (record) => {
+        untrack(() => {
+          // HTML live pages never auto-open; users always open them explicitly via the reply chip.
+          if (isLivePageHtmlFilename(record.path)) return;
+          const mode = livePageAutoOpen.mode;
+          if (mode === "off" || !claimLivePageAutoOpen(record.id)) return;
+          const content: PaneContent = { kind: "livepage", sessionId: record.session_id, path: record.path };
+          const placement = mode === "side" ? "side-right" : "tab-background";
+          this.commitLayout(
+            openContent(this.layout, content, {
+              id: this.freshPaneId,
+              placement,
+              place: this.placeContext(),
+              keepFocus: true,
+            }),
+          );
+        });
+      };
       return () => {
         runtime.paneOpener = null;
         runtime.openSessionIds = null;
+        runtime.livePageAutoOpener = null;
       };
     });
 
@@ -349,6 +374,8 @@ export class ShellWorkbench {
         return webTabMetaOf(tab.id)?.title?.trim() || content.title?.trim() || webUrlLabel(content.url) || t.pane.newWeb;
       case "filedrop":
         return t.filedrop.sidePaneTitle;
+      case "livepage":
+        return livePageTabTitleOf(tab.id) || baseName(content.path) || t.livepage.title;
     }
   };
 
@@ -456,7 +483,9 @@ export class ShellWorkbench {
         return stepPastFloats(clampFrame(kept, min, viewport), layout.floating.map((pane) => pane.frame), min, viewport);
       },
       holdsEdit: (tabId) => this.previewPanes.get(tabId)?.blocksClose() ?? false,
-      kindOf: this.openKind,
+      // Keep livepage distinct from preview for "replace same kind" so opening a regular file preview
+      // never closes an open live page tab even while livepage borrows preview's placement setting.
+      kindOf: (content) => (content.kind === "livepage" ? "livepage" : this.openKind(content)),
     };
   }
 
@@ -623,6 +652,8 @@ export class ShellWorkbench {
 
   onPaneCloseTab = (leafId: string, tabId: string): void => {
     clearWebTabMeta(tabId);
+    clearLivePageTabTitle(tabId);
+    clearLivePageUiState(tabId);
     this.commitLayout(closeWorkbenchTab(this.layout, leafId, tabId, this.freshPaneId()));
   };
 
@@ -637,7 +668,11 @@ export class ShellWorkbench {
       pane.requestLeaveFromParent(() => this.onPaneCloseTabs(leafId, tabIds));
       return;
     }
-    for (const id of tabIds) clearWebTabMeta(id);
+    for (const id of tabIds) {
+      clearWebTabMeta(id);
+      clearLivePageTabTitle(id);
+      clearLivePageUiState(id);
+    }
     this.commitLayout(closeWorkbenchTabs(this.layout, leafId, tabIds, this.freshPaneId()));
   };
 }
