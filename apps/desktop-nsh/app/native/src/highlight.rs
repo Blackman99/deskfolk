@@ -8,9 +8,14 @@
 //! characters depending on the language, and a 16 KB TSX file took 435 ms. giallo agrees on all of
 //! them in TSX, Python, Rust and JSON, and takes 1–6 ms on the same files once warm.
 //!
-//! The registry (about 220 grammars and 60 themes, 1.4 MiB compressed) is read once. On the
-//! desktops it is in the binary and is read, about 20 ms, on a thread of its own when the app asks
-//! (`warm`); a call before then waits for it. The web build leaves it out: the page fetches it
+//! The desktops carry two dumps in the binary. The one read is cut to the languages people paste
+//! most, with every theme (`assets/giallo-subset.zst`, written by `scripts/giallo-subset.ts`; 11 MB
+//! in memory against 25 for the whole one). A block in another language makes the app read giallo's
+//! whole dump (about 220 grammars) in its place; a minute after the last code was coloured the cut one comes back, and while
+//! it stays, the regular expressions compiled for what was coloured are let go (they grow by several
+//! MB a language). A language the whole dump does not know either is remembered, so it does not
+//! read it again. The first read happens on a thread of its own when the app asks (`warm`); a call
+//! before then waits for it. The web build leaves the dumps out: the page fetches giallo's whole one
 //! (`nsh-giallo.<hash>.bin`, which `scripts/phone-package.ts` puts beside the runtime's files) and
 //! reads it, after the frame that shows the code, the first time the app asks (`ready`). Until then
 //! `available` is false there and code keeps NSH's colours; without the file it stays so.
@@ -20,24 +25,177 @@ use nsh_core::prelude::*;
 mod engine {
     use std::cell::RefCell;
     use std::fmt::Write as _;
+    #[cfg(target_arch = "wasm32")]
     use std::sync::OnceLock;
 
     use giallo::{FontStyle, HighlightOptions, Registry, ThemeVariant};
     use nsh_core::element::StyleRefinement;
 
-    static REGISTRY: OnceLock<Option<Registry>> = OnceLock::new();
-
-    /// The grammars and themes, read on the first call (which waits for them).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn registry() -> Option<&'static Registry> {
-        REGISTRY
-            .get_or_init(|| {
-                let mut registry = Registry::builtin().ok()?;
-                registry.link_grammars();
-                Some(registry)
-            })
-            .as_ref()
+    /// What a call colours with: the language it reads (`None` for none) and the themes.
+    pub(super) struct Needs<'a> {
+        pub(super) language: Option<&'a str>,
+        pub(super) themes: &'a [&'a str],
     }
+
+    /// Whether `language` asks for a grammar at all (empty, `text` and the like do not).
+    fn wants_grammar(language: &str) -> bool {
+        let word = language.split_whitespace().next().unwrap_or("").trim_start_matches('{').trim_end_matches('}');
+        !matches!(word.to_ascii_lowercase().as_str(), "" | "plain" | "text" | "txt" | "plaintext")
+    }
+
+    /// Whether the registry has what `needs` asks for.
+    fn serves(registry: &Registry, needs: &Needs) -> bool {
+        needs.themes.iter().all(|theme| registry.contains_theme(theme))
+            && needs.language.is_none_or(|language| !wants_grammar(language) || grammar(registry, language).is_some())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod held {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::{Mutex, Once, RwLock};
+        use std::time::{Duration, Instant};
+
+        use giallo::Registry;
+
+        /// The cut dump (`scripts/giallo-subset.ts`).
+        const SUBSET: &[u8] = include_bytes!("../assets/giallo-subset.zst");
+
+        /// How long after the last code coloured the whole dump goes and the compiled expressions are let go.
+        const IDLE: Duration = Duration::from_secs(60);
+        /// How often that is looked at.
+        const SWEEP: Duration = Duration::from_secs(30);
+
+        pub(super) struct Held {
+            pub(super) registry: Registry,
+            /// The whole dump, not the cut one.
+            pub(super) whole: bool,
+        }
+
+        pub(super) static HELD: RwLock<Option<Held>> = RwLock::new(None);
+        /// Languages and themes the whole dump does not know either: asked again, they do not read it.
+        pub(super) static UNKNOWN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        /// When code was last coloured (ms after the first read), and whether since the last sweep.
+        static LAST_USE: AtomicU64 = AtomicU64::new(0);
+        static USED: AtomicBool = AtomicBool::new(false);
+        static SWEEPER: Once = Once::new();
+
+        fn now_ms() -> u64 {
+            START.get_or_init(Instant::now).elapsed().as_millis() as u64
+        }
+
+        pub(super) fn touch() {
+            LAST_USE.store(now_ms(), Ordering::Relaxed);
+            USED.store(true, Ordering::Relaxed);
+        }
+
+        pub(super) fn load(whole: bool) -> Option<Held> {
+            let registry = if whole { Registry::builtin() } else { Registry::load(SUBSET) };
+            registry.ok().map(|registry| Held { registry, whole })
+        }
+
+        /// The cut dump read, once; the sweeper started.
+        pub(super) fn ensure() {
+            if HELD.read().map(|held| held.is_some()).unwrap_or(false) {
+                return;
+            }
+            if let Ok(mut held) = HELD.write()
+                && held.is_none()
+            {
+                *held = load(false);
+            }
+            SWEEPER.call_once(|| {
+                std::thread::Builder::new()
+                    .name("code-colours-sweep".into())
+                    .spawn(|| loop {
+                        std::thread::sleep(SWEEP);
+                        sweep();
+                    })
+                    .ok();
+            });
+        }
+
+        /// A minute after the last code coloured: the cut dump again, or the compiled expressions let go.
+        pub(super) fn sweep() {
+            if !USED.load(Ordering::Relaxed) || now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)) < IDLE.as_millis() as u64 {
+                return;
+            }
+            sweep_now();
+        }
+
+        /// What [`sweep`] does once idle, now.
+        pub(super) fn sweep_now() {
+            let Ok(mut held) = HELD.write() else { return };
+            USED.store(false, Ordering::Relaxed);
+            match held.as_mut() {
+                Some(current) if current.whole => {
+                    if let Some(cut) = load(false) {
+                        *held = Some(cut);
+                    }
+                }
+                Some(current) => current.registry.clear_caches(),
+                None => {}
+            }
+        }
+    }
+
+    /// Calls `f` with grammars and themes that have what `needs` asks for, when there are any: the
+    /// cut dump, or the whole one read in its place when the cut one lacks the language or a theme
+    /// (`None` when neither has been read, on the web before [`ready`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn with_registry<R>(needs: &Needs, f: impl FnOnce(&Registry) -> R) -> Option<R> {
+        held::ensure();
+        held::touch();
+        let key = |needs: &Needs| format!("{}|{}", needs.language.unwrap_or(""), needs.themes.join(","));
+        {
+            let guard = held::HELD.read().ok()?;
+            let current = guard.as_ref()?;
+            let known_missing = held::UNKNOWN.lock().ok().is_some_and(|unknown| unknown.as_ref().is_some_and(|set| set.contains(&key(needs))));
+            if current.whole || known_missing || serves(&current.registry, needs) {
+                return Some(f(&current.registry));
+            }
+        }
+        // The cut dump lacks it: the whole one in its place, then.
+        {
+            let mut guard = held::HELD.write().ok()?;
+            if !guard.as_ref().is_some_and(|current| current.whole)
+                && let Some(whole) = held::load(true)
+            {
+                *guard = Some(whole);
+            }
+        }
+        let guard = held::HELD.read().ok()?;
+        let current = guard.as_ref()?;
+        if !serves(&current.registry, needs)
+            && let Ok(mut unknown) = held::UNKNOWN.lock()
+        {
+            unknown.get_or_insert_with(Default::default).insert(key(needs));
+        }
+        Some(f(&current.registry))
+    }
+
+    /// Whether the whole dump is read in the cut one's place (tests).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn holds_whole() -> bool {
+        held::ensure();
+        held::HELD.read().ok().is_some_and(|held| held.as_ref().is_some_and(|current| current.whole))
+    }
+
+    /// The idle sweep, now (tests).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn sweep_now() {
+        held::sweep_now();
+    }
+
+    /// Calls `f` with the page's grammars and themes once [`ready`] has read them.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn with_registry<R>(_needs: &Needs, f: impl FnOnce(&Registry) -> R) -> Option<R> {
+        REGISTRY.get().and_then(Option::as_ref).map(f)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    static REGISTRY: OnceLock<Option<Registry>> = OnceLock::new();
 
     /// The grammars and themes once [`ready`] has read the page's copy; none before.
     #[cfg(target_arch = "wasm32")]
@@ -47,11 +205,7 @@ mod engine {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn warm() {
-        if REGISTRY.get().is_none() {
-            std::thread::spawn(|| {
-                registry();
-            });
-        }
+        std::thread::spawn(held::ensure);
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -60,7 +214,10 @@ mod engine {
     /// Whether code is coloured now: always on the desktops (a call waits for the registry), on
     /// the web once [`ready`] has read it.
     pub(super) fn usable() -> bool {
-        cfg!(not(target_arch = "wasm32")) || registry().is_some()
+        #[cfg(target_arch = "wasm32")]
+        return registry().is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        true
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -190,7 +347,10 @@ mod engine {
 
     /// The colours of `code` as JSON (see `Highlight::highlight`), or `""`.
     pub(super) fn highlight(code: &str, language: &str, theme: &str) -> String {
-        let Some(registry) = registry() else { return String::new() };
+        with_registry(&Needs { language: Some(language), themes: &[theme] }, |registry| highlight_with(registry, code, language, theme)).unwrap_or_default()
+    }
+
+    fn highlight_with(registry: &Registry, code: &str, language: &str, theme: &str) -> String {
         if !registry.contains_theme(theme) {
             return String::new();
         }
@@ -288,8 +448,12 @@ mod engine {
     /// a Shiki theme): what `CodeColors` gives a text view's code block. Every token is coloured,
     /// the theme's own text colour too, as Shiki colours every span.
     pub(super) fn block_styles(code: &str, language: &str, light_theme: &str, dark_theme: &str) -> BlockStyles {
+        with_registry(&Needs { language: Some(language), themes: &[light_theme, dark_theme] }, |registry| block_styles_with(registry, code, language, light_theme, dark_theme))
+            .unwrap_or_default()
+    }
+
+    fn block_styles_with(registry: &Registry, code: &str, language: &str, light_theme: &str, dark_theme: &str) -> BlockStyles {
         use nsh_core::prelude::{AdaptiveColor, FontWeight, Styled as _, rgba};
-        let Some(registry) = registry() else { return Vec::new() };
         if !registry.contains_theme(light_theme) || !registry.contains_theme(dark_theme) {
             return Vec::new();
         }
@@ -334,7 +498,10 @@ mod engine {
 
     /// `"<bg> <fg>"` of `theme`, or `""`.
     pub(super) fn surface(theme: &str) -> String {
-        let Some(registry) = registry() else { return String::new() };
+        with_registry(&Needs { language: None, themes: &[theme] }, |registry| surface_with(registry, theme)).unwrap_or_default()
+    }
+
+    fn surface_with(registry: &Registry, theme: &str) -> String {
         if !registry.contains_theme(theme) {
             return String::new();
         }
@@ -421,9 +588,22 @@ impl Highlight {
 mod tests {
     use super::engine;
 
+    /// The registry is the process's own and some tests swap it: one test at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The cut dump's grammar lookup, as `languages_are_found…` asks it.
+    fn with_cut<R>(f: impl FnOnce(&giallo::Registry) -> R) -> R {
+        engine::with_registry(&engine::Needs { language: None, themes: &[] }, f).expect("the code colours' grammars")
+    }
+
     #[test]
     fn languages_are_found_by_name_alias_info_string_file_name_and_path() {
-        let registry = engine::registry().expect("the built-in grammars");
+        let _turn = one_at_a_time();
+        with_cut(|registry| {
         let found = |s: &str| engine::grammar(registry, s);
         assert_eq!(found("ts").as_deref(), Some("ts"));
         assert_eq!(found("TypeScript").as_deref(), Some("typescript"));
@@ -436,10 +616,53 @@ mod tests {
         assert_eq!(found(""), None);
         assert_eq!(found("text"), None);
         assert_eq!(found("notes.unknownext"), None);
+        });
+    }
+
+    #[test]
+    fn the_cut_dump_holds_every_language_and_theme_it_lists() {
+        let _turn = one_at_a_time();
+        let list: serde_json::Value = serde_json::from_str(include_str!("../assets/giallo-subset.json")).unwrap();
+        assert_eq!(list["giallo"], "0.6.0", "the cut dump is giallo 0.6.0's: run scripts/giallo-subset.ts after bumping giallo");
+        // Not a `Registry::load` of its own: that replaces giallo's process-wide scope table.
+        engine::sweep_now();
+        assert!(!engine::holds_whole());
+        with_cut(|registry| {
+            for name in list["keep"].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert!(registry.contains_grammar(name), "the cut dump lacks {name}");
+            }
+            // Every theme: an interface's own choice must not read the whole dump.
+            assert!(list["themes"].as_array().unwrap().is_empty());
+            for theme in ["github-light", "github-dark", "vitesse-light", "vitesse-dark", "catppuccin-mocha", "dracula", "one-dark-pro"] {
+                assert!(registry.contains_theme(theme), "the cut dump lacks theme {theme}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_language_the_cut_dump_lacks_reads_the_whole_one_until_idle() {
+        let _turn = one_at_a_time();
+        // One test, in order: the registry is the process's own.
+        let elm = "main = text \"hi\"";
+        assert!(!engine::highlight(elm, "elm", "github-dark").is_empty(), "elm is coloured, from the whole dump");
+        assert!(engine::holds_whole());
+        engine::sweep_now();
+        assert!(!engine::holds_whole(), "idle, the cut dump is back");
+        assert!(!engine::highlight("const a = 1;", "ts", "github-dark").is_empty(), "the cut dump colours TypeScript");
+        assert!(!engine::holds_whole());
+        assert!(!engine::surface("dracula").is_empty(), "every theme is in the cut dump");
+        assert!(!engine::holds_whole());
+        // A language no dump knows is remembered: asked again, it does not read the whole dump.
+        assert_eq!(engine::highlight("x", "notes.unknownext", "github-light"), "");
+        engine::sweep_now();
+        assert_eq!(engine::highlight("x", "notes.unknownext", "github-light"), "");
+        assert!(!engine::holds_whole());
     }
 
     #[test]
     fn a_keyword_has_githubs_colour_and_runs_count_utf16_units() {
+        let _turn = one_at_a_time();
         let json: serde_json::Value = serde_json::from_str(&engine::highlight("const 名 = \"x\";\nlet y = 1", "ts", "github-light")).unwrap();
         assert_eq!(json["fg"], "#24292E");
         let colors: Vec<String> = json["colors"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_owned()).collect();
@@ -457,6 +680,7 @@ mod tests {
 
     #[test]
     fn an_unknown_language_or_theme_gives_nothing() {
+        let _turn = one_at_a_time();
         assert_eq!(engine::highlight("x", "notes.unknownext", "github-light"), "");
         assert_eq!(engine::highlight("x", "ts", "no-such-theme"), "");
         assert_eq!(engine::surface("no-such-theme"), "");
@@ -465,6 +689,7 @@ mod tests {
 
     #[test]
     fn a_block_coloured_again_gets_the_styles_it_had() {
+        let _turn = one_at_a_time();
         let code = "const a = 1;\nconst b = 2;";
         let fresh = engine::block_styles(code, "ts", "github-light", "github-dark");
         let first = engine::block_styles_kept(code, "ts", "github-light", "github-dark");
@@ -479,6 +704,7 @@ mod tests {
 
     #[test]
     fn a_blocks_styles_are_ranges_of_its_own_text_in_order() {
+        let _turn = one_at_a_time();
         let code = "fn main() {\n    let s = \"héllo\";\r\n    println!(\"{s}\");\n}";
         let styles = engine::block_styles(code, "rust", "github-light", "github-dark");
         assert!(!styles.is_empty());

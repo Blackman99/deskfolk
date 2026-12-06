@@ -6,6 +6,10 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Code colours hold less memory
+
+- The desktop app now reads a smaller set of syntax grammars for code colours: 58 common languages and every theme, about 11 MB in place of 25. A block in another language still gets its colours (the full set is read for it, and set aside a minute after the last code was coloured), and the compiled patterns of the languages shown are let go when nothing is being coloured.
+
 ### Long runs of a Bot's replies no longer swell the window
 
 - A Bot's replies in a row (within 10 minutes) were one row of the conversation's list, and the list could only draw a row whole: a long run (hundreds of lines from one turn) drew every line at once, and the window kept that memory for good. Each line is a row of its own now, so only the lines near the view are drawn: an 800-line run opens at about 190 MB in place of 425–500 MB. It looks the same; a long conversation opens at its newest line and loads older lines as you scroll up.

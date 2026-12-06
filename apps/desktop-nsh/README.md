@@ -83,6 +83,7 @@ bun apps/desktop-nsh/scripts/dev.ts --seed-from-stable   # 空数据目录时从
 bun apps/desktop-nsh/scripts/dev.ts --restart-runtime    # 改了 apps/daemon 之后：先停掉已在跑的运行时（进行中的轮次记成中断）再从源码起；可配 --stable-instance
 bun apps/desktop-nsh/scripts/dev.ts --stable-instance    # 当日常用的版本：顶替稳定版，用你自己的对话、设置和远程控制（见上面）
 bun apps/desktop-nsh/scripts/dev.ts --lean               # 界面按正式版的方式编（nsh build --release：压缩的字节码，不带调试信息和 source map），窗口少占 40–50 MB；报错的堆栈没有源码位置。也可设 DESKFOLK_LEAN=1；可配 --stable-instance
+bun apps/desktop-nsh/scripts/giallo-subset.ts [--check]  # 代码配色带的小语法包（app/native/assets/giallo-subset.zst）：giallo 内置语法里常用的 58 种（连同它们引用的）加全部主题，窗口里约 11 MB，整包是 25 MB；冷门语言临时换整包。改了列表或升了 giallo 就重跑；--check 只核对
 bun apps/desktop-nsh/scripts/web-dev.ts        # 编 web 包（app/native 编成 wasm）并在 http://127.0.0.1:17991/ 提供，连开发运行时
 bun apps/desktop-nsh/scripts/phone-package.ts --build   # 手机页面：以正式名字 nsh package Hosted.tsx --target web，再加 `assets/phone/` 里的 /sw.js（推送、点通知、远程媒体）和主屏幕图标，清单沿用页面最初安装时的身份（id "./"），去掉只有本机窗口要的块，写进版本号（页面参数 + _app/version.json），加一条页面自己的样式（嵌在会话里的滚动区把自己滚不动的滑动交给会话），放进代码配色的语法和主题（giallo 的 builtin.zst，按内容命名为 nsh-giallo.<摘要>.bin）；打包后先核对首屏要下什么（`checkFirstScreen`：`Main.js` 只带 core、菜单、浮层、Select、Combobox，应用自己的 Rust 是单独的副模块，重的视图从 `src/ui/lazy-views.ts` 引）；中继提供的就是 build/phone/Deskfolk
 bun apps/desktop-nsh/scripts/phone-web-e2e.ts [--edge caddy] [--browser webkit]   # 手机页面端到端，带生产的头和 CSP；--edge caddy 走生产 Caddyfile

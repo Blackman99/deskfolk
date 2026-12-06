@@ -1,0 +1,314 @@
+giallo 0.6.0 (EUPL-1.2): cut the built-in dump down to chosen grammars and themes.
+This patch is a modification of giallo and is licensed EUPL-1.2 like giallo itself. It is applied
+only to a temporary copy of the crate by scripts/giallo-subset.ts, to write
+app/native/assets/giallo-subset.zst; the app links the unmodified giallo from crates.io and reads
+that file with giallo's own `Registry::load`.
+
+Adds `SubsetOptions`, `Registry::dump_subset_with` (and friends) and `analyze_dump`: the decoded,
+unlinked dump keeps the chosen grammars plus everything they include by scope name and the
+injection grammars aimed at them, with grammar ids remapped before linking. "Soft" grammars
+(markdown, ruby) do not pull in the languages of their fences and heredocs.
+
+diff --color -ruN a/src/grammars/compiled.rs b/src/grammars/compiled.rs
+--- a/src/grammars/compiled.rs	2026-12-06 21:49:40
++++ b/src/grammars/compiled.rs	2026-12-06 21:49:40
+@@ -434,6 +434,21 @@
+ }
+ 
+ impl CompiledGrammar {
++    /// Scope names of the other grammars referenced (only meaningful before linking).
++    pub(crate) fn external_includes(&self) -> Vec<String> {
++        let mut out: Vec<String> = self
++            .references
++            .iter()
++            .filter_map(|r| match &r.reference {
++                Reference::OtherComplete(f) | Reference::OtherSpecific(f, _) => Some(f.clone()),
++                _ => None,
++            })
++            .collect();
++        out.sort();
++        out.dedup();
++        out
++    }
++
+     pub(crate) fn from_raw_grammar(raw: RawGrammar, id: GrammarId) -> Self {
+         let mut grammar = Self {
+             id,
+diff --color -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs	2026-12-06 21:49:40
++++ b/src/lib.rs	2026-12-06 21:49:40
+@@ -36,7 +36,7 @@
+ pub use error::Error;
+ pub use highlight::HighlightedText;
+ pub use markdown_fence::{ParsedFence, parse_markdown_fence};
+-pub use registry::{HighlightOptions, HighlightedCode, PLAIN_GRAMMAR_NAME, Registry};
++pub use registry::{SubsetOptions, GrammarInfo, analyze_dump, HighlightOptions, HighlightedCode, PLAIN_GRAMMAR_NAME, Registry};
+ pub use renderers::{
+     RenderOptions, html::DataAttrPosition, html::ExtraHtmlContent, html::HtmlRenderer,
+     terminal::TerminalRenderer,
+diff --color -ruN a/src/registry.rs b/src/registry.rs
+--- a/src/registry.rs	2026-12-06 21:49:40
++++ b/src/registry.rs	2026-12-06 21:49:40
+@@ -726,6 +726,262 @@
+     }
+ }
+ 
++#[cfg(feature = "dump")]
++/// Size/dependency information about one grammar of a dump (see `analyze_dump`).
++#[derive(Debug, Clone)]
++pub struct GrammarInfo {
++    #[allow(missing_docs)]
++    pub name: String,
++    #[allow(missing_docs)]
++    pub scope_name: String,
++    #[allow(missing_docs)]
++    pub rules: usize,
++    #[allow(missing_docs)]
++    pub patterns: usize,
++    #[allow(missing_docs)]
++    pub repositories: usize,
++    /// Total bytes of the regex sources
++    pub pattern_bytes: usize,
++    /// Bytes of this grammar serialized with bitcode (a decent proxy for the heap size)
++    pub bitcode_bytes: usize,
++    /// Scope names of the other grammars this one includes
++    pub includes: Vec<String>,
++    /// Scope names this grammar injects into
++    pub inject_to: Vec<String>,
++}
++
++#[cfg(feature = "dump")]
++fn decode_dump(buf: &[u8]) -> GialloResult<Dump> {
++    use std::io::Read;
++    let mut decoder = zstd::Decoder::new(buf)?;
++    let mut data = Vec::new();
++    decoder.read_to_end(&mut data)?;
++    Ok(bitcode::deserialize(&data)?)
++}
++
++#[cfg(feature = "dump")]
++fn external_includes(g: &CompiledGrammar) -> Vec<String> {
++    g.external_includes()
++}
++
++#[cfg(feature = "dump")]
++/// Per-grammar statistics of an (unlinked) dump such as the builtin one.
++pub fn analyze_dump(buf: &[u8]) -> GialloResult<Vec<GrammarInfo>> {
++    let dump = decode_dump(buf)?;
++    dump.grammars
++        .iter()
++        .map(|g| {
++            Ok(GrammarInfo {
++                name: g.name.clone(),
++                scope_name: g.scope_name.clone(),
++                rules: g.rules.len(),
++                patterns: g.patterns.len(),
++                repositories: g.repositories.len(),
++                pattern_bytes: g.patterns.iter().map(|p| p.pattern().len()).sum(),
++                bitcode_bytes: bitcode::serialize(g)?.len(),
++                includes: external_includes(g),
++                inject_to: g.inject_to.clone(),
++            })
++        })
++        .collect()
++}
++
++#[cfg(feature = "dump")]
++fn remap_ref(r: &mut GlobalRuleRef, old: GrammarId, new: GrammarId) {
++    // Before linking, the only real grammar ids stored are the grammar's own; sentinels
++    // (NO_OP / BASE / PRE_CROSS_LINKING) are > u16::MAX - 4 and never equal `old`.
++    if r.grammar == old {
++        r.grammar = new;
++    }
++}
++
++#[cfg(feature = "dump")]
++fn remap_grammar(g: &mut CompiledGrammar, new: GrammarId) {
++    let old = g.id;
++    g.id = new;
++    let caps = |v: &mut Vec<Option<GlobalRuleRef>>| {
++        for r in v.iter_mut().flatten() {
++            remap_ref(r, old, new);
++        }
++    };
++    for rule in &mut g.rules {
++        match rule {
++            Rule::Match(m) => {
++                remap_ref(&mut m.id, old, new);
++                caps(&mut m.captures);
++            }
++            Rule::IncludeOnly(i) => {
++                remap_ref(&mut i.id, old, new);
++                i.patterns.iter_mut().for_each(|r| remap_ref(r, old, new));
++            }
++            Rule::BeginEnd(b) => {
++                remap_ref(&mut b.id, old, new);
++                caps(&mut b.begin_captures);
++                caps(&mut b.end_captures);
++                b.patterns.iter_mut().for_each(|r| remap_ref(r, old, new));
++            }
++            Rule::BeginWhile(b) => {
++                remap_ref(&mut b.id, old, new);
++                caps(&mut b.begin_captures);
++                caps(&mut b.while_captures);
++                b.patterns.iter_mut().for_each(|r| remap_ref(r, old, new));
++            }
++            Rule::Noop => {}
++        }
++    }
++    for (_, r) in &mut g.injections {
++        remap_ref(r, old, new);
++    }
++}
++
++#[cfg(feature = "dump")]
++/// Indices (in dump order) of the grammars needed to highlight `keep` (names or aliases,
++/// case-insensitive): the grammars themselves, everything they include transitively, and every
++/// injection grammar targeting one of those (transitively again).
++fn subset_indices(dump: &Dump, keep: &[&str], soft: &[&str], lean_injectors: bool) -> Vec<usize> {
++    let soft: HashSet<String> = soft.iter().map(|s| s.to_lowercase()).collect();
++    let mut by_scope: HashMap<String, usize> = HashMap::new();
++    let mut by_name: HashMap<String, usize> = HashMap::new();
++    for (i, g) in dump.grammars.iter().enumerate() {
++        by_scope.insert(g.scope_name.to_lowercase(), i);
++        by_name.insert(g.name.to_lowercase(), i);
++        for a in &g.aliases {
++            by_name.insert(a.to_lowercase(), i);
++        }
++    }
++    let mut kept = vec![false; dump.grammars.len()];
++    let mut stack: Vec<usize> = Vec::new();
++    for k in keep {
++        if let Some(&i) = by_name.get(&k.to_lowercase()) {
++            if !kept[i] {
++                kept[i] = true;
++                stack.push(i);
++            }
++        }
++    }
++    loop {
++        while let Some(i) = stack.pop() {
++            // "Soft" grammars (markdown, ruby, ... embed dozens of languages) keep only the
++            // targets that are kept for another reason; their other includes resolve to no-ops
++            // at link time, exactly as if those languages were absent from the registry.
++            if soft.contains(&dump.grammars[i].name.to_lowercase()) {
++                continue;
++            }
++            for scope in external_includes(&dump.grammars[i]) {
++                if let Some(&j) = by_scope.get(&scope.to_lowercase()) {
++                    if !kept[j] {
++                        kept[j] = true;
++                        stack.push(j);
++                    }
++                }
++            }
++        }
++        // Injectors whose target is kept
++        let kept_scopes: HashSet<String> = kept
++            .iter()
++            .enumerate()
++            .filter(|(_, k)| **k)
++            .map(|(i, _)| dump.grammars[i].scope_name.to_lowercase())
++            .collect();
++        for (i, g) in dump.grammars.iter().enumerate() {
++            if !kept[i] && g.inject_to.iter().any(|t| kept_scopes.contains(&t.to_lowercase())) {
++                // lean: an injector is only worth keeping if everything it embeds is kept
++                if lean_injectors
++                    && !external_includes(g).iter().all(|inc| {
++                        by_scope.get(&inc.to_lowercase()).is_none_or(|&j| kept[j])
++                    })
++                {
++                    continue;
++                }
++                kept[i] = true;
++                stack.push(i);
++            }
++        }
++        if stack.is_empty() {
++            break;
++        }
++    }
++    (0..kept.len()).filter(|i| kept[*i]).collect()
++}
++
++#[cfg(feature = "dump")]
++fn subset_dump_struct(mut dump: Dump, o: &SubsetOptions) -> Dump {
++    let (keep, themes) = (o.keep, o.themes);
++    let idx = subset_indices(&dump, keep, o.soft, o.lean_injectors);
++    let mut all: Vec<Option<CompiledGrammar>> = dump.grammars.drain(..).map(Some).collect();
++    dump.grammars = idx
++        .iter()
++        .enumerate()
++        .map(|(new, &old)| {
++            let mut g = all[old].take().unwrap();
++            remap_grammar(&mut g, GrammarId(new as u16));
++            g
++        })
++        .collect();
++    if let Some(themes) = themes {
++        let want: HashSet<String> = themes.iter().map(|t| t.to_lowercase()).collect();
++        dump.themes.retain(|t| want.contains(&t.name.to_lowercase()));
++    }
++    dump
++}
++
++#[cfg(feature = "dump")]
++/// What to keep when slimming a dump.
++#[derive(Debug, Clone, Copy)]
++pub struct SubsetOptions<'a> {
++    /// Grammar names/aliases to keep (plus what they include and injection grammars)
++    pub keep: &'a [&'a str],
++    /// Themes to keep by name; `None` keeps all
++    pub themes: Option<&'a [&'a str]>,
++    /// Grammars whose includes are not followed (e.g. markdown, ruby)
++    pub soft: &'a [&'a str],
++    /// Drop injection grammars that embed a grammar that is not kept
++    pub lean_injectors: bool,
++}
++
++#[cfg(feature = "dump")]
++impl Registry {
++    /// Like `load_subset` with full control.
++    pub fn load_subset_with(buf: &[u8], o: &SubsetOptions) -> GialloResult<Self> {
++        use crate::scope::replace_global_scope_repo;
++        let (registry, scope_repo) = subset_dump_struct(decode_dump(buf)?, o).restore();
++        replace_global_scope_repo(scope_repo);
++        Ok(registry)
++    }
++
++    /// Like `dump_subset` with full control.
++    pub fn dump_subset_with(buf: &[u8], o: &SubsetOptions) -> GialloResult<Vec<u8>> {
++        let bitcode_data = bitcode::serialize(&subset_dump_struct(decode_dump(buf)?, o))?;
++        Ok(zstd::encode_all(bitcode_data.as_slice(), 5)?)
++    }
++
++    /// Loads only `keep` (grammar names/aliases) plus everything they need from a full dump
++    /// (e.g. the builtin one): included grammars and injection grammars. Grammar ids are
++    /// remapped before linking, so the result behaves like a registry built from that
++    /// smaller set of grammars. `themes: None` keeps all themes.
++    pub fn load_subset(buf: &[u8], keep: &[&str], themes: Option<&[&str]>) -> GialloResult<Self> {
++        use crate::scope::replace_global_scope_repo;
++        let _ = replace_global_scope_repo;
++        Self::load_subset_with(buf, &SubsetOptions { keep, themes, soft: &[], lean_injectors: false })
++    }
++
++    /// Same as `load_subset` on the builtin data.
++    pub fn builtin_subset(keep: &[&str], themes: Option<&[&str]>) -> GialloResult<Self> {
++        Self::load_subset(BUILTIN_DATA, keep, themes)
++    }
++
++    /// Re-dumps a subset of a full dump so it can be shipped and loaded with `Registry::load`.
++    /// Works on the unlinked data, so the "no dump after linking" restriction does not apply.
++    pub fn dump_subset(buf: &[u8], keep: &[&str], themes: Option<&[&str]>) -> GialloResult<Vec<u8>> {
++        Self::dump_subset_with(buf, &SubsetOptions { keep, themes, soft: &[], lean_injectors: false })
++    }
++
++    /// The builtin dump bytes, for `analyze_dump` / `dump_subset`.
++    pub fn builtin_bytes() -> &'static [u8] {
++        BUILTIN_DATA
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::fs;
