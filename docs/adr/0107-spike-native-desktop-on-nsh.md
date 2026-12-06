@@ -2181,7 +2181,7 @@ Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `messag
   - 停下以后，被灌消息的对话在窗口里的最新一条和数据库一致。
 - **剩下的。**
   - 每批的成本几乎都是批末的重算：侧栏约 15 ms，工作台约 15 ms；每次提交约 300 个挂载项。逐个应用事件只要约 2.6 ms。
-  - NSH 那个不封顶的合并循环要报给上游：处理一段时间或一定数量的消息后，就该先 turn。
+  - NSH 那个不封顶的合并循环已报给上游：longbridge/nsh#4728，修复是 #4729（2026-12-07 提交）。排着的消息最多处理一帧的时间就先 turn；队列一直不空时，空闲回收照样每 5 秒一次（以前只在队列为空时才回收）。合入并发布之前，应用这边靠合并队列避开这个问题。
 - **试过没用。** 代码配色的语法空闲 30 秒后整个放掉（下次再读只要 6–14 ms）：giallo 的分配从 13.3 MB 降到 0.5 MB，footprint 却不动（141 → 142 MB）。放掉的小块和其他活着的分配混在同一些页里，页没有整页空出来，系统收不回去。
 - **也试过没用。** NSH 删掉的视图只在显示帧里分几帧放掉，被挡住的窗口没有帧。给它加一个计时器，100 ms 没有帧就由计时器放（`nsh-platform-macos` 的 `release_later`）。同一份冻结数据上 A/B 各跑 12 轮：稳定的几轮旧的 198–200 MB、新的 201–203 MB，IOSurface 照样冲到 33 MB，没有收益。冲高的原因还没找到：冲高的几轮视图数正常，关掉 App Nap 也照样冲。
 - **检查。**
@@ -2209,7 +2209,7 @@ An isolated window (release build, a copy of real data, 1921×1290) with about 7
   - Once the lines stopped, each flooded conversation's newest line in the window matched the database.
 - **What is left.**
   - A batch's cost is almost all the round at its end: about 15 ms for the sidebar and 15 ms for the workbench, with about 300 mount items a commit. Applying the events themselves takes about 2.6 ms.
-  - NSH's uncapped coalescing loop is to be reported upstream: after some time or some number of messages it should turn first.
+  - NSH's uncapped coalescing loop is reported upstream as longbridge/nsh#4728, with the fix in #4729 (opened 2026-12-07). Queued messages are taken for a frame at most before the turn, and a queue that never empties still gets its idle collection every 5 s (it used to collect only with the queue empty). Until a release carries it, the app's inbox keeps clear of the problem.
 - **Tried, no help.** Letting the code colours' grammars go after 30 seconds idle (reading them again takes 6–14 ms): giallo's allocations fell from 13.3 MB to 0.5 MB, the footprint did not move (141 → 142 MB). The freed small blocks share pages with live allocations, no page empties, and the system takes nothing back.
 - **Also tried, no help.** NSH frees deleted views a few at a time in display frames, and a covered window gets none. A timer that frees them when no frame has come for 100 ms (`nsh-platform-macos`'s `release_later`) was A/B-tested on the same frozen data, 12 rounds each: 198–200 MB in the settled rounds before, 201–203 MB after, and IOSurface still spiked to 33 MB: no gain. What causes the spikes is not found yet: their rounds have the usual number of views, and they come with App Nap off as well.
 - **Checks.**
