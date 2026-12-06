@@ -6,18 +6,36 @@ import { isHuacnleeCargo, keepOnlyCli, NSH_PATCHES, nshCacheKey, nshCliBuildEnv,
 
 const root = resolve(import.meta.dir, "..");
 
+/** The section's own header line (a comment may name it too). */
+const PATCH_HEADER = /^\[patch\.crates-io\]$/m;
+
+/** The `nsh-*` crates `[patch.crates-io]` takes from `vendor/` (`vendor/README.md`). */
+function vendoredCrates(manifest: string): string[] {
+  const patch = manifest.split(PATCH_HEADER)[1] ?? "";
+  return patch.split("\n").map((line) => line.match(/^(nsh-[a-z-]+)\s*=/)?.[1]).filter((name): name is string => Boolean(name));
+}
+
 describe("the NSH the shell and the CLI come from", () => {
   test("every nsh crate is the same NSH release from crates.io, asked for exactly", () => {
     const version = nshVersion();
     expect(version).toMatch(/^\d+\.\d+\.\d+$/);
     const manifest = readFileSync(join(root, "Cargo.toml"), "utf8");
-    const lines = manifest.split("\n").filter((l) => /^nsh-[a-z-]+\s*=/.test(l.trim()));
+    const [deps = "", patch = ""] = manifest.split(PATCH_HEADER);
+    const lines = deps.split("\n").filter((l) => /^nsh-[a-z-]+\s*=/.test(l.trim()));
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
       expect(line).toMatch(new RegExp(`^nsh-[a-z-]+ = (\\{ version = )?"=${version.replaceAll(".", "\\.")}"`));
       expect(line).not.toMatch(/\b(git|path|rev|branch|tag)\s*=/);
     }
-    expect(manifest).not.toContain("[patch");
+    // The one way around the release: `[patch.crates-io]` at the end, each entry a copy of that same
+    // release under `vendor/` with a change of ours (`vendor/README.md`).
+    expect(deps).not.toMatch(/^\[patch/m);
+    expect(patch).not.toMatch(/^\[/m);
+    for (const name of vendoredCrates(manifest)) {
+      expect(patch).toContain(`${name} = { path = "vendor/${name}" }`);
+      const copy = readFileSync(join(root, "vendor", name, "Cargo.toml"), "utf8");
+      expect(copy).toMatch(new RegExp(`^version = "${version.replaceAll(".", "\\.")}"$`, "m"));
+    }
   });
 
   test("the version is read whether the crate's line is a string or a table", () => {
@@ -50,13 +68,19 @@ describe("the NSH the shell and the CLI come from", () => {
   test("Cargo.lock resolves every nsh crate to that release on crates.io, and only to it", () => {
     const version = nshVersion();
     const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
+    const vendored = new Set(vendoredCrates(readFileSync(join(root, "Cargo.toml"), "utf8")));
     const resolved = new Set<string>();
+    const copies: string[] = [];
     for (const block of lock.split("[[package]]")) {
       const name = block.match(/name = "(nsh-[a-z-]+)"/)?.[1];
       if (!name) continue;
-      resolved.add(`${block.match(/version = "([^"]+)"/)?.[1]} ${block.match(/source = "([^"]+)"/)?.[1] ?? "(none)"}`);
+      const at = `${block.match(/version = "([^"]+)"/)?.[1]} ${block.match(/source = "([^"]+)"/)?.[1] ?? "(none)"}`;
+      // A vendored copy is a path crate: no source, and the same version.
+      if (vendored.has(name)) copies.push(`${name} ${at}`);
+      else resolved.add(at);
     }
     expect([...resolved]).toEqual([`${version} registry+https://github.com/rust-lang/crates.io-index`]);
+    expect(copies.sort()).toEqual([...vendored].sort().map((name) => `${name} ${version} (none)`));
   });
 
   test("the CLI is looked for in the cache under the release's tag, and its patches' digest", () => {
