@@ -36,11 +36,14 @@ import { ReplyingIndicator } from "./ReplyingIndicator";
 import { messageHover, MessagePill } from "./message-pill";
 import { StreamingReply } from "./transcript-stream";
 import { arriveMotion, Badge, BotPortrait, lineSelection, MessageToolbar, ringStyle, SenderName, toolbarWanted, type MessageMenuHandler } from "./transcript-parts";
+import { runStreams, type GroupPart } from "./stage-rows";
 
 type MessageItem = Extract<TranscriptItem, { type: "message" }>;
 
 export function TranscriptBotGroup(props: {
   group: TranscriptGroup;
+  /** A slice of a long run (`stage-rows.ts`): only the first shows the portrait and the name, only the last the chips. */
+  part?: GroupPart;
   stage: TranscriptStage;
   /** A secondary press (right click, long press) on a part, or the pill's "more": the message's menu, at `position`. */
   onContextMenu?: MessageMenuHandler;
@@ -48,19 +51,25 @@ export function TranscriptBotGroup(props: {
   const t = () => copy();
   const stage = () => props.stage;
   const bot = (): Bot | undefined => stage().botsById.get(props.group.author);
-  const multi = () => props.group.items.length > 1;
+  /** The whole run, when this row holds a slice of it. */
+  const whole = () => props.part?.whole ?? props.group;
+  const head = () => !props.part || props.part.index === 0;
+  const tail = () => !props.part || props.part.last;
+  const multi = () => whole().items.length > 1;
   /** The turns this reply belongs to, for the interface changes they made. */
   const turnIds = () =>
-    props.group.items.flatMap((i) => (i.type === "message" ? (i.message.turn_id ? [i.message.turn_id] : []) : i.type === "streaming" ? [i.turn.id] : []));
-  const hasStreaming = () => props.group.items.some((i) => i.type === "streaming");
+    whole().items.flatMap((i) => (i.type === "message" ? (i.message.turn_id ? [i.message.turn_id] : []) : i.type === "streaming" ? [i.turn.id] : []));
+  const hasStreaming = () => runStreams(whole());
 
   return (
     <View testID="bubble-bot" class="flex-row items-start gap-[10px] w-full self-stretch">
       <If when={!stage().sidesSayWho}>
-        <BotPortrait bot={bot()} author={props.group.author} stage={stage()} glow={hasStreaming()} />
+        <If when={head()} else={<View class="w-[32px] shrink-0" />}>
+          <BotPortrait bot={bot()} author={props.group.author} stage={stage()} glow={hasStreaming()} />
+        </If>
       </If>
       <View class="flex-1 min-w-0">
-        <If when={!stage().sidesSayWho}>
+        <If when={!stage().sidesSayWho && head()}>
           <View class="flex-row items-center gap-[6px] mb-[4px] px-[2px] min-w-0">
             <SenderName bot={bot()} label={bot()?.name ?? stage().whoAuthor(props.group.author)} stage={stage()} />
             <If when={!stage().focus}>
@@ -80,17 +89,21 @@ export function TranscriptBotGroup(props: {
         <View class="gap-2 w-full">
           <Each of={props.group.items} key={(item: TranscriptItem) => transcriptItemKey(item)}>
             {(item: () => TranscriptItem, index: () => number) => (
-              <Part item={item()} last={index() === props.group.items.length - 1} multi={multi()} bot={bot()} stage={stage()} onContextMenu={props.onContextMenu} />
+              <Part item={item()} last={tail() && index() === props.group.items.length - 1} multi={multi()} bot={bot()} stage={stage()} onContextMenu={props.onContextMenu} />
             )}
           </Each>
         </View>
-        <InterfaceChangeChip turnIds={turnIds()} recent={stage().snapshot.interface?.recent ?? []} api={runtime.client} />
-        <LivePageChip
-          pages={stage().snapshot.livePages.filter(
-            (row) => row.session_id === stage().selected?.id && row.turn_id !== null && turnIds().includes(row.turn_id),
-          )}
-          onOpen={(page) => stage().onOpenArtifact(page.path)}
-        />
+        <If when={tail()}>
+          <>
+          <InterfaceChangeChip turnIds={turnIds()} recent={stage().snapshot.interface?.recent ?? []} api={runtime.client} />
+          <LivePageChip
+            pages={(stage().snapshot.livePages ?? []).filter(
+              (row) => row.session_id === stage().selected?.id && row.turn_id !== null && turnIds().includes(row.turn_id),
+            )}
+            onOpen={(page) => stage().onOpenArtifact(page.path)}
+          />
+          </>
+        </If>
       </View>
     </View>
   );

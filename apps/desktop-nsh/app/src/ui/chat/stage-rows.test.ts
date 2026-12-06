@@ -38,7 +38,25 @@ test("only the row whose line changed is a new object", () => {
   expect(next[2]!.kind === "group" && next[2]!.group.items[0]!.type === "message" && next[2]!.group.items[0]!.message.body).toBe("two, edited");
 });
 
-test("a turn streaming keeps its row; a new line in a group, the date and the New line each make it anew", () => {
+test("a run is a row per line: the first carries the date and the New line, the last is the run's last", () => {
+  const rows = rowsOf([group("g1", [{ type: "message", message: message("m1", "one") }, { type: "message", message: message("m2", "two") }, { type: "message", message: message("m3", "three") }])], "m2");
+  expect(rows.map((row) => row.id)).toEqual(["earlier", "g1", "g1:1", "g1:2"]);
+  const groups = rows.slice(1).map((row) => (row.kind === "group" ? row : null)!);
+  expect(groups.map((row) => row.group.items.length)).toEqual([1, 1, 1]);
+  expect(groups.map((row) => [row.part?.index, row.part?.last])).toEqual([[0, false], [1, false], [2, true]]);
+  expect(groups.map((row) => row.date)).toEqual(["2026-11-08T00:00:00Z", null, null]);
+  expect(groups.map((row) => row.fresh)).toEqual([true, false, false]);
+  expect(groups.every((row) => row.part?.whole.items.length === 3)).toBe(true);
+});
+
+test("a line alone, and asks, approvals and system lines, stay one row", () => {
+  const ask: TranscriptGroup = { ...group("g2", [{ type: "message", message: message("m2", "?") }, { type: "message", message: message("m3", "?") }]), kind: "ask" };
+  const rows = rowsOf([group("g1", [{ type: "message", message: message("m1", "one") }]), ask]);
+  expect(rows.map((row) => row.id)).toEqual(["earlier", "g1", "g2"]);
+  expect(rows.every((row) => row.kind !== "group" || row.part === undefined)).toBe(true);
+});
+
+test("a turn streaming keeps its rows; a new line keeps the rows before it and moves the run's end", () => {
   const keep = createRowKeeper();
   const a = message("m1", "one");
   const turn = { id: "t1", text: "he" } as unknown as Turn;
@@ -46,9 +64,24 @@ test("a turn streaming keeps its row; a new line in a group, the date and the Ne
   // Its reply reads the turn live: a token is not a new row.
   const streamed = keep(rowsOf([group("g1", [{ type: "message", message: a }, { type: "streaming", turn: { ...turn, text: "hello" } as Turn }])]));
   expect(streamed[1]).toBe(first[1]);
-  const grown = keep(rowsOf([group("g1", [{ type: "message", message: a }, { type: "streaming", turn: streamed[1]!.kind === "group" ? (streamed[1]!.group.items[1] as { turn: Turn }).turn : turn }, { type: "message", message: message("m3", "three") }])]));
-  expect(grown[1]).not.toBe(streamed[1]);
-  const marked = keep(rowsOf([group("g1", (grown[1] as { group: TranscriptGroup }).group.items)], "m1"));
+  expect(streamed[2]).toBe(first[2]);
+  const live = (streamed[2] as { group: TranscriptGroup }).group.items[0]!;
+  const grown = keep(rowsOf([group("g1", [{ type: "message", message: a }, live, { type: "message", message: message("m3", "three") }])]));
+  // The line before keeps its row; the one that was last no longer ends the run; the new line is a row.
+  expect(grown[1]).toBe(streamed[1]);
+  expect(grown[2]).not.toBe(streamed[2]);
+  expect(grown.length).toBe(4);
+  const marked = keep(rowsOf([group("g1", [{ type: "message", message: a }, live, { type: "message", message: message("m3", "three") }])], "m1"));
   expect(marked[1]).not.toBe(grown[1]);
   expect(marked[0]).toBe(first[0]);
+});
+
+test("the run's first row is made anew when the run starts or stops streaming (its portrait glows)", () => {
+  const keep = createRowKeeper();
+  const a = message("m1", "one");
+  const b = message("m2", "two");
+  const quiet = keep(rowsOf([group("g1", [{ type: "message", message: a }, { type: "message", message: b }])]));
+  const turn = { id: "t1", text: "" } as unknown as Turn;
+  const streaming = keep(rowsOf([group("g1", [{ type: "message", message: a }, { type: "message", message: b }, { type: "streaming", turn }])]));
+  expect(streaming[1]).not.toBe(quiet[1]);
 });

@@ -86,8 +86,9 @@ test("a long conversation opens at its newest line, pages older ones in, and the
     // The conversation opens with its newest lines. Lines that came as events before it was opened
     // may be held already (the index strip reads them all, so `numbered` counts them, not what the
     // view shows); it used to pass on a link that dropped while the lines were posted, which cut the
-    // conversation to its last line.
-    await app.waitUntil(() => lineCount(app) >= 100, { timeout: 20_000 });
+    // conversation to its last line. Its first page is enough: each line is a row of its own
+    // (`stage-rows.ts`), so the list asks for older ones only when you scroll towards them, below.
+    await app.waitUntil(() => lineCount(app) >= 50, { timeout: 20_000 });
     await app.waitUntil(() => numbered(app).includes(130), { timeout: 10_000 });
     // Opened at the foot: the newest is there, and nothing offers a jump down.
     expect(app.enabled("id:scroll-bottom")).toBe(false);
@@ -104,6 +105,12 @@ test("a long conversation opens at its newest line, pages older ones in, and the
       await app.wait(400);
     }
     await app.waitUntil(() => lineCount(app) === 130 && state(app).includes("older:no"), { timeout: 15_000 });
+    // A page of older lines comes in above what you are reading without moving it: the first line is
+    // further up, a scroll or two away.
+    for (let i = 0; i < 6 && !numbered(app).includes(1); i++) {
+      await app.scroll("id:transcript", -3000).catch(() => {});
+      await app.wait(300);
+    }
     await app.waitUntil(() => numbered(app).includes(1), { timeout: 10_000 });
     await app.press("id:scroll-bottom");
     await app.waitUntil(() => numbered(app).includes(130) && !app.enabled("id:scroll-bottom"), { timeout: 10_000 });

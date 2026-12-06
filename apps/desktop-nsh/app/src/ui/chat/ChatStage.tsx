@@ -33,7 +33,7 @@ import { buildStage } from "./stage-object";
 import { createStageActions } from "./stage-actions";
 import { createStageContext } from "./stage-context";
 import { StageOverlays } from "./stage-overlays";
-import { DelegationBlock, HistoryLoading, StageRowView } from "./stage-parts";
+import { DelegationBlock, HistoryLoading, ROW_ROOM, StageRowView } from "./stage-parts";
 import { trackReading } from "./stage-reading";
 import { activeMessageId, createRowKeeper, hiddenWaitingFromRows, inverseIndexOf, invertedRows, stageRows } from "./stage-rows";
 import { TranscriptClip } from "./message-pill";
@@ -192,7 +192,7 @@ export function ChatStage(props: {
                       keyExtractor={(row) => row.id}
                       class={`flex-1 ${glassCard() ? "" : "bg-pane"}`}
                       style={LAYER}
-                      contentStyle={{ paddingLeft: sideRoom(), paddingRight: sideRoom(), paddingTop: phone() ? 14 : 20, paddingBottom: phone() ? 14 : 20, gap: 16 }}
+                      contentStyle={{ paddingLeft: sideRoom(), paddingRight: sideRoom(), paddingTop: phone() ? 14 : 20, paddingBottom: (phone() ? 14 : 20) - ROW_ROOM, gap: 16 - ROW_ROOM }}
                       estimatedItemSize={96}
                       onScroll={scroll.onScroll}
                       onViewableItemsChange={(info) => scroll.onViewable(info.viewableItems.map((token) => token.index))}

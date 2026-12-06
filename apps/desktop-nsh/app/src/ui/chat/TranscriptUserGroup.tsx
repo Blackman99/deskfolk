@@ -32,25 +32,30 @@ import { ReactionRow } from "./ReactionRow";
 import { ReplyingIndicator } from "./ReplyingIndicator";
 import { messageHover, MessagePill } from "./message-pill";
 import { arriveMotion, lineSelection, MessageToolbar, ringStyle, toolbarWanted, type MessageMenuHandler } from "./transcript-parts";
+import type { GroupPart } from "./stage-rows";
 import { LineButton, MessageFoot, QueuedRow, VersionsBlock } from "./transcript-user-parts";
 import { SendFlightOf } from "./send-flight";
 
 export function TranscriptUserGroup(props: {
   group: TranscriptGroup;
+  /** A slice of a long run (`stage-rows.ts`): only the first shows how many lines the run has. */
+  part?: GroupPart;
   stage: TranscriptStage;
   /** A secondary press (right click, long press) on a line, or the pill's "more": the message's menu, at `position`. */
   onContextMenu?: MessageMenuHandler;
 }) {
   const t = () => copy();
-  const multi = () => props.group.items.length > 1;
+  const whole = () => props.part?.whole ?? props.group;
+  const head = () => !props.part || props.part.index === 0;
+  const multi = () => whole().items.length > 1;
   return (
     <View testID="bubble-you" class="flex-row items-start justify-end gap-[10px] w-full">
       <View class="flex-1 min-w-0">
-        <If when={multi() && !props.stage.focus}>
+        <If when={multi() && head() && !props.stage.focus}>
           <View class="flex-row justify-end items-center gap-[6px] mb-[4px] px-[2px]">
             <View class="px-[6px] py-[1px] rounded-full bg-chip border border-line">
               <Text testID="segment-count" class="text-[10px] font-mono font-semibold text-ink-muted">
-                {t().chat.messageCount(props.group.items.length)}
+                {t().chat.messageCount(whole().items.length)}
               </Text>
             </View>
           </View>
@@ -59,7 +64,7 @@ export function TranscriptUserGroup(props: {
           <Each of={props.group.items} key={(item: TranscriptItem) => transcriptItemKey(item)}>
             {(item: () => TranscriptItem, index: () => number) => (
               <If when={item().type === "message" ? (item() as Extract<TranscriptItem, { type: "message" }>) : null}>
-                {(entry) => <Segment item={entry} first={index() === 0} multi={multi()} stage={props.stage} onContextMenu={props.onContextMenu} />}
+                {(entry) => <Segment item={entry} first={head() && index() === 0} multi={multi()} stage={props.stage} onContextMenu={props.onContextMenu} />}
               </If>
             )}
           </Each>

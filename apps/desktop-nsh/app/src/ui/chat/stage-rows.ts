@@ -21,8 +21,42 @@ export type StageRow =
   | { id: "delegations"; kind: "delegations" }
   /** The line above the first message while an earlier page may still come. */
   | { id: "earlier"; kind: "earlier" }
-  /** A group of lines, with the date line above it when the day changes and the "New" line when it is the first unread. */
-  | { id: string; kind: "group"; group: TranscriptGroup; date: string | null; fresh: boolean };
+  /**
+   * A group of lines, with the date line above it when the day changes and the "New" line when it
+   * is the first unread. A run of several of one Bot's or your lines is cut into several rows
+   * ({@link GROUP_ROW_ITEMS} lines each), each holding `group` with its slice of the items and
+   * `part` saying which slice it is of `whole`: the first row carries the portrait and the name, the
+   * last the chips under the run.
+   */
+  | { id: string; kind: "group"; group: TranscriptGroup; date: string | null; fresh: boolean; part?: GroupPart };
+
+/** Which slice of a long run a row holds (`StageRow`). */
+export type GroupPart = { index: number; last: boolean; whole: TranscriptGroup };
+
+/**
+ * At most this many lines in one row of the list: one, so each of a run's lines is a row of its own.
+ * NSH's `List` mounts the rows near the view and nothing else, but a row is mounted whole: a Bot
+ * writing hundreds of lines in a row (a long turn) made one row of all of them, and showing it
+ * mounted every line, thousands of native views at once, whose memory NSH keeps (its node tables
+ * only grow). On a conversation with an 800-line run: 6,441 native views and 425 MB as one row,
+ * 2,672 and 242 MB in rows of six, 1,637 and 198 MB in rows of one (ADR 0107 addendum 82).
+ */
+export const GROUP_ROW_ITEMS = 1;
+
+/** The group's rows: one, or for a long run of a Bot's or your lines, a row per slice of `GROUP_ROW_ITEMS`. */
+function groupRows(group: TranscriptGroup, date: string | null, fresh: boolean): StageRow[] {
+  const sliced = (group.kind === "bot" || group.kind === "user") && group.items.length > GROUP_ROW_ITEMS;
+  if (!sliced) return [{ id: group.id, kind: "group", group, date, fresh }];
+  const count = Math.ceil(group.items.length / GROUP_ROW_ITEMS);
+  return Array.from({ length: count }, (_, index): StageRow => ({
+    id: index === 0 ? group.id : `${group.id}:${index}`,
+    kind: "group",
+    group: { ...group, items: group.items.slice(index * GROUP_ROW_ITEMS, (index + 1) * GROUP_ROW_ITEMS) },
+    date: index === 0 ? date : null,
+    fresh: index === 0 ? fresh : false,
+    part: { index, last: index === count - 1, whole: group },
+  }));
+}
 
 /** The rows oldest first, as the Svelte stage laid them from top to bottom. */
 export function stageRows(
@@ -34,13 +68,9 @@ export function stageRows(
   if (opts.earlier) rows.push({ id: "earlier", kind: "earlier" });
   groups.forEach((group, index) => {
     const previous = index > 0 ? groups[index - 1]! : null;
-    rows.push({
-      id: group.id,
-      kind: "group",
-      group,
-      date: !previous || isDifferentDay(previous.created_at, group.created_at) ? group.created_at : null,
-      fresh: opts.newMarkId !== null && group.items.some((item) => item.type === "message" && item.message.id === opts.newMarkId),
-    });
+    const date = !previous || isDifferentDay(previous.created_at, group.created_at) ? group.created_at : null;
+    const fresh = opts.newMarkId !== null && group.items.some((item) => item.type === "message" && item.message.id === opts.newMarkId);
+    rows.push(...groupRows(group, date, fresh));
   });
   return rows;
 }
@@ -75,7 +105,29 @@ export function createRowKeeper(): (rows: readonly StageRow[]) => StageRow[] {
 
 function sameRow(a: StageRow, b: StageRow): boolean {
   if (a.kind !== "group" || b.kind !== "group") return a.kind === b.kind;
-  return a.date === b.date && a.fresh === b.fresh && sameGroup(a.group, b.group);
+  return a.date === b.date && a.fresh === b.fresh && sameGroup(a.group, b.group) && samePart(a.part, b.part);
+}
+
+/**
+ * The same slice of a run as far as its row shows: the same place, and what it reads of the whole
+ * run the same. The first row's portrait glows while the run streams; the last row carries the
+ * chips of the run's turns. A line added to the run changes neither for the rows in between.
+ */
+function samePart(a: GroupPart | undefined, b: GroupPart | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a.index !== b.index || a.last !== b.last) return false;
+  if (a.index === 0 && runStreams(a.whole) !== runStreams(b.whole)) return false;
+  return !a.last || runTurns(a.whole) === runTurns(b.whole);
+}
+
+/** Whether a turn of the run is streaming. */
+export function runStreams(group: TranscriptGroup): boolean {
+  return group.items.some((item) => item.type === "streaming");
+}
+
+/** The run's turns, as a key. */
+function runTurns(group: TranscriptGroup): string {
+  return group.items.map((item) => (item.type === "message" ? (item.message.turn_id ?? "") : item.type === "streaming" ? item.turn.id : "")).join(",");
 }
 
 function sameGroup(a: TranscriptGroup, b: TranscriptGroup): boolean {

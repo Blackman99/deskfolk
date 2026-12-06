@@ -40,6 +40,8 @@ export function createStageScroll(deps: StageScrollDeps) {
   /** A search hit already scrolled to, by id and token, so a later snapshot does not pull the view back. */
   let followed = "";
   let jumping = false;
+  /** The content's height at the last event: a change in the same event as the offset's is the rows reflowing, not you scrolling. */
+  let lastContent = -1;
 
   function setNear(near: boolean): void {
     stick.set(near);
@@ -62,8 +64,21 @@ export function createStageScroll(deps: StageScrollDeps) {
 
   function onScroll(e: ScrollEvent): void {
     distance.set(distanceFromNewest(e));
+    const content = e.contentSize.height;
+    const reflowed = lastContent >= 0 && Math.abs(content - lastContent) > 0.5;
+    lastContent = content;
     if (jumping) return;
-    setNear(nearNewest(e));
+    const near = nearNewest(e);
+    // The rows were measured or changed while you were at the newest line (the content's height
+    // moved in this very event): stay there. The inverted list keeps its distance from the end as
+    // rows measure, but a page of rows all coming in far shorter than estimated at once left it
+    // a couple of hundred points short, with the jump-down button up. Only a scroll of yours, at a
+    // steady height, leaves the foot.
+    if (!near && reflowed && stick()) {
+      scrollToBottom(false);
+      return;
+    }
+    setNear(near);
   }
 
   /** Up to a line (a tick of the index, the waiting chip): you are reading back from here, so what comes in next no longer pulls you down. */
@@ -91,6 +106,7 @@ export function createStageScroll(deps: StageScrollDeps) {
     untracked(() => {
       followed = "";
       jumping = false;
+      lastContent = -1;
       viewable.set([]);
       active.set(null);
       if (deps.highlightedId()) setNear(false);

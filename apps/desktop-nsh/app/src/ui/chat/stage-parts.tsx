@@ -22,7 +22,7 @@ import { TranscriptSystem } from "./TranscriptSystem";
 import { TranscriptUserGroup } from "./TranscriptUserGroup";
 import type { MessageMenuHandler } from "./transcript-parts";
 import type { StageContext } from "./stage-context";
-import type { StageRow } from "./stage-rows";
+import type { GroupPart, StageRow } from "./stage-rows";
 import { chatColumnStyle } from "./chat-width";
 
 /** What the Bots asked of each other in a Bot↔Bot direct, and a retry when the thread did not load. */
@@ -134,7 +134,7 @@ export function StageRowView(props: {
     return r.kind === "group" ? r : null;
   };
   return (
-    <>
+    <View class="w-full" style={{ paddingTop: rowRoom(row()) }}>
       <If when={row().kind === "delegations" ? props.stage.selected : null}>
         {(session: () => SessionSummary) => <DelegationBlock ctx={props.ctx} session={session()} onOpenArtifact={props.onOpenArtifact} />}
       </If>
@@ -148,17 +148,30 @@ export function StageRowView(props: {
             <If when={g().fresh}>
               <NewDivider />
             </If>
-            <GroupView group={g().group} stage={props.stage} onContextMenu={props.onContextMenu} />
+            <GroupView group={g().group} part={g().part} stage={props.stage} onContextMenu={props.onContextMenu} />
           </View>
         )}
       </If>
-    </>
+    </View>
   );
 }
 
 type ReplyingEntries = Extract<TranscriptItem, { type: "replying" }>["entries"];
 
-function GroupView(props: { group: Extract<StageRow, { kind: "group" }>["group"]; stage: TranscriptStage; onContextMenu: MessageMenuHandler }) {
+/**
+ * The room above a row. The list's gap is 8 (`ChatStage`'s `contentStyle`) and a row adds 8 above itself, so
+ * rows are 16 apart as before; a later slice of a Bot's run (`GroupPart`) adds none, so its lines
+ * stay 8 apart as they were within one row (your lines are 16 apart within a run already). Not a
+ * negative margin on the slice: the list measures a cell by its content, and a margin pulling the
+ * content out of its cell made the list re-measure and creep upwards.
+ */
+export const ROW_ROOM = 8;
+
+function rowRoom(row: StageRow): number {
+  return row.kind === "group" && row.part && row.part.index > 0 && row.group.kind === "bot" ? 0 : ROW_ROOM;
+}
+
+function GroupView(props: { group: Extract<StageRow, { kind: "group" }>["group"]; part?: GroupPart; stage: TranscriptStage; onContextMenu: MessageMenuHandler }) {
   const kind = () => props.group.kind;
   const replying = (): ReplyingEntries | null => {
     const block = props.group.items[0];
@@ -190,10 +203,10 @@ function GroupView(props: { group: Extract<StageRow, { kind: "group" }>["group"]
         <TranscriptSystem group={props.group} stage={props.stage} onContextMenu={props.onContextMenu} />
       </If>
       <If when={kind() === "user"}>
-        <TranscriptUserGroup group={props.group} stage={props.stage} onContextMenu={props.onContextMenu} />
+        <TranscriptUserGroup group={props.group} part={props.part} stage={props.stage} onContextMenu={props.onContextMenu} />
       </If>
       <If when={kind() === "bot"}>
-        <TranscriptBotGroup group={props.group} stage={props.stage} onContextMenu={props.onContextMenu} />
+        <TranscriptBotGroup group={props.group} part={props.part} stage={props.stage} onContextMenu={props.onContextMenu} />
       </If>
     </>
   );
