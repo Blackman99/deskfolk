@@ -2161,10 +2161,10 @@ Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `messag
 
 ## 补记 2026-12-07（八十六）：一起到的事件一起应用 / Addendum 2026-12-07 (86): events that arrive together are applied together
 
-隔离窗口（正式包、真实数据的副本、1921×1290），别处每秒 10 条新消息：约 30 秒后窗口不再出帧（`--fps` 的 commits 为 0），footprint 每秒涨约 13 MB，几分钟到 1.4 GB，停下来也不回落。
+隔离窗口（正式包、真实数据的副本、1921×1290），别处每秒约 7 条新消息（定时器设的是每秒 10 条，实际每 10 秒到 62–80 条）：约 30 秒后窗口不再出帧（`--fps` 的 commits 为 0），footprint 每秒涨约 13 MB，几分钟到 1.4 GB，停下来也不回落。
 
 - **原因有三层。**
-  1. 每个事件一到就应用，每个都是一轮：所有派生值、所有读快照的行都跑一遍。`message.created` 约 10 ms，`notification.upsert` 17 ms，`session.upsert` 7 ms；每条消息带一个 `session.upsert`，约一半带通知，每秒 10 条就是每秒约 22 个事件。
+  1. 每个事件一到就应用，每个都是一轮：所有派生值、所有读快照的行都跑一遍。`message.created` 约 10 ms，`notification.upsert` 17 ms，`session.upsert` 7 ms；每条消息带一个 `session.upsert`，约一半带通知，合起来每秒约 22 个事件。
   2. 后台窗口安静约 30 秒后，macOS 的 App Nap 给它降速：同样的处理慢 5–6 倍（60、100、44 ms）。22 个事件乘这个成本超过 1 秒。给测试用的宿主写 `NSAppSleepDisabled` 后，同样的负载每批一直是 14 ms，没有这一跳。用户的窗口在后台、被挡住时一样会被 App Nap。
   3. NSH 的引擎线程（`nsh-engine` 的 `drive`）要把已经排着的消息全部处理完，才做一次 turn：提交、跑计时器、空闲时回收。消息来得比处理快，就永远轮不到 turn。JS 改界面的操作队列（`Dom::push` 进 `Vec<Op>`）一直涨，每个设样式的操作带一份解码好的样式（1.8 KB）。`MallocStackLogging` 加 `malloc_history` 看到的是 9.5 万份样式和一个 268 MB 的 `Vec<Op>`。最后那次提交把管线上的几个 `Vec` 撑到 393、213、153 MB，此后不再缩回。
 - **修法。** `m/connection/event-inbox.ts`：
@@ -2173,6 +2173,7 @@ Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `messag
   - 流帧进同一个队列：工具帧会读 `snapshot.turns`，不能越过它的 `turn.upsert`。
   - 读游标，或者把快照当作已经追上的地方，先把队列应用掉：重置连接（远程续传要用游标）、装快照或续传之前、对话读历史 `sync.pause()` 之前（`SessionHistoryHost.flushEvents`）。
   - 装快照和续传时回放的帧也包进 `batch`。
+  - 一帧抛错不影响其余的帧，也不打断调用 flush 的地方（重置连接要先 flush 再读游标）；错误在下一轮重新抛出，照样作为未捕获的错误出现。
 - **测量**（同样的负载，App Nap 照常）：
   - 6 分钟 footprint 151–181 MB，不涨；commits 一直有，约每秒 3.5 次；没有丢帧。
   - 每批约 6 个事件，App Nap 下 85 ms（引擎 30%），不 App Nap 时 14 ms（8%）。
@@ -2180,15 +2181,16 @@ Every new line comes as an event and joins the snapshot (`snapshot.ts`'s `messag
 - **剩下的。**
   - 每批的成本几乎都是批末的重算：侧栏约 15 ms，工作台约 15 ms；每次提交约 300 个挂载项。逐个应用事件只要约 2.6 ms。
   - NSH 那个不封顶的合并循环要报给上游：处理一段时间或一定数量的消息后，就该先 turn。
+- **试过没用。** 代码配色的语法空闲 30 秒后整个放掉（下次再读只要 6–14 ms）：giallo 的分配从 13.3 MB 降到 0.5 MB，footprint 却不动（141 → 142 MB）。放掉的小块和其他活着的分配混在同一些页里，页没有整页空出来，系统收不回去。
 - **检查。**
   - `event-inbox.test.ts` 五条。
   - `nsh test` 956 过：`session-history.test.ts` 的假宿主加上 `flushEvents`，`runtime-remote.test.ts` 在读之前先 flush。
   - spec 1620 过；`nsh check App.tsx` 只剩主分支原有的错误。
 
-An isolated window (release build, a copy of real data, 1921×1290) with 10 new lines a second elsewhere: after about 30 seconds it stopped drawing (`--fps` commits 0), its footprint grew by about 13 MB a second, to 1.4 GB in minutes, and it stayed there once the lines stopped.
+An isolated window (release build, a copy of real data, 1921×1290) with about 7 new lines a second elsewhere (the timer was set to 10; 62–80 arrived every 10 seconds): after about 30 seconds it stopped drawing (`--fps` commits 0), its footprint grew by about 13 MB a second, to 1.4 GB in minutes, and it stayed there once the lines stopped.
 
 - **Three causes.**
-  1. Every event was applied as it arrived, each one a round: every derived value and every row that reads the snapshot ran again. `message.created` took about 10 ms, `notification.upsert` 17 ms, `session.upsert` 7 ms. Each line brings a `session.upsert` and about half bring a notification, so 10 lines a second are about 22 events a second.
+  1. Every event was applied as it arrived, each one a round: every derived value and every row that reads the snapshot ran again. `message.created` took about 10 ms, `notification.upsert` 17 ms, `session.upsert` 7 ms. Each line brings a `session.upsert` and about half bring a notification: about 22 events a second in all.
   2. A background window that has been quiet for about 30 seconds is slowed down by macOS's App Nap: the same work took 5–6 times as long (60, 100, 44 ms). Twenty-two events at that cost come to more than a second. With `NSAppSleepDisabled` written for the test shell, the same load stayed at 14 ms a batch, without that jump. The user's window is napped the same way when it is in the background and covered.
   3. NSH's engine thread (`nsh-engine`'s `drive`) handles every message already queued before it turns: commits, runs timers, collects garbage when idle. With messages coming faster than it handles them, the turn never comes. The queue of the changes JS makes to the views (`Dom::push` into a `Vec<Op>`) kept growing, each style change carrying a decoded style (1.8 KB). `MallocStackLogging` with `malloc_history` showed 95,000 styles and a 268 MB `Vec<Op>`. The commit that finally came stretched buffers along the pipeline to 393, 213 and 153 MB, and they never shrank back.
 - **The fix.** `m/connection/event-inbox.ts`:
@@ -2197,6 +2199,7 @@ An isolated window (release build, a copy of real data, 1921×1290) with 10 new 
   - Stream frames share the queue: a tool frame reads `snapshot.turns` and must not overtake its `turn.upsert`.
   - Whatever reads the cursor, or takes the snapshot as caught up, applies the queue first: a connection reset (a remote resume needs the cursor), before a snapshot or resume is installed, and before a conversation's read pauses the cursor (`SessionHistoryHost.flushEvents`).
   - The frames replayed when a snapshot or resume is installed are wrapped in a `batch` as well.
+  - A frame that throws stops neither the other frames nor whoever flushed (a connection reset flushes before it reads the cursor); the error is thrown again on a turn of its own, so it still surfaces as uncaught.
 - **Measured** (the same load, App Nap as usual):
   - Over 6 minutes, footprint 151–181 MB with no growth; commits throughout, about 3.5 a second; no frames dropped.
   - Batches of about 6 events took 85 ms under App Nap (engine 30%), 14 ms without it (8%).
@@ -2204,6 +2207,7 @@ An isolated window (release build, a copy of real data, 1921×1290) with 10 new 
 - **What is left.**
   - A batch's cost is almost all the round at its end: about 15 ms for the sidebar and 15 ms for the workbench, with about 300 mount items a commit. Applying the events themselves takes about 2.6 ms.
   - NSH's uncapped coalescing loop is to be reported upstream: after some time or some number of messages it should turn first.
+- **Tried, no help.** Letting the code colours' grammars go after 30 seconds idle (reading them again takes 6–14 ms): giallo's allocations fell from 13.3 MB to 0.5 MB, the footprint did not move (141 → 142 MB). The freed small blocks share pages with live allocations, no page empties, and the system takes nothing back.
 - **Checks.**
   - Five cases in `event-inbox.test.ts`.
   - `nsh test` 956 pass: the fake host in `session-history.test.ts` gets `flushEvents`, and `runtime-remote.test.ts` flushes before it reads.

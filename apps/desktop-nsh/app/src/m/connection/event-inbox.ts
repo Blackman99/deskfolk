@@ -23,10 +23,19 @@ export class EventInbox {
   private owner: object | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  /** `current(owner)`: whether that link is still the one whose frames apply. */
+  /**
+   * `current(owner)`: whether that link is still the one whose frames apply. `fail` hears what a
+   * frame threw; by default it is thrown again on a turn of its own, so it surfaces as an uncaught
+   * error without stopping whoever flushed (a connection's reset flushes before it reads the cursor).
+   */
   constructor(
     private readonly current: (owner: object) => boolean,
     private readonly delayMs: number = INBOX_MS,
+    private readonly fail: (error: unknown) => void = (error) => {
+      setTimeout(() => {
+        throw error;
+      }, 0);
+    },
   ) {}
 
   /** How many frames wait. */
@@ -57,17 +66,15 @@ export class EventInbox {
     this.items = [];
     this.owner = null;
     if (items.length === 0 || owner === null || !this.current(owner)) return;
-    // One frame that throws does not take the rest with it; the first error still surfaces.
-    let failure: { error: unknown } | null = null;
+    // One frame that throws does not take the rest with it, nor the caller; each error is reported.
     batch(() => {
       for (const apply of items) {
         try {
           apply();
         } catch (error) {
-          failure ??= { error };
+          this.fail(error);
         }
       }
     });
-    if (failure) throw (failure as { error: unknown }).error;
   }
 }

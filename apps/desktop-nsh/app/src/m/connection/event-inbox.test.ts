@@ -67,14 +67,16 @@ test("what a link that has gone left is dropped, and another link's frames push 
   expect(seen).toEqual(["first", "second"]);
 });
 
-test("a frame that throws does not take the rest with it; its error still surfaces", () => {
+test("a frame that throws takes neither the rest nor the caller with it; its error is reported", () => {
   const seen: string[] = [];
-  const inbox = new EventInbox(() => true);
+  const failed: string[] = [];
+  const inbox = new EventInbox(() => true, 16, (error) => failed.push(String((error as Error).message)));
   inbox.push(link, () => seen.push("a"));
   inbox.push(link, () => {
     throw new Error("bad frame");
   });
   inbox.push(link, () => seen.push("c"));
-  expect(() => inbox.flush()).toThrow("bad frame");
+  expect(() => inbox.flush()).not.toThrow();
   expect(seen).toEqual(["a", "c"]);
+  expect(failed).toEqual(["bad frame"]);
 });
