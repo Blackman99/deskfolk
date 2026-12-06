@@ -105,6 +105,8 @@ export type RuntimeSnapshot = EventCursor & {
 export type SessionSnapshot = EventCursor & {
   session: SessionDetail;
   judgements: Judgement[];
+  /** Live pages presented in this session (ADR 0120). Absent from older daemons. */
+  live_pages?: import("./live-pages.ts").LivePageRecord[];
 };
 
 export type DurableEvent = Exclude<ClientEvent, { event: "turn.token" | "turn.tool" }>;

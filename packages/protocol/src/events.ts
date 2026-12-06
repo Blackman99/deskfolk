@@ -125,4 +125,7 @@ export type ClientEvent =
   | ({ event: "ticket.upsert"; occurred_at: string } & Ticket)
   | { event: "ticket.removed"; occurred_at: string; id: string; task_id: string }
   // A hold was made, lifted, or recorded more of what it did. Holds are never deleted.
-  | ({ event: "hold.upsert"; occurred_at: string } & Hold);
+  | ({ event: "hold.upsert"; occurred_at: string } & Hold)
+  // A live page presented in a session (ADR 0120).
+  | ({ event: "live_page.upsert"; occurred_at: string } & import("./live-pages.ts").LivePageRecord)
+  | { event: "live_page.removed"; occurred_at: string; id: string; session_id: string | null };

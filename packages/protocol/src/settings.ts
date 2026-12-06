@@ -53,6 +53,12 @@ export type Settings = {
    * than that ADR.
    */
   permission_mode?: PermissionMode;
+  /**
+   * Whether `show_page` may accept isolated single-file `.html` live pages (ADR 0120). Off by
+   * default; only changeable locally on the Mac, never via `edit_interface` or remote access.
+   * Absent from a daemon older than ADR 0120.
+   */
+  live_page_html_enabled?: boolean;
   launch_at_login: boolean;
   locale: Locale;
   theme: Theme;
@@ -78,6 +84,8 @@ export type SettingsPatch = {
   spend_cap_usd?: number | null;
   /** The app's permission mode (ADR 0092); only you set it. */
   permission_mode?: PermissionMode;
+  /** Opt-in isolated `.html` live pages (ADR 0120); local Mac only. */
+  live_page_html_enabled?: boolean;
   launch_at_login?: boolean;
   locale?: Locale;
   theme?: Theme;
