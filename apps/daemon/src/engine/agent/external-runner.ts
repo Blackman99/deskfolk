@@ -717,7 +717,7 @@ export async function runExternalSession(input: {
       state.billed.set(event.model, { input: event.input, output: event.output, cached: event.cached, cost: event.costUsd ?? 0 });
     }
     if (delta.input <= 0 && delta.output <= 0 && delta.cost <= 0) return;
-    const model = event.model || state.model || settings.runner;
+    const model = event.model || state.model || null;
     const inputTokens = Math.max(0, delta.input);
     const outputTokens = Math.max(0, delta.output);
     const cachedTokens = Math.max(0, delta.cached);

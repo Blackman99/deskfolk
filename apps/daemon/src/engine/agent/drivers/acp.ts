@@ -117,6 +117,8 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
   let canSeeImages = false;
   /** The session's options as the agent last said them: a model of another kind offers other levels. */
   let configOptions: Array<Record<string, unknown>> = [];
+  /** The model running this session: the one asked for, else the one `session/new` (or its options) named. */
+  let model = host.model ?? "";
   const queue: AgentInputPart[][] = [];
 
   const emit = (event: AgentEvent) => host.emit(event);
@@ -384,10 +386,20 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
         }
         return;
       }
+      case "config_option_update": {
+        if (!model) {
+          const current = byCategory("model")?.currentValue;
+          if (typeof current === "string" && current.trim()) {
+            model = current.trim();
+            await emit({ type: "model", model });
+          }
+        }
+        return;
+      }
       case "usage_update": {
         const cost = update.cost as { amount?: unknown } | null | undefined;
         if (cost && typeof cost.amount === "number" && cost.amount > 0) {
-          await emit({ type: "usage", model: host.model ?? "", input: 0, output: 0, cached: 0, costUsd: cost.amount, cumulative: true });
+          await emit({ type: "usage", model, input: 0, output: 0, cached: 0, costUsd: cost.amount, cumulative: true });
         }
         return;
       }
@@ -414,7 +426,7 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
       mcpServers.push({ name: "deskfolk", command: mount.command, args: mount.args, env: Object.entries(mount.env).map(([name, value]) => ({ name, value })) });
     }
   }
-  let created: { sessionId?: string; configOptions?: Array<Record<string, unknown>>; models?: { availableModels?: Array<{ modelId?: string }> }; modes?: { currentModeId?: string } };
+  let created: { sessionId?: string; configOptions?: Array<Record<string, unknown>>; models?: { availableModels?: Array<{ modelId?: string }>; currentModelId?: string }; modes?: { currentModeId?: string } };
   try {
     created = await rpc.request("session/new", {
       cwd: host.cwd,
@@ -444,6 +456,15 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
     void done.then(() => profile.discard!(host, opened)).catch((error) => console.error("[acp] discarding the agent's session failed", error));
   }
   configOptions = Array.isArray(created.configOptions) ? created.configOptions : [];
+  if (!model) {
+    const optionModel = byCategory("model")?.currentValue;
+    const resolved = (typeof created.models?.currentModelId === "string" && created.models.currentModelId.trim())
+      || (typeof optionModel === "string" ? optionModel.trim() : "");
+    if (resolved) {
+      model = resolved;
+      await emit({ type: "model", model });
+    }
+  }
   if (!profile.modelByFlag) await configure(created);
   if (profile.mode) await setMode(profile.mode, created);
 
@@ -527,7 +548,7 @@ async function acpSession(host: AgentHost, child: ChildProcess, first: AgentInpu
       const answer = await rpc.request<{ stopReason?: string; usage?: PromptUsage }>("session/prompt", { sessionId, prompt: blocks });
       await updates;
       const usage = usageOf(answer?.usage);
-      if (usage) await emit({ type: "usage", model: host.model ?? "", ...usage, costUsd: null, cumulative: false });
+      if (usage) await emit({ type: "usage", model, ...usage, costUsd: null, cumulative: false });
       const stop = answer?.stopReason;
       if (stop === "cancelled" || cancelled) result = { type: "result", result: { kind: "cancelled" } };
       else if (stop === "max_turn_requests") result = { type: "result", result: { kind: "error", failKind: "stuck", detail: null } };

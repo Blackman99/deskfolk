@@ -184,12 +184,41 @@ test("an Antigravity Bot's turn runs on agy acp: sandboxed, the app's tools over
   expect(prompt!.prompt[0]!.text).toContain("这一轮由用户自己的 Antigravity 运行");
   expect(prompt!.prompt[0]!.text).not.toContain("拿不到 Deskfolk 的工具");
 
-  const spend = h.store.db.query<{ provider_name: string; input_tokens: number; output_tokens: number; cached_tokens: number; estimated_cost_usd_ticks: number | null }, []>(
-    "SELECT provider_name, input_tokens, output_tokens, cached_tokens, estimated_cost_usd_ticks FROM spend WHERE provider_name = 'Antigravity'").all();
+  const spend = h.store.db.query<{ provider_name: string; model: string | null; input_tokens: number; output_tokens: number; cached_tokens: number; estimated_cost_usd_ticks: number | null }, []>(
+    "SELECT provider_name, model, input_tokens, output_tokens, cached_tokens, estimated_cost_usd_ticks FROM spend WHERE provider_name = 'Antigravity'").all();
   // gemini-3.8-flash-high: (100 fresh * $0.75 + 40 cached * $0.075 + 25 out * $3.75) / 1M * 1e10 = 1_717_500 ticks
-  expect(spend).toEqual([{ provider_name: "Antigravity", input_tokens: 140, output_tokens: 25, cached_tokens: 40, estimated_cost_usd_ticks: 1_717_500 }]);
+  expect(spend).toEqual([{ provider_name: "Antigravity", model: "gemini-3.8-flash-high", input_tokens: 140, output_tokens: 25, cached_tokens: 40, estimated_cost_usd_ticks: 1_717_500 }]);
   const route = h.store.db.query<{ reason_code: string | null }, []>("SELECT reason_code FROM turn_route_decisions").get();
   expect(route?.reason_code).toBe("agent_antigravity");
+}, 30_000);
+
+test("an Antigravity Bot left on its default model bills under the session's reported model (or null when unreported, never 'antigravity')", async () => {
+  const usage = { inputTokens: 100, cachedReadTokens: 40, cachedWriteTokens: 0, outputTokens: 20, thoughtTokens: 5, totalTokens: 165 };
+
+  // Default model: session/new reports currentModelId (with thinking level), used for both model and estimate.
+  const fromModels = await harness([[{ say: "答复。" }]], { model: null, usage });
+  await fromModels.post("帮我看看");
+  expect(fromModels.store.db.query<{ provider_name: string; model: string | null; estimated_cost_usd_ticks: number | null }, []>(
+    "SELECT provider_name, model, estimated_cost_usd_ticks FROM spend WHERE provider_name = 'Antigravity'").all())
+    .toEqual([{ provider_name: "Antigravity", model: "gemini-3.8-flash-high", estimated_cost_usd_ticks: 1_717_500 }]);
+
+  // No models.currentModelId: falls back to configOptions' model select.
+  const fromOption = await harness([[{ say: "答复。" }]], {
+    model: null, usage, session: { modes: { currentModeId: "default" }, configOptions: [MODEL_SELECT, MODE_SELECT("default")] },
+  });
+  await fromOption.post("帮我看看");
+  expect(fromOption.store.db.query<{ provider_name: string; model: string | null; estimated_cost_usd_ticks: number | null }, []>(
+    "SELECT provider_name, model, estimated_cost_usd_ticks FROM spend WHERE provider_name = 'Antigravity'").all())
+    .toEqual([{ provider_name: "Antigravity", model: "gemini-3.8-flash", estimated_cost_usd_ticks: 1_717_500 }]);
+
+  // Neither reported: recorded with model null, never the runner name "antigravity".
+  const unknown = await harness([[{ say: "答复。" }]], {
+    model: null, usage, session: { modes: { currentModeId: "default" }, configOptions: [MODE_SELECT("default")] },
+  });
+  await unknown.post("帮我看看");
+  expect(unknown.store.db.query<{ provider_name: string; model: string | null; estimated_cost_usd_ticks: number | null }, []>(
+    "SELECT provider_name, model, estimated_cost_usd_ticks FROM spend WHERE provider_name = 'Antigravity'").all())
+    .toEqual([{ provider_name: "Antigravity", model: null, estimated_cost_usd_ticks: null }]);
 }, 30_000);
 
 test("a model agy's select names is set there, and an effort level on Antigravity is refused", async () => {
