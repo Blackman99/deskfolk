@@ -64,6 +64,12 @@ export type RuntimeSnapshot = EventCursor & {
    * chat reads it on opening. Absent from an older daemon, where a row learns only from those two.
    */
   liveAgentRuns?: AgentRun[];
+  /**
+   * The live pages still on the desktop's lists (ADR 0120, addendum 1) — `open` or `closed`, from
+   * every conversation, newest shown first; `live_page.upsert` keeps it current. Absent from an
+   * older daemon, where a window knows only the pages of the conversations it has opened.
+   */
+  livePageList?: import("./live-pages.ts").LivePageRecord[];
   // No `spend`: 3,700 usage rows were 1.4 MB of every snapshot and nothing on screen read them.
   // `GET /v1/spend` serves them to whatever view needs them, when it opens.
   approvals: Approval[];

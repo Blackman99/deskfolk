@@ -169,6 +169,20 @@ export type LivePageDatasetParseResult =
   | { ok: true; rows: LivePageRow[]; keyField: string; warnings: LivePageProblem[] }
   | { ok: false; problems: LivePageProblem[] };
 
+/**
+ * Where a presented live page stands on the desktop's lists (ADR 0120, addendum 1). Being in a tab
+ * is the window's business, not a state:
+ * - `open`: the agent's page in play — in a tab, or listed under 可接回 when no tab shows it;
+ * - `closed`: ended with 结束 — out of 可接回, listed under 已关闭 to open again;
+ * - `removed`: off both lists; its chip under the reply (or a new `show_page`) opens it again.
+ */
+export const LIVE_PAGE_STATES = ["open", "closed", "removed"] as const;
+export type LivePageState = (typeof LIVE_PAGE_STATES)[number];
+
+/** `POST /v1/live-pages/state`: put these pages in one state (ADR 0120, addendum 1). */
+export type LivePageStateRequest = { ids: string[]; state: LivePageState };
+export type LivePageStateResponse = { items: LivePageRecord[] };
+
 /** One persisted record of a live page presented in a session (`live_pages` table, ADR 0120). */
 export type LivePageRecord = {
   id: string;
@@ -179,7 +193,16 @@ export type LivePageRecord = {
   run_id: string | null;
   shown_at: string;
   updated_at: string;
+  /** Absent from a runtime older than the lists (ADR 0120, addendum 1): read it as `open`. */
+  state?: LivePageState;
+  /** When `state` last changed; null while it never has. */
+  state_at?: string | null;
 };
+
+/** A record's state, an older runtime's (which has none) read as `open`. */
+export function livePageStateOf(record: Pick<LivePageRecord, "state">): LivePageState {
+  return record.state === "closed" || record.state === "removed" ? record.state : "open";
+}
 
 export function isLivePageFilename(filename: string): boolean {
   const clean = filename.trim().replace(/[\\/]+$/, "");

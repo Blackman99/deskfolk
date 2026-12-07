@@ -394,6 +394,7 @@ export class Store {
       settings: settings.settingsCached(this.ctx), interface: interfaceProfile.interfaceState(this.ctx),
       bots: this.listBots(), sessions: this.listSessions(),
       liveAgentRuns: projectSessions.listLiveAgentRuns(this.ctx),
+      livePageList: livePages.listListedLivePages(this.ctx),
       approvals: this.listApprovals(), mcpServers: this.listMcpServers(),
       providers: providers.providersCached(this.ctx),
       skills: skills.listSkills(this.ctx).map((skill) => skills.withLearning(this.ctx, skill)),
@@ -1104,6 +1105,8 @@ export class Store {
   // Live pages (ADR 0120) ------------------------------------------------------------------
   readonly getLivePage = this.bind(livePages.getLivePage);
   readonly listLivePages = this.bind(livePages.listLivePages);
+  readonly listListedLivePages = this.bind(livePages.listListedLivePages);
+  readonly setLivePageState = this.bind(livePages.setLivePageState);
   readonly upsertLivePage = this.bind(livePages.upsertLivePage);
   readonly deleteLivePage = this.bind(livePages.deleteLivePage);
 }

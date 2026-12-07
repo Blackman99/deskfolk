@@ -97,6 +97,10 @@ export function migrateSchema(db: Database): void {
     db.run(`CREATE TRIGGER IF NOT EXISTS provider_settings_rev_${event.toLowerCase()} AFTER ${event} ON providers
       BEGIN UPDATE request_meta SET settings_rev = settings_rev + 1 WHERE singleton = 1; END`);
   }
+  // A live page's place on the desktop's lists (ADR 0120, addendum 1).
+  const livePageCols = db.query<{ name: string }, []>("PRAGMA table_info(live_pages)").all().map((column) => column.name);
+  if (livePageCols.length > 0 && !livePageCols.includes("state")) db.run("ALTER TABLE live_pages ADD COLUMN state TEXT NOT NULL DEFAULT 'open'");
+  if (livePageCols.length > 0 && !livePageCols.includes("state_at")) db.run("ALTER TABLE live_pages ADD COLUMN state_at TEXT");
   const botCols = db
     .query<{ name: string }, []>(`PRAGMA table_info(bots)`)
     .all()

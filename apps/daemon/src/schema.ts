@@ -242,7 +242,10 @@ CREATE TABLE IF NOT EXISTS live_pages (
   turn_id TEXT,
   run_id TEXT,
   shown_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- Its place on the desktop's lists (addendum 1): 'open', 'closed' or 'removed'; checked by the store.
+  state TEXT NOT NULL DEFAULT 'open',
+  state_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS live_pages_session_path ON live_pages (session_id, path);
 CREATE INDEX IF NOT EXISTS live_pages_session_shown ON live_pages (session_id, shown_at);
