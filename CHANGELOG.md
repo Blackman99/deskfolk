@@ -6,6 +6,12 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+(none)
+
+## 0.9.0 — 2026-12-08
+
+Deskfolk introduces agent-driven **Live pages** (`*.page.json` via `show_page` and `describe_page`, plus an opt-in offline isolated HTML escape hatch on macOS): native workbench tabs with page heads, 20+ structured blocks and charts, interactive form controls, responsive block-width layouts and column folding, mobile Sort & filter sheets, right-click/long-press **Quote to composer** on any block or row, draggable split seams, and full terminal-style Reattach / End / Reopen lifecycle. Conversations add right-click **Translate** on any selected text with a movable, resizable, full-screenable translation card and configurable model & prompt; project sessions gain editing of sent user messages; the sidebar adds a collapsible live strip, split-scroll Bots & Projects sections with a draggable divider, and unread badges on in-progress rows and folded headers; remaining model pickers unify onto the cascading `TunePicker`; ACP Bot spend records the actual active session model; Antigravity automatically cleans up app-opened `agy` sessions; and a deep desktop memory overhaul cuts long-session and background memory growth dramatically (coalesced event batching, fixed conversation-switch view retention, per-line Bot rows, 100-line off-screen cap, 8 MB text raster pool, trimmed syntax grammars, and `pnpm dev --lean`). Signed and notarized for macOS; the Windows and Linux packages are unsigned.
+
 ### Live pages look designed, offer the common controls, and are easier to change in conversation
 
 - Live pages get a head: an icon, a status, a subtitle, where the data comes from and "updated x min ago", with the page's own buttons and Refresh (which only fills the composer). Sections are cards with a light shadow and their table's count beside the title; prose keeps to a reading width.
@@ -33,6 +39,23 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 - Select words in a Bot conversation or a project session and the right-click menu offers Translate: a card opens where the menu was with the translation and the model that made it, ready to copy; on desktop it can be dragged to move, resized from any edge or corner (remembering its size), and expanded to full screen; with no model to use, or no translation back, it says why and can try again. In the English interface words go into English, in the Chinese one into Chinese. Nothing is added to the conversation.
 - Choose the model in Settings › Models › Translation: an endpoint's, a Claude model or another local agent's; unchosen, it follows the default model. Which language and how is the prompt in the same place, and you can change it. Its spend is a line of its own, Translation, on that conversation (ADR 0121).
+
+### Edit sent user messages in project sessions
+
+- Project sessions (Claude Code, Codex, Antigravity, Grok) now let you edit a sent user message inline, matching Bot conversations, and notify the active agent of the correction when it had already received the earlier text.
+
+### Collapsible live strip, split-scroll sidebar sections, and unread badges
+
+- The sidebar's In-progress live strip can now be collapsed, and the Bots and Projects sections scroll independently with a draggable divider between them.
+- Unread count badges now also appear on in-progress sessions in the live strip and on folded section and project folder headers.
+
+### Unified cascading model pickers across Settings, onboarding, and tickets
+
+- Remaining model selectors — the model ladder, built-in side models, onboarding wizard, and ticket detail editor — now use the same cascading `TunePicker`.
+
+### Accurate ACP session model recording for default-model Bot spend
+
+- When an Antigravity (or other ACP) Bot runs with no explicit model override, the daemon now resolves and records the session's active model for spend reporting instead of falling back to the runner name.
 
 ### A busy window keeps up, in the background too
 
