@@ -39,7 +39,8 @@ import { narrowWindow } from "../Modal";
 import { activeRanges } from "../../m/pages/livepage-ranges.ts";
 import { LivePageFilterControl } from "../lazy-views";
 import type { ResolvedDatasetState } from "../../m/pages/livepage-datasets.svelte.ts";
-import { linkedStateOf, patchLinkedState } from "../../m/pages/livepage-state.svelte.ts";
+import { linkedStateOf, patchLinkedState, setBlockValue } from "../../m/pages/livepage-state.svelte.ts";
+import { rangeKey } from "../../m/pages/livepage-forms.ts";
 import { stepIn } from "../../platform/page-route";
 import { copy, runtime } from "../../runtime";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
@@ -190,6 +191,10 @@ export function LivePageLinked(props: {
     }
     queryDraft.set("");
     patchLinkedState(props.pageKey, props.node.id, { query: "", filters: {} });
+    // Ranges live beside the chips (in the page's block values): cleared with them.
+    for (const spec of props.node.filters ?? []) {
+      if (spec.as === "range" || spec.as === "date_range") setBlockValue(props.pageKey, rangeKey(props.node.id, spec.field), {});
+    }
   };
 
   const toggleSort = (field: string) => {

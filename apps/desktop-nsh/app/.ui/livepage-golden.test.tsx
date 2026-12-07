@@ -133,12 +133,12 @@ test("every block draws at 1200: charts, board, calendar, tree, cells, form, acc
     "livepage-tree-orgtree",
     "livepage-linked-cells",
     "livepage-form-ask",
-    "livepage-accordion-root.16",
-    "livepage-code-root.17",
-    "livepage-diff-root.18",
-    "livepage-gallery-root.19",
-    "livepage-image-root.20",
-    "livepage-media-root.21",
+    "livepage-accordion-root.17",
+    "livepage-code-root.18",
+    "livepage-diff-root.19",
+    "livepage-gallery-root.20",
+    "livepage-image-root.21",
+    "livepage-media-root.22",
   ]) {
     await app.waitFor(`id:${id}`, { timeout: 10_000 });
   }
@@ -146,7 +146,7 @@ test("every block draws at 1200: charts, board, calendar, tree, cells, form, acc
   await app.press("id:livepage-card-k2");
   await app.waitUntil(() => app.texts().includes("问进度"));
   expect(app.texts()).toContain("第一个答案");
-  await app.press("id:livepage-accordion-root.16-1");
+  await app.press("id:livepage-accordion-root.17-1");
   await app.waitUntil(() => app.texts().includes("第二个答案") && !app.texts().includes("第一个答案"));
   // The tree: the top level opens by default; a branch opens and folds away again.
   expect(app.shows("id:livepage-node-c")).toBe(true);
@@ -198,4 +198,45 @@ test("tables decide from their own width: half a row folds, a grid cell and a de
   // Picking a row of the split shows the detail's own table beside it.
   await app.press("id:livepage-row-w1");
   await app.waitFor("id:livepage-linked-indetail");
+});
+
+const FORM_INPUTS = ["text", "textarea", "number", "slider", "switch", "checkbox", "radio", "select", "multiselect", "segmented", "date", "time", "color"];
+const FILTER_FIELDS = ["team", "name", "done", "day", "share"];
+
+for (const [where, options] of [
+  ["at 1200", { width: 1200, height: 900 }],
+  ["on the phone's page", { width: 390, height: 844, platform: "web" as const }],
+] as const) {
+  test(`every form input and every filter control draws ${where}`, async () => {
+    const app = await openStory("livepage-golden", options, { page: "blocks" });
+    await app.waitFor("id:livepage-form-all", { timeout: 15_000 });
+    for (const input of FORM_INPUTS) await app.waitFor(`id:livepage-field-all-${input}`, { timeout: 10_000 });
+    for (const field of FILTER_FIELDS) await app.waitFor(`id:livepage-filterctl-cells-${field}`, { timeout: 10_000 });
+  });
+}
+
+test("filters by switch and by range narrow the table; clearing them brings every row back", async () => {
+  const app = await openPage("blocks", 1200, 900);
+  await app.waitFor("id:livepage-row-p2", { timeout: 15_000 });
+  await app.press("id:livepage-filterctl-cells-done-switch");
+  await app.waitUntil(() => !app.shows("id:livepage-row-p2"));
+  await app.press("id:livepage-clear-filters-cells");
+  await app.waitFor("id:livepage-row-p2");
+  await app.type("id:livepage-filterctl-cells-share-from", "50");
+  await app.waitUntil(() => !app.shows("id:livepage-row-p2") && app.shows("id:livepage-row-p1"));
+  await app.press("id:livepage-clear-filters-cells");
+  await app.waitFor("id:livepage-row-p2");
+  expect(app.texts().some((t) => t.startsWith("共 2 条"))).toBe(true);
+});
+
+test("an Agent's rewrite keeps form values by id; a field whose kind changed starts over", async () => {
+  const app = await openPage("blocks", 1200, 900);
+  await app.waitFor("id:livepage-form-ask", { timeout: 15_000 });
+  await app.press("id:livepage-field-ask-scope-改流程");
+  await app.type("id:livepage-field-ask-note-input", "旧的说明");
+  await app.press("id:story-golden-rewrite");
+  // The form moved to the top and `note` became a number: scope stays, note is empty.
+  await app.waitFor("id:livepage-form-ask");
+  await app.press("id:livepage-form-action-ask-0");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("draft:") && t.includes("按「改流程」改：（加急：否）")));
 });

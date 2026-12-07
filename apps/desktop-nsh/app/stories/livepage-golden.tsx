@@ -5,7 +5,7 @@
  */
 import { host, setColorScheme, signal, Text, View } from "nsh";
 import { LIVE_PAGE_EXAMPLES } from "@real-bot/protocol/live-page-examples";
-import { BLOCKS_PAGE, NESTED_PAGE } from "./livepage-fixtures";
+import { BLOCKS_PAGE, BLOCKS_PAGE_REWRITTEN, NESTED_PAGE } from "./livepage-fixtures";
 import { LivePageView } from "../src/ui/pages/LivePageView";
 import { runtime } from "../src/runtime";
 
@@ -23,8 +23,10 @@ export default function LivePageGoldenStory(props: { page?: string; scheme?: "li
   const current = signal(PAGES.find((e) => e.id === params.page)?.id ?? "inventory");
   const dark = signal(params.scheme === "dark");
   if (params.scheme) setColorScheme(dark() ? "dark" : "light");
+  /** The blocks page as rewritten by an Agent: same tab, a new file. */
+  const rewritten = signal(false);
   const example = () => PAGES.find((e) => e.id === current())!;
-  const source = () => JSON.stringify(example().page);
+  const source = () => JSON.stringify(rewritten() && current() === "blocks" ? BLOCKS_PAGE_REWRITTEN : example().page);
 
   return (
     <View testID="story-livepage-golden" class="flex-1 min-h-0 bg-pane">
@@ -41,6 +43,14 @@ export default function LivePageGoldenStory(props: { page?: string; scheme?: "li
             <Text class="text-[11px] text-ink">{e.id}</Text>
           </View>
         ))}
+        <View
+          role="button"
+          testID="story-golden-rewrite"
+          onPress={() => rewritten.set(!rewritten())}
+          class="cursor-pointer select-none px-2 py-1 rounded-(--radius-control-xs) border border-line bg-pane"
+        >
+          <Text class="text-[11px] text-ink">{rewritten() ? "Rewritten" : "Rewrite"}</Text>
+        </View>
         <View
           role="button"
           testID="story-golden-theme"

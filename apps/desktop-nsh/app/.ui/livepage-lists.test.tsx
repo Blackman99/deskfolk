@@ -52,6 +52,11 @@ test("a removed page opens again from its chip; its tab's close lists it under �
   await app.waitFor("text:Hello from the fixture page.", { timeout: 10_000 });
   await app.waitFor("text:来自「Writer」", { timeout: 10_000 });
   expect(app.shows("id:livepage-end")).toBe(true);
+  // The page's JSON is one press away in a wide tab too (ADR 0120 addendum 2), and back.
+  await app.press("id:artifact-source-toggle");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("deskfolk_page")), { timeout: 10_000 });
+  await app.press("id:artifact-source-toggle");
+  await app.waitFor("text:Hello from the fixture page.", { timeout: 10_000 });
 
   // Its tab's close only puts it away: under 可接回, so the chip made it open again.
   await closePageTab(app);

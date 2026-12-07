@@ -208,7 +208,7 @@ export function LivePageForm(props: LivePageBlockProps<LivePageFormNode>) {
           <Segmented
             testID={`livepage-field-${node.id}-${f.id}-input`}
             label={label}
-            items={options(f).map((o) => ({ value: o.value, label: o.label }))}
+            items={options(f).map((o) => ({ value: o.value, label: o.label, testID: `livepage-field-${node.id}-${f.id}-${o.value}` }))}
             value={str(f)}
             onChange={(v) => setValue(f, v)}
           />

@@ -43,8 +43,8 @@ export const BLOCKS_PAGE = {
     },
     people: {
       rows: [
-        { id: "p1", name: "林夏", done: true, share: 80, tags: "前端,设计", bytes: 2048000, cost: 1234.5, seen: "2026-12-07T04:00:00Z" },
-        { id: "p2", name: "周舟", done: false, share: 35, tags: "后端", bytes: 512, cost: 88, seen: "2026-12-01T04:00:00Z" },
+        { id: "p1", name: "林夏", team: "前端", done: true, share: 80, tags: "前端,设计", bytes: 2048000, cost: 1234.5, seen: "2026-12-07T04:00:00Z", day: "2026-12-07" },
+        { id: "p2", name: "周舟", team: "后端", done: false, share: 35, tags: "后端", bytes: 512, cost: 88, seen: "2026-12-01T04:00:00Z", day: "2026-12-01" },
       ],
     },
   },
@@ -75,6 +75,13 @@ export const BLOCKS_PAGE = {
         type: "table",
         id: "cells",
         data: "people",
+        filters: [
+          { field: "team", label: "组", as: "segmented" },
+          { field: "name", label: "姓名", as: "select" },
+          { field: "done", label: "只看完成的", as: "toggle" },
+          { field: "day", label: "日期", as: "date_range" },
+          { field: "share", label: "进度", as: "range" },
+        ],
         columns: [
           { field: "name", title: "姓名", as: "avatar" },
           { field: "done", title: "完成", as: "check" },
@@ -96,6 +103,27 @@ export const BLOCKS_PAGE = {
           { id: "urgent", label: "加急", input: "switch" },
         ],
         actions: [{ do: "quote_to_composer", label: "发给 Agent", template: "按「{form.scope}」改：{form.note}（加急：{form.urgent}）" }],
+      },
+      {
+        type: "form",
+        id: "all",
+        title: "每种输入",
+        fields: [
+          { id: "text", label: "单行", input: "text" },
+          { id: "textarea", label: "多行", input: "textarea" },
+          { id: "number", label: "数字", input: "number", min: 0, max: 10 },
+          { id: "slider", label: "滑杆", input: "slider", min: 0, max: 100, step: 5, default: 40 },
+          { id: "switch", label: "开关", input: "switch" },
+          { id: "checkbox", label: "勾选", input: "checkbox" },
+          { id: "radio", label: "单选", input: "radio", options: ["甲", "乙"] },
+          { id: "select", label: "下拉", input: "select", options: [{ value: "a", label: "选项 A" }, { value: "b", label: "选项 B" }] },
+          { id: "multiselect", label: "多选", input: "multiselect", options: ["红", "绿", "蓝"] },
+          { id: "segmented", label: "分段", input: "segmented", options: ["日", "周", "月"] },
+          { id: "date", label: "日期", input: "date" },
+          { id: "time", label: "时间", input: "time" },
+          { id: "color", label: "颜色", input: "color" },
+        ],
+        actions: [{ do: "copy", label: "复制", text: "{form.slider} {form.radio} {form.segmented}" }],
       },
       {
         type: "accordion",
@@ -185,3 +213,15 @@ export const NESTED_PAGE = {
     ],
   },
 };
+
+/**
+ * The blocks page as an Agent might rewrite it: the form first, its `note` turned from text into a
+ * number. Values with the same id and the same kind of input stay; `note` falls back to empty.
+ */
+export const BLOCKS_PAGE_REWRITTEN = (() => {
+  const children = [...(BLOCKS_PAGE.layout.children as Record<string, unknown>[])];
+  const at = children.findIndex((c) => c.type === "form" && c.id === "ask");
+  const [form] = children.splice(at, 1) as [Record<string, unknown>];
+  const fields = (form.fields as Record<string, unknown>[]).map((f) => (f.id === "note" ? { ...f, input: "number", required: false } : f));
+  return { ...BLOCKS_PAGE, layout: { type: "stack", children: [{ ...form, fields }, ...children] } };
+})();

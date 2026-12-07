@@ -70,7 +70,7 @@ export function LivePageHead(props: {
   );
 
   return (
-    <View testID="livepage-head" class="gap-[10px] pb-[14px] border-b border-line-subtle min-w-0">
+    <View testID="livepage-page-head" class="gap-[10px] pb-[14px] border-b border-line-subtle min-w-0">
       <View class="flex-row items-start gap-3 min-w-0">
         <If when={props.page.icon}>
           <View class="w-[36px] h-[36px] rounded-(--radius-card-sm) bg-accent-tint items-center justify-center shrink-0">

@@ -91,6 +91,45 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
   }
   step("native live page chip opens full-screen NSH view over the relay and Back returns cleanly");
 
+  // Quoting from the page on the phone puts the page away so the composer shows, with the line in
+  // it; Back from there walks on inside the app (ADR 0120, addendum 2).
+  const inputOf = async (testID: string) => {
+    const box = testid(page, testID).first();
+    await box.waitFor({ state: "attached", timeout: 15_000 });
+    const tag = await box.evaluate((el) => el.tagName);
+    return tag === "INPUT" || tag === "TEXTAREA" ? box : box.locator("input, textarea").first();
+  };
+  await nativeChip.waitFor({ timeout: 15_000 });
+  await nativeChip.tap();
+  await testid(page, "livepage-view").waitFor({ timeout: 15_000 });
+  const note = await inputOf("livepage-field-ask-note-input");
+  await note.scrollIntoViewIfNeeded();
+  await note.fill("phone-note");
+  const quote = testid(page, "livepage-form-action-ask-0");
+  await quote.scrollIntoViewIfNeeded();
+  await quote.tap();
+  try {
+    await until("quoting put the page away and filled the composer", 15_000, async () => {
+      if ((await testid(page, "preview-sheet").count()) > 0) return false;
+      // The composer draws its text itself (a rich editor): read what it shows, not a field's value.
+      return shownIn(page, "composer-input", "补充：phone-note");
+    });
+  } catch (error) {
+    await page.screenshot({ path: shot("3c-livepage-quote-failed") });
+    const sheet = await testid(page, "preview-sheet").count();
+    const draft = await testid(page, "composer-input").first().innerText().catch(() => "(no composer)");
+    const typed = await note.inputValue().catch(() => "(gone)");
+    throw new Error(`${(error as Error).message}: preview-sheet ${sheet}, composer "${draft}", note "${typed}"`);
+  }
+  await page.screenshot({ path: shot("3c-livepage-quoted") });
+  await back();
+  await until("Back from the conversation walks to the roster, inside the app", 10_000, async () =>
+    page.url().startsWith(origin) && (await testid(page, "conversation").count()) === 0,
+  );
+  await row.click();
+  await testid(page, "conversation").waitFor({ timeout: 10_000 });
+  step("quoting from a live page's form on the phone puts the page away, fills the composer, and Back stays in the app");
+
   // 2. HTML live page chip -> app-owned header + degradation notice (no WebView mounted on phone)
   const htmlChip = testid(page, `livepage-chip-${htmlId}`);
   await htmlChip.waitFor({ timeout: 15_000 });

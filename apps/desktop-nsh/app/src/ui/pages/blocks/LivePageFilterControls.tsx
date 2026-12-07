@@ -93,6 +93,7 @@ export function LivePageFilterControl(props: {
       return (
         <View testID={tid} class={`flex-row items-center gap-2 ${row()}`}>
           <Switch
+            testID={`${tid}-switch`}
             label={props.spec.label}
             size={props.compact ? "md" : "sm"}
             checked={props.selected.includes("__on")}
@@ -144,6 +145,7 @@ export function LivePageFilterControl(props: {
             <NumberInput
               class={`${box} ${fieldWidth()}`}
               inputClass="flex-1 px-2 text-[13px] text-ink"
+              testID={`${tid}-from`}
               value={num(range().from)}
               min={bounds()?.min}
               max={bounds()?.max}
@@ -155,6 +157,7 @@ export function LivePageFilterControl(props: {
             <NumberInput
               class={`${box} ${fieldWidth()}`}
               inputClass="flex-1 px-2 text-[13px] text-ink"
+              testID={`${tid}-to`}
               value={num(range().to)}
               min={bounds()?.min}
               max={bounds()?.max}
