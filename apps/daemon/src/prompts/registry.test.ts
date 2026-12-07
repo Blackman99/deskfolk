@@ -47,8 +47,8 @@ describe("the slots", () => {
         expect(slot.summary[l].length).toBeGreaterThan(0);
       }
       // Only the app's own calls have an answer the code parses, and so a fixed format; the
-      // compaction's answer is the summary itself (ADR 0068).
-      expect(slot.format !== undefined).toBe(slot.group === "call" && slot.id !== "call.compact");
+      // compaction's answer is the summary itself (ADR 0068), a translation's the translation (ADR 0121).
+      expect(slot.format !== undefined).toBe(slot.group === "call" && slot.id !== "call.compact" && slot.id !== "call.translate");
       expect(slot.placeholders.includes("format")).toBe(slot.format !== undefined);
     }
   });

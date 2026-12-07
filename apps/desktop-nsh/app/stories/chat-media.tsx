@@ -1,13 +1,15 @@
 /**
  * The chat's media pieces: the message menu (desktop menu and phone sheet), the text page, a
- * message's file chips and the picture enlargement they open, the file overlay's frame, and the
- * composer's staged files. The runtime client is faked here (a one-pixel picture for every file)
+ * message's file chips and the picture enlargement they open, the file overlay's frame, the
+ * composer's staged files, and the card the menu's 翻译 opens (ADR 0121), on a translator that
+ * answers, holds its answer, or has no model once (and answers after), as the buttons say. The runtime client is faked here (a one-pixel picture for every file)
  * so the enlargement's fetch paths run without a conversation behind them; `remote` makes it
  * answer as a phone's link does, with a smaller copy and an offer of the original.
  */
 import { signal, Text, View } from "nsh";
 import type { Attachment, Message } from "@real-bot/protocol";
-import { rememberBlobOriginalSize } from "../src/m/api.ts";
+import { ApiError, rememberBlobOriginalSize } from "../src/m/api.ts";
+import type { TranslateClient } from "../src/m/chat/translation.svelte.ts";
 import type { MessengerApi } from "../src/m/messenger-api.ts";
 import type { StagedAttachment, StagedWorkspacePath } from "../src/m/session-view.svelte.ts";
 import { Button } from "../src/ui/Button";
@@ -19,6 +21,7 @@ import { MessageContextMenu } from "../src/ui/chat/MessageContextMenu";
 import { MessageFileOverlay } from "../src/ui/chat/MessageFileOverlay";
 import { MessageImageLightbox } from "../src/ui/chat/MessageImageLightbox";
 import { MessageTextSheet } from "../src/ui/chat/MessageTextSheet";
+import { TranslationCard } from "../src/ui/chat/TranslationCard";
 
 const PIXEL = new Uint8Array([
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13,
@@ -92,6 +95,20 @@ export default function ChatMedia() {
   const api = () => clients[mode()];
 
   const menu = signal<{ sheet: boolean; selected: string | null; edit: boolean } | null>(null);
+  const translation = signal<{ words: string; sheet: boolean } | null>(null);
+  /** What the translator does with the next request: answer, hold it, or say there is no model and answer the one after. */
+  const translator = signal<"answer" | "hold" | "no-model-once">("answer");
+  const translateClient: TranslateClient = {
+    translate(body) {
+      note(`translate:${body.text}@${body.session_id}`);
+      if (translator() === "hold") return new Promise(() => {});
+      if (translator() === "no-model-once") {
+        translator.set("answer");
+        return Promise.reject(new ApiError(409, "translate_no_model", "no model"));
+      }
+      return Promise.resolve({ text: "你好，世界。", model: "fast-model", truncated: false });
+    },
+  };
   const text = signal(false);
   const file = signal<Attachment | null>(null);
   const lightbox = signal<{ att: Attachment; origin: ImageOrigin | null; placeholder: string | null } | null>(null);
@@ -149,6 +166,9 @@ export default function ChatMedia() {
         <Button testID="open-menu" onPress={() => menu.set({ sheet: false, selected: null, edit: false })}>消息菜单</Button>
         <Button testID="open-menu-edit" onPress={() => menu.set({ sheet: false, selected: null, edit: true })}>可编辑的消息菜单</Button>
         <Button testID="open-menu-sheet" onPress={() => menu.set({ sheet: true, selected: null, edit: false })}>手机菜单</Button>
+        <Button testID="open-menu-selected" onPress={() => menu.set({ sheet: false, selected: "Hello, world.", edit: false })}>选中文字的菜单</Button>
+        <Button testID="translator-hold" onPress={() => translator.set("hold")}>翻译：不回</Button>
+        <Button testID="translator-no-model-once" onPress={() => translator.set("no-model-once")}>翻译：先说没有模型</Button>
         <Button testID="open-text" onPress={() => text.set(true)}>选择文字</Button>
         <Button testID="open-file" onPress={() => file.set(DOC[0]!)}>打开文件</Button>
         <Button testID="send" onPress={() => sending.set(!sending())}>切换发送中</Button>
@@ -173,7 +193,17 @@ export default function ChatMedia() {
             onReaction={(emoji) => note(`react:${emoji}`)}
             onSelectText={open().sheet ? () => note("select-text") : undefined}
             onEdit={open().edit ? () => note("edit") : undefined}
+            selectedText={open().selected}
+            onTranslate={open().selected ? () => translation.set({ words: open().selected!, sheet: open().sheet }) : undefined}
           />
+        )}
+      </If>
+      <If when={translation()}>
+        {(open: () => { words: string; sheet: boolean }) => (
+          <TranslationCard words={open().words} sessionId="s-1" x={300} y={200} sheet={open().sheet} client={translateClient} onClose={() => {
+            note("translation-closed");
+            translation.set(null);
+          }} />
         )}
       </If>
       <If when={text()}>

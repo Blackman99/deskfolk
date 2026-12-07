@@ -1,6 +1,7 @@
 /**
  * What the stage opens over the conversation: a picture enlarged, a file opened from its chip, the
- * menu of a message, and a message's text on a page of its own (a touch's way to select part of it).
+ * menu of a message, the translation of words selected in one (ADR 0121), and a message's text on a
+ * page of its own (a touch's way to select part of it).
  * Mounted once per stage, after the transcript and the composer.
  *
  * Not ported: the file overlay's preview (`overlays/ArtifactPreview`) is a job of its own, so the
@@ -9,6 +10,7 @@
 import { Text, View } from "nsh";
 import type { Attachment, SessionSummary } from "@real-bot/protocol";
 import { formatMessageTime, isAppLine } from "../../m/chat/chat-view.ts";
+import { translationOffered } from "../../m/chat/translation.svelte.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { MarkdownBody } from "../lazy-views";
@@ -17,6 +19,7 @@ import { MessageContextMenu } from "./MessageContextMenu";
 import { MessageFileOverlay } from "./MessageFileOverlay";
 import { MessageImageLightbox } from "./MessageImageLightbox";
 import { MessageTextSheet } from "./MessageTextSheet";
+import { TranslationCard } from "./TranslationCard";
 import type { StageActions } from "./stage-actions";
 import type { StageContext } from "./stage-context";
 
@@ -69,9 +72,17 @@ export function StageOverlays(props: {
             onCopyId={() => a().copyId(open().message.id)}
             onReaction={(emoji) => void runtime.toggleReaction(open().message.id, emoji)}
             onSelectText={open().touch ? () => a().textSheetId.set(open().message.id) : undefined}
+            onTranslate={open().selectedText && translationOffered(runtime.snapshot.settings) ? () => a().translateSelection(open()) : undefined}
             onEdit={a().editable(open().message) ? () => a().startEdit(open().message) : undefined}
             sheet={open().touch}
           />
+        )}
+      </If>
+      <If when={a().shownTranslation()}>
+        {(shown: () => NonNullable<ReturnType<StageActions["shownTranslation"]>>) => (
+          <Each of={[shown()]} key={(open) => `${open.sessionId} ${open.x} ${open.y} ${open.words}`}>
+            {(open) => <TranslationCard words={open().words} sessionId={open().sessionId} x={open().x} y={open().y} sheet={open().sheet} onClose={() => a().translation.set(null)} />}
+          </Each>
         )}
       </If>
       <If when={a().textSheetMessage()}>

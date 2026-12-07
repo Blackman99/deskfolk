@@ -40,6 +40,7 @@ import * as playbooksText from "./copy/playbooks.ts";
 import * as templatesText from "./copy/templates.ts";
 import * as connectorsText from "./copy/connectors.ts";
 import * as speechText from "./copy/speech.ts";
+import * as translateText from "./copy/translate.ts";
 import * as lessonsText from "./copy/lessons.ts";
 import * as promptsText from "./copy/prompts.ts";
 import * as notificationsText from "./copy/notifications.ts";
@@ -98,6 +99,7 @@ const zh = {
   templates: templatesText.zh,
   connectors: connectorsText.zh,
   speech: speechText.zh,
+  translate: translateText.zh,
   lessons: lessonsText.zh,
   prompts: promptsText.zh,
   notifications: notificationsText.zh,
@@ -151,6 +153,7 @@ const en: CopyShape<typeof zh> = {
   templates: templatesText.en,
   connectors: connectorsText.en,
   speech: speechText.en,
+  translate: translateText.en,
   lessons: lessonsText.en,
   prompts: promptsText.en,
   notifications: notificationsText.en,

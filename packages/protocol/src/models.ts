@@ -182,6 +182,7 @@ export const BUILTIN_MODEL_ROLES = [
   "reflection",
   "retrospective",
   "compaction",
+  "translate",
 ] as const;
 export type BuiltinModelRole = (typeof BUILTIN_MODEL_ROLES)[number];
 

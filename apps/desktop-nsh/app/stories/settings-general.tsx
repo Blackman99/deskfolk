@@ -14,7 +14,7 @@ import { AboutTab } from "../src/ui/settings/AboutTab";
 import { BehaviorTab } from "../src/ui/settings/BehaviorTab";
 import { GeneralTab } from "../src/ui/settings/GeneralTab";
 import { ModelsTab } from "../src/ui/settings/ModelsTab";
-import { createModelsState } from "../src/ui/settings/models-tab";
+import { createModelsState, modelsSectionLabel } from "../src/ui/settings/models-tab";
 import { SettingsNav, type SettingsTab } from "../src/ui/settings/SettingsNav";
 import { SideModelCard } from "../src/ui/settings/SideModelCard";
 
@@ -31,7 +31,7 @@ export default function SettingsGeneral() {
   const independentBusy = signal(false);
   const readOnly = signal(false);
   const t = () => copy();
-  const modelsState = createModelsState((of) => (of === "endpoints" ? t().settings.modelsSectionEndpoints : t().speech.title));
+  const modelsState = createModelsState((of) => modelsSectionLabel(of, t()));
   // The shell starts the checker (`routes/+page.svelte`); a story has no shell page, so it does.
   updateChecker.start();
 

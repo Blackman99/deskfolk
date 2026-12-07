@@ -6,12 +6,27 @@
  * page head and its Back.
  */
 import { signal } from "nsh";
+import type { Settings } from "@real-bot/protocol";
+import { translationOffered } from "../../m/chat/translation.svelte.ts";
+import type { Copy } from "../../m/copy.ts";
 import { narrowWindow } from "../Modal";
 
-export type ModelsSection = "endpoints" | "speech";
+export type ModelsSection = "endpoints" | "speech" | "translate";
 
 /** The sections, in the order the tabs and the phone's list show them. */
-export const MODELS_SECTIONS: readonly ModelsSection[] = ["endpoints", "speech"];
+export const MODELS_SECTIONS: readonly ModelsSection[] = ["endpoints", "speech", "translate"];
+
+/** The sections a Mac offers: translating (ADR 0121) only where it lists that call. */
+export function modelsSections(settings: Pick<Settings, "builtin_models"> | null | undefined): readonly ModelsSection[] {
+  return translationOffered(settings) ? MODELS_SECTIONS : MODELS_SECTIONS.filter((of) => of !== "translate");
+}
+
+/** A section's name, as its tab, the phone's list and the dialog's head say it. */
+export function modelsSectionLabel(of: ModelsSection, t: Copy): string {
+  if (of === "endpoints") return t.settings.modelsSectionEndpoints;
+  if (of === "speech") return t.speech.title;
+  return t.translate.section;
+}
 
 /** The shared phone breakpoint (`PHONE_WIDTH = 680`). */
 export const modelsPhone = () => narrowWindow();

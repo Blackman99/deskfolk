@@ -1,9 +1,10 @@
 /**
  * The built-in calls' models (ADR 0077). Each call the app makes on its own — reading a line, the
- * organizer, the scribe, the picture checks, the composer's suggestions, and the four made as a Bot
- * (its judgement, reflection, retrospective and compaction summary) — runs on the model chosen for
- * it under Settings › Models › Built-in models when there is one, else as it did before: on the
- * default model, or for a Bot's call on the Bot's own. A chosen model is an endpoint's, or a Claude
+ * organizer, the scribe, the picture checks, the composer's suggestions, translating words you
+ * selected (ADR 0121), and the four made as a Bot (its judgement, reflection, retrospective and
+ * compaction summary) — runs on the model chosen for it under Settings › Models › Built-in models
+ * when there is one, else as it did before: on the default model, or for a Bot's call on the Bot's
+ * own. A chosen model is an endpoint's, or a Claude
  * model run through your own Claude Code (ADR 0061), and thinks as much as its call wants: as little
  * as it can where a line waits on it (reading, the composer, a judgement), a little for the scribe
  * and compaction, which run often, and `high` for the organizer, the judges, reflection and the
@@ -52,6 +53,8 @@ const EFFORT: Record<BuiltinModelRole, Effort> = {
   custom_step: "least",
   reflection: "high",
   retrospective: "high",
+  // Someone selected words and is waiting on them.
+  translate: "least",
 };
 
 /** Claude Code's effort for each; the least leaves it to Claude Code, as a reading always has. */

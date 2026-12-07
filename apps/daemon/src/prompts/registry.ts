@@ -37,6 +37,7 @@ import { retrospectiveFormat, retrospectiveTemplate } from "./retrospective";
 import { SCRIBE_FORMAT, SCRIBE_TEMPLATE } from "./scribe";
 import { MCP_INTRO, MEMORY_INTRO, SKILLS_INTRO, systemText } from "./system";
 import type { Localized } from "./tool-schema";
+import { TRANSLATE_TEMPLATE } from "./translate";
 
 /** Where a slot sits in the settings tab: every turn, the Claude Agent preface, tools, the app's own calls. */
 export type PromptGroup = "turn" | "agent" | "tool" | "call";
@@ -98,6 +99,7 @@ const CALL_ROLES: Record<string, BuiltinModelRole> = {
   "call.seams_digest": "judge",
   "call.standard": "judge",
   "call.custom_step": "custom_step",
+  "call.translate": "translate",
 };
 
 const BOTH: readonly Locale[] = ["zh", "en"];
@@ -321,6 +323,20 @@ const CALL_SLOTS: SlotDef[] = [
     (l) => standardJudgeFormat(l),
     { placeholders: ["item", "rules", "format"] },
   ),
+  // Its answer is the translation itself, shown as it comes back: no format to lock (ADR 0121).
+  {
+    id: "call.translate",
+    group: "call",
+    locales: BOTH,
+    title: { zh: "翻译", en: "Translation" },
+    summary: {
+      zh: "右键选中的文字选「翻译」时，模型先读的这一段：译成哪种语言、保留什么、只输出译文。",
+      en: "What the model reads first when you right-click selected words and choose Translate: into which language, what to keep, the translation only.",
+    },
+    placeholders: [],
+    defaultText: (l) => TRANSLATE_TEMPLATE[l],
+    role: CALL_ROLES["call.translate"],
+  },
   call(
     "call.custom_step",
     { zh: "自定义环节", en: "Steps of your own" },

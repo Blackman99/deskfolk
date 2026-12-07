@@ -255,6 +255,8 @@ export type JudgeKind =
   | "compact"
   /** A step of your own that judges with a model (ADR 0105): answer `{pass, reason}`. Unscripted, it cannot judge and lets things through. */
   | "custom_step"
+  /** Translating words you selected (ADR 0121): answer the translation. Unscripted, there is none and the translation fails. */
+  | "translate"
   | "other";
 
 /** What a scripted side-call is told: its kind, the parsed payload, and whose it is when that shows. */
@@ -495,6 +497,7 @@ const KIND_BY_PROMPT: Record<string, JudgeKind> = {
   "call.read_filing": "read_filing",
   "call.compact": "compact",
   "call.custom_step": "custom_step",
+  "call.translate": "translate",
 };
 
 function judgeKindOf(request: JudgeRequest): JudgeKind {

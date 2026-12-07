@@ -26,6 +26,7 @@ import { createBuiltinTargets, recordSideSpend, type BuiltinTarget, type Builtin
 import { createSeamsJudge, createStandardJudge } from "./engine/seams-judge";
 import { createScaleWatch } from "./engine/scale-watch";
 import { createComposer } from "./engine/composer";
+import { createTranslator, type Translator } from "./engine/translate";
 import { HELD_CALL, mayAct } from "./engine/control";
 import { createCore } from "./engine/core";
 import { createDerivedChecks } from "./engine/derived-checks";
@@ -185,6 +186,8 @@ export type TurnEngine = {
   /** One step of your own judged on a sample, carried out and kept nowhere: the Roles panel's try (ADR 0105). */
   tryCustomStep: (step: CustomStep, sample: CustomStepSample) => Promise<CustomStepTry>;
   suggestComposer: (sessionId: string, signal?: AbortSignal, guard?: () => void) => Promise<ComposerSuggestion[]>;
+  /** Translates words you selected in a conversation (ADR 0121), on the model chosen for it. */
+  translate: Translator["translate"];
   /** Times one model and checks it calls tools, recording the speed in its entry (ADR 0067). */
   measureModel: (providerId: string, model: string, signal: AbortSignal) => Promise<ModelSpeed>;
   drain: () => Promise<void>;
@@ -492,6 +495,16 @@ export function createTurnEngine(options: TurnEngineOptions): TurnEngine {
     recordResponseSpend: spend.recordResponseSpend,
     recordClaudeSpend: spend.recordClaudeSpend,
     spendOwner: spend.spendOwner,
+    builtinTarget,
+    claudeJudge: builtinClaude,
+  });
+
+  const translator = createTranslator({
+    store,
+    completions,
+    credentials: routing.credentials,
+    routingTarget: routing.routingTarget,
+    spend,
     builtinTarget,
     claudeJudge: builtinClaude,
   });
@@ -1306,6 +1319,7 @@ export function createTurnEngine(options: TurnEngineOptions): TurnEngine {
       });
     },
     suggestComposer: composer.suggestComposer,
+    translate: translator.translate,
     async close() {
       stopAuthorityWatch();
       store.noteTurnsCutByShutdown();

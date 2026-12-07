@@ -89,6 +89,21 @@ test("the models page opens on the endpoints tab, the caller's slot and notices 
   expect(app.shows("id:speech-service")).toBe(true);
 });
 
+test("the translation tab (ADR 0121) says what it is for and holds the call's model and its prompt", async () => {
+  const { app } = await session();
+  await app.press("id:story-show-models");
+  await app.waitFor("id:models-tab-translate");
+  await app.press("id:models-tab-translate");
+  await app.waitFor("id:call-editor-translate");
+  expect(app.shows("id:models-endpoints")).toBe(false);
+  expect(app.shows("id:speech-settings")).toBe(false);
+  expect(app.texts().some((line) => line.startsWith("在对话里选中文字，右键选「翻译」"))).toBe(true);
+  expect(app.shows("id:routing-detail-translate")).toBe(true);
+  expect(app.shows("id:side-model-picker")).toBe(true);
+  // Its prompt is listed under it, to open in the prompt editor.
+  await app.waitUntil(() => app.texts().includes("右键选中的文字选「翻译」时，模型先读的这一段：译成哪种语言、保留什么、只输出译文。"));
+});
+
 test("a speech service fills in its address and model; the key is saved when you leave it and never shown", async () => {
   const { app, until, restore } = await session();
   try {

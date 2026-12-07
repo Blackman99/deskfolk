@@ -36,6 +36,7 @@ import { projectGitRoutes } from "./local-api/routes/project-git";
 import { projectGithubRoutes } from "./local-api/routes/project-github";
 import { qualityAndPromptRoutes } from "./local-api/routes/quality-and-prompts";
 import { speechRoutes } from "./local-api/routes/speech";
+import { translateRoutes } from "./local-api/routes/translate";
 import { systemRoutes } from "./local-api/routes/system";
 import type { LocalApi, LocalApiOptions, SocketData } from "./local-api/types";
 import { createMcpHost, persistMcpInspect, type McpHost } from "./mcp-host";
@@ -956,7 +957,8 @@ function dispatch(
     ?? notificationRoutes(ctx)
     ?? messageRoutes(ctx)
     ?? configRoutes(ctx)
-    ?? speechRoutes(ctx);
+    ?? speechRoutes(ctx)
+    ?? translateRoutes(ctx);
   if (routed !== null) return routed;
 
   return jsonResponse({ error: { code: "not_found", message: "not found" } }, 404, null);

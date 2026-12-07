@@ -78,6 +78,8 @@ import type {
   ProbeModelsResponse,
   TranscribeRequest,
   TranscribeResponse,
+  TranslateRequest,
+  TranslateResponse,
   PromptDetail,
   PromptRevisionRef,
   PromptSummary,
@@ -260,6 +262,11 @@ export abstract class ApiBase<Row extends PendingRow> {
   }
 
   /** Times one enabled model and checks it calls tools; the speed is recorded on the endpoint (ADR 0067). */
+  /** Words you selected, translated on the model chosen for it (ADR 0121). */
+  async translate(body: TranslateRequest, signal?: AbortSignal): Promise<TranslateResponse> {
+    return this.request<TranslateResponse>("POST", "/v1/translate", body, signal);
+  }
+
   async speedTest(providerId: string, model: string): Promise<ModelSpeed> {
     return this.post<ModelSpeed>(`/v1/providers/${providerId}/speed-test`, { model });
   }

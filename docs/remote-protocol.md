@@ -212,6 +212,7 @@ All routes reject unknown body/query fields and wrong types **before** effects/r
 | sessions `/:id/messages` | POST | required body string, nullable parent_id/ask_id ULIDs, fork bool; optional files `{filename,size,sha256}[]` then type 0x05. With `ask_id` the body is written onto that question as your answer and no message is posted (older clients) |
 | sessions `/:id/members` | POST/DELETE | required bot_id; DELETE if_revision |
 | sessions `/:id/read` | POST | empty |
+| translate | POST | required text string (1..20,000 characters) and session_id ULID: words selected in that conversation, translated on the model chosen for it; no request receipt; returns `{text, model, truncated}` (ADR 0121) |
 | sessions `/:id/{archive,restore}`; bots `/:id/{archive,restore}` | POST | if_revision string |
 | sessions `/:id/clear` | POST | if_revision string; erase_quotes bool (also erase what you said there; without it your quotes outlive the transcript, ADR 0040) |
 | sessions `/:id`, sessions `/:id/messages` | DELETE | if_revision string; erase_quotes bool, as for clear |

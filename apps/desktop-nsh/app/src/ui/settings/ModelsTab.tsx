@@ -1,7 +1,9 @@
 /**
- * Settings › Models in two sections: the endpoints and the speech recognition behind the message
- * box's microphone (ADR 0073; `settings/ModelsTab.svelte`). The models of the calls the app makes on
- * its own, with their prompts, and the model ladder (ADR 0054) are on Settings › Roles (ADR 0082). A
+ * Settings › Models in three sections: the endpoints, the speech recognition behind the message
+ * box's microphone (ADR 0073; `settings/ModelsTab.svelte`), and the model and prompt that translate
+ * words you select in a conversation (ADR 0121; shown only by a Mac that has that call). The models
+ * of the other calls the app makes on its own, with their prompts, and the model ladder (ADR 0054)
+ * are on Settings › Roles (ADR 0082), beside the engine steps that make them. A
  * wide window shows the sections as tabs over one page. A phone lists them with what each is set to
  * and opens one as a page of its own, one level deeper.
  *
@@ -13,8 +15,10 @@
  */
 import { Scroll, Text, View, type JSX, type ScrollRef } from "nsh";
 import { copy, runtime } from "../../runtime";
+import { modelShort } from "../../m/settings/routing-map.ts";
 import { Icon } from "../Icon";
-import { MODELS_SECTIONS, createModelsState, modelsPhone, type ModelsSection, type ModelsState } from "./models-tab";
+import { CallEditor } from "./CallEditor";
+import { createModelsState, modelsPhone, modelsSectionLabel, modelsSections, type ModelsSection, type ModelsState } from "./models-tab";
 import { SettingsSectionList } from "./SettingsSectionList";
 import { SettingsSectionTabs } from "./SettingsSectionTabs";
 import { SpeechCard, speechMissing } from "./SpeechCard";
@@ -24,7 +28,8 @@ export type { ModelsSection };
 export function ModelsTab(props: { endpoints: JSX.Element; notices?: JSX.Element; state?: ModelsState }) {
   const snapshot = () => runtime.snapshot;
   const providers = () => snapshot().providers;
-  const label = (of: ModelsSection) => (of === "endpoints" ? copy().settings.modelsSectionEndpoints : copy().speech.title);
+  const label = (of: ModelsSection) => modelsSectionLabel(of, copy());
+  const sections = () => modelsSections(snapshot().settings);
   const state = props.state ?? createModelsState(label);
   let scroller: ScrollRef | null = null;
 
@@ -35,6 +40,10 @@ export function ModelsTab(props: { endpoints: JSX.Element; notices?: JSX.Element
     const t = copy();
     if (of === "endpoints") {
       return providers().length === 0 ? t.settings.providerEmpty : t.settings.modelsEndpointsSummary(providers().length, defaultProvider()?.name ?? null);
+    }
+    if (of === "translate") {
+      const chosen = snapshot().settings.builtin_models?.translate ?? null;
+      return chosen ? modelShort(chosen) : t.translate.unset;
     }
     const speech = snapshot().settings.speech ?? null;
     if (!speech) return t.speech.unset;
@@ -50,14 +59,14 @@ export function ModelsTab(props: { endpoints: JSX.Element; notices?: JSX.Element
   }
 
   const icon = (of: ModelsSection, size: number, active = false) => (
-    <Icon name={of === "endpoints" ? "plug" : "mic"} size={size >= 18 ? 20 : 16} class={active ? "tint-brand" : "tint-ink-muted"} />
+    <Icon name={of === "endpoints" ? "plug" : of === "speech" ? "mic" : "languages"} size={size >= 18 ? 20 : 16} class={active ? "tint-brand" : "tint-ink-muted"} />
   );
-  const tabs = () => !modelsPhone() && MODELS_SECTIONS.length > 1;
+  const tabs = () => !modelsPhone() && sections().length > 1;
 
   return (
     <View testID="settings-models" class="flex-1 min-h-0 flex-col">
       <If when={tabs()}>
-        <SettingsSectionTabs id="models" sections={MODELS_SECTIONS} active={state.section()} label={label} count={count} icon={icon} ariaLabel={copy().settings.tabModels} onPick={open} />
+        <SettingsSectionTabs id="models" sections={sections()} active={state.section()} label={label} count={count} icon={icon} ariaLabel={copy().settings.tabModels} onPick={open} />
       </If>
 
       <Scroll ref={(node) => (scroller = node)} class="flex-1 min-h-0">
@@ -66,25 +75,29 @@ export function ModelsTab(props: { endpoints: JSX.Element; notices?: JSX.Element
           <If
             when={state.listing()}
             else={
-              <View testID="models-panel" accessibilityLabel={label(state.section())} class={`flex-col min-w-0 ${modelsPhone() && MODELS_SECTIONS.length > 1 ? "gap-4" : "gap-[14px]"}`}>
-                <If
-                  when={state.section() === "endpoints"}
-                  else={
-                    <>
-                      <Text testID="models-intro" class={`leading-[1.6] text-ink-muted ${modelsPhone() ? "text-[14px]" : "text-[13px]"}`}>
-                        {copy().speech.hint}
-                      </Text>
-                      <SpeechCard speech={snapshot().settings.speech ?? null} providers={providers()} patch={(patch) => runtime.patchSpeech(patch)} />
-                    </>
-                  }
-                >
-                  {props.endpoints}
+              <View testID="models-panel" accessibilityLabel={label(state.section())} class={`flex-col min-w-0 ${modelsPhone() && sections().length > 1 ? "gap-4" : "gap-[14px]"}`}>
+                <If when={state.section() === "endpoints"}>{props.endpoints}</If>
+                <If when={state.section() === "speech"}>
+                  <>
+                    <Text testID="models-intro" class={`leading-[1.6] text-ink-muted ${modelsPhone() ? "text-[14px]" : "text-[13px]"}`}>
+                      {copy().speech.hint}
+                    </Text>
+                    <SpeechCard speech={snapshot().settings.speech ?? null} providers={providers()} patch={(patch) => runtime.patchSpeech(patch)} />
+                  </>
+                </If>
+                <If when={state.section() === "translate"}>
+                  <>
+                    <Text testID="models-intro" class={`leading-[1.6] text-ink-muted ${modelsPhone() ? "text-[14px]" : "text-[13px]"}`}>
+                      {copy().translate.intro}
+                    </Text>
+                    <CallEditor role="translate" />
+                  </>
                 </If>
               </View>
             }
           >
             <SettingsSectionList
-              sections={MODELS_SECTIONS}
+              sections={sections()}
               label={label}
               summary={summary}
               icon={(of, size) => icon(of, size)}

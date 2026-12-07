@@ -21,6 +21,7 @@ export const zh = {
     reflection: { name: "反思", hint: "你推翻了一次放行后，负责审查的 Bot 想想下回该多查什么。" },
     retrospective: { name: "完工复盘", hint: "一件事交付后，Bot 回看全程，提出要记住的经验和技能的改动。" },
     compaction: { name: "压缩上下文", hint: "一轮快写满模型的上下文时，把前面的步骤写成摘要接着做。" },
+    translate: { name: "翻译", hint: "在对话里选中文字、右键选「翻译」时用它。你在等译文，选个快的；没选就跟默认模型。" },
   } satisfies Record<BuiltinModelRole, RoleCopy>,
 };
 
@@ -42,5 +43,6 @@ export const en: CopyShape<typeof zh> = {
     reflection: { name: "Reflection", hint: "After you overturn an approval, the reviewing Bot works out what to check next time." },
     retrospective: { name: "Retrospective", hint: "After a job is delivered, the Bot looks back over it and proposes what to remember and how to change its skills." },
     compaction: { name: "Context compaction", hint: "When a turn nears the model's context window, the steps so far are summed up so it can go on." },
+    translate: { name: "Translation", hint: "Translates words you select in a conversation and right-click. You are waiting on it, so pick a fast one; unchosen, it follows the default model." },
   },
 };

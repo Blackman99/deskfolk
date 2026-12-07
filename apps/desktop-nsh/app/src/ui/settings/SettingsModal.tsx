@@ -57,7 +57,7 @@ import { InterfaceTab, type InterfaceTabController } from "./InterfaceTab";
 import { LessonsSettings } from "./LessonsSettings";
 import { McpSettings } from "./McpSettings";
 import { ModelsTab } from "./ModelsTab";
-import { createModelsState } from "./models-tab";
+import { createModelsState, modelsSectionLabel } from "./models-tab";
 import { NotificationSettings } from "./NotificationSettings";
 import { ProviderEditorFlyout } from "./ProviderEditorFlyout";
 import { ProvidersTab } from "./ProvidersTab";
@@ -162,7 +162,7 @@ export function SettingsModal(props: {
   const agentsHandle = signal<AgentsTabController | null>(null);
   const promptsHandle = signal<PromptsSettingsApi | null>(null);
   let mcpBack: () => boolean = () => false;
-  const modelsState = createModelsState((of) => (of === "endpoints" ? t().settings.modelsSectionEndpoints : t().speech.title));
+  const modelsState = createModelsState((of) => modelsSectionLabel(of, t()));
 
   // Lessons the app learned (ADR 0050, engine level 8): the tab is there once there is one.
   const lessons = signal<Lesson[]>([]);

@@ -1,7 +1,7 @@
 /**
  * The menu of a right click (a long press on a phone) on a message (`MessageContextMenu.svelte`):
- * five quick reactions, then reply, edit, copy, select text, open the associated files, the job's
- * flow, the first few associated files, and copy the message id.
+ * five quick reactions, then reply, edit, copy, translate what is selected (ADR 0121), select text,
+ * open the associated files, the job's flow, the first few associated files, and copy the message id.
  *
  * On a desktop a small menu at the pointer (`x`, `y` in the window), kept inside the window by
  * `Overlay`, closed by a press outside or Escape. Opened by a touch (`sheet`) it is a sheet across
@@ -44,6 +44,8 @@ export function MessageContextMenu(props: {
   onEdit?: () => void;
   /** Present when the menu came from a touch: copying part of the message needs the text on a page of its own. */
   onSelectText?: () => void;
+  /** Present when words are selected in the line and the Mac translates (ADR 0121): opens their translation. */
+  onTranslate?: () => void;
   /** Opened by a touch: drawn as a sheet across the bottom instead of a small menu at the finger. */
   sheet?: boolean;
 }) {
@@ -70,6 +72,7 @@ export function MessageContextMenu(props: {
         props.onCopy(text);
       },
     },
+    { id: "translate", icon: "languages", label: () => t().translate.action, enabled: () => true, show: () => Boolean(props.onTranslate), run: () => props.onTranslate?.() },
     { id: "select-text", icon: "text-cursor", label: () => t().chat.selectText, enabled: () => true, show: () => Boolean(props.onSelectText) && data().canCopy, run: () => props.onSelectText?.() },
     {
       id: "file-tree",

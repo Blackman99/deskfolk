@@ -21,6 +21,7 @@ import { cleanup, Clipboard, computed, effect, List, Overlay, platform, signal, 
 import type { Attachment, Message, SessionSummary } from "@real-bot/protocol";
 import { formatMessageTime } from "../../m/chat/chat-view.ts";
 import { focusMode } from "../../m/chat/focus-mode.svelte.ts";
+import { translationOffered } from "../../m/chat/translation.svelte.ts";
 import { INDEX_MIN_MARKS, messageIndexMarks, type IndexMark } from "../../m/chat/message-index.ts";
 import { ReadMark } from "../../m/chat/read-mark.ts";
 import { showToast } from "../../m/toast.svelte.ts";
@@ -39,6 +40,8 @@ import { TranscriptClip } from "./message-pill";
 import { MessageImageLightbox, type ImageOrigin } from "./MessageImageLightbox";
 import { MessageIndex } from "./MessageIndex";
 import { MessageTextSheet } from "./MessageTextSheet";
+import { TranslationCard } from "./TranslationCard";
+import type { OpenTranslation } from "./stage-actions";
 import { ProjectSubagentDialog } from "./ProjectSubagentDialog";
 import { EarlierLine, ProjectAskGroup, ProjectLine, ProjectTasksEnd, type ProjectRow } from "./project-chat-lines";
 import { ProjectComposer, type ProjectComposerHandle } from "./project-chat-composer";
@@ -89,6 +92,8 @@ export function ProjectChat(props: {
   const copiedId = signal<string | null>(null);
   const lineMenu = signal<{ message: Message; at: Point; selected: string; touch: boolean } | null>(null);
   const textSheetId = signal<string | null>(null);
+  /** Words the line menu's 翻译 is translating (ADR 0121), in a card where the menu was. */
+  const translation = signal<OpenTranslation | null>(null);
   /** Most recent text selected inside the transcript's single selection container (used by Copy in `project-line-menu`). */
   let selectedText = "";
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -122,6 +127,7 @@ export function ProjectChat(props: {
     untracked(() => {
       lineMenu.set(null);
       textSheetId.set(null);
+      translation.set(null);
     });
   });
   const lineSender = (message: Message) => {
@@ -360,11 +366,17 @@ export function ProjectChat(props: {
           const copyText = () => open().selected || open().message.body;
           const canSelectText = () => Boolean(open().message.body.trim());
           const canEdit = () => state.editable(open().message);
+          const canTranslate = () => Boolean(open().selected) && translationOffered(runtime.snapshot.settings);
+          const translate = () => {
+            translation.set({ words: open().selected, sessionId: open().message.session_id, x: open().at.x, y: open().at.y, sheet: sheet() });
+            close();
+          };
           const roving = rovingMenu({
             open: () => !sheet(),
             keys: () => [
               ...(canEdit() ? ["edit"] : []),
               ...(copyText().trim() ? ["copy"] : []),
+              ...(canTranslate() ? ["translate"] : []),
               "copy-id",
             ],
             onTab: close,
@@ -411,6 +423,21 @@ export function ProjectChat(props: {
                       <Icon name="copy" size={16} class="tint-ink opacity-75 group-hover:tint-brand group-hover:opacity-100 group-focus:tint-brand group-focus:opacity-100" />
                       <Text class="text-[13px] font-medium text-ink group-hover:text-brand group-focus:text-brand">{t().chat.copyMessage}</Text>
                     </View>
+                    <If when={canTranslate()}>
+                      <View
+                        role="menuitem"
+                        testID="project-menu-translate"
+                        ref={roving.ref("translate")}
+                        accessibilityLabel={t().translate.action}
+                        onFocus={() => roving.focused("translate")}
+                        onBlur={() => roving.blurred("translate")}
+                        onPress={translate}
+                        class={`cursor-pointer select-none ${MENU_ITEM} group`}
+                      >
+                        <Icon name="languages" size={16} class="tint-ink opacity-75 group-hover:tint-brand group-hover:opacity-100 group-focus:tint-brand group-focus:opacity-100" />
+                        <Text class="text-[13px] font-medium text-ink group-hover:text-brand group-focus:text-brand">{t().translate.action}</Text>
+                      </View>
+                    </If>
                     <View
                       role="menuitem"
                       testID="project-menu-copy-id"
@@ -457,6 +484,9 @@ export function ProjectChat(props: {
                       close();
                     }}
                   />
+                  <If when={canTranslate()}>
+                    <SheetItem role="menuitem" testID="project-menu-translate" icon="languages" label={t().translate.action} onPress={translate} />
+                  </If>
                   <If when={canSelectText()}>
                     <SheetItem
                       role="menuitem"
@@ -485,6 +515,13 @@ export function ProjectChat(props: {
             </If>
           );
         }}
+      </If>
+      <If when={translation()}>
+        {(shown: () => OpenTranslation) => (
+          <Each of={[shown()]} key={(open) => `${open.sessionId} ${open.x} ${open.y} ${open.words}`}>
+            {(open) => <TranslationCard words={open().words} sessionId={open().sessionId} x={open().x} y={open().y} sheet={open().sheet} onClose={() => translation.set(null)} />}
+          </Each>
+        )}
       </If>
       <If when={textSheetMessage()}>
         {(shown: () => Message) => (

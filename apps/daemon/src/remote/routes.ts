@@ -1,4 +1,4 @@
-import { CONSULT_MEMBERS_MAX, ANNOTATION_REMOTE_CROP_BASE64_MAX, BOT_RUNNERS, BUILTIN_MODEL_ROLES, BUILTIN_PLAYBOOK_IDS, PLAYBOOK_DIFF_MAX, CLAUDE_EFFORTS, CLIENT_ONLY_CONTROL_OFFERS, CONTROL_NOTE_MAX, CONTROL_OFFERS, FILE_DROP_SESSION_ID, GIT_DIFF_BASES, GITHUB_LIST_FILTERS, PERMISSION_MODES, PROJECT_AGENTS, SPEECH_AUDIO_BASE64_MAX, SPEECH_FORMATS, SPEECH_PRESET_IDS } from "@real-bot/protocol";
+import { CONSULT_MEMBERS_MAX, ANNOTATION_REMOTE_CROP_BASE64_MAX, BOT_RUNNERS, BUILTIN_MODEL_ROLES, BUILTIN_PLAYBOOK_IDS, PLAYBOOK_DIFF_MAX, CLAUDE_EFFORTS, CLIENT_ONLY_CONTROL_OFFERS, CONTROL_NOTE_MAX, CONTROL_OFFERS, FILE_DROP_SESSION_ID, GIT_DIFF_BASES, GITHUB_LIST_FILTERS, PERMISSION_MODES, PROJECT_AGENTS, SPEECH_AUDIO_BASE64_MAX, SPEECH_FORMATS, SPEECH_PRESET_IDS, TRANSLATE_TEXT_MAX } from "@real-bot/protocol";
 import type { RemoteRequest } from "@real-bot/remote";
 import { HttpError } from "../errors";
 import { isUlid } from "../ids";
@@ -332,6 +332,8 @@ add("PATCH", "settings", { endpoint_base_url: string, endpoint_api_key: string, 
 add("PATCH", "speech", { enabled: bool, preset: one(...SPEECH_PRESET_IDS), format: one(...SPEECH_FORMATS), base_url: string, model: string,
   language: nullable(string), key_provider_id: nullable(id), api_key: string, if_revision: v => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 }, [], true);
 add("POST", "speech/transcribe", { audio: v => typeof v === "string" && v.length > 0 && v.length <= SPEECH_AUDIO_BASE64_MAX, mime: string }, ["audio", "mime"]);
+// Translating words you selected (ADR 0121): the words, and the conversation the spend is billed to.
+add("POST", "translate", { text: v => typeof v === "string" && v.length > 0 && v.length <= TRANSLATE_TEXT_MAX, session_id: id }, ["text", "session_id"]);
 for (const [name, fields] of Object.entries({ bots: bot, providers: provider, "mcp-servers": mcp, skills: skill, routines: routine,
   memories: { subject: string, body: string, enabled: bool }, sessions: { name: string } } as Record<string, Fields>)) add("PATCH", `${name}/:id`, { ...fields, ...revision }, [], true);
 add("DELETE", "sessions/:id", { ...revision, erase_quotes: bool });

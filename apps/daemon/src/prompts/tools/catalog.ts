@@ -216,6 +216,7 @@ export const UPDATE_MODEL_SETTINGS: ToolDef = {
         ["reflection", "反思", "reflections"],
         ["retrospective", "完工复盘", "retrospectives"],
         ["compaction", "压缩上下文", "compaction"],
+        ["translate", "翻译", "translating selected words"],
       ] as const).map(([role, zh, en]): [string, ToolProp] => [role, {
         type: ["object", "null"],
         properties: {

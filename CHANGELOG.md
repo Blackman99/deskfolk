@@ -6,6 +6,11 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Translate selected words from the right-click menu
+
+- Select words in a Bot conversation or a project session and the right-click menu offers Translate: a card opens where the menu was with the translation and the model that made it, ready to copy; with no model to use, or no translation back, it says why and can try again. In the English interface words go into English, or into Chinese when they are English already. Nothing is added to the conversation.
+- Choose the model in Settings › Models › Translation: an endpoint's, a Claude model or another local agent's; unchosen, it follows the default model. Which language and how is the prompt in the same place, and you can change it. Its spend is a line of its own, Translation, on that conversation (ADR 0121).
+
 ### A busy window keeps up, in the background too
 
 - Each update from the Mac was applied on its own as it arrived. With several Bots writing at once and the window in the background (where macOS slows apps down), updates could come faster than the window applied them: it stopped redrawing and its memory grew past a gigabyte. Updates that arrive together are now applied together, so a busy window keeps drawing and its memory stays flat.

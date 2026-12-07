@@ -129,7 +129,8 @@ export type SequencedEvent = {
  * receipt; a repeat is harmless instead, since a path already gone is reported as trashed. A speed
  * test (ADR 0067) streams for up to minutes before it records anything, and a repeat only measures
  * again. A transcription (ADR 0073) waits on the speech endpoint and stores nothing; a repeat only
- * transcribes again. Your Claude Code's routes (ADR 0061) answer with what `claude` says after it
+ * transcribes again. Translating words you selected (ADR 0121) waits on a model and stores nothing
+ * but its spend; a repeat only translates again. Your Claude Code's routes (ADR 0061) answer with what `claude` says after it
  * is looked up again, which takes seconds; setting its path or its account list sets the whole
  * value, so a repeat sets the same thing again. A step of your own tried on a sample (ADR 0105) may
  * run a command or a model for a while and stores nothing; a repeat only tries it again. What a
@@ -144,6 +145,7 @@ export function isNonReceiptPath(path: string): boolean {
   return withoutQuery === "/v1/models/probe"
     || /^\/v1\/providers\/[^/]+\/speed-test$/.test(withoutQuery)
     || withoutQuery === "/v1/speech/transcribe"
+    || withoutQuery === "/v1/translate"
     || /^\/v1\/playbooks\/[^/]+\/custom-steps\/try$/.test(withoutQuery)
     || withoutQuery === "/v1/interface/window"
     || withoutQuery === "/v1/workspace/trash"

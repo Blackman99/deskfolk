@@ -23,6 +23,8 @@ type OpenArtifact = (relpath: string, att?: Attachment, messageId?: string, forc
 export type OpenImage = { sessionId: string | null; attachment: Attachment | null; relpath: string | null; origin: ImageOrigin | null; placeholder: string | null };
 export type OpenFile = { sessionId: string | null; attachment: Attachment | null; relpath: string; messageId: string };
 export type MessageMenu = { message: Message; x: number; y: number; selectedText: string | null; touch: boolean };
+/** Words a menu's 翻译 is translating (ADR 0121), in the conversation they were selected in; the card opens where the menu was. */
+export type OpenTranslation = { words: string; sessionId: string; x: number; y: number; sheet: boolean };
 
 export function createStageActions(
   ctx: StageContext,
@@ -50,8 +52,10 @@ export function createStageActions(
   const textSheetId = signal<string | null>(null);
   const inlineImage = signal<OpenImage | null>(null);
   const inlineFile = signal<OpenFile | null>(null);
+  const translation = signal<OpenTranslation | null>(null);
   const shownImage = computed(() => (inlineImage() && inlineImage()!.sessionId === (selected()?.id ?? null) ? inlineImage() : null));
   const shownFile = computed(() => (inlineFile() && inlineFile()!.sessionId === (selected()?.id ?? null) ? inlineFile() : null));
+  const shownTranslation = computed(() => (translation() && translation()!.sessionId === (selected()?.id ?? null) ? translation() : null));
   const selectedMessageId = () => menu()?.message.id ?? null;
   const textSheetMessage = computed(() => {
     const id = textSheetId();
@@ -329,6 +333,12 @@ export function createStageActions(
     menu.set({ message, x: at.x, y: at.y, selectedText: text || null, touch });
   }
 
+  /** The menu's 翻译: what was selected in the line, translated in a card where the menu was (ADR 0121). */
+  function translateSelection(open: MessageMenu): void {
+    if (!open.selectedText) return;
+    translation.set({ words: open.selectedText, sessionId: open.message.session_id, x: open.x, y: open.y, sheet: open.touch });
+  }
+
   function openFileTree(targetPath: string | null, message: Message): void {
     const path = targetPath ?? extractAssociatedFiles(message)[0];
     if (path) deps.onOpenArtifact(path, undefined, message.id, true);
@@ -393,6 +403,9 @@ export function createStageActions(
     toggleVersions,
     copyMessageBody,
     openMenu,
+    translation,
+    shownTranslation,
+    translateSelection,
     openFileTree,
     copyId,
     showMessageTrace,

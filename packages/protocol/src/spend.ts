@@ -17,10 +17,11 @@ export type SpendKind =
  * condensing a long turn's earlier work into a summary (`compact`, ADR 0068) bills as the `turn` it
  * belongs to, and so does a project session's run (`project`, ADR 0095), with the run's id where a
  * turn's would be and no Bot; a step of your own that reads your words with a model (`step`, ADR 0105)
- * bills as `organize`. The kind stays the nearest old value, so an older build still reads
- * the row; every other row has no purpose.
+ * bills as `organize`; translating words you selected (`translate`, ADR 0121) bills as `composer_suggest`,
+ * the other call you start yourself and wait on. The kind stays the nearest old value, so an older
+ * build still reads the row; every other row has no purpose.
  */
-export type SpendPurpose = "scribe" | "vision" | "reflect" | "reader" | "retrospect" | "compact" | "project" | "step";
+export type SpendPurpose = "scribe" | "vision" | "reflect" | "reader" | "retrospect" | "compact" | "project" | "step" | "translate";
 
 export const SPEND_PURPOSE_KIND: Record<SpendPurpose, SpendKind> = {
   scribe: "organize",
@@ -31,6 +32,7 @@ export const SPEND_PURPOSE_KIND: Record<SpendPurpose, SpendKind> = {
   compact: "turn",
   project: "turn",
   step: "organize",
+  translate: "composer_suggest",
 };
 
 /** One line of the view's breakdown: a kind, or a purpose split out of the kind it bills as. */
@@ -64,6 +66,7 @@ export const SPEND_CATEGORY_OF: Record<SpendLine, SpendCategory> = {
   compact: "turn",
   project: "turn",
   step: "other",
+  translate: "other",
 };
 
 /**
