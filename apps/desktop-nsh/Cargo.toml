@@ -35,7 +35,6 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std"] }
-objc2-core-text = { version = "0.3.2", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"

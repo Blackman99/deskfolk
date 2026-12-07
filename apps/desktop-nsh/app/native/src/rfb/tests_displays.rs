@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::displays::{Want, parse_layout};
-use super::protocol::{auto_update, encodings, set_display, update_request};
+use super::protocol::{QUALITY_LEVEL, auto_update, encodings_with_quality, set_display, update_request};
 use super::session::Session;
 use super::tests::server_init;
 
@@ -97,12 +97,12 @@ fn only_a_mac_is_asked_for_its_displays() {
     hello.extend([1, 1, 0, 0, 0, 0]);
     hello.extend(server_init(8, 8, "Mac"));
     s.feed(&hello);
-    let asked = encodings(true);
+    let asked = encodings_with_quality(true, QUALITY_LEVEL);
     assert!(s.out.windows(asked.len()).any(|w| w == asked.as_slice()));
     assert_eq!(&asked[2..4], &13u16.to_be_bytes());
     assert!(asked.ends_with(&[0, 0, 0x04, 0x4d, 0, 0, 0x04, 0x51]));
     // Anything else (a Windows or Linux VNC server) gets the list it always got.
-    let plain = encodings(false);
+    let plain = encodings_with_quality(false, QUALITY_LEVEL);
     assert_eq!(&plain[2..4], &11u16.to_be_bytes());
 }
 

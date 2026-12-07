@@ -42,10 +42,6 @@ pub fn pixel_format() -> Vec<u8> {
 
 /// Only the encodings this client decodes, in noVNC's preference order; to a Mac (`apple`), also
 /// the two that make it report its displays.
-pub fn encodings(apple: bool) -> Vec<u8> {
-    encodings_with_quality(apple, QUALITY_LEVEL)
-}
-
 pub fn encodings_with_quality(apple: bool, quality: i32) -> Vec<u8> {
     let q = quality.clamp(0, 9);
     let mut encs = vec![
