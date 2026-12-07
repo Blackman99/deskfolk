@@ -257,25 +257,110 @@ test("the footer's workspace, file drop and the focus switch act", async () => {
   await app.press("id:focus-toggle");
 });
 
-test("live strip mirrors working sessions without moving them, and top-level sections fold and unfold", async () => {
+test("live strip mirrors working sessions without moving them, collapses cleanly, and top-level sections fold and unfold", async () => {
   const app = await open();
   try {
     expect(app.shows("id:live-strip")).toBe(false);
     await app.press("id:toggle-work");
     await app.waitFor(`id:live-${seeded.group}`);
     expect(app.shows(`id:live-${seeded.group} >> text:周报小组`)).toBe(true);
+    expect(app.shows("id:live-strip-count")).toBe(true);
+    // Collapsing the live strip hides its rows while keeping the header & count, and persists.
+    await app.press("id:live-strip-toggle");
+    await app.waitFor(`id:live-${seeded.group}`, { state: "gone" });
+    expect(app.shows("id:live-strip")).toBe(true);
+    expect(app.shows("id:live-strip-count")).toBe(true);
+    expect(app.storage()["real-bot-sidebar-folded-sections"]).toContain("live");
+    await app.press("id:live-strip-toggle");
+    await app.waitFor(`id:live-${seeded.group}`);
     await app.press(`id:live-${seeded.group}`);
     await app.waitUntil(() => stateText(app).includes(`selected:${seeded.group}`));
-    // Folding Bots hides its rows and shows the live indicator on the heading.
+    // Folding Bots hides its rows, shows the live indicator on the heading, and disables the section resizer.
     await app.press("id:section-toggle:bots");
     await app.waitFor(`id:session-${seeded.group}`, { state: "gone" });
     expect(app.shows("id:section-live:bots")).toBe(true);
+    expect(app.shows("id:sidebar-sections-resizer")).toBe(false);
     await app.press("id:section-toggle:bots");
     await app.waitFor(`id:session-${seeded.group}`);
+    await app.waitFor("id:sidebar-sections-resizer");
     await app.press("id:toggle-work");
     await app.waitFor("id:live-strip", { state: "gone" });
   } finally {
     if (app.shows("id:live-strip")) await app.press("id:toggle-work").catch(() => {});
+  }
+});
+
+test("Bots and Projects sections drag-resize their ratio, persist it, and scroll independently within their own panes", async () => {
+  const SPLIT_KEY = "real-bot-sidebar-section-split";
+  const app = await open({ height: 640 });
+  try {
+    await app.waitFor("id:sidebar-sections-resizer");
+
+    // Drag down -> Bots pane grows and ratio persists > 0.55.
+    await app.drag("id:sidebar-sections-resizer", { y: 100 });
+    const grownRatio = Number(app.storage()[SPLIT_KEY]);
+    expect(grownRatio).toBeGreaterThan(0.55);
+
+    // Drag up -> Bots pane shrinks and ratio persists < 0.45.
+    await app.drag("id:sidebar-sections-resizer", { y: -200 });
+    const shrunkRatio = Number(app.storage()[SPLIT_KEY]);
+    expect(shrunkRatio).toBeLessThan(0.45);
+
+    // Extreme drag down clamps within the upper bound (never starves Projects).
+    await app.drag("id:sidebar-sections-resizer", { y: 800 });
+    const maxRatio = Number(app.storage()[SPLIT_KEY]);
+    expect(maxRatio).toBeGreaterThan(0.75);
+    expect(maxRatio).toBeLessThanOrEqual(0.88);
+    expect(app.shows("id:ghead:projects")).toBe(true);
+
+    // Extreme drag up clamps within the lower bound (never starves Bots).
+    await app.drag("id:sidebar-sections-resizer", { y: -800 });
+    const minRatio = Number(app.storage()[SPLIT_KEY]);
+    expect(minRatio).toBeGreaterThanOrEqual(0.12);
+    expect(minRatio).toBeLessThan(0.3);
+    expect(app.shows("id:ghead:bots")).toBe(true);
+
+    // Folding Projects hides the resizer and lets Bots expand; unfolding restores it.
+    await app.press("id:section-toggle:projects");
+    await app.waitFor("id:sidebar-sections-resizer", { state: "gone" });
+    await app.press("id:section-toggle:projects");
+    await app.waitFor("id:sidebar-sections-resizer");
+
+    // Reopening restores the persisted ratio (a small drag starts from 0.30, not 0.50).
+    const reopened = await open({ height: 640, storage: { [SPLIT_KEY]: "0.3000" } });
+    try {
+      await reopened.waitFor("id:sidebar-sections-resizer");
+      await reopened.drag("id:sidebar-sections-resizer", { y: 20 });
+      const shifted = Number(reopened.storage()[SPLIT_KEY]);
+      expect(shifted).toBeGreaterThan(0.31);
+      expect(shifted).toBeLessThan(0.42);
+
+      // Overflowing Bots scrolls within bots-session-list without moving Projects;
+      // shrinking Projects and overflowing it scrolls within projects-session-list without moving Bots.
+      const projectIds: string[] = [];
+      for (let i = 0; i < 6; i++) projectIds.push(await makeProject(reopened));
+      for (let i = 0; i < 8; i++) {
+        const before = logText(reopened);
+        await reopened.press("id:make-group");
+        await reopened.waitUntil(() => logText(reopened) !== before && /made:\w+/.test(logText(reopened)));
+      }
+      await reopened.scroll("id:bots-session-list", 240);
+      await reopened.wait(100);
+      expect(reopened.shows("id:ghead:bots")).toBe(true);
+      expect(reopened.shows("id:ghead:projects")).toBe(true);
+      expect(reopened.shows(`id:session-${projectIds[projectIds.length - 1]}`)).toBe(true);
+
+      // Drag the splitter down so Projects has a compact height and overflows its own pane.
+      await reopened.drag("id:sidebar-sections-resizer", { y: 200 });
+      await reopened.scroll("id:projects-session-list", 80);
+      await reopened.wait(100);
+      expect(reopened.shows("id:ghead:bots")).toBe(true);
+      expect(reopened.shows("id:ghead:projects")).toBe(true);
+    } finally {
+      await cleanup(reopened);
+    }
+  } finally {
+    await cleanup(app);
   }
 });
 

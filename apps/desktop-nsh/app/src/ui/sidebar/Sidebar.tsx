@@ -29,7 +29,8 @@ import { dirSession, groupProjectSessions, isLiveRun, liveRunSessionIds, type Pr
 import { plainPreview } from "../../m/sidebar/preview-text";
 import { classifySession, groupSessions, isFileDropSession, isSessionArchived, youBotPeer } from "../../m/sidebar/session-groups";
 import { agentRunStatus, botWorkStatus, isWorkingStatus, sidebarStatus } from "../../m/sidebar/session-status";
-import { loadFoldedDirs, loadFoldedSections, saveFoldedDirs, saveFoldedSections, type SidebarSectionKey } from "../../m/sidebar/sidebar-fold-state";
+import { loadFoldedDirs, loadFoldedSections, saveFoldedDirs, saveFoldedSections, type SidebarFoldableSection } from "../../m/sidebar/sidebar-fold-state";
+import { clampSidebarSplitRatio, loadSidebarSplitRatio, ratioFromBotsPaneHeight, resolveBotsPaneHeight, saveSidebarSplitRatio } from "../../m/sidebar/sidebar-split";
 import { applyKeyOrder } from "../../m/sidebar/sidebar-order";
 import { sidebarOrder } from "../../m/sidebar/sidebar-order.svelte";
 import { sessionTitle } from "../../m/sidebar/session-title";
@@ -52,14 +53,15 @@ import { collectLiveItems } from "./live-strip-model";
 import { MobileArchivedHead } from "./MobileArchivedHead";
 import { PinnedRoster } from "./PinnedRoster";
 import { ProjectAddMenu } from "./ProjectAddMenu";
-import type { MenuAt } from "./SessionRow";
+import { SessionRow, type MenuAt } from "./SessionRow";
 import { SidebarFoot } from "./SidebarFoot";
+import { SidebarSectionSplit } from "./SidebarSectionSplit";
 import { ToolsMenu, type TerminalToReattach } from "./ToolsMenu";
 import { ToolsToggle } from "./ToolsToggle";
 import { WorkingFilter } from "./WorkingFilter";
-import { SidebarList, type SidebarListEnv } from "./sidebar-list";
+import { SidebarList, SidebarSectionHeading, type SidebarListEnv } from "./sidebar-list";
 import { useSidebarGitSync } from "./sidebar-git-sync";
-import { createListRowKeeper, listRows } from "./sidebar-list-model";
+import { botSectionRows, createListRowKeeper, listRows, projectSectionRows } from "./sidebar-list-model";
 import { previewIndex, previewOf as lineOf, statusMessages } from "./sidebar-previews";
 import type { SessionDragHandler } from "./session-drag";
 import { SIDE_MUTED_LIGHT_TINT, SIDE_MUTED_TEXT, SIDE_MUTED_TINT } from "../glass";
@@ -208,13 +210,16 @@ export function Sidebar(props: {
     foldedDirs.set(next);
     saveFoldedDirs(next);
   };
-  const foldedSections = signal<Partial<Record<SidebarSectionKey, boolean>>>(loadFoldedSections());
-  const sectionOpen = (section: SidebarSectionKey) => !foldedSections()[section];
-  const toggleSection = (section: SidebarSectionKey) => {
+  const foldedSections = signal<Partial<Record<SidebarFoldableSection, boolean>>>(loadFoldedSections());
+  const sectionOpen = (section: SidebarFoldableSection) => !foldedSections()[section];
+  const toggleSection = (section: SidebarFoldableSection) => {
     const next = { ...foldedSections(), [section]: sectionOpen(section) };
     foldedSections.set(next);
     saveFoldedSections(next);
   };
+  const splitHeight = signal(0);
+  const splitRatio = signal(loadSidebarSplitRatio());
+  let splitDragOriginHeight = 0;
 
   /** The 「Bot」 section's +: a new Bot or a new group. */
   const botMenuOpen = signal(false);
@@ -362,32 +367,79 @@ export function Sidebar(props: {
     });
   const projectsLive = () => projectGroups().some((g) => g.sessions.some((s) => isLiveRun(snapshot().agentRuns[s.id])));
 
+  const filtered = () => workingIds() !== null;
+  const showBotsSection = () => showBots() && (!filtered() || botRows().length > 0);
+  const showProjectsSection = () => showProjects() && (!filtered() || projectGroups().length > 0);
+  const splitMode = () => !phone() && !viewingArchived() && !rosterEmpty() && showBotsSection() && showProjectsSection();
+  const botsOpen = () => filtered() || sectionOpen("bots");
+  const projectsOpen = () => filtered() || sectionOpen("projects");
+  const totalProjects = computed(() => projectGroups().reduce((sum, g) => sum + g.sessions.length, 0));
+
   /** The rows, each the object it was while it says the same (the list builds a new one again). */
   const keepRows = createListRowKeeper();
   const rows = computed(() =>
-    keepRows(listRows({
-      viewingArchived: viewingArchived(),
-      phone: phone(),
-      archived: archivedSessions(),
-      fileDrop: fileDrop(),
-      showBots: showBots(),
-      showProjects: showProjects(),
-      botRows: botRows(),
-      projectGroups: projectGroups(),
-      filtered: workingIds() !== null,
-      isOpen: dirOpen,
-      isSectionOpen: sectionOpen,
-      botsLive: botsLive(),
-      projectsLive: projectsLive(),
-      isLive: (group) => group.sessions.some((row) => isLiveRun(snapshot().agentRuns[row.id])),
-      renamingSessionId: props.renamingSessionId ?? null,
-      nothingWorking: nothingWorking(),
-      rosterEmpty: rosterEmpty(),
-      projectsEmpty: projectsEmpty(),
-      labels: { fileDrop: t().sidebar.fileDrop, bots: t().sidebar.botsTab, projects: t().project.section, workingEmpty: t().sidebar.workingEmpty },
-      workingHint: pinnedWorking() ? t().sidebar.workingEmptyPinned : t().sidebar.workingEmpty,
-    })),
+    splitMode()
+      ? []
+      : keepRows(listRows({
+          viewingArchived: viewingArchived(),
+          phone: phone(),
+          archived: archivedSessions(),
+          fileDrop: fileDrop(),
+          showBots: showBots(),
+          showProjects: showProjects(),
+          botRows: botRows(),
+          projectGroups: projectGroups(),
+          filtered: filtered(),
+          isOpen: dirOpen,
+          isSectionOpen: sectionOpen,
+          botsLive: botsLive(),
+          projectsLive: projectsLive(),
+          isLive: (group) => group.sessions.some((row) => isLiveRun(snapshot().agentRuns[row.id])),
+          renamingSessionId: props.renamingSessionId ?? null,
+          nothingWorking: nothingWorking(),
+          rosterEmpty: rosterEmpty(),
+          projectsEmpty: projectsEmpty(),
+          labels: { fileDrop: t().sidebar.fileDrop, bots: t().sidebar.botsTab, projects: t().project.section, workingEmpty: t().sidebar.workingEmpty },
+          workingHint: pinnedWorking() ? t().sidebar.workingEmptyPinned : t().sidebar.workingEmpty,
+        })),
   );
+  const keepBotRows = createListRowKeeper();
+  const botListRows = computed(() => (splitMode() ? keepBotRows(botSectionRows(botRows(), botsOpen())) : []));
+  const keepProjectRows = createListRowKeeper();
+  const projectListRows = computed(() =>
+    splitMode()
+      ? keepProjectRows(
+          projectSectionRows({
+            projectGroups: projectGroups(),
+            open: projectsOpen(),
+            isOpen: dirOpen,
+            isLive: (group) => group.sessions.some((row) => isLiveRun(snapshot().agentRuns[row.id])),
+            renamingSessionId: props.renamingSessionId ?? null,
+          }),
+        )
+      : [],
+  );
+  const projectsBodyShown = () => projectsOpen() || projectListRows().length > 0;
+  const splitDraggable = () => botsOpen() && projectsBodyShown();
+  const botsPaneClass = () => {
+    if (botsOpen() && projectsBodyShown()) return splitHeight() > 0 ? "shrink-0 min-h-0 overflow-hidden" : "min-h-0 overflow-hidden";
+    if (botsOpen()) return "flex-1 min-h-0 overflow-hidden";
+    return "shrink-0";
+  };
+  const botsPaneStyle = () => {
+    if (!botsOpen() || !projectsBodyShown()) return undefined;
+    if (splitHeight() > 0) return { height: resolveBotsPaneHeight(splitRatio(), splitHeight()) };
+    return { flexGrow: clampSidebarSplitRatio(splitRatio()), flexShrink: 1, flexBasis: 0 };
+  };
+  const projectsPaneClass = () => {
+    if (botsOpen() && projectsBodyShown()) return splitHeight() > 0 ? "flex-1 min-h-0 overflow-hidden" : "min-h-0 overflow-hidden";
+    if (projectsBodyShown()) return "flex-1 min-h-0 overflow-hidden";
+    return "shrink-0";
+  };
+  const projectsPaneStyle = () => {
+    if (!botsOpen() || !projectsBodyShown() || splitHeight() > 0) return undefined;
+    return { flexGrow: 1 - clampSidebarSplitRatio(splitRatio()), flexShrink: 1, flexBasis: 0 };
+  };
 
   const env: SidebarListEnv = {
     get phone() {
@@ -629,6 +681,8 @@ export function Sidebar(props: {
                           <HoldsBar holds={myHolds()} label={labelOf} disabled={runtime.connection !== "connected"} onLift={(hold) => runtime.liftHold(hold.id)} />
                           <LiveStrip
                             items={liveItems()}
+                            open={sectionOpen("live")}
+                            onToggleOpen={() => toggleSection("live")}
                             selectedId={runtime.selectedId}
                             contextMenuSessionId={props.contextMenuSessionId}
                             botsById={botsById()}
@@ -642,7 +696,109 @@ export function Sidebar(props: {
                     >
                       <MobileArchivedHead count={archivedSessions().length} onBack={closeArchived} />
                     </If>
-                    <SidebarList rows={rows()} env={env} />
+                    <If
+                      when={splitMode()}
+                      else={<SidebarList rows={rows()} env={env} />}
+                    >
+                      <If when={filtered() ? fileDrop() : null}>
+                        {(fd) => {
+                          const session = () => fd();
+                          return (
+                            <View class="px-2 pt-[4px] pb-[2px] shrink-0">
+                              <SessionRow
+                                session={session()}
+                                on={runtime.selectedId === session().id}
+                                contextOpen={props.contextMenuSessionId === session().id}
+                                fileDrop
+                                title={t().sidebar.fileDrop}
+                                time={timeOf(session())}
+                                status={statusOf(session())}
+                                showCount={false}
+                                preview={previewOf(session()) || t().sidebar.fileDropHint}
+                                elsewhere={null}
+                                unread={unreadOf(session())}
+                                bots={botsById()}
+                                botStatus={botStatusOf}
+                                onSelect={() => void runtime.selectSession(session().id)}
+                                onContextMenu={(at) => props.onOpenContextMenu(at, session())}
+                                onDrag={props.onDragSession ? (phase, point) => props.onDragSession?.(phase, point, session()) : undefined}
+                              />
+                            </View>
+                          );
+                        }}
+                      </If>
+                      <View
+                        testID="sidebar-sections-split"
+                        class="flex-1 min-h-0"
+                        onLayout={(e) => splitHeight.set(e.bounds.size.height)}
+                      >
+                        <View
+                          testID="sidebar-bots-pane"
+                          class={botsPaneClass()}
+                          style={botsPaneStyle()}
+                        >
+                          <SidebarSectionHeading
+                            testID="ghead:bots"
+                            title={t().sidebar.botsTab}
+                            add="bots"
+                            collapsible={filtered() ? undefined : "bots"}
+                            open={botsOpen()}
+                            count={botRows().length}
+                            live={!botsOpen() && botsLive()}
+                            pinned
+                            env={env}
+                          />
+                          <If when={botsOpen()}>
+                            <SidebarList
+                              testID="bots-session-list"
+                              rows={botListRows()}
+                              env={env}
+                              contentClass="px-2 pt-[2px] pb-2"
+                            />
+                          </If>
+                        </View>
+                        <SidebarSectionSplit
+                          draggable={splitDraggable()}
+                          label={t().sidebar.resizeSections}
+                          onDragStart={() => {
+                            splitDragOriginHeight = resolveBotsPaneHeight(splitRatio(), splitHeight());
+                          }}
+                          onDragDelta={(dy) => {
+                            const h = splitHeight();
+                            if (h <= 0) return;
+                            splitRatio.set(ratioFromBotsPaneHeight(splitDragOriginHeight + dy, h));
+                          }}
+                          onDragEnd={(moved) => {
+                            if (moved) saveSidebarSplitRatio(splitRatio());
+                          }}
+                        />
+                        <View
+                          testID="sidebar-projects-pane"
+                          class={projectsPaneClass()}
+                          style={projectsPaneStyle()}
+                        >
+                          <SidebarSectionHeading
+                            testID="ghead:projects"
+                            title={t().project.section}
+                            add="projects"
+                            collapsible={filtered() ? undefined : "projects"}
+                            open={projectsOpen()}
+                            count={totalProjects()}
+                            live={!projectsOpen() && projectsLive()}
+                            pinned
+                            env={env}
+                          />
+                          <If when={projectsBodyShown()}>
+                            <SidebarList
+                              testID="projects-session-list"
+                              rows={projectListRows()}
+                              env={env}
+                              contentClass="px-2 pt-[2px] pb-3"
+                            />
+                          </If>
+                        </View>
+                      </View>
+                    </If>
                   </>
                 }
               >

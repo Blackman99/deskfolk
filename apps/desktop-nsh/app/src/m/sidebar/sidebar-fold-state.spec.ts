@@ -19,10 +19,10 @@ describe("sidebar-fold-state", () => {
   });
 
   test("persists folded sections and ignores unknown keys", () => {
-    saveFoldedSections({ bots: true, projects: false });
-    expect(loadFoldedSections()).toEqual({ bots: true });
-    localStorage.setItem("real-bot-sidebar-folded-sections", JSON.stringify(["projects", "bogus"]));
-    expect(loadFoldedSections()).toEqual({ projects: true });
+    saveFoldedSections({ live: true, bots: true, projects: false });
+    expect(loadFoldedSections()).toEqual({ live: true, bots: true });
+    localStorage.setItem("real-bot-sidebar-folded-sections", JSON.stringify(["projects", "live", "bogus"]));
+    expect(loadFoldedSections()).toEqual({ projects: true, live: true });
   });
 
   test("handles malformed storage safely", () => {

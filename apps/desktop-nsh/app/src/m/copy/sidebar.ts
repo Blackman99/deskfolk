@@ -258,6 +258,7 @@ export const zh = {
   workingEmpty: "没有正在工作或未读的会话。",
   workingEmptyPinned: "置顶之外没有正在工作或未读的会话。",
   resize: "拖动调整会话列表宽度",
+  resizeSections: "拖动调整 Bot 与项目会话的空间占比",
   /** The toggle at the start of the top-left pane's tab strip, and ⌘B. */
   hide: "收起会话列表",
   show: "展开会话列表",
@@ -528,6 +529,7 @@ export const en: CopyShape<typeof zh> = {
   workingEmpty: "No session is working or unread.",
   workingEmptyPinned: "Nothing outside the pinned ones is working or unread.",
   resize: "Drag to resize the session list",
+  resizeSections: "Drag to resize Bots and Projects sections",
   hide: "Hide the session list",
   show: "Show the session list",
   mainNavigation: "Main navigation",

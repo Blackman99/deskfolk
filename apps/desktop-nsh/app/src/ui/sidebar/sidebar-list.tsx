@@ -82,7 +82,86 @@ function rowOf<K extends ListRow["kind"]>(row: ListRow, kind: K): Extract<ListRo
   return row.kind === kind ? (row as Extract<ListRow, { kind: K }>) : null;
 }
 
-export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
+export function SidebarSectionHeading(props: {
+  testID: string;
+  title: string;
+  add?: SidebarSectionKey;
+  collapsible?: SidebarSectionKey;
+  open?: boolean;
+  count?: number;
+  live?: boolean;
+  divider?: boolean;
+  first?: boolean;
+  /** True when rendered pinned above an independent section list outside a padded `List`. */
+  pinned?: boolean;
+  env: SidebarListEnv;
+}) {
+  const fold = foldMotion();
+  const t = () => copy();
+  const phone = () => props.env.phone;
+  let plus: ViewRef | null = null;
+  const section = () => props.add;
+  const collapsible = () => props.collapsible;
+  const isOpen = () => props.open !== false;
+  const spacing = () => {
+    if (props.pinned) return `px-4 shrink-0 ${isOpen() ? "pt-[6px] pb-[4px]" : "py-[5px]"}`;
+    const horiz = phone() ? "px-[14px] pb-1" : "px-[8px] pb-[3px]";
+    const top = props.divider ? `mt-2 pt-2 border-t ${SEAM_BORDER}` : props.first ? "pt-[4px]" : phone() ? "pt-3" : "pt-[10px]";
+    return `${horiz} ${top}`;
+  };
+  return (
+    <View
+      testID={props.testID}
+      class={`flex-row items-center justify-between ${spacing()}`}
+      style={fold?.text}
+    >
+      <If
+        when={collapsible()}
+        else={<Text class={`text-[11.5px] font-semibold ${SIDE_MUTED_TEXT}`}>{props.title}</Text>}
+      >
+        {(key) => (
+          <View
+            role="button"
+            testID={`section-toggle:${key()}`}
+            accessibilityLabel={t().sidebar.toggleSection(props.title)}
+            accessibilityState={{ expanded: isOpen() }}
+            onPress={() => props.env.toggleSection(key())}
+            class="cursor-pointer select-none flex-row items-center gap-[4px] py-[2px] pr-[6px] rounded-(--radius-xs) hover:bg-row-hover"
+          >
+            <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
+            <Text class={`text-[11.5px] font-semibold ${SIDE_MUTED_TEXT}`}>{props.title}</Text>
+            <If when={!isOpen() && (props.count ?? 0) > 0}>
+              <Text class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(props.count)}</Text>
+            </If>
+            <If when={props.live}>
+              <View testID={`section-live:${key()}`} accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand ml-[2px]" />
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={section()}>
+        {(which) => (
+          <View
+            role="button"
+            testID={which() === "bots" ? "bot-add" : "project-add"}
+            ref={(node: ViewRef) => {
+              plus = node;
+            }}
+            tooltip={tip(which() === "bots" ? t().sidebar.createMenu : t().project.add)}
+            accessibilityLabel={which() === "bots" ? t().sidebar.createMenu : t().project.add}
+            accessibilityState={{ expanded: props.env.sectionMenuOpen(which()) }}
+            onPress={() => props.env.onSectionAdd(which(), plus)}
+            class="cursor-pointer select-none w-[22px] h-[22px] rounded-(--radius-sm) items-center justify-center hover:bg-line-subtle group"
+          >
+            <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
+
+export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv; testID?: string; contentClass?: string }) {
   const fold = foldMotion();
   const t = () => copy();
   const env = () => props.env;
@@ -367,62 +446,19 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
   }
 
   function Heading(p: { row: Extract<ListRow, { kind: "ghead" }> }) {
-    const e = env();
-    let plus: ViewRef | null = null;
-    const section = () => p.row.add;
-    const collapsible = () => p.row.collapsible;
-    const isOpen = () => p.row.open !== false;
     return (
-      <View
+      <SidebarSectionHeading
         testID={p.row.key}
-        class={`flex-row items-center justify-between ${phone() ? "px-[14px] pb-1" : "px-[8px] pb-[3px]"} ${
-          p.row.divider ? `mt-2 pt-2 border-t ${SEAM_BORDER}` : p.row.first ? "pt-[4px]" : phone() ? "pt-3" : "pt-[10px]"
-        }`}
-        style={fold?.text}
-      >
-        <If
-          when={collapsible()}
-          else={<Text class={`text-[11.5px] font-semibold ${SIDE_MUTED_TEXT}`}>{p.row.title}</Text>}
-        >
-          {(key) => (
-            <View
-              role="button"
-              testID={`section-toggle:${key()}`}
-              accessibilityLabel={t().sidebar.toggleSection(p.row.title)}
-              accessibilityState={{ expanded: isOpen() }}
-              onPress={() => e.toggleSection(key())}
-              class="cursor-pointer select-none flex-row items-center gap-[4px] py-[2px] pr-[6px] rounded-(--radius-xs) hover:bg-row-hover"
-            >
-              <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
-              <Text class={`text-[11.5px] font-semibold ${SIDE_MUTED_TEXT}`}>{p.row.title}</Text>
-              <If when={!isOpen() && (p.row.count ?? 0) > 0}>
-                <Text class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(p.row.count)}</Text>
-              </If>
-              <If when={p.row.live}>
-                <View testID={`section-live:${key()}`} accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand ml-[2px]" />
-              </If>
-            </View>
-          )}
-        </If>
-        <If when={section()}>
-          {(which) => (
-            <View
-              role="button"
-              testID={which() === "bots" ? "bot-add" : "project-add"}
-              ref={(node: ViewRef) => {
-                plus = node;
-              }}
-              tooltip={tip(which() === "bots" ? t().sidebar.createMenu : t().project.add)}
-              accessibilityLabel={which() === "bots" ? t().sidebar.createMenu : t().project.add}
-              accessibilityState={{ expanded: e.sectionMenuOpen(which()) }}
-              onPress={() => e.onSectionAdd(which(), plus)}
-              class="cursor-pointer select-none w-[22px] h-[22px] rounded-(--radius-sm) items-center justify-center hover:bg-line-subtle group"
-            >
-              <Icon name="plus" size={12} class={`${SIDE_MUTED_TINT} group-hover:tint-brand`} />
-            </View>
-          )}
-        </If>
-      </View>
+        title={p.row.title}
+        add={p.row.add}
+        collapsible={p.row.collapsible}
+        open={p.row.open}
+        count={p.row.count}
+        live={p.row.live}
+        divider={p.row.divider}
+        first={p.row.first}
+        env={env()}
+      />
     );
   }
 
@@ -486,7 +522,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
       <View ref={(node: ViewRef) => reorder.setWrapRef(node)} class="relative flex-1 min-h-0">
         <List
           ref={(node) => reorder.setListRef(node)}
-          testID="session-list"
+          testID={props.testID ?? "session-list"}
           each={props.rows.slice()}
           keyExtractor={(row: ListRow) => row.key}
           estimatedItemSize={phone() ? 64 : 38}
@@ -497,7 +533,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv }) {
             reorder.onScroll(ev);
           }}
           class="flex-1 min-h-0"
-          contentClass={`px-2 pt-[4px] ${phone() ? "pb-[84px]" : "pb-3"}`}
+          contentClass={props.contentClass ?? `px-2 pt-[4px] ${phone() ? "pb-[84px]" : "pb-3"}`}
         >
           {renderRow}
         </List>

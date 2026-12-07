@@ -1,5 +1,5 @@
 /**
- * Persisted fold state for sidebar sections (`bots`, `projects`) and project directories.
+ * Persisted fold state for sidebar sections (`live`, `bots`, `projects`) and project directories.
  * Stores only folded keys so newly created directories and sections default to open.
  */
 import { forgetStored, readStored, writeStored } from "../storage.ts";
@@ -8,6 +8,7 @@ const DIRS_KEY = "real-bot-sidebar-folded-dirs";
 const SECTIONS_KEY = "real-bot-sidebar-folded-sections";
 
 export type SidebarSectionKey = "bots" | "projects";
+export type SidebarFoldableSection = SidebarSectionKey | "live";
 
 function parseStringSet(raw: string | null): Record<string, boolean> {
   if (!raw) return {};
@@ -42,14 +43,15 @@ export function saveFoldedDirs(folded: Readonly<Record<string, boolean>>): void 
 }
 
 /** Top-level sidebar sections the user explicitly folded (`true` means folded). */
-export function loadFoldedSections(): Partial<Record<SidebarSectionKey, boolean>> {
+export function loadFoldedSections(): Partial<Record<SidebarFoldableSection, boolean>> {
   const parsed = parseStringSet(readStored(SECTIONS_KEY));
-  const out: Partial<Record<SidebarSectionKey, boolean>> = {};
+  const out: Partial<Record<SidebarFoldableSection, boolean>> = {};
+  if (parsed.live) out.live = true;
   if (parsed.bots) out.bots = true;
   if (parsed.projects) out.projects = true;
   return out;
 }
 
-export function saveFoldedSections(folded: Readonly<Partial<Record<SidebarSectionKey, boolean>>>): void {
+export function saveFoldedSections(folded: Readonly<Partial<Record<SidebarFoldableSection, boolean>>>): void {
   writeFoldedKeys(SECTIONS_KEY, folded as Record<string, boolean>);
 }

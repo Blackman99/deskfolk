@@ -57,6 +57,31 @@ export type ListInput = {
   workingHint: string;
 };
 
+export function botSectionRows(botRows: readonly SessionSummary[], open: boolean): ListRow[] {
+  if (!open) return [];
+  return botRows.map((session) => ({ kind: "session", key: `bot:${session.id}`, session, variant: "bot", first: false }));
+}
+
+export function projectSectionRows(input: {
+  projectGroups: readonly ProjectDirGroup[];
+  open: boolean;
+  isOpen: (dir: string) => boolean;
+  isLive: (group: ProjectDirGroup) => boolean;
+  renamingSessionId: string | null;
+}): ListRow[] {
+  const rows: ListRow[] = [];
+  for (const group of input.projectGroups) {
+    const hasRenaming = Boolean(input.renamingSessionId && group.sessions.some((s) => s.id === input.renamingSessionId));
+    if (!input.open && !hasRenaming) continue;
+    const dirOpen = input.open && input.isOpen(group.dir);
+    rows.push({ kind: "dir", key: `dir:${group.dir}`, group, open: dirOpen, live: !dirOpen && input.isLive(group), count: group.sessions.length });
+    // A session being renamed stays on screen under a folded directory: its row is the name field.
+    const shown = dirOpen ? group.sessions : group.sessions.filter((s) => s.id === input.renamingSessionId);
+    for (const session of shown) rows.push({ kind: "project", key: `project:${session.id}`, session, dir: group.dir });
+  }
+  return rows;
+}
+
 export function listRows(input: ListInput): ListRow[] {
   const rows: ListRow[] = [];
   const first = () => rows.length === 0;
@@ -89,9 +114,7 @@ export function listRows(input: ListInput): ListRow[] {
       divider: !first(),
       first: first(),
     });
-    if (open) {
-      for (const session of input.botRows) rows.push({ kind: "session", key: `bot:${session.id}`, session, variant: "bot", first: false });
-    }
+    rows.push(...botSectionRows(input.botRows, open));
   }
 
   if (input.showProjects && (!input.filtered || input.projectGroups.length > 0)) {
@@ -109,15 +132,15 @@ export function listRows(input: ListInput): ListRow[] {
       divider: !first(),
       first: first(),
     });
-    for (const group of input.projectGroups) {
-      const hasRenaming = Boolean(input.renamingSessionId && group.sessions.some((s) => s.id === input.renamingSessionId));
-      if (!open && !hasRenaming) continue;
-      const dirOpen = open && input.isOpen(group.dir);
-      rows.push({ kind: "dir", key: `dir:${group.dir}`, group, open: dirOpen, live: !dirOpen && input.isLive(group), count: group.sessions.length });
-      // A session being renamed stays on screen under a folded directory: its row is the name field.
-      const shown = dirOpen ? group.sessions : group.sessions.filter((s) => s.id === input.renamingSessionId);
-      for (const session of shown) rows.push({ kind: "project", key: `project:${session.id}`, session, dir: group.dir });
-    }
+    rows.push(
+      ...projectSectionRows({
+        projectGroups: input.projectGroups,
+        open,
+        isOpen: input.isOpen,
+        isLive: input.isLive,
+        renamingSessionId: input.renamingSessionId,
+      }),
+    );
   }
 
   if (input.nothingWorking) rows.push({ kind: "hint", key: "hint", text: input.workingHint });

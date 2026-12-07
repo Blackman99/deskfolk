@@ -11,7 +11,7 @@ import { copy } from "../../runtime";
 import { Icon } from "../Icon";
 import { SessionAvatar } from "../SessionAvatar";
 import { tip } from "../tip";
-import { SEAM_BORDER, SIDE_MUTED_TEXT, windowGlass } from "../glass";
+import { SEAM_BORDER, SIDE_MUTED_TEXT, SIDE_MUTED_TINT, windowGlass } from "../glass";
 import { AgentAvatar } from "./AgentAvatar";
 import { foldMotion } from "./fold-motion";
 import type { LiveStripItem } from "./live-strip-model";
@@ -38,6 +38,8 @@ const STATUS_TEXT: Record<string, string> = {
 
 export function LiveStrip(props: {
   items: readonly LiveStripItem[];
+  open?: boolean;
+  onToggleOpen?: () => void;
   selectedId: string | null;
   contextMenuSessionId: string | null;
   botsById: ReadonlyMap<string, Bot>;
@@ -48,6 +50,7 @@ export function LiveStrip(props: {
 }) {
   const fold = foldMotion();
   const t = () => copy();
+  const isOpen = () => props.open !== false;
   const at = (e: { pagePosition: { x: number; y: number } }): MenuAt => ({ x: e.pagePosition.x, y: e.pagePosition.y });
 
   const rowLook = (selected: boolean, contextOpen: boolean) => {
@@ -62,17 +65,41 @@ export function LiveStrip(props: {
         testID="live-strip"
         role="region"
         accessibilityLabel={t().sidebar.liveSection}
-        class={`mx-2 mb-[6px] px-[6px] pt-[5px] pb-[4px] rounded-(--radius-md) bg-ink/4 border ${SEAM_BORDER} shrink-0`}
+        class={`mx-2 mb-[6px] px-[6px] ${isOpen() ? "pt-[5px] pb-[4px]" : "py-[4px]"} rounded-(--radius-md) bg-ink/4 border ${SEAM_BORDER} shrink-0`}
         style={fold?.text}
       >
-        <View class="flex-row items-center gap-[5px] px-[4px] pb-[3px]">
-          <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
-          <Text class={`text-[11px] font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
-          <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
-            {String(props.items.length)}
-          </Text>
-        </View>
-        <Scroll style={{ maxHeight: 160 }}>
+        <If
+          when={props.onToggleOpen}
+          else={
+            <View class="flex-row items-center gap-[5px] px-[4px] pb-[3px]">
+              <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
+              <Text class={`text-[11px] font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
+              <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
+                {String(props.items.length)}
+              </Text>
+            </View>
+          }
+        >
+          {(toggle) => (
+            <View
+              role="button"
+              testID="live-strip-toggle"
+              accessibilityLabel={t().sidebar.toggleSection(t().sidebar.liveSection)}
+              accessibilityState={{ expanded: isOpen() }}
+              onPress={() => toggle()()}
+              class={`cursor-pointer select-none flex-row items-center gap-[4px] px-[4px] py-[2px] rounded-(--radius-xs) hover:bg-row-hover ${isOpen() ? "mb-[2px]" : ""}`}
+            >
+              <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
+              <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
+              <Text class={`text-[11px] font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
+              <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
+                {String(props.items.length)}
+              </Text>
+            </View>
+          )}
+        </If>
+        <If when={isOpen()}>
+          <Scroll testID="live-strip-scroll" style={{ maxHeight: 160 }}>
           <Each of={props.items} key={(item) => item.session.id}>
             {(item) => {
               const session = () => item().session;
@@ -163,7 +190,8 @@ export function LiveStrip(props: {
               );
             }}
           </Each>
-        </Scroll>
+          </Scroll>
+        </If>
       </View>
     </If>
   );
