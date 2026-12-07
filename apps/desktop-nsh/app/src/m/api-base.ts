@@ -1,5 +1,9 @@
 import type {
   AcceptanceCheckInput,
+  LivePageRecord,
+  LivePageState,
+  LivePageStateRequest,
+  LivePageStateResponse,
   InterfaceCatalog,
   InterfacePatch,
   InterfaceResponse,
@@ -621,6 +625,14 @@ export abstract class ApiBase<Row extends PendingRow> {
 
   async terminals(): Promise<Terminal[]> {
     return (await this.get<{ items: Terminal[] }>("/v1/terminals")).items;
+  }
+
+  /**
+   * Put live pages in one state (ADR 0120, addendum 1): 结束, 移除, or open again. A runtime older
+   * than the lists answers 404 for the path; `livePageListOn` on the snapshot says beforehand.
+   */
+  async setLivePageState(ids: string[], state: LivePageState): Promise<LivePageRecord[]> {
+    return (await this.post<LivePageStateResponse>("/v1/live-pages/state", { ids, state } satisfies LivePageStateRequest)).items;
   }
 
   async openTerminal(cwd: string, rows: number, cols: number): Promise<Terminal> {

@@ -41,6 +41,8 @@ import { WebPane } from "./WebPane";
 import { FileDropArchiveView } from "../filedrop/FileDropArchiveView";
 import { FileDropPane } from "../filedrop/FileDropPane";
 import { LivePageHtmlView } from "../pages/LivePageHtmlView";
+import { LivePagePaneHead } from "../pages/LivePagePaneHead";
+import { knownLivePages, livePageRecordsFor } from "../../m/pages/livepage-lists.ts";
 
 type OpenArtifact = (
   relpath: string,
@@ -76,6 +78,10 @@ export function PaneContentHost(props: {
   /** The conversation's header bar, above its transcript. */
   chatBar?: (tab: WorkbenchTab, leafId: string) => JSX.Element;
   onCreateBot?: () => void;
+  /** A conversation's name as its tab has it, for a live page's head. */
+  sessionName?: (sessionId: string) => string;
+  /** 结束 in a live page's head (ADR 0120, addendum 1): its tab closes and the page moves to 已关闭. */
+  onEndLivePage?: (leafId: string, tabId: string, sessionId: string | null, path: string) => void;
 }) {
   const t = () => copy();
   const snapshot = () => runtime.snapshot;
@@ -496,7 +502,20 @@ export function PaneContentHost(props: {
       <If when={kind() === "livepage" ? content() : null}>
         {(c) => {
           const lp = () => c() as Extract<PaneContent, { kind: "livepage" }>;
+          // The agent's record of it, when one presented it: the head says where from and offers 结束.
+          const record = computed(() => livePageRecordsFor(knownLivePages(snapshot().livePageList, snapshot().livePages), lp().sessionId, lp().path)[0] ?? null);
           return (
+            <View class="flex-1 min-h-0">
+            <If when={record()}>
+              {(r) => (
+                <LivePagePaneHead
+                  sessionName={props.sessionName?.(r().session_id) ?? snapshot().sessions.find((row) => row.id === r().session_id)?.name ?? ""}
+                  canEnd={snapshot().livePageListOn && Boolean(props.onEndLivePage)}
+                  onOpenSession={() => props.onOpenContent?.({ kind: "chat", sessionId: r().session_id })}
+                  onEnd={() => props.onEndLivePage?.(props.leafId, props.tab.id, lp().sessionId, lp().path)}
+                />
+              )}
+            </If>
             <If
               when={isLivePageHtmlFilename(lp().path)}
               else={
@@ -523,12 +542,13 @@ export function PaneContentHost(props: {
               <LivePageHtmlView
                 path={lp().path}
                 sessionId={lp().sessionId}
-                sessionName={session()?.name ?? null}
+                sessionName={record() ? null : (session()?.name ?? null)}
                 api={runtime.client}
                 enabled={snapshot().settings.live_page_html_enabled === true}
                 onClose={() => props.onRemoveTab(props.leafId, props.tab.id)}
               />
             </If>
+            </View>
           );
         }}
       </If>

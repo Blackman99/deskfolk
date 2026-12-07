@@ -9,7 +9,7 @@ import { derived, effect, state } from "../../lib/reactive";
  * takes getters for whatever it needs to read from that instance, and never snapshots them.
  */
 import { untrack } from "../../lib/reactive";
-import { isLivePageHtmlFilename, type SessionSummary, type Terminal } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, type LivePageRecord, type SessionSummary, type Terminal } from "@real-bot/protocol";
 import type { Copy } from "../copy.ts";
 import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { classifySession, youBotPeer } from "../sidebar/session-groups.ts";
@@ -57,6 +57,9 @@ import { clearLivePageTabTitle, livePageTabTitleOf } from "../pages/livepage-tab
 import { clearLivePageUiState } from "../pages/livepage-state.svelte.ts";
 import { claimLivePageAutoOpen } from "../pages/livepage-auto-open.ts";
 import { livePageAutoOpen } from "../pages/livepage-auto-open-store.svelte.ts";
+import { closedLivePages, knownLivePages, livePagePathsIn, livePageRecordsFor, reattachableLivePages } from "../pages/livepage-lists.ts";
+import { setLivePagesState } from "../pages/livepage-state-actions.ts";
+import { showToast } from "../toast.svelte.ts";
 import { baseName } from "../paths.ts";
 import { openPlacements } from "./open-placement-store.svelte.ts";
 import type { PreviewHandle } from "./preview-context.ts";
@@ -425,6 +428,7 @@ export class ShellWorkbench {
    * beside it instead" is not on offer; its own save / discard / cancel question decides.
    */
   openGuarded = (content: PaneContent): void => {
+    this.reviveLivePage(content);
     const open = () => this.commitLayout(openContent(this.layout, content, this.openOptions(content)));
     const at = existingTarget(this.layout, content);
     const pane = at ? this.previewPanes.get(at.tab.id) : undefined;
@@ -443,6 +447,7 @@ export class ShellWorkbench {
    * tab in front, whatever the placement for its kind — you already said where.
    */
   openInPane = (leafId: string, content: PaneContent): void => {
+    this.reviveLivePage(content);
     const focused = focusLeaf(this.layout, leafId);
     this.commitLayout(openContent(focused, content, { id: this.freshPaneId }));
   };
@@ -585,6 +590,75 @@ export class ShellWorkbench {
     const name = this.terminalNamesById.get(row.id) ?? row.title;
     const status = statusLabel(row, this.getT());
     return status ? `${name} · ${status}` : name;
+  };
+
+  /**
+   * The live pages on the desktop's lists (ADR 0120, addendum 1): the runtime's, newest shown first.
+   * An older runtime keeps no list; then the pages of the conversations opened so far stand in, all
+   * open, so 接回 still finds them.
+   */
+  #livePageList$s = derived<LivePageRecord[]>(() => {
+    const snapshot = this.getRuntime().snapshot;
+    return snapshot.livePageListOn ? snapshot.livePageList : [...snapshot.livePages].reverse();
+  });
+	get livePageList(): LivePageRecord[] { return this.#livePageList$s.get(); }
+
+  /** Whether pages can be ended and removed here: the runtime keeps their states. */
+  get livePageStatesOn(): boolean { return this.getRuntime().snapshot.livePageListOn; }
+
+  /** 可接回: open pages no tab shows, newest shown first. */
+  #reattachableLivePages$s = derived<LivePageRecord[]>(() => reattachableLivePages(this.livePageList, livePagePathsIn(this.layout)));
+	get reattachableLivePages(): LivePageRecord[] { return this.#reattachableLivePages$s.get(); }
+
+  /** 已关闭: pages ended with 结束, the latest first. */
+  #closedLivePages$s = derived<LivePageRecord[]>(() => closedLivePages(this.livePageList));
+	get closedLivePages(): LivePageRecord[] { return this.#closedLivePages$s.get(); }
+
+  /** The records a page in a tab may stand for, a removed one included (`knownLivePages`). */
+  private livePageRecordsOf = (sessionId: string | null, path: string): LivePageRecord[] =>
+    livePageRecordsFor(knownLivePages(this.livePageList, this.getRuntime().snapshot.livePages), sessionId, path);
+
+  private livePageDeps = () => {
+    const runtime = this.getRuntime();
+    return { api: runtime.client, listOn: runtime.snapshot.livePageListOn, t: this.getT().livepage, say: (text: string) => showToast(text, { tone: "error" }) };
+  };
+
+  /**
+   * Opening a page makes it open again, wherever it was opened from — its chip, 接回, 已关闭: a page
+   * on screen is never one you ended or removed. Not waited for; an older runtime has nothing to change.
+   */
+  private reviveLivePage(content: PaneContent): void {
+    if (content.kind !== "livepage") return;
+    untrack(() => {
+      void setLivePagesState(this.livePageDeps(), this.livePageRecordsOf(content.sessionId, content.path), "open", { quiet: true });
+    });
+  }
+
+  /** A page from the lists, in a tab where its kind opens (the tools' 接回 and 已关闭 have no pane of their own). */
+  openLivePage = (record: LivePageRecord): void => {
+    this.openGuarded({ kind: "livepage", sessionId: record.session_id, path: record.path });
+  };
+
+  /** A page from the lists into this pane (+ menu). */
+  openLivePageInPane = (leafId: string, record: LivePageRecord): void => {
+    this.openInPane(leafId, { kind: "livepage", sessionId: record.session_id, path: record.path });
+  };
+
+  /** 移除 and 清空已关闭: off the lists, saying their chips under the replies still open them. */
+  removeLivePages = async (records: readonly LivePageRecord[]): Promise<boolean> => {
+    const done = await setLivePagesState(this.livePageDeps(), records, "removed");
+    if (done && records.length > 0) showToast(this.getT().livepage.removedToast, { tone: "info" });
+    return done;
+  };
+
+  /**
+   * 结束 in a page's head: its tab closes and the page moves to 已关闭. The tab goes first, so a page
+   * whose state could not be written still lands somewhere you can reach — under 可接回.
+   */
+  endLivePage = (leafId: string, tabId: string, sessionId: string | null, path: string): void => {
+    const records = this.livePageRecordsOf(sessionId, path);
+    this.onPaneCloseTab(leafId, tabId);
+    void setLivePagesState(this.livePageDeps(), records, "closed");
   };
 
   /** Write the session a terminal pane settled on back into its tab, so a restart comes back to it. */

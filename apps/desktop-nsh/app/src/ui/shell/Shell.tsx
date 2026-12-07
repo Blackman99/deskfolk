@@ -17,7 +17,7 @@
  * restoring. A conversation dragged from the sidebar comes onto the workbench through
  * `session-drag.ts`; the interface profile is applied from `shell-state.ts` (ADR 0108).
  */
-import { FILE_DROP_SESSION_ID, type SessionSummary } from "@real-bot/protocol";
+import { FILE_DROP_SESSION_ID, type LivePageRecord, type SessionSummary } from "@real-bot/protocol";
 import { cleanup, computed, effect, PanResponder, platform, safeArea, Text, untracked, View } from "nsh";
 import { snapshot } from "../../lib/reactive";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions.ts";
@@ -60,6 +60,8 @@ import { SessionContextMenu } from "../sidebar/SessionContextMenu";
 import type { MenuAt } from "../sidebar/SessionRow";
 import { Sidebar } from "../sidebar/Sidebar";
 import { SidebarRail } from "../sidebar/SidebarRail";
+import type { LivePageToList, ToolsLivePages } from "../sidebar/ToolsLivePageMenu";
+import { livePageName } from "../../m/pages/livepage-lists.ts";
 import { LoopsHeld } from "../interface/motion";
 import { FoldMotionHere } from "../sidebar/fold-motion";
 import { SpendOverlay } from "../spend/SpendOverlay";
@@ -82,6 +84,8 @@ import { windowGlass } from "../glass";
 
 /** The sidebar's grip: 3 points either side of its edge's first column, so the edge can be aimed at. */
 const SPLIT_GRIP = 7;
+/** How many pages each section of the tools' 活页 level shows; the rest are a search away in a pane's +. */
+const TOOLS_LIVE_PAGES_MAX = 8;
 
 export function Shell() {
   const s = createShellState();
@@ -111,6 +115,30 @@ function ShellBody(props: { s: ShellState }) {
    * be. Read only while that level is open; the list changes with every layout commit.
    */
   const reattachTerminals = () => workbench.untabbedTerminals.map((row) => ({ id: row.id, name: workbench.terminalName(row), cwd: row.cwd }));
+  /** The tools' 活页 level: the newest few of 可接回 and 已关闭 (ADR 0120, addendum 1); the rest are in a pane's +. */
+  const toolsLivePages = (): ToolsLivePages => {
+    const lp = t().livepage;
+    const listed = (row: LivePageRecord, closed: boolean): LivePageToList => {
+      const session = workbench.sessionName(row.session_id);
+      return { id: row.id, name: livePageName(row, lp.title), meta: closed ? lp.closedMeta(session) : session, path: row.path };
+    };
+    const open = workbench.reattachableLivePages;
+    const closed = workbench.closedLivePages;
+    const find = (ids: readonly string[]) => workbench.livePageList.filter((row) => ids.includes(row.id));
+    return {
+      reattachable: open.slice(0, TOOLS_LIVE_PAGES_MAX).map((row) => listed(row, false)),
+      reattachableMore: Math.max(0, open.length - TOOLS_LIVE_PAGES_MAX),
+      closed: closed.slice(0, TOOLS_LIVE_PAGES_MAX).map((row) => listed(row, true)),
+      closedMore: Math.max(0, closed.length - TOOLS_LIVE_PAGES_MAX),
+      canRemove: workbench.livePageStatesOn,
+      onOpen: (id) => {
+        const [row] = find([id]);
+        if (row) workbench.openLivePage(row);
+      },
+      onRemove: (ids) => void workbench.removeLivePages(find(ids)),
+      onClearClosed: () => void workbench.removeLivePages(workbench.closedLivePages),
+    };
+  };
   /** A page covers the roster on a phone while one is open. */
   const pageOpen = () => Boolean(runtime.routinesOpen || runtime.spendOpen || runtime.terminalOpen || runtime.screenOpen || runtime.gitOpen || runtime.webOpen || s.selected());
   /** A phone's page covers the roster: its avatars' loops hold still under it (`LoopsHeld`). */
@@ -204,6 +232,7 @@ function ShellBody(props: { s: ShellState }) {
                     onNewWeb={platform.desktop && !runtime.hosted ? () => runtime.openWeb("") : null}
                     reattachTerminals={reattachTerminals()}
                     onReattachTerminal={workbench.reattachTerminal}
+                    livePages={s.wide() ? toolsLivePages() : null}
                     onOpenSettings={() => runtime.openSettings()}
                     onCreateBot={s.openCreateBot}
                     onCreateGroup={s.openCreateGroup}
@@ -237,6 +266,7 @@ function ShellBody(props: { s: ShellState }) {
                   onNewWeb={platform.desktop && !runtime.hosted ? () => runtime.openWeb("") : null}
                   reattachTerminals={reattachTerminals()}
                   onReattachTerminal={workbench.reattachTerminal}
+                  livePages={s.wide() ? toolsLivePages() : null}
                   onOpenArchived={s.openArchivedFromRail}
                   onOpenSettings={() => runtime.openSettings()}
                   onDragSession={s.wide() ? sessionDrag.drag : undefined}
@@ -564,6 +594,8 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
           onBindTerminal={workbench.bindTerminalTab}
           onUpdateContent={(content) => workbench.commitLayout(replaceTabParams(workbench.layout, leafId, tab.id, contentToParams(content)))}
           onOpenContent={workbench.openGuarded}
+          sessionName={workbench.sessionName}
+          onEndLivePage={workbench.endLivePage}
           onOpenWebTab={(url, opts) => workbench.openWebTabInLeaf(leafId, url, opts)}
           onPreviewPane={workbench.trackPreviewPane}
           onJump={s.jumpToTrace}

@@ -1,8 +1,9 @@
 /**
  * What a pane's new-tab menu lists, under its search field: a new terminal, the workspace, the
- * calendar and the ledger, then the running terminals no tab shows yet, narrowed by the query
- * (`NewPaneMenu.svelte`). The menu itself (its field, scrolling and placement) is `WorkbenchLeaf`'s;
- * its rows are drawn here, with the `wb-menu-*` look of the Svelte stylesheet.
+ * calendar and the ledger, then the running terminals no tab shows yet and the agents' live pages
+ * to reattach or reopen (`NewPaneLivePages`), narrowed by the query (`NewPaneMenu.svelte`). The
+ * menu itself (its field, scrolling and placement) is `WorkbenchLeaf`'s; its rows are drawn here,
+ * with the `wb-menu-*` look of the Svelte stylesheet.
  *
  * `onPick` is called after a row's action so the host menu closes (the Svelte menu closed on any
  * click of a `menuitem`).
@@ -13,9 +14,10 @@ import { spendCopyFor } from "../../m/spend/spend-copy.ts";
 import type { ShellWorkbench } from "../../m/workbench/shell-workbench.svelte.ts";
 import { Icon, type IconName } from "../Icon";
 import { tip } from "../tip";
+import { NewPaneLivePages, type NewPaneLivePagesHost } from "./NewPaneLivePages";
 
 /** The part of the shell's workbench state this menu reads and calls. */
-export type NewPaneHost = Pick<ShellWorkbench, "untabbedTerminals" | "terminalName" | "openNewTerminal" | "openInPane">;
+export type NewPaneHost = Pick<ShellWorkbench, "untabbedTerminals" | "terminalName" | "openNewTerminal" | "openInPane"> & NewPaneLivePagesHost;
 
 export function NewPaneRow(props: {
   testID: string;
@@ -109,6 +111,7 @@ export function NewPaneMenu(props: {
           ))
         }
       </If>
+      <NewPaneLivePages workbench={props.workbench} leafId={props.leafId} needle={needle()} onPick={props.onPick} />
     </View>
   );
 }

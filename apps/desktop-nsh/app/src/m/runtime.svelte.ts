@@ -1,5 +1,6 @@
 import { reconciledState, state } from "../lib/reactive";
 import { isLivePageHtmlFilename } from "@real-bot/protocol";
+import { livePageShownAnew } from "./pages/livepage-auto-open.ts";
 import type {
   ApiFormat,
   Attachment,
@@ -1367,10 +1368,14 @@ export class MessengerRuntime {
         if (this.attributionPlans[event.session_id]) void this.loadAttributionPlans(event.session_id);
       }
     }
+    // What the page was before this change: a state written by 结束, 移除 or opening it is no presentation.
+    const priorPage = event.event === "live_page.upsert"
+      ? (this.snapshot.livePageList.find((row) => row.id === event.id) ?? this.snapshot.livePages.find((row) => row.id === event.id))
+      : undefined;
     let next = applyEvent(this.snapshot, event);
     this.snapshot = next;
     if (event.event === "annotation.upsert" || event.event === "annotation.removed") this.noteAnnotationWrite(event.id);
-    if (event.event === "live_page.upsert" && this.livePageAutoOpener && !isLivePageHtmlFilename(event.path)) {
+    if (event.event === "live_page.upsert" && this.livePageAutoOpener && !isLivePageHtmlFilename(event.path) && livePageShownAnew(priorPage, event)) {
       const visible =
         event.session_id === this.selectedId ||
         (this.openSessionIds?.().has(event.session_id) ?? false);

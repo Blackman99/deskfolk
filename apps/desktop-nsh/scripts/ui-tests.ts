@@ -117,6 +117,15 @@ try {
     body: "好的，这是摘要：\n\n- 第一点\n- **第二点**\n\n```ts\nconst x = 1;\n```",
   });
   store.setTurnStatus(turn.id, "completed");
+  // A live page the Writer presented under that reply (ADR 0120), taken off the lists so no other
+  // test's menus show it; `livepage-lists.test.tsx` opens it again from its chip and removes it again.
+  mkdirSync(join(workspace, "reports"), { recursive: true });
+  writeFileSync(
+    join(workspace, "reports", "fixture.page.json"),
+    JSON.stringify({ deskfolk_page: 1, title: "Fixture board", layout: { type: "text", markdown: "Hello from the fixture page." } }),
+  );
+  const livePage = store.upsertLivePage({ sessionId: writer.direct_session.id, path: "reports/fixture.page.json", title: "Fixture board", turnId: turn.id });
+  store.setLivePageState([livePage.id], "removed");
   const group = (await api("POST", "/v1/sessions", { name: "周报小组", members: [writer.bot.id, editor.bot.id] })) as { id: string };
   // A directory outside the workspace with a file to edit, for a project session a test makes on
   // it (ADR 0095) and takes away again: a seeded one would show in every sidebar.
@@ -140,6 +149,7 @@ try {
     projectDir,
     elsewhere,
     pty: hasPtyHelper(),
+    livePage: livePage.id,
   };
   writeFileSync(join(root, "app", ".ui", ".fixture.json"), JSON.stringify(fixture), { mode: 0o600 });
 

@@ -24,6 +24,8 @@ export const seeded = fixture as {
   elsewhere: string;
   /** Whether the runtime can start a shell: a built pty helper (README); the terminal tests need one. */
   pty: boolean;
+  /** The Writer's live page under its seeded reply, removed from the lists (ADR 0120, addendum 1). */
+  livePage: string;
 };
 
 /** The app on the fixture's runtime; `params` reach it as `host.params`, beside the runtime's. */

@@ -90,6 +90,13 @@ export default function WorkbenchStory() {
       const title = content.kind === "terminal" ? (TERMINALS.find((row) => row.id === content.terminalId)?.title ?? "zsh") : content.kind;
       commit(addTab(layout(), leafId, tab(freshId(), content.kind, title)));
     },
+    // No live pages here: `livepage-lists.test.tsx` takes them through the whole app.
+    reattachableLivePages: [],
+    closedLivePages: [],
+    livePageStatesOn: false,
+    sessionName: (sessionId: string) => sessionId,
+    openLivePageInPane: () => {},
+    removeLivePages: async () => true,
   } as unknown as NewPaneHost;
 
   const tabActions = (_leafId: string, t: WorkbenchTab): TabAction[] =>

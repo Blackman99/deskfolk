@@ -8,10 +8,12 @@
  * its flyout, however narrow the window.
  *
  * On the desktop's workbench 终端 is a level of its own (`ToolsTerminalMenu`): a new terminal, and
- * the running ones no tab shows to reattach to. It opens beside the row a level at a time, as the
- * app's other cascades do: pointed at for a moment (`HOVER_INTENT`), pressed, or → on the row; a
- * row pointed at for as long closes it again. Only its rows act. A page (`pages`) has no such
- * level: its 终端 opens the terminal page, which reattaches by itself.
+ * the running ones no tab shows to reattach to. 活页 is another (`ToolsLivePageMenu`, ADR 0120
+ * addendum 1): the agents' pages no tab shows, and the ones ended with 结束. Each opens beside its
+ * row a level at a time, as the app's other cascades do: pointed at for a moment (`HOVER_INTENT`),
+ * pressed, or → on the row; a row pointed at for as long closes it again or opens its own. Only
+ * their rows act. A page (`pages`) has no such levels: its 终端 opens the terminal page, which
+ * reattaches by itself, and it lists no live pages.
  */
 import { effect, keymap, Overlay, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { copy } from "../../runtime";
@@ -22,11 +24,14 @@ import { Icon, type IconName } from "../Icon";
 import { narrowWindow } from "../Modal";
 import { MENU_SURFACE, shadow } from "../styles";
 import { rovingMenu } from "./menu-roving";
+import { ToolsLivePageMenu, type ToolsLivePages } from "./ToolsLivePageMenu";
 import { ToolsTerminalMenu, type TerminalToReattach } from "./ToolsTerminalMenu";
 
-export type { TerminalToReattach };
+export type { TerminalToReattach, ToolsLivePages };
+/** The rows that open a level of their own. */
+type Parent = "terminal" | "livepage";
 export type ToolsCurrent = { routines?: boolean; spend?: boolean; usage?: boolean; roles?: boolean; terminal?: boolean; web?: boolean; screen?: boolean; workspace?: boolean; archived?: boolean };
-/** How long the pointer rests on a row before the 终端 level opens or closes for it. */
+/** How long the pointer rests on a row before its level opens, or another's closes. */
 const HOVER_INTENT = 90;
 
 export function ToolsMenu(props: {
@@ -67,6 +72,8 @@ export function ToolsMenu(props: {
    */
   reattachTerminals?: TerminalToReattach[];
   onReattachTerminal?: ((id: string) => void) | null;
+  /** The 活页 level's pages and what its rows do; only on the desktop's workbench (`pages` false). */
+  livePages?: ToolsLivePages | null;
   /** The remote screen; null where this is not a phone on a Mac that offers it. */
   onOpenScreen?: (() => void) | null;
   /** The workspace, as a page among the tools on a phone, whose bottom bar no longer has it; null elsewhere. */
@@ -78,9 +85,13 @@ export function ToolsMenu(props: {
   const current = (): ToolsCurrent => props.current ?? {};
   /** 终端 is a level of its own: the desktop's workbench, with somewhere to reattach to. */
   const cascade = () => !props.phone && !props.pages && Boolean(props.onReattachTerminal);
-  /** The 终端 level: shut, opened by the pointer (the keyboard stays on this menu), or holding the keyboard. */
-  const sub = signal<null | "pointer" | "keys">(null);
+  /** So is 活页, there and only there. */
+  const livePageCascade = () => !props.phone && !props.pages && Boolean(props.livePages);
+  /** The level open, if any: opened by the pointer (the keyboard stays on this menu), or holding the keyboard. */
+  const sub = signal<null | { of: Parent; by: "pointer" | "keys" }>(null);
   const terminalRow = signal<ViewRef | null>(null);
+  const livePageRow = signal<ViewRef | null>(null);
+  const cascadeOf = (parent: Parent) => (parent === "terminal" ? cascade() : livePageCascade());
   /** The row the keyboard is on, for →. */
   let focusedKey: string | null = null;
   let intent: ReturnType<typeof setTimeout> | undefined;
@@ -94,12 +105,13 @@ export function ToolsMenu(props: {
     "spend",
     ...(props.onOpenUsage ? ["usage"] : []),
     "terminal",
+    ...(livePageCascade() ? ["livepage"] : []),
     ...(props.onOpenWeb ? ["web"] : []),
     ...(props.onOpenScreen ? ["screen"] : []),
     ...(props.onOpenRoles ? ["roles"] : []),
     "archived",
   ];
-  const roving = rovingMenu({ open: () => props.open && !props.phone && sub() !== "keys", keys, onTab: () => close() });
+  const roving = rovingMenu({ open: () => props.open && !props.phone && sub()?.by !== "keys", keys, onTab: () => close() });
 
   // Shut with the menu, and nothing left to fire after it.
   effect(() => {
@@ -108,19 +120,20 @@ export function ToolsMenu(props: {
     sub.set(null);
   });
 
-  // → on 终端 goes into its level.
+  // → on 终端 or 活页 goes into its level.
   effect(() => {
-    if (!props.open || !cascade() || sub() === "keys") return;
+    if (!props.open || (!cascade() && !livePageCascade()) || sub()?.by === "keys") return;
     return keymap.bind("right", () => {
-      if (focusedKey === "terminal") sub.set("keys");
+      if ((focusedKey === "terminal" || focusedKey === "livepage") && cascadeOf(focusedKey)) sub.set({ of: focusedKey, by: "keys" });
     }, { when: "always" });
   });
 
-  /** Out of the 终端 level, the keyboard back on its row. */
+  /** Out of a level, the keyboard back on its row. */
   function back(): void {
+    const of = sub()?.of;
     settle(null);
     sub.set(null);
-    terminalRow()?.focus();
+    (of === "livepage" ? livePageRow() : terminalRow())?.focus();
   }
 
   function close(): void {
@@ -147,7 +160,7 @@ export function ToolsMenu(props: {
   const big = () => props.phone || narrowWindow();
 
   /** One entry: a sheet row on a phone, a menu row over the button elsewhere. */
-  const entry = (key: string, icon: IconName, label: () => string, on: () => boolean | undefined, action: () => void, extra?: () => JSX.Element, parent?: boolean) =>
+  const entry = (key: string, icon: IconName, label: () => string, on: () => boolean | undefined, action: () => void, extra?: () => JSX.Element, parent?: Parent) =>
     props.phone ? (
       <SheetItem role="menuitem" testID={`tools-${key}`} icon={icon} label={label()} active={on()} onPress={() => choose(action)} trailing={extra?.()} />
     ) : (
@@ -157,9 +170,10 @@ export function ToolsMenu(props: {
         ref={(node: ViewRef) => {
           roving.ref(key)(node);
           if (key === "terminal") terminalRow.set(node);
+          if (key === "livepage") livePageRow.set(node);
         }}
         accessibilityLabel={label()}
-        accessibilityState={parent ? { hasPopup: true, expanded: sub() !== null } : { selected: on() === true }}
+        accessibilityState={parent ? { hasPopup: true, expanded: sub()?.of === parent } : { selected: on() === true }}
         onFocus={() => {
           focusedKey = key;
           roving.focused(key);
@@ -168,10 +182,13 @@ export function ToolsMenu(props: {
           if (focusedKey === key) focusedKey = null;
           roving.blurred(key);
         }}
-        // Resting on a row opens 终端's level for 终端 and closes it for any other.
-        onMouseEnter={() => (cascade() ? settle(parent ? () => sub.set(sub() ?? "pointer") : () => sub.set(null)) : undefined)}
+        // Resting on a row opens its level for 终端 or 活页 and closes any other.
+        onMouseEnter={() =>
+          cascade() || livePageCascade()
+            ? settle(parent ? () => sub.set(sub()?.of === parent ? sub() : { of: parent, by: "pointer" }) : () => sub.set(null))
+            : undefined}
         onMouseLeave={() => settle(null)}
-        onPress={() => (parent ? sub.set("keys") : choose(action))}
+        onPress={() => (parent ? sub.set({ of: parent, by: "keys" }) : choose(action))}
         class={`cursor-pointer select-none flex-row items-center gap-[10px] shrink-0 px-[10px] rounded-(--radius-sm) hover:bg-line-subtle focus:bg-line-subtle ${big() ? "min-h-[44px]" : "min-h-[38px]"}`}
       >
         <Icon name={icon} class="tint-ink-muted shrink-0" />
@@ -198,10 +215,21 @@ export function ToolsMenu(props: {
           "terminal",
           "terminal",
           () => copy().terminal.title,
-          () => sub() !== null,
+          () => sub()?.of === "terminal",
           props.onOpenTerminal,
           () => <Icon name="chevron-right" size={12} class="tint-ink-muted shrink-0" />,
-          true,
+          "terminal",
+        )}
+      </If>
+      <If when={livePageCascade()}>
+        {entry(
+          "livepage",
+          "layout",
+          () => copy().livepage.listsTitle,
+          () => sub()?.of === "livepage",
+          () => {},
+          () => <Icon name="chevron-right" size={12} class="tint-ink-muted shrink-0" />,
+          "livepage",
         )}
       </If>
       <If when={props.onOpenWeb}>
@@ -259,15 +287,29 @@ export function ToolsMenu(props: {
               style={{ boxShadow: shadow("menu") }}
             >
               {entries()}
-              <If when={sub() !== null && cascade() ? terminalRow() : null}>
+              <If when={sub()?.of === "terminal" && cascade() ? terminalRow() : null}>
                 {(row) => (
                   <ToolsTerminalMenu
                     anchor={row()}
                     big={big()}
-                    keys={sub() === "keys"}
+                    keys={sub()?.by === "keys"}
                     terminals={props.reattachTerminals ?? []}
                     onNew={() => choose(props.onOpenTerminal)}
                     onReattach={(id) => choose(() => props.onReattachTerminal?.(id))}
+                    onBack={back}
+                    onTab={close}
+                    onMouseEnter={() => settle(null)}
+                  />
+                )}
+              </If>
+              <If when={sub()?.of === "livepage" && livePageCascade() && props.livePages ? livePageRow() : null}>
+                {(row) => (
+                  <ToolsLivePageMenu
+                    anchor={row()}
+                    big={big()}
+                    keys={sub()?.by === "keys"}
+                    pages={props.livePages!}
+                    onOpen={(id) => choose(() => props.livePages?.onOpen(id))}
                     onBack={back}
                     onTab={close}
                     onMouseEnter={() => settle(null)}

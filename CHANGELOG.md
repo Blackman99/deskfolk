@@ -6,6 +6,12 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Live pages reattach, end and reopen like terminals
+
+- Closing a live page's tab only puts it away: Tools › Live pages and every pane's + list it under Reattach, one press away, beside the terminals. Pages an agent presented while their conversation wasn't open, or with auto-open off, are there too.
+- A live page's tab now has a head like a terminal's: where it came from (press to open that conversation) and End, which closes it and moves it to Closed, from where it opens again.
+- A row's × removes a page from the lists for good; its link under the original reply still opens it. Clear closed removes every closed one at once (ADR 0120, addendum 1).
+
 ### Translate selected words from the right-click menu
 
 - Select words in a Bot conversation or a project session and the right-click menu offers Translate: a card opens where the menu was with the translation and the model that made it, ready to copy; on desktop it can be dragged to move, resized from any edge or corner (remembering its size), and expanded to full screen; with no model to use, or no translation back, it says why and can try again. In the English interface words go into English, in the Chinese one into Chinese. Nothing is added to the conversation.

@@ -2,6 +2,7 @@ import {
   INTERRUPT_NOTE_BODY,
   USER_MEMBER,
   isHiddenTranscriptKind,
+  livePageStateOf,
   type AgentRun,
   type Annotation,
   type Approval,
@@ -56,6 +57,14 @@ export type Snapshot = {
   annotations: Annotation[];
   /** Live pages presented in opened conversations, then followed by events (ADR 0120). */
   livePages: LivePageRecord[];
+  /**
+   * The live pages still on the desktop's lists, from every conversation, newest shown first
+   * (ADR 0120, addendum 1): the runtime snapshot brings them, `live_page.upsert` keeps them current
+   * and drops one once it is removed. Only meaningful while `livePageListOn`.
+   */
+  livePageList: LivePageRecord[];
+  /** Whether the runtime keeps the lists (its snapshot carried `livePageList`); an older one has no states. */
+  livePageListOn: boolean;
   /** Durable delegations fetched for opened peer threads, then followed by sequenced events. */
   delegations: DelegationView[];
   /** Your stops in force, newest first: the list and the board mark what they hold. */
@@ -116,6 +125,8 @@ export function emptySnapshot(): Snapshot {
     searchHits: [],
     annotations: [],
     livePages: [],
+    livePageList: [],
+    livePageListOn: false,
     delegations: [],
     holds: [],
     holdsOn: false,
@@ -135,6 +146,8 @@ export function fromRuntimeSnapshot(snapshot: RuntimeSnapshot): Snapshot {
     turns: snapshot.sessions.flatMap((session) => session.live_turns ?? []),
     pendingJudgements: snapshot.sessions.flatMap((session) => session.pending_judgements ?? []),
     agentRuns: (snapshot.liveAgentRuns ?? []).reduce<Record<string, AgentRun>>((runs, run) => keepNewestRun(runs, run), {}),
+    livePageList: snapshot.livePageList ?? [],
+    livePageListOn: snapshot.livePageList !== undefined,
     holds: snapshot.holds ?? [],
     holdsOn: snapshot.holds !== undefined,
     turnInbox: snapshot.turnInbox === true,
@@ -246,6 +259,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
         sessions: filterChanged(snapshot.sessions, (s) => s.id !== event.id),
         annotations: filterChanged(snapshot.annotations, (a) => a.session_id !== event.id && a.target_session_id !== event.id),
         livePages: filterChanged(snapshot.livePages, (lp) => lp.session_id !== event.id),
+        livePageList: filterChanged(snapshot.livePageList, (lp) => lp.session_id !== event.id),
         messages: filterChanged(snapshot.messages, (m) => m.session_id !== event.id),
         turns: filterChanged(snapshot.turns, (t) => t.session_id !== event.id),
         judgements: filterChanged(snapshot.judgements, (j) => j.session_id !== event.id),
@@ -260,6 +274,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
         ),
         annotations: snapshot.annotations.filter((a) => a.session_id !== event.id && a.target_session_id !== event.id),
         livePages: snapshot.livePages.filter((lp) => lp.session_id !== event.id),
+        livePageList: snapshot.livePageList.filter((lp) => lp.session_id !== event.id),
         messages: snapshot.messages.filter((m) => m.session_id !== event.id),
         turns: snapshot.turns.filter((t) => t.session_id !== event.id),
         judgements: snapshot.judgements.filter((j) => j.session_id !== event.id),
@@ -381,13 +396,17 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
       return { ...snapshot, annotations: upsert(snapshot.annotations, row) };
     }
     case "live_page.removed":
-      return { ...snapshot, livePages: snapshot.livePages.filter((lp) => lp.id !== event.id) };
+      return {
+        ...snapshot,
+        livePages: snapshot.livePages.filter((lp) => lp.id !== event.id),
+        livePageList: filterChanged(snapshot.livePageList, (lp) => lp.id !== event.id),
+      };
     case "live_page.upsert": {
       const { event: _e, occurred_at: _at, ...row } = event;
       const next = upsert(snapshot.livePages, row).sort((a, b) =>
         a.shown_at < b.shown_at ? -1 : a.shown_at > b.shown_at ? 1 : a.id.localeCompare(b.id),
       );
-      return { ...snapshot, livePages: next };
+      return { ...snapshot, livePages: next, livePageList: listLivePage(snapshot.livePageList, row) };
     }
     case "approval.upsert": {
       const { event: _e, occurred_at: _at, ...row } = event;
@@ -531,6 +550,17 @@ function mapChanged<T>(list: T[], fn: (item: T) => T): T[] {
 /** `list.filter(keep)`, or `list` itself when it keeps every item, as {@link mapChanged}. */
 function filterChanged<T>(list: T[], keep: (item: T) => boolean): T[] {
   return list.every(keep) ? list : list.filter(keep);
+}
+
+/**
+ * The desktop's list with a page as an event brings it: in, newest shown first, while it is open or
+ * closed; out once it is removed (no `live_page.removed` comes for that: the row is still there, for
+ * its chip).
+ */
+function listLivePage(list: LivePageRecord[], row: LivePageRecord): LivePageRecord[] {
+  const rest = list.filter((lp) => lp.id !== row.id);
+  if (livePageStateOf(row) === "removed") return rest.length === list.length ? list : rest;
+  return [...rest, row].sort((a, b) => (a.shown_at < b.shown_at ? 1 : a.shown_at > b.shown_at ? -1 : b.id.localeCompare(a.id)));
 }
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {

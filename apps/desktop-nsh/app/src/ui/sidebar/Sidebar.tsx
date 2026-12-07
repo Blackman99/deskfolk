@@ -56,7 +56,7 @@ import { ProjectAddMenu } from "./ProjectAddMenu";
 import { SessionRow, type MenuAt } from "./SessionRow";
 import { SidebarFoot } from "./SidebarFoot";
 import { SidebarSectionSplit } from "./SidebarSectionSplit";
-import { ToolsMenu, type TerminalToReattach } from "./ToolsMenu";
+import { ToolsMenu, type TerminalToReattach, type ToolsLivePages } from "./ToolsMenu";
 import { ToolsToggle } from "./ToolsToggle";
 import { WorkingFilter } from "./WorkingFilter";
 import { SidebarList, SidebarSectionHeading, type SidebarListEnv } from "./sidebar-list";
@@ -108,6 +108,8 @@ export function Sidebar(props: {
   /** The running terminals no tab shows, for the tools' 可接回 rows under 终端 (`ToolsTerminalMenu`). */
   reattachTerminals?: TerminalToReattach[];
   onReattachTerminal?: (id: string) => void;
+  /** The tools' 活页 level (`ToolsLivePageMenu`, ADR 0120 addendum 1); the workbench's only. */
+  livePages?: ToolsLivePages | null;
   onOpenSettings: () => void;
   onCreateBot: () => void;
   onCreateGroup: () => void;
@@ -892,6 +894,7 @@ export function Sidebar(props: {
           onOpenWeb={props.onNewWeb ?? null}
           reattachTerminals={props.reattachTerminals}
           onReattachTerminal={props.onReattachTerminal}
+          livePages={props.livePages ?? null}
           onOpenScreen={runtime.screenOffered ? () => runtime.openRemoteScreen() : null}
           onOpenWorkspace={phone() ? props.onToggleWorkspace : null}
           screenHost={runtime.screenHost}

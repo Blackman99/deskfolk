@@ -33,7 +33,7 @@ import { AgentMark } from "../settings/AgentLogo";
 import { floor } from "../interface/floor";
 import { dismissRailTips, RailTooltip } from "./RailTooltip";
 import { settingsEntryColours } from "./foot-action";
-import { ToolsMenu, type TerminalToReattach } from "./ToolsMenu";
+import { ToolsMenu, type TerminalToReattach, type ToolsLivePages } from "./ToolsMenu";
 import { previewIndex, statusMessages } from "./sidebar-previews";
 import { SIDE_MUTED_TINT } from "../glass";
 import { foldMotion } from "./fold-motion";
@@ -60,6 +60,8 @@ export function SidebarRail(props: {
   /** The running terminals no tab shows, for the tools' 可接回 rows under 终端 (`ToolsTerminalMenu`). */
   reattachTerminals?: TerminalToReattach[];
   onReattachTerminal?: (id: string) => void;
+  /** The tools' 活页 level (`ToolsLivePageMenu`, ADR 0120 addendum 1); the workbench's only. */
+  livePages?: ToolsLivePages | null;
   /** The archived list is a view of the full list; this opens the list already on it. */
   onOpenArchived: () => void;
   onOpenSettings: () => void;
@@ -456,6 +458,7 @@ export function SidebarRail(props: {
         onOpenWeb={props.onNewWeb ?? null}
         reattachTerminals={props.reattachTerminals}
         onReattachTerminal={props.onReattachTerminal}
+        livePages={props.livePages ?? null}
         onOpenArchived={props.onOpenArchived}
       />
     </>
