@@ -881,7 +881,7 @@ test("with the consultant switch on, Codex reads whom to ask after your line, an
 
 test("editing a sent message in a Codex project session updates queued lines in place and notifies Codex for already-read lines", async () => {
   const h = start([
-    { turns: [[{ sleep: 250 }, { say: "第一句完成" }], [{ say: "第二句完成" }]] },
+    { turns: [[{ sleep: 500 }, { say: "第一句完成" }], [{ say: "第二句完成" }]] },
     { turns: [[{ say: "收到修改" }]] },
   ]);
   const id = await h.open();

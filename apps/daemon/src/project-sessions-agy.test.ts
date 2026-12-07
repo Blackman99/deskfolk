@@ -850,7 +850,7 @@ test("deleting a session that carried on your terminal's agy session leaves that
 
 test("editing a sent message in an Antigravity project session replaces queued lines in place and sends a correction for already-read lines", async () => {
   const h = start([
-    { prompts: [[{ sleep: 200 }, { say: "一" }], [{ say: "二" }]] },
+    { prompts: [[{ wait: 500 }, { say: "一" }], [{ say: "二" }]] },
     { prompts: [[{ say: "已按新要求处理" }]] },
   ]);
   const id = await h.open();

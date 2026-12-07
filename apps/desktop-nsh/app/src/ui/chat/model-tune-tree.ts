@@ -416,7 +416,7 @@ export function modelChoiceTree(source: ModelChoiceSource): TuneTree {
   }
 
   return {
-    start: () => {
+    start: (): TuneFocus => {
       const own = source.chosen;
       if (!own) {
         if (source.follow) return hasRunnerLevel() ? { [MODEL_RUNNER_LEVEL]: "" } : { endpoint: "" };

@@ -250,7 +250,7 @@ describe("the app build dev.ts runs", () => {
   test("plain: source with its map, so stacks name source lines", () => {
     expect(appBuildPlan("App.tsx", "/b/app", false)).toEqual({
       args: ["build", "App.tsx", "--out", "/b/app"],
-      bundle: "/b/app/bundle.js",
+      bundle: join("/b/app", "bundle.js"),
       stage: null,
     });
   });
@@ -258,7 +258,7 @@ describe("the app build dev.ts runs", () => {
   test("lean: the release package's bytecode, built aside and published into the shell's folder", () => {
     expect(appBuildPlan("App.tsx", "/b/app", true)).toEqual({
       args: ["build", "App.tsx", "--out", "/b/app-stage", "--release"],
-      bundle: "/b/app/bundle.nshc",
+      bundle: join("/b/app", "bundle.nshc"),
       stage: "/b/app-stage",
     });
   });

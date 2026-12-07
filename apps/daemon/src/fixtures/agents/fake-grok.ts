@@ -30,6 +30,7 @@ type Step =
   | { plan: string }
   | { question: Array<{ question: string; options: string[]; multi?: boolean }> }
   | { hang: true }
+  | { wait: number }
   | { perm: Call }
   | { fail: { code: number; message: string; data?: unknown } };
 type Kept = { sessionId: string; cwd: string; title?: string; updatedAt: string; history: Array<{ user?: string; agent?: string; tool?: Call; at: number }> };
@@ -170,6 +171,7 @@ async function prompt(steps: Step[], promptId: string): Promise<string> {
       });
       log({ perm: step.perm.name, answer });
     } else if ("hang" in step) while (!cancelled) await sleep(10);
+    else if ("wait" in step) await sleep(step.wait);
     else if ("fail" in step) throw new RpcError(step.fail.code, step.fail.message, step.fail.data);
     await sleep(3);
   }
