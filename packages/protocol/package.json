@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./local-discovery": "./src/local-discovery.ts"
+    "./local-discovery": "./src/local-discovery.ts",
+    "./live-page-examples": "./src/live-page-examples.ts"
   },
   "scripts": {
     "test": "bun test",

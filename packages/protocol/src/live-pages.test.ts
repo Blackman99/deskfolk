@@ -6,6 +6,7 @@ import {
   isLivePageHtmlFilename,
   isSafeLivePageUrl,
   isSupportedLivePageFilename,
+  livePageTemplateFields,
   parseLivePageDatasetText,
   parseLivePageText,
   resolveLivePageRelativePath,
@@ -65,6 +66,14 @@ describe("live-pages helpers", () => {
       }),
     ).toBe("请检查 #128 支付重构（风险：high）");
     expect(interpolateLivePageTemplate("保留未知 {missing}", { id: "1" })).toBe("保留未知 {missing}");
+  });
+
+  test("fills {{field}} the same as {field}, both braces gone (ADR 0120 addendum 2)", () => {
+    const row = { id: "1", repo: "deskfolk", file: "src/a.ts" };
+    expect(interpolateLivePageTemplate("看一下 {{repo}} 的 {{ file }}", row)).toBe("看一下 deskfolk 的 src/a.ts");
+    expect(interpolateLivePageTemplate("{repo}/{{file}}", row)).toBe("deskfolk/src/a.ts");
+    expect(interpolateLivePageTemplate("未知 {{missing}}", row)).toBe("未知 {{missing}}");
+    expect(livePageTemplateFields("{{repo}} {file} {repo}")).toEqual(["repo", "file"]);
   });
 });
 
@@ -231,6 +240,133 @@ describe("parseLivePageText", () => {
     if (!tooBig.ok) {
       expect(tooBig.problems[0]?.code).toBe("file_too_large");
     }
+  });
+});
+
+describe("lenient reading (the app's, ADR 0120 addendum 2)", () => {
+  const page = (layout: unknown, data: unknown = { items: { rows: [{ id: "a", v: "x" }] } }) =>
+    JSON.stringify({ deskfolk_page: 1, title: "Newer", data, layout });
+
+  test("an unknown tone, cell kind, select, sort or priority falls back with a warning, not a failed page", () => {
+    const raw = page({
+      type: "stack",
+      children: [
+        { type: "metric", label: "M", value: 1, tone: "sparkle" },
+        {
+          type: "table",
+          id: "t",
+          data: "items",
+          select: "multi",
+          sort: { field: "v", dir: "up" },
+          columns: [
+            { field: "v", title: "V", as: "hologram", tones: { x: "rainbow", y: "ok" }, priority: "lowest" },
+          ],
+        },
+      ],
+    });
+    const strict = parseLivePageText(raw, { strictNodeTypes: true });
+    expect(strict.ok).toBe(false);
+    if (!strict.ok) {
+      const codes = new Set(strict.problems.map((p) => p.code));
+      for (const code of ["invalid_tone", "invalid_cell_kind", "invalid_select", "invalid_sort", "invalid_priority"]) {
+        expect(codes.has(code)).toBe(true);
+      }
+    }
+
+    const lenient = parseLivePageText(raw, { lenient: true });
+    expect(lenient.ok).toBe(true);
+    if (!lenient.ok || lenient.page.layout.type !== "stack") return;
+    const [metric, table] = lenient.page.layout.children;
+    expect(metric).toEqual({ type: "metric", label: "M", value: 1 });
+    expect(table?.type).toBe("table");
+    if (table?.type !== "table") return;
+    expect(table.select).toBeUndefined();
+    expect(table.sort).toBeUndefined();
+    expect(table.columns[0]).toEqual({ field: "v", title: "V", tones: { y: "ok" } });
+    expect(lenient.warnings.some((w) => w.code === "invalid_tone")).toBe(true);
+  });
+
+  test("unknown actions are dropped, and a row of only unknown actions is left out", () => {
+    const raw = page({
+      type: "stack",
+      children: [
+        { type: "text", markdown: "hi" },
+        { type: "actions", actions: [{ do: "teleport" }, { do: "copy", text: "x", label: "复制" }] },
+        { type: "actions", actions: [{ do: "teleport" }] },
+      ],
+    });
+    expect(parseLivePageText(raw).ok).toBe(false);
+    const lenient = parseLivePageText(raw, { lenient: true });
+    expect(lenient.ok).toBe(true);
+    if (!lenient.ok || lenient.page.layout.type !== "stack") return;
+    expect(lenient.page.layout.children).toEqual([
+      { type: "text", markdown: "hi" },
+      { type: "actions", actions: [{ do: "copy", text: "x", label: "复制" }] },
+    ]);
+  });
+
+  test("a block past the depth limit draws as one limit block; the rest of the page stays", () => {
+    let deep: Record<string, unknown> = { type: "text", markdown: "leaf" };
+    for (let i = 0; i < LIVE_PAGE_LIMITS.maxDepth; i++) deep = { type: "stack", children: [deep] };
+    const raw = page({ type: "stack", children: [{ type: "text", markdown: "top" }, deep] });
+    expect(parseLivePageText(raw).ok).toBe(false);
+    const lenient = parseLivePageText(raw, { lenient: true });
+    expect(lenient.ok).toBe(true);
+    if (!lenient.ok) return;
+    expect(JSON.stringify(lenient.page.layout)).toContain('"reason":"limit"');
+    expect(JSON.stringify(lenient.page.layout)).toContain('"markdown":"top"');
+  });
+
+  test("past the node limit, only the first extra block stands in for the rest", () => {
+    const children = Array.from({ length: LIVE_PAGE_LIMITS.maxNodes + 20 }, (_, i) => ({ type: "text", markdown: `n${i}` }));
+    const lenient = parseLivePageText(page({ type: "stack", children }), { lenient: true });
+    expect(lenient.ok).toBe(true);
+    if (!lenient.ok || lenient.page.layout.type !== "stack") return;
+    const kids = lenient.page.layout.children;
+    expect(kids.filter((k) => k.type === "unknown")).toHaveLength(1);
+    expect(kids.at(-1)).toEqual({ type: "unknown", rawType: "text", reason: "limit" });
+  });
+
+  test("a grid wider than 4 is taken to 4; too many columns or tabs keep the first ones", () => {
+    const cols = Array.from({ length: LIVE_PAGE_LIMITS.maxColumns + 2 }, (_, i) => ({ field: `c${i}`, title: `C${i}` }));
+    const tabs = Array.from({ length: LIVE_PAGE_LIMITS.maxTabs + 1 }, (_, i) => ({ title: `T${i}`, child: { type: "text", markdown: "x" } }));
+    const raw = page({
+      type: "stack",
+      children: [
+        { type: "grid", columns: 6, children: [{ type: "text", markdown: "a" }] },
+        { type: "table", id: "t", data: "items", columns: cols },
+        { type: "tabs", tabs },
+      ],
+    });
+    expect(parseLivePageText(raw).ok).toBe(false);
+    const lenient = parseLivePageText(raw, { lenient: true });
+    expect(lenient.ok).toBe(true);
+    if (!lenient.ok || lenient.page.layout.type !== "stack") return;
+    const [grid, table, tabsNode] = lenient.page.layout.children;
+    expect(grid?.type === "grid" && grid.columns).toBe(4);
+    expect(table?.type === "table" && table.columns.length).toBe(LIVE_PAGE_LIMITS.maxColumns);
+    expect(tabsNode?.type === "tabs" && tabsNode.tabs.length).toBe(LIVE_PAGE_LIMITS.maxTabs);
+  });
+
+  test("section and tabs ids and a column's low priority are kept", () => {
+    const res = parseLivePageText(
+      page({
+        type: "stack",
+        children: [
+          { type: "section", id: "cfg", title: "配置", children: [{ type: "text", markdown: "x" }] },
+          { type: "tabs", id: "detail", tabs: [{ title: "A", child: { type: "text", markdown: "a" } }] },
+          { type: "table", id: "t", data: "items", columns: [{ field: "v", title: "V", priority: "low" }] },
+        ],
+      }),
+      { strictNodeTypes: true },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || res.page.layout.type !== "stack") return;
+    expect(res.warnings).toEqual([]);
+    const [section, tabsNode, table] = res.page.layout.children;
+    expect(section?.type === "section" && section.id).toBe("cfg");
+    expect(tabsNode?.type === "tabs" && tabsNode.id).toBe("detail");
+    expect(table?.type === "table" && table.columns[0]?.priority).toBe("low");
   });
 });
 

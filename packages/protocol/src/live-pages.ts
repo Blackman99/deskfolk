@@ -83,6 +83,8 @@ export type LivePageTableColumn = {
   as?: LivePageCellKind;
   tones?: Record<string, LivePageTone>;
   sortable?: boolean;
+  /** `low`: among the first to fold away when the table is narrower than its columns (ADR 0120, addendum 2). */
+  priority?: "low";
 };
 
 export type LivePageTableNode = LivePageLinkedBase & {
@@ -112,8 +114,9 @@ export type LivePageContainerNode =
   | { type: "stack"; children: LivePageNode[] }
   | { type: "row"; children: LivePageNode[] }
   | { type: "grid"; columns: 2 | 3 | 4; children: LivePageNode[] }
-  | { type: "section"; title: string; collapsed?: boolean; children: LivePageNode[] }
-  | { type: "tabs"; tabs: { title: string; child: LivePageNode }[] }
+  /** `id` keeps a section's open/closed state across rewrites that move it (ADR 0120, addendum 2). */
+  | { type: "section"; id?: string; title: string; collapsed?: boolean; children: LivePageNode[] }
+  | { type: "tabs"; id?: string; tabs: { title: string; child: LivePageNode }[] }
   | { type: "split"; list: LivePageTableNode | LivePageListNode; detail: LivePageNode };
 
 export type LivePageLeafNode =
@@ -123,7 +126,8 @@ export type LivePageLeafNode =
   | LivePageListNode
   | { type: "fields"; items: LivePageFieldsItem[] }
   | { type: "actions"; actions: LivePageAction[] }
-  | { type: "unknown"; rawType: string };
+  /** A block this build cannot draw: an unknown type, or (`reason: "limit"`) one past the node or depth limit. */
+  | { type: "unknown"; rawType: string; reason?: "limit" };
 
 export type LivePageNode = LivePageContainerNode | LivePageLeafNode;
 
@@ -263,14 +267,30 @@ export function resolveLivePageRelativePath(pagePath: string, relPath: string): 
   return `${dir}/${cleanRel.join("/")}`;
 }
 
+const TEMPLATE_FIELD = /\{\{([^{}]+)\}\}|\{([^{}]+)\}/g;
+
+/**
+ * Fill `{field}` from a row. `{{field}}` (the mustache habit models bring) fills the same way, both
+ * braces gone, instead of leaving `{value}` behind. A name the row lacks stays as written.
+ */
 export function interpolateLivePageTemplate(template: string, row: LivePageRow | null | undefined): string {
   if (!row) return template;
-  return template.replace(/\{([^{}]+)\}/g, (match, field: string) => {
-    const key = field.trim();
+  return template.replace(TEMPLATE_FIELD, (match, doubled: string | undefined, single: string | undefined) => {
+    const key = (doubled ?? single ?? "").trim();
     if (!Object.prototype.hasOwnProperty.call(row, key)) return match;
     const val = row[key];
     return val === null || val === undefined ? "" : String(val);
   });
+}
+
+/** The field names a template reads, `{x}` and `{{x}}` alike, in order of first use. */
+export function livePageTemplateFields(template: string): string[] {
+  const out: string[] = [];
+  for (const m of template.matchAll(TEMPLATE_FIELD)) {
+    const key = (m[1] ?? m[2] ?? "").trim();
+    if (key && !out.includes(key)) out.push(key);
+  }
+  return out;
 }
 
 function utf8ByteLength(text: string): number {
@@ -453,24 +473,35 @@ export function parseLivePageDatasetText(
   };
 }
 
+/**
+ * Where a validation finding goes. `softable` findings are a value this build does not know (a tone,
+ * cell kind, action, select mode…): in lenient mode (the app's) they become warnings and the value
+ * falls back to its default or is dropped, so a page written for a newer build still draws (ADR 0120,
+ * addendum 2). Everything else is always a problem.
+ */
+type Report = (problem: LivePageProblem, softable?: boolean) => void;
+
 function validateToneMap(
   raw: unknown,
   at: string,
-  problems: LivePageProblem[],
+  report: Report,
 ): Record<string, LivePageTone> | undefined {
   if (raw === undefined) return undefined;
   if (!isPlainRecord(raw)) {
-    problems.push({ at, code: "expected_object", message: "tones must be an object mapping values to tones." });
+    report({ at, code: "expected_object", message: "tones must be an object mapping values to tones." });
     return undefined;
   }
   const out: Record<string, LivePageTone> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (typeof v !== "string" || !TONE_SET.has(v)) {
-      problems.push({
-        at: pointer(at, k),
-        code: "invalid_tone",
-        message: `Invalid tone "${String(v)}". Expected one of: ${LIVE_PAGE_TONES.join(", ")}.`,
-      });
+      report(
+        {
+          at: pointer(at, k),
+          code: "invalid_tone",
+          message: `Invalid tone "${String(v)}". Expected one of: ${LIVE_PAGE_TONES.join(", ")}.`,
+        },
+        true,
+      );
     } else {
       out[k] = v as LivePageTone;
     }
@@ -488,29 +519,31 @@ const ACTION_FIELDS: Record<LivePageAction["do"], ReadonlySet<string>> = {
 function validateActions(
   raw: unknown,
   at: string,
-  problems: LivePageProblem[],
+  report: Report,
   warnings: LivePageProblem[],
 ): LivePageAction[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
-    problems.push({ at, code: "expected_array", message: "actions must be an array." });
+    report({ at, code: "expected_array", message: "actions must be an array." });
     return undefined;
   }
+  // Past the limit only the first ones are read (lenient: drawn; strict: the page fails anyway).
   if (raw.length > LIVE_PAGE_LIMITS.maxActions) {
-    problems.push({ at, code: "too_many_actions", message: `At most ${LIVE_PAGE_LIMITS.maxActions} actions are allowed.` });
-    return undefined;
+    report({ at, code: "too_many_actions", message: `At most ${LIVE_PAGE_LIMITS.maxActions} actions are allowed.` }, true);
   }
+  // Each finding below drops that one action (in lenient mode it is only a warning).
+  const drop = (problem: LivePageProblem) => report(problem, true);
   const out: LivePageAction[] = [];
-  for (let i = 0; i < raw.length; i++) {
+  for (let i = 0; i < Math.min(raw.length, LIVE_PAGE_LIMITS.maxActions); i++) {
     const itemAt = pointer(at, i);
     const item = raw[i];
     if (!isPlainRecord(item) || typeof item.do !== "string") {
-      problems.push({ at: itemAt, code: "invalid_action", message: 'Action must be an object with a "do" field.' });
+      drop({ at: itemAt, code: "invalid_action", message: 'Action must be an object with a "do" field.' });
       continue;
     }
     const label = item.label === undefined ? undefined : typeof item.label === "string" ? item.label : null;
     if (label === null) {
-      problems.push({ at: pointer(itemAt, "label"), code: "expected_string", message: "Action label must be a string." });
+      drop({ at: pointer(itemAt, "label"), code: "expected_string", message: "Action label must be a string." });
       continue;
     }
     switch (item.do) {
@@ -519,11 +552,11 @@ function validateActions(
         const path = typeof item.path === "string" ? item.path : undefined;
         const field = typeof item.field === "string" ? item.field : undefined;
         if (!path && !field) {
-          problems.push({ at: itemAt, code: "missing_action_target", message: 'open_file requires "path" or "field".' });
+          drop({ at: itemAt, code: "missing_action_target", message: 'open_file requires "path" or "field".' });
           continue;
         }
         if (path !== undefined && resolveLivePageRelativePath("page.page.json", path) === null) {
-          problems.push({ at: pointer(itemAt, "path"), code: "invalid_path", message: `open_file path "${path}" must be a safe relative path.` });
+          drop({ at: pointer(itemAt, "path"), code: "invalid_path", message: `open_file path "${path}" must be a safe relative path.` });
           continue;
         }
         out.push({ do: "open_file", ...(path ? { path } : {}), ...(field ? { field } : {}), ...(label ? { label } : {}) });
@@ -534,11 +567,11 @@ function validateActions(
         const url = typeof item.url === "string" ? item.url : undefined;
         const field = typeof item.field === "string" ? item.field : undefined;
         if (!url && !field) {
-          problems.push({ at: itemAt, code: "missing_action_target", message: 'open_url requires "url" or "field".' });
+          drop({ at: itemAt, code: "missing_action_target", message: 'open_url requires "url" or "field".' });
           continue;
         }
         if (url !== undefined && !isSafeLivePageUrl(url)) {
-          problems.push({ at: pointer(itemAt, "url"), code: "invalid_url", message: `open_url "${url}" must use http:// or https://.` });
+          drop({ at: pointer(itemAt, "url"), code: "invalid_url", message: `open_url "${url}" must use http:// or https://.` });
           continue;
         }
         out.push({ do: "open_url", ...(url ? { url } : {}), ...(field ? { field } : {}), ...(label ? { label } : {}) });
@@ -549,7 +582,7 @@ function validateActions(
         const text = typeof item.text === "string" ? item.text : undefined;
         const field = typeof item.field === "string" ? item.field : undefined;
         if (text === undefined && !field) {
-          problems.push({ at: itemAt, code: "missing_action_target", message: 'copy requires "text" or "field".' });
+          drop({ at: itemAt, code: "missing_action_target", message: 'copy requires "text" or "field".' });
           continue;
         }
         out.push({ do: "copy", ...(text !== undefined ? { text } : {}), ...(field ? { field } : {}), ...(label ? { label } : {}) });
@@ -558,14 +591,14 @@ function validateActions(
       case "quote_to_composer": {
         warnUnknownFields(item, ACTION_FIELDS.quote_to_composer, itemAt, warnings);
         if (typeof item.template !== "string" || !item.template.trim()) {
-          problems.push({ at: pointer(itemAt, "template"), code: "expected_string", message: "quote_to_composer requires a non-empty template string." });
+          drop({ at: pointer(itemAt, "template"), code: "expected_string", message: "quote_to_composer requires a non-empty template string." });
           continue;
         }
         out.push({ do: "quote_to_composer", template: item.template, ...(label ? { label } : {}) });
         break;
       }
       default:
-        problems.push({
+        drop({
           at: pointer(itemAt, "do"),
           code: "unknown_action",
           message: `Unknown action "${item.do}". Allowed: open_file, open_url, copy, quote_to_composer.`,
@@ -580,8 +613,8 @@ const DATASET_INLINE_FIELDS = new Set(["rows", "key"]);
 const DATASET_FILE_FIELDS = new Set(["file", "key"]);
 const STACK_ROW_FIELDS = new Set(["type", "children"]);
 const GRID_FIELDS = new Set(["type", "columns", "children"]);
-const SECTION_FIELDS = new Set(["type", "title", "collapsed", "children"]);
-const TABS_FIELDS = new Set(["type", "tabs"]);
+const SECTION_FIELDS = new Set(["type", "id", "title", "collapsed", "children"]);
+const TABS_FIELDS = new Set(["type", "id", "tabs"]);
 const TAB_ITEM_FIELDS = new Set(["title", "child"]);
 const SPLIT_FIELDS = new Set(["type", "list", "detail"]);
 const TEXT_FIELDS = new Set(["type", "markdown"]);
@@ -590,7 +623,7 @@ const FIELDS_NODE_FIELDS = new Set(["type", "items"]);
 const FIELDS_ITEM_FIELDS = new Set(["label", "field", "as"]);
 const ACTIONS_NODE_FIELDS = new Set(["type", "actions"]);
 const TABLE_FIELDS = new Set(["type", "id", "data", "search", "filters", "sort", "group_by", "select", "actions", "columns"]);
-const TABLE_COL_FIELDS = new Set(["field", "title", "as", "tones", "sortable"]);
+const TABLE_COL_FIELDS = new Set(["field", "title", "as", "tones", "sortable", "priority"]);
 const LIST_FIELDS = new Set(["type", "id", "data", "search", "filters", "sort", "group_by", "select", "actions", "title", "subtitle", "badges"]);
 const LIST_BADGE_FIELDS = new Set(["field", "tones"]);
 const FILTER_FIELDS = new Set(["field", "label", "multi"]);
@@ -599,15 +632,24 @@ const SORT_FIELDS = new Set(["field", "dir"]);
 export type LivePageValidateOptions = {
   maxBytes?: number;
   strictNodeTypes?: boolean;
+  /**
+   * The app's reading (ADR 0120, addendum 2): a value this build does not know (tone, cell kind,
+   * action, select mode, sort, grid width) falls back or is dropped with a warning, and a block past
+   * the node or depth limit draws as one "too much" block, instead of the whole page failing. The
+   * daemon's `show_page` stays strict so the Agent hears about every slip.
+   */
+  lenient?: boolean;
 };
 
 export function validateLivePageObject(
   raw: unknown,
-  opts: { strictNodeTypes?: boolean } = {},
+  opts: { strictNodeTypes?: boolean; lenient?: boolean } = {},
 ): LivePageValidationResult {
   const problems: LivePageProblem[] = [];
   const warnings: LivePageProblem[] = [];
   const stats: LivePageStats = { datasets: 0, inlineRows: 0, externalFiles: [], nodes: 0, maxDepth: 0 };
+  const lenient = opts.lenient === true;
+  const report: Report = (problem, softable) => (softable && lenient ? warnings : problems).push(problem);
 
   if (!isPlainRecord(raw)) {
     problems.push({ at: "", code: "expected_object", message: "Live page document must be a JSON object." });
@@ -715,6 +757,22 @@ export function validateLivePageObject(
   const seenLinkedIds = new Set<string>();
   const strict = opts.strictNodeTypes ?? false;
 
+  /** A section's or tabs' optional `id`: a non-empty string, or dropped with a warning. */
+  function blockIdOf(raw: unknown, at: string): string | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+    warnings.push({ at, code: "expected_string", message: "id must be a non-empty string; ignored." });
+    return undefined;
+  }
+
+  /** A cell kind, or undefined (plain text) when absent — or unknown, in lenient mode. */
+  function cellKindOf(raw: unknown, at: string): LivePageCellKind | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw === "string" && CELL_KIND_SET.has(raw)) return raw as LivePageCellKind;
+    report({ at, code: "invalid_cell_kind", message: `Unknown cell kind "${String(raw)}".` }, true);
+    return undefined;
+  }
+
   function validateLinkedBase(obj: Record<string, unknown>, at: string): LivePageLinkedBase | null {
     if (typeof obj.id !== "string" || !obj.id.trim()) {
       problems.push({ at: pointer(at, "id"), code: "expected_string", message: "Linked node requires a non-empty string id." });
@@ -772,7 +830,7 @@ export function validateLivePageObject(
     if (obj.sort !== undefined) {
       const sAt = pointer(at, "sort");
       if (!isPlainRecord(obj.sort) || typeof obj.sort.field !== "string" || !obj.sort.field.trim() || (obj.sort.dir !== "asc" && obj.sort.dir !== "desc")) {
-        problems.push({ at: sAt, code: "invalid_sort", message: 'sort must be { field: string, dir: "asc" | "desc" }.' });
+        report({ at: sAt, code: "invalid_sort", message: 'sort must be { field: string, dir: "asc" | "desc" }.' }, true);
       } else {
         warnUnknownFields(obj.sort, SORT_FIELDS, sAt, warnings);
         sort = { field: obj.sort.field, dir: obj.sort.dir };
@@ -791,13 +849,13 @@ export function validateLivePageObject(
     let select: LivePageSelectMode | undefined;
     if (obj.select !== undefined) {
       if (obj.select !== "none" && obj.select !== "one" && obj.select !== "many") {
-        problems.push({ at: pointer(at, "select"), code: "invalid_select", message: 'select must be "none", "one", or "many".' });
+        report({ at: pointer(at, "select"), code: "invalid_select", message: 'select must be "none", "one", or "many".' }, true);
       } else {
         select = obj.select;
       }
     }
 
-    const actions = validateActions(obj.actions, pointer(at, "actions"), problems, warnings);
+    const actions = validateActions(obj.actions, pointer(at, "actions"), report, warnings);
     return {
       id,
       data,
@@ -818,15 +876,19 @@ export function validateLivePageObject(
       return null;
     }
     if (obj.columns.length > LIVE_PAGE_LIMITS.maxColumns) {
-      problems.push({
-        at: pointer(at, "columns"),
-        code: "too_many_columns",
-        message: `table has ${obj.columns.length} columns, exceeding the limit of ${LIVE_PAGE_LIMITS.maxColumns}.`,
-      });
-      return null;
+      report(
+        {
+          at: pointer(at, "columns"),
+          code: "too_many_columns",
+          message: `table has ${obj.columns.length} columns, exceeding the limit of ${LIVE_PAGE_LIMITS.maxColumns}.`,
+        },
+        true,
+      );
+      // Lenient: the first columns this build allows are drawn.
+      if (!lenient) return null;
     }
     const columns: LivePageTableColumn[] = [];
-    for (let i = 0; i < obj.columns.length; i++) {
+    for (let i = 0; i < Math.min(obj.columns.length, LIVE_PAGE_LIMITS.maxColumns); i++) {
       const cAt = pointer(pointer(at, "columns"), i);
       const col = obj.columns[i];
       if (!isPlainRecord(col) || typeof col.field !== "string" || !col.field.trim() || typeof col.title !== "string" || !col.title.trim()) {
@@ -834,15 +896,8 @@ export function validateLivePageObject(
         continue;
       }
       warnUnknownFields(col, TABLE_COL_FIELDS, cAt, warnings);
-      let as: LivePageCellKind | undefined;
-      if (col.as !== undefined) {
-        if (typeof col.as !== "string" || !CELL_KIND_SET.has(col.as)) {
-          problems.push({ at: pointer(cAt, "as"), code: "invalid_cell_kind", message: `Unknown cell kind "${String(col.as)}".` });
-        } else {
-          as = col.as as LivePageCellKind;
-        }
-      }
-      const tones = validateToneMap(col.tones, pointer(cAt, "tones"), problems);
+      const as = cellKindOf(col.as, pointer(cAt, "as"));
+      const tones = validateToneMap(col.tones, pointer(cAt, "tones"), report);
       let sortable: boolean | undefined;
       if (col.sortable !== undefined) {
         if (typeof col.sortable !== "boolean") {
@@ -851,12 +906,18 @@ export function validateLivePageObject(
           sortable = col.sortable;
         }
       }
+      let priority: "low" | undefined;
+      if (col.priority !== undefined) {
+        if (col.priority === "low") priority = "low";
+        else report({ at: pointer(cAt, "priority"), code: "invalid_priority", message: 'Column priority must be "low".' }, true);
+      }
       columns.push({
         field: col.field,
         title: col.title,
         ...(as ? { as } : {}),
         ...(tones ? { tones } : {}),
         ...(sortable !== undefined ? { sortable } : {}),
+        ...(priority ? { priority } : {}),
       });
     }
     if (!base) return null;
@@ -887,7 +948,7 @@ export function validateLivePageObject(
             continue;
           }
           warnUnknownFields(b, LIST_BADGE_FIELDS, bAt, warnings);
-          const tones = validateToneMap(b.tones, pointer(bAt, "tones"), problems);
+          const tones = validateToneMap(b.tones, pointer(bAt, "tones"), report);
           badges.push({ field: b.field, ...(tones ? { tones } : {}) });
         }
       }
@@ -902,18 +963,27 @@ export function validateLivePageObject(
     };
   }
 
+  /** In lenient mode a block past a limit draws as this one placeholder; its subtree is cut. */
+  const limitBlock = (nodeRaw: unknown): LivePageNode => ({
+    type: "unknown",
+    rawType: isPlainRecord(nodeRaw) && typeof nodeRaw.type === "string" ? nodeRaw.type : "",
+    reason: "limit",
+  });
+
   function validateNode(nodeRaw: unknown, at: string, depth: number, inDetail: boolean): LivePageNode | null {
     stats.nodes += 1;
     if (depth > stats.maxDepth) stats.maxDepth = depth;
     if (stats.nodes > LIVE_PAGE_LIMITS.maxNodes) {
       if (stats.nodes === LIVE_PAGE_LIMITS.maxNodes + 1) {
-        problems.push({ at, code: "too_many_nodes", message: `Layout exceeds the limit of ${LIVE_PAGE_LIMITS.maxNodes} nodes.` });
+        report({ at, code: "too_many_nodes", message: `Layout exceeds the limit of ${LIVE_PAGE_LIMITS.maxNodes} nodes.` }, true);
+        // Only the first block past the limit stands in for the rest; later ones are left out.
+        return lenient ? limitBlock(nodeRaw) : null;
       }
       return null;
     }
     if (depth > LIVE_PAGE_LIMITS.maxDepth) {
-      problems.push({ at, code: "max_depth_exceeded", message: `Layout nesting depth exceeds the limit of ${LIVE_PAGE_LIMITS.maxDepth}.` });
-      return null;
+      report({ at, code: "max_depth_exceeded", message: `Layout nesting depth exceeds the limit of ${LIVE_PAGE_LIMITS.maxDepth}.` }, true);
+      return lenient ? limitBlock(nodeRaw) : null;
     }
     if (!isPlainRecord(nodeRaw) || typeof nodeRaw.type !== "string") {
       problems.push({ at, code: "invalid_node", message: 'Layout node must be an object with a string "type".' });
@@ -942,10 +1012,19 @@ export function validateLivePageObject(
         return { type: "row", children: validateChildren(nodeRaw.children, pointer(at, "children")) };
       case "grid": {
         warnUnknownFields(nodeRaw, GRID_FIELDS, at, warnings);
-        const cols = nodeRaw.columns;
-        if (cols !== 2 && cols !== 3 && cols !== 4) {
-          problems.push({ at: pointer(at, "columns"), code: "invalid_grid_columns", message: "grid columns must be 2, 3, or 4." });
-          return null;
+        const raw = nodeRaw.columns;
+        let cols: 2 | 3 | 4;
+        if (raw === 2 || raw === 3 || raw === 4) {
+          cols = raw;
+        } else {
+          const problem = { at: pointer(at, "columns"), code: "invalid_grid_columns", message: "grid columns must be 2, 3, or 4." };
+          // Lenient: a number outside 2–4 is taken to the nearest of them.
+          if (!lenient || typeof raw !== "number" || !Number.isFinite(raw)) {
+            problems.push(problem);
+            return null;
+          }
+          warnings.push(problem);
+          cols = Math.min(4, Math.max(2, Math.round(raw))) as 2 | 3 | 4;
         }
         return { type: "grid", columns: cols, children: validateChildren(nodeRaw.children, pointer(at, "children")) };
       }
@@ -958,8 +1037,10 @@ export function validateLivePageObject(
         if (nodeRaw.collapsed !== undefined && typeof nodeRaw.collapsed !== "boolean") {
           problems.push({ at: pointer(at, "collapsed"), code: "expected_boolean", message: "section collapsed must be a boolean." });
         }
+        const sectionId = blockIdOf(nodeRaw.id, pointer(at, "id"));
         return {
           type: "section",
+          ...(sectionId ? { id: sectionId } : {}),
           title: nodeRaw.title,
           ...(typeof nodeRaw.collapsed === "boolean" ? { collapsed: nodeRaw.collapsed } : {}),
           children: validateChildren(nodeRaw.children, pointer(at, "children")),
@@ -972,11 +1053,12 @@ export function validateLivePageObject(
           return null;
         }
         if (nodeRaw.tabs.length > LIVE_PAGE_LIMITS.maxTabs) {
-          problems.push({ at: pointer(at, "tabs"), code: "too_many_tabs", message: `tabs exceeds the limit of ${LIVE_PAGE_LIMITS.maxTabs}.` });
-          return null;
+          report({ at: pointer(at, "tabs"), code: "too_many_tabs", message: `tabs exceeds the limit of ${LIVE_PAGE_LIMITS.maxTabs}.` }, true);
+          // Lenient: the first tabs this build allows are drawn.
+          if (!lenient) return null;
         }
         const tabs: { title: string; child: LivePageNode }[] = [];
-        for (let i = 0; i < nodeRaw.tabs.length; i++) {
+        for (let i = 0; i < Math.min(nodeRaw.tabs.length, LIVE_PAGE_LIMITS.maxTabs); i++) {
           const tAt = pointer(pointer(at, "tabs"), i);
           const item = nodeRaw.tabs[i];
           if (!isPlainRecord(item) || typeof item.title !== "string" || !item.title.trim()) {
@@ -987,7 +1069,8 @@ export function validateLivePageObject(
           const child = validateNode(item.child, pointer(tAt, "child"), depth + 1, inDetail);
           if (child) tabs.push({ title: item.title, child });
         }
-        return { type: "tabs", tabs };
+        const tabsId = blockIdOf(nodeRaw.id, pointer(at, "id"));
+        return { type: "tabs", ...(tabsId ? { id: tabsId } : {}), tabs };
       }
       case "split": {
         warnUnknownFields(nodeRaw, SPLIT_FIELDS, at, warnings);
@@ -1000,7 +1083,9 @@ export function validateLivePageObject(
           stats.nodes += 1;
           if (depth + 1 > stats.maxDepth) stats.maxDepth = depth + 1;
           if (depth + 1 > LIVE_PAGE_LIMITS.maxDepth) {
-            problems.push({ at: listAt, code: "max_depth_exceeded", message: `Layout nesting depth exceeds the limit of ${LIVE_PAGE_LIMITS.maxDepth}.` });
+            report({ at: listAt, code: "max_depth_exceeded", message: `Layout nesting depth exceeds the limit of ${LIVE_PAGE_LIMITS.maxDepth}.` }, true);
+            // Lenient: the whole split stands as one "too deep" block rather than half of it.
+            if (lenient) return limitBlock(nodeRaw);
           } else {
             listNode = listRaw.type === "table" ? validateTable(listRaw, listAt) : validateList(listRaw, listAt);
           }
@@ -1030,7 +1115,7 @@ export function validateLivePageObject(
         let tone: LivePageTone | undefined;
         if (nodeRaw.tone !== undefined) {
           if (typeof nodeRaw.tone !== "string" || !TONE_SET.has(nodeRaw.tone)) {
-            problems.push({ at: pointer(at, "tone"), code: "invalid_tone", message: `Invalid metric tone "${String(nodeRaw.tone)}".` });
+            report({ at: pointer(at, "tone"), code: "invalid_tone", message: `Invalid metric tone "${String(nodeRaw.tone)}".` }, true);
           } else {
             tone = nodeRaw.tone as LivePageTone;
           }
@@ -1069,23 +1154,17 @@ export function validateLivePageObject(
             continue;
           }
           warnUnknownFields(item, FIELDS_ITEM_FIELDS, iAt, warnings);
-          let as: LivePageCellKind | undefined;
-          if (item.as !== undefined) {
-            if (typeof item.as !== "string" || !CELL_KIND_SET.has(item.as)) {
-              problems.push({ at: pointer(iAt, "as"), code: "invalid_cell_kind", message: `Unknown cell kind "${String(item.as)}".` });
-            } else {
-              as = item.as as LivePageCellKind;
-            }
-          }
+          const as = cellKindOf(item.as, pointer(iAt, "as"));
           items.push({ label: item.label, field: item.field, ...(as ? { as } : {}) });
         }
         return { type: "fields", items };
       }
       case "actions": {
         warnUnknownFields(nodeRaw, ACTIONS_NODE_FIELDS, at, warnings);
-        const actions = validateActions(nodeRaw.actions, pointer(at, "actions"), problems, warnings);
+        const actions = validateActions(nodeRaw.actions, pointer(at, "actions"), report, warnings);
         if (!actions || actions.length === 0) {
-          problems.push({ at: pointer(at, "actions"), code: "expected_array", message: "actions node requires at least one valid action." });
+          // Lenient: a row of buttons this build knows none of is left out, not the page.
+          report({ at: pointer(at, "actions"), code: "expected_array", message: "actions node requires at least one valid action." }, Array.isArray(nodeRaw.actions));
           return null;
         }
         return { type: "actions", actions };
@@ -1147,5 +1226,5 @@ export function parseLivePageText(
       stats,
     };
   }
-  return validateLivePageObject(parsed, { strictNodeTypes: opts.strictNodeTypes });
+  return validateLivePageObject(parsed, { strictNodeTypes: opts.strictNodeTypes, lenient: opts.lenient });
 }
