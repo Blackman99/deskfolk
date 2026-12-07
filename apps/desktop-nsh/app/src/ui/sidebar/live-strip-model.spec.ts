@@ -71,4 +71,25 @@ describe("collectLiveItems", () => {
     });
     expect(items).toEqual([]);
   });
+
+  test("preserves unread counts on running bot and project items", () => {
+    const runningBot = makeSession({ id: "running-bot" });
+    const runningProject = makeSession({
+      id: "running-proj",
+      kind: "project",
+      project_dir: "/code/real-bot",
+      participants: [],
+    });
+    const items = collectLiveItems({
+      bots: [runningBot],
+      projects: [runningProject],
+      fileDrop: null,
+      statusOf: () => RUNNING,
+      projectStatusOf: () => RUNNING,
+      elsewhereOf: () => null,
+      unreadOf: (s) => (s.id === "running-bot" ? 3 : 2),
+    });
+    expect(items.find((x) => x.session.id === "running-bot")?.unread).toBe(3);
+    expect(items.find((x) => x.session.id === "running-proj")?.unread).toBe(2);
+  });
 });

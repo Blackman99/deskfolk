@@ -51,6 +51,7 @@ export function LiveStrip(props: {
   const fold = foldMotion();
   const t = () => copy();
   const isOpen = () => props.open !== false;
+  const totalUnread = () => props.items.reduce((sum, item) => sum + item.unread, 0);
   const at = (e: { pagePosition: { x: number; y: number } }): MenuAt => ({ x: e.pagePosition.x, y: e.pagePosition.y });
 
   const rowLook = (selected: boolean, contextOpen: boolean) => {
@@ -77,6 +78,15 @@ export function LiveStrip(props: {
               <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
                 {String(props.items.length)}
               </Text>
+              <If when={!isOpen() && totalUnread() > 0}>
+                <View
+                  testID="live-strip-unread"
+                  tooltip={tip(t().sidebar.unread)}
+                  class="min-w-[16px] h-[16px] px-[4px] ml-[2px] rounded-full bg-mustard items-center justify-center shrink-0"
+                >
+                  <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(totalUnread())}</Text>
+                </View>
+              </If>
             </View>
           }
         >
@@ -95,6 +105,15 @@ export function LiveStrip(props: {
               <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
                 {String(props.items.length)}
               </Text>
+              <If when={!isOpen() && totalUnread() > 0}>
+                <View
+                  testID="live-strip-unread"
+                  tooltip={tip(t().sidebar.unread)}
+                  class="min-w-[16px] h-[16px] px-[4px] ml-[2px] rounded-full bg-mustard items-center justify-center shrink-0"
+                >
+                  <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(totalUnread())}</Text>
+                </View>
+              </If>
             </View>
           )}
         </If>
@@ -105,6 +124,8 @@ export function LiveStrip(props: {
               const session = () => item().session;
               const selected = () => props.selectedId === session().id;
               const contextOpen = () => props.contextMenuSessionId === session().id;
+              const unread = () => item().unread;
+              const unreadOn = () => unread() > 0;
               const title = () => (item().kind === "file-drop" ? t().sidebar.fileDrop : props.titleOf(session()));
               const statusLabel = () => {
                 if (item().kind === "file-drop") return "";
@@ -113,14 +134,17 @@ export function LiveStrip(props: {
               };
               const tooltipText = () => {
                 const prefix = item().dirLabel ? `${item().dirLabel} / ` : "";
+                const parts = [`${prefix}${title()}`];
                 const note = statusLabel();
-                return note ? `${prefix}${title()} · ${note}` : `${prefix}${title()}`;
+                if (note) parts.push(note);
+                if (unreadOn()) parts.push(`${t().sidebar.unread} ${unread()}`);
+                return parts.join(" · ");
               };
               return (
                 <View
                   role="button"
                   testID={`live-${session().id}`}
-                  accessibilityLabel={title()}
+                  accessibilityLabel={unreadOn() ? `${title()} · ${t().sidebar.unread} ${unread()}` : title()}
                   accessibilityState={{ selected: selected() }}
                   tooltip={tip(tooltipText())}
                   onPress={() => props.onSelect(session())}
@@ -155,35 +179,37 @@ export function LiveStrip(props: {
                         <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{`${dir()} /`}</Text>
                       )}
                     </If>
-                    <Text class={`flex-1 min-w-0 text-[12px] leading-[17px] line-clamp-1 text-ink ${selected() ? "font-semibold" : "font-medium"}`}>
+                    <Text class={`flex-1 min-w-0 text-[12px] leading-[17px] line-clamp-1 text-ink ${selected() || unreadOn() ? "font-semibold" : "font-medium"}`}>
                       {title()}
                     </Text>
                   </View>
-                  <If
-                    when={item().kind === "file-drop"}
-                    else={
-                      <View class="flex-row items-center gap-[4px] shrink-0 max-w-[160px]">
-                        <View
-                          accessible={false}
-                          class={`w-[5px] h-[5px] rounded-full shrink-0 ${item().elsewhere ? "bg-brand" : (STATUS_DOT[item().status.kind] ?? "bg-brand")}`}
-                        />
-                        <Text
-                          class={`text-[11px] font-semibold line-clamp-1 ${item().elsewhere ? "text-brand" : (STATUS_TEXT[item().status.kind] ?? "text-brand")}`}
-                        >
-                          {statusLabel()}
-                        </Text>
-                        <If when={item().status.count}>
-                          {(count) => (
-                            <View class="h-[15px] min-w-[15px] px-[3px] rounded-full bg-warn-text items-center justify-center shrink-0">
-                              <Text class="text-[10px] font-bold text-on-warn">{String(count())}</Text>
-                            </View>
-                          )}
-                        </If>
-                      </View>
-                    }
-                  >
-                    <View class="min-w-[16px] h-[16px] px-[4px] rounded-full bg-mustard items-center justify-center shrink-0">
-                      <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(item().unread)}</Text>
+                  <If when={item().kind !== "file-drop"}>
+                    <View class={`flex-row items-center gap-[4px] shrink-0 ${unreadOn() ? "max-w-[136px]" : "max-w-[160px]"}`}>
+                      <View
+                        accessible={false}
+                        class={`w-[5px] h-[5px] rounded-full shrink-0 ${item().elsewhere ? "bg-brand" : (STATUS_DOT[item().status.kind] ?? "bg-brand")}`}
+                      />
+                      <Text
+                        class={`text-[11px] font-semibold line-clamp-1 ${item().elsewhere ? "text-brand" : (STATUS_TEXT[item().status.kind] ?? "text-brand")}`}
+                      >
+                        {statusLabel()}
+                      </Text>
+                      <If when={item().status.count}>
+                        {(count) => (
+                          <View class="h-[15px] min-w-[15px] px-[3px] rounded-full bg-warn-text items-center justify-center shrink-0">
+                            <Text class="text-[10px] font-bold text-on-warn">{String(count())}</Text>
+                          </View>
+                        )}
+                      </If>
+                    </View>
+                  </If>
+                  <If when={unreadOn()}>
+                    <View
+                      testID="unread-dot"
+                      tooltip={tip(t().sidebar.unread)}
+                      class="min-w-[16px] h-[16px] px-[4px] rounded-full bg-mustard items-center justify-center shrink-0"
+                    >
+                      <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(unread())}</Text>
                     </View>
                   </If>
                 </View>

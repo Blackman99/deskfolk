@@ -11,6 +11,7 @@ import { HOSTED_MESSENGER } from "../../m/remote/mode.ts";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
 import { PROJECT_AGENTS, projectAgentOf, type ProjectDirGroup } from "../../m/sidebar/project-groups";
 import { sameSessionStatus, type SessionStatusResult } from "../../m/sidebar/session-status";
+import { unreadBadge } from "../../m/sidebar/unread";
 import type { SidebarSectionKey } from "../../m/sidebar/sidebar-fold-state";
 import { ghostPlacement } from "../../m/workspace-drag.svelte.ts";
 import { viewportSize } from "../../platform/viewport";
@@ -90,6 +91,7 @@ export function SidebarSectionHeading(props: {
   open?: boolean;
   count?: number;
   live?: boolean;
+  unread?: number;
   divider?: boolean;
   first?: boolean;
   /** True when rendered pinned above an independent section list outside a padded `List`. */
@@ -135,6 +137,15 @@ export function SidebarSectionHeading(props: {
             </If>
             <If when={props.live}>
               <View testID={`section-live:${key()}`} accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand ml-[2px]" />
+            </If>
+            <If when={!isOpen() && (props.unread ?? 0) > 0}>
+              <View
+                testID={`section-unread:${key()}`}
+                tooltip={tip(t().sidebar.unread)}
+                class="items-center justify-center rounded-full bg-mustard min-w-[16px] h-[16px] px-[4px] ml-[2px]"
+              >
+                <Text class="font-bold text-on-mustard text-[10px]">{unreadBadge(props.unread!)}</Text>
+              </View>
             </If>
           </View>
         )}
@@ -317,7 +328,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv; testI
     const dirDimmed = () => reorder.isRowDimmed("dir", group().dir);
     const showHoverActions = () =>
       platform.desktop && !phone() && !reorder.active() && (hovered() || e.dirAddExpanded(group().dir));
-    const showFoldedMeta = () => p.row.live || (!p.row.open && p.row.count > 0);
+    const showFoldedMeta = () => p.row.live || (!p.row.open && (p.row.count > 0 || (p.row.unread ?? 0) > 0));
     return (
       <View
         ref={(node: ViewRef) => rowNode.set(node)}
@@ -380,6 +391,15 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv; testI
               >
                 <If when={p.row.live}>
                   <View testID="project-dir-live" accessible={false} class="shrink-0 w-[6px] h-[6px] rounded-full bg-brand" />
+                </If>
+                <If when={!p.row.open && (p.row.unread ?? 0) > 0}>
+                  <View
+                    testID="project-dir-unread"
+                    tooltip={tip(t().sidebar.unread)}
+                    class="shrink-0 items-center justify-center rounded-full bg-mustard min-w-[16px] h-[16px] px-[4px]"
+                  >
+                    <Text class="font-bold text-on-mustard text-[10px]">{unreadBadge(p.row.unread!)}</Text>
+                  </View>
                 </If>
                 <If when={!p.row.open && p.row.count > 0}>
                   <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{String(p.row.count)}</Text>
@@ -455,6 +475,7 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv; testI
         open={p.row.open}
         count={p.row.count}
         live={p.row.live}
+        unread={p.row.unread}
         divider={p.row.divider}
         first={p.row.first}
         env={env()}

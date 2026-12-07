@@ -220,17 +220,28 @@ export function ProjectSessionRow(props: {
                     </View>
                   }
                 >
-                  <View testID="row-status" class="flex-row items-center gap-[4px] shrink-0" style={fold?.text}>
-                    <View class={`w-[6px] h-[6px] rounded-full shrink-0 ${STATUS_DOT[props.status.kind] ?? "bg-ok"}`} />
-                    <Text class={`text-[11px] leading-[16px] ${STATUS_TEXT[props.status.kind] ?? SIDE_MUTED_TEXT}`}>
-                      {props.status.label}
-                    </Text>
-                    <If when={props.status.count}>
-                      {(count) => (
-                        <View class="h-[15px] min-w-[15px] px-[3px] rounded-full bg-warn-text items-center justify-center">
-                          <Text class="text-[10px] font-bold text-on-warn">{String(count())}</Text>
-                        </View>
-                      )}
+                  <View class="flex-row items-center gap-[5px] shrink-0" style={fold?.text}>
+                    <View testID="row-status" class="flex-row items-center gap-[4px] shrink-0">
+                      <View class={`w-[6px] h-[6px] rounded-full shrink-0 ${STATUS_DOT[props.status.kind] ?? "bg-ok"}`} />
+                      <Text class={`text-[11px] leading-[16px] ${STATUS_TEXT[props.status.kind] ?? SIDE_MUTED_TEXT}`}>
+                        {props.status.label}
+                      </Text>
+                      <If when={props.status.count}>
+                        {(count) => (
+                          <View class="h-[15px] min-w-[15px] px-[3px] rounded-full bg-warn-text items-center justify-center">
+                            <Text class="text-[10px] font-bold text-on-warn">{String(count())}</Text>
+                          </View>
+                        )}
+                      </If>
+                    </View>
+                    <If when={unreadOn()}>
+                      <View
+                        testID="unread-dot"
+                        tooltip={tip(t().sidebar.unread)}
+                        class="items-center justify-center rounded-full bg-mustard min-w-[16px] h-[16px] px-[4px]"
+                      >
+                        <Text class="font-bold text-on-mustard text-[10px]">{unreadBadge(props.unread)}</Text>
+                      </View>
                     </If>
                   </View>
                 </If>

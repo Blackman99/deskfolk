@@ -55,6 +55,10 @@ test("a status replaces the last line, with its count; unread, elsewhere, archiv
   // The project row wears its bare agent mark and a single inline status indicator.
   expect(app.shows("id:fx-project >> id:agent-avatar")).toBe(true);
   expect(app.shows("id:fx-project >> id:row-status >> text:正在处理")).toBe(true);
+  expect(app.shows("id:fx-project >> id:unread-dot")).toBe(false);
+  // A working project row with unread output shows both its live status and the unread badge.
+  expect(app.shows("id:fx-project-working-unread >> id:row-status >> text:正在处理")).toBe(true);
+  expect(app.shows("id:fx-project-working-unread >> id:unread-dot >> text:3")).toBe(true);
   await app.press("id:fx-unread >> id:session-fx-unread");
   await app.waitUntil(() => logged(app, "select:fx-unread"));
 });

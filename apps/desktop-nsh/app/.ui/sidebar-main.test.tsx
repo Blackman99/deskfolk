@@ -439,3 +439,54 @@ test("Bot rows, project directories and project sessions can be drag-reordered i
     await cleanup(app);
   }
 });
+
+test("in-progress sessions with unread output show unread badges in live strip, project rows, and folded headers", async () => {
+  const app = await open();
+  try {
+    const p1 = await makeProject(app, false);
+    const dir = dirOf(app);
+    await app.press("id:toggle-work");
+    await app.press("id:toggle-unread");
+    await app.waitFor(`id:live-${seeded.group} >> id:unread-dot`);
+
+    // Live strip shows unread counts on both bot and project rows alongside their live status.
+    expect(app.shows(`id:live-${seeded.group} >> id:unread-dot >> text:3`)).toBe(true);
+    expect(app.shows(`id:live-${p1} >> id:unread-dot >> text:2`)).toBe(true);
+
+    // Desktop project row keeps its unread badge visible while its run is live.
+    expect(app.shows(`id:session-${p1} >> id:row-status`)).toBe(true);
+    expect(app.shows(`id:session-${p1} >> id:unread-dot >> text:2`)).toBe(true);
+
+    // Collapsing the live strip surfaces total unread on its header.
+    await app.press("id:live-strip-toggle");
+    await app.waitFor("id:live-strip-unread");
+    expect(app.shows("id:live-strip-unread >> text:5")).toBe(true);
+    await app.press("id:live-strip-toggle");
+    await app.waitFor(`id:live-${seeded.group}`);
+
+    // Folding a project directory surfaces unread alongside the live dot.
+    await app.press(`id:project-dir-head:${dir}`);
+    await app.waitFor(`id:session-${p1}`, { state: "gone" });
+    expect(app.shows("id:project-dir-live")).toBe(true);
+    expect(app.shows("id:project-dir-unread >> text:2")).toBe(true);
+    await app.press(`id:project-dir-head:${dir}`);
+    await app.waitFor(`id:session-${p1}`);
+
+    // Folding top-level sections surfaces unread counts alongside live dots (group 3 + seeded writerDirect 1 = 4).
+    await app.press("id:section-toggle:bots");
+    await app.waitFor("id:section-unread:bots");
+    expect(app.shows("id:section-unread:bots >> text:4")).toBe(true);
+    await app.press("id:section-toggle:bots");
+    await app.waitFor(`id:session-${seeded.group}`);
+
+    await app.press("id:section-toggle:projects");
+    await app.waitFor("id:section-unread:projects");
+    expect(app.shows("id:section-unread:projects >> text:2")).toBe(true);
+    await app.press("id:section-toggle:projects");
+    await app.waitFor(`id:session-${p1}`);
+  } finally {
+    await app.press("id:toggle-unread").catch(() => {});
+    await app.press("id:toggle-work").catch(() => {});
+    await cleanup(app);
+  }
+});

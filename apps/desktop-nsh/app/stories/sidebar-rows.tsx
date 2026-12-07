@@ -278,6 +278,14 @@ export default function SidebarRows() {
               status={{ kind: "running", label: "正在处理", isBusy: true }}
             />
           </View>
+          <View testID="fx-project-working-unread">
+            <ProjectSessionRow
+              {...fxBase({ session: projectFixture({ id: "fx-project-working-unread" }), title: "Working unread project", preview: "partial output", unread: 3 })}
+              agent={"claude_code" as ProjectAgent}
+              name={"Working unread project"}
+              status={{ kind: "running", label: "正在处理", isBusy: true }}
+            />
+          </View>
           <Button testID="dir-add-open" variant="secondary" size="sm" onPress={() => { addPoint.set({ x: 640, y: 320 }); addOpen.set(true); }}>directory menu</Button>
           <Button testID="fx-rename" variant="secondary" size="sm" onPress={() => fxRenaming.set(true)}>rename fixture</Button>
           </If>

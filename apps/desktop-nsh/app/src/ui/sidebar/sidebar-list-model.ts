@@ -18,13 +18,14 @@ export type ListRow =
       open?: boolean;
       count?: number;
       live?: boolean;
+      unread?: number;
       divider?: boolean;
       first: boolean;
     }
   | { kind: "archived-ghead"; key: string; first: true }
   | { kind: "archived-empty"; key: string }
   | { kind: "session"; key: string; session: SessionSummary; variant: "archived" | "file-drop" | "bot"; first: boolean }
-  | { kind: "dir"; key: string; group: ProjectDirGroup; open: boolean; live: boolean; count: number }
+  | { kind: "dir"; key: string; group: ProjectDirGroup; open: boolean; live: boolean; unread?: number; count: number }
   | { kind: "project"; key: string; session: SessionSummary; dir: string }
   | { kind: "hint"; key: string; text: string }
   | { kind: "roster-empty"; key: string }
@@ -47,7 +48,10 @@ export type ListInput = {
   isSectionOpen?: (section: SidebarSectionKey) => boolean;
   botsLive?: boolean;
   projectsLive?: boolean;
+  botsUnread?: number;
+  projectsUnread?: number;
   isLive: (group: ProjectDirGroup) => boolean;
+  unreadOf?: (session: SessionSummary) => number;
   renamingSessionId: string | null;
   nothingWorking: boolean;
   rosterEmpty: boolean;
@@ -67,6 +71,7 @@ export function projectSectionRows(input: {
   open: boolean;
   isOpen: (dir: string) => boolean;
   isLive: (group: ProjectDirGroup) => boolean;
+  unreadOf?: (session: SessionSummary) => number;
   renamingSessionId: string | null;
 }): ListRow[] {
   const rows: ListRow[] = [];
@@ -74,7 +79,8 @@ export function projectSectionRows(input: {
     const hasRenaming = Boolean(input.renamingSessionId && group.sessions.some((s) => s.id === input.renamingSessionId));
     if (!input.open && !hasRenaming) continue;
     const dirOpen = input.open && input.isOpen(group.dir);
-    rows.push({ kind: "dir", key: `dir:${group.dir}`, group, open: dirOpen, live: !dirOpen && input.isLive(group), count: group.sessions.length });
+    const unread = !dirOpen && input.unreadOf ? group.sessions.reduce((sum, s) => sum + input.unreadOf!(s), 0) : 0;
+    rows.push({ kind: "dir", key: `dir:${group.dir}`, group, open: dirOpen, live: !dirOpen && input.isLive(group), unread, count: group.sessions.length });
     // A session being renamed stays on screen under a folded directory: its row is the name field.
     const shown = dirOpen ? group.sessions : group.sessions.filter((s) => s.id === input.renamingSessionId);
     for (const session of shown) rows.push({ kind: "project", key: `project:${session.id}`, session, dir: group.dir });
@@ -111,6 +117,7 @@ export function listRows(input: ListInput): ListRow[] {
       open,
       count: input.botRows.length,
       live: !open && Boolean(input.botsLive),
+      unread: !open ? (input.botsUnread ?? 0) : 0,
       divider: !first(),
       first: first(),
     });
@@ -129,6 +136,7 @@ export function listRows(input: ListInput): ListRow[] {
       open,
       count: totalProjects,
       live: !open && Boolean(input.projectsLive),
+      unread: !open ? (input.projectsUnread ?? 0) : 0,
       divider: !first(),
       first: first(),
     });
@@ -138,6 +146,7 @@ export function listRows(input: ListInput): ListRow[] {
         open,
         isOpen: input.isOpen,
         isLive: input.isLive,
+        unreadOf: input.unreadOf,
         renamingSessionId: input.renamingSessionId,
       }),
     );

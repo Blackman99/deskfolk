@@ -368,6 +368,10 @@ export function Sidebar(props: {
       return isWorkingStatus(st.kind) || Boolean(elsewhereOf(s, st));
     });
   const projectsLive = () => projectGroups().some((g) => g.sessions.some((s) => isLiveRun(snapshot().agentRuns[s.id])));
+  const botsUnread = computed(() => botRows().reduce((sum, s) => sum + unreadOf(s), 0));
+  const projectsUnread = computed(() =>
+    projectGroups().reduce((sum, g) => sum + g.sessions.reduce((acc, s) => acc + unreadOf(s), 0), 0),
+  );
 
   const filtered = () => workingIds() !== null;
   const showBotsSection = () => showBots() && (!filtered() || botRows().length > 0);
@@ -396,7 +400,10 @@ export function Sidebar(props: {
           isSectionOpen: sectionOpen,
           botsLive: botsLive(),
           projectsLive: projectsLive(),
+          botsUnread: botsUnread(),
+          projectsUnread: projectsUnread(),
           isLive: (group) => group.sessions.some((row) => isLiveRun(snapshot().agentRuns[row.id])),
+          unreadOf,
           renamingSessionId: props.renamingSessionId ?? null,
           nothingWorking: nothingWorking(),
           rosterEmpty: rosterEmpty(),
@@ -416,6 +423,7 @@ export function Sidebar(props: {
             open: projectsOpen(),
             isOpen: dirOpen,
             isLive: (group) => group.sessions.some((row) => isLiveRun(snapshot().agentRuns[row.id])),
+            unreadOf,
             renamingSessionId: props.renamingSessionId ?? null,
           }),
         )
@@ -747,6 +755,7 @@ export function Sidebar(props: {
                             open={botsOpen()}
                             count={botRows().length}
                             live={!botsOpen() && botsLive()}
+                            unread={!botsOpen() ? botsUnread() : 0}
                             pinned
                             env={env}
                           />
@@ -787,6 +796,7 @@ export function Sidebar(props: {
                             open={projectsOpen()}
                             count={totalProjects()}
                             live={!projectsOpen() && projectsLive()}
+                            unread={!projectsOpen() ? projectsUnread() : 0}
                             pinned
                             env={env}
                           />

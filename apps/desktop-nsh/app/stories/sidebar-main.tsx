@@ -6,7 +6,7 @@
  * reach the network itself.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
-import type { GitRepoSummary, Hold, SessionSummary, Turn } from "@real-bot/protocol";
+import type { AgentRun, GitRepoSummary, Hold, SessionSummary, Turn } from "@real-bot/protocol";
 import { projectGitStore } from "../src/m/git/git-store.svelte";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
 import { classifySession } from "../src/m/sidebar/session-groups";
@@ -17,8 +17,9 @@ import { Sidebar, type SidebarHandle } from "../src/ui/sidebar/Sidebar";
 
 const working = signal(false);
 const hold = signal(false);
+const unreadOverlay = signal(false);
 
-/** The runtime's snapshot with the story's overlay: a running turn in the group, and a hold to lift. */
+/** The runtime's snapshot with the story's overlay: a running turn in the group, a running project, unread counts, and a hold to lift. */
 const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(runtime), "snapshot")!;
 const real = descriptor.get!;
 Object.defineProperty(runtime, "snapshot", {
@@ -28,6 +29,7 @@ Object.defineProperty(runtime, "snapshot", {
     const snap = real.call(runtime);
     const group = snap.sessions.find((s: SessionSummary) => classifySession(s) === "group");
     if (!group) return snap;
+    const project = snap.sessions.find((s: SessionSummary) => s.kind === "project");
     const baseTurns = snap.turns.filter((t: Turn) => t.id !== "turn-main");
     const turns = working()
       ? [
@@ -44,10 +46,29 @@ Object.defineProperty(runtime, "snapshot", {
           } as unknown as Turn,
         ]
       : baseTurns;
+    const agentRuns =
+      working() && project
+        ? {
+            ...snap.agentRuns,
+            [project.id]: {
+              id: "run-main",
+              session_id: project.id,
+              agent: project.project_agent ?? "claude_code",
+              status: "running",
+              created_at: "2026-11-01T02:00:00.000Z",
+              updated_at: "2026-11-01T02:00:01.000Z",
+            } as unknown as AgentRun,
+          }
+        : snap.agentRuns;
+    const sessions = unreadOverlay()
+      ? snap.sessions.map((s: SessionSummary) =>
+          s.id === group.id ? { ...s, unread_count: 3 } : project && s.id === project.id ? { ...s, unread_count: 2 } : s,
+        )
+      : snap.sessions;
     const holds = hold()
       ? [{ id: "hold-main", scope: "bot", scope_id: snap.bots[0]?.id ?? "bot", action: "cancel", cascade: false, source: "user_button", source_message_id: null, created_at: "2026-11-01T02:10:00.000Z" } as unknown as Hold]
       : snap.holds;
-    return { ...snap, turns, holds, holdsOn: hold() ? true : snap.holdsOn };
+    return { ...snap, sessions, turns, agentRuns, holds, holdsOn: hold() ? true : snap.holdsOn };
   },
 });
 
@@ -140,6 +161,7 @@ export default function SidebarMainStory() {
           }}
         />
         <StoryButton id="toggle-work" label="work" onPress={() => working.set(!working())} />
+        <StoryButton id="toggle-unread" label="unread" onPress={() => unreadOverlay.set(!unreadOverlay())} />
         <StoryButton id="toggle-hold" label="hold" onPress={() => hold.set(!hold())} />
         <StoryButton
           id="pin-direct"
