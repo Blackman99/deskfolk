@@ -279,7 +279,8 @@ describe("live_pages store and show_page tool (ADR 0120)", () => {
       expect(mounted.bridge.tools.map((t) => t.name)).toContain(DESCRIBE_PAGE_TOOL);
       const mcp = await mounted.bridge.call(DESCRIBE_PAGE_TOOL, { topic: "chart" });
       expect(mcp.isError).toBe(false);
-      expect(mcp.text).toBe(describeLivePageFormat({ topic: "chart", lang: "en" }));
+      // A project session reads it in the app's language too.
+      expect(mcp.text).toBe(expected);
       mounted.close();
     } finally {
       env.cleanup();

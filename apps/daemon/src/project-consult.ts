@@ -487,7 +487,8 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
           if (name === CONSULT_TOOL) return call(sessionId, runId, args);
           if (name === DESCRIBE_PAGE_TOOL) {
             const topic = typeof args.topic === "string" && args.topic.trim() ? args.topic.trim() : undefined;
-            return Promise.resolve({ text: describeLivePageFormat({ topic, lang: "en" }), isError: false });
+            // In the language you use the app in, as a Bot's describe_page.
+            return Promise.resolve({ text: describeLivePageFormat({ topic, lang: store.settingsCached().locale === "en" ? "en" : "zh" }), isError: false });
           }
           if (name === SHOW_PAGE_TOOL) return Promise.resolve(callShowPage(sessionId, runId, args));
           return Promise.resolve(fail(`${name} is not a tool here`));
