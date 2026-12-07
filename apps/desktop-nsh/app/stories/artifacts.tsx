@@ -106,12 +106,21 @@ export default function Artifacts() {
     return (await client.snapshot()).sessions.filter((session) => session.name === "artifacts");
   };
 
+  /** Wait briefly for the story's local runtime connection when a test presses a button right after mount. */
+  const waitClient = async () => {
+    for (let i = 0; i < 100 && (!runtime.client || runtime.client.kind !== "local"); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const client = runtime.client;
+    if (!client || client.kind !== "local") throw new Error("not connected");
+    return client;
+  };
+
   /** Uploads one sample as a message attachment of a session of its own (reused when there is one) and opens it. */
   const upload = async (which: Sample) => {
     state.set(`uploading:${which}`);
     try {
-      const client = runtime.client;
-      if (!client || client.kind !== "local") throw new Error("not connected");
+      const client = await waitClient();
       const sample = SAMPLES[which];
       let sessionId = (await mine())[0]?.id;
       if (!sessionId) {

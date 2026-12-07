@@ -60,9 +60,16 @@ Object.defineProperty(runtime, "snapshot", {
             } as unknown as AgentRun,
           }
         : snap.agentRuns;
+    const direct = snap.sessions.find((s: SessionSummary) => classifySession(s) === "you-bot");
     const sessions = unreadOverlay()
       ? snap.sessions.map((s: SessionSummary) =>
-          s.id === group.id ? { ...s, unread_count: 3 } : project && s.id === project.id ? { ...s, unread_count: 2 } : s,
+          s.id === group.id
+            ? { ...s, unread_count: 3 }
+            : project && s.id === project.id
+              ? { ...s, unread_count: 2 }
+              : direct && s.id === direct.id
+                ? { ...s, unread_count: 1 }
+                : { ...s, unread_count: 0 },
         )
       : snap.sessions;
     const holds = hold()
