@@ -37,6 +37,7 @@ const PLAIN = new Map<string, string>([
   ["src/ui/panels/SessionSettingsDrawer.tsx profile-backdrop", "the backdrop"],
   ["src/ui/workbench/PaneContentHost.tsx pane-side-scrim", "the scrim beside a side pane"],
   ["src/ui/workbench/leaf-strip.tsx wb-strip-", "the strip behind the tabs (its tabs have the hand)"],
+  ["src/ui/pages/LivePageView.tsx livepage-block-", "a whole live page block: a phone's long press offers to quote it, it is no button"],
   // Its style comes from `gripStyle`, which gives each grip its resize cursor.
   ["src/ui/workbench/WorkbenchFloat.tsx wb-grip-", "a resize grip"],
 ]);

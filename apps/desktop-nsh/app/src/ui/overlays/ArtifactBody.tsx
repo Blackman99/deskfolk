@@ -133,6 +133,8 @@ export function ArtifactBody(props: {
   livePageTabId?: string | null;
   livePageSessionId?: string | null;
   onLivePageTitle?: (title: string | null) => void;
+  /** Something on the live page was quoted into the composer. */
+  onLivePageQuoted?: () => void;
 }) {
   const t = () => copy().stream;
   const loader = () => props.loader;
@@ -455,6 +457,7 @@ export function ArtifactBody(props: {
           api={props.api}
           onOpenFile={props.openMarkdownPath}
           onTitle={props.onLivePageTitle}
+          onAfterQuote={props.onLivePageQuoted}
         />
       );
     }

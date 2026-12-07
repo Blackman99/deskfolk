@@ -133,7 +133,15 @@ function inventoryPage(): Record<string, unknown> {
   return {
     deskfolk_page: 1,
     title: "测试环境 vs 生产：还没上线的改动",
-    note: "更新于 2026-12-07 13:27 · 以两边线上槽位的提交为准 · 环境自己的配置文件不参与提交比对",
+    subtitle: "测试上有、生产还没有的提交和配置，按要不要上线分好类",
+    icon: "layers",
+    status: { label: "1 个开关待决定", tone: "warn" },
+    meta: [
+      { label: "比对", value: "两边线上槽位的提交" },
+      { label: "不含", value: "各环境自己的配置文件" },
+    ],
+    updated_at: "2026-12-07T05:27:00Z",
+    refresh: "刷新「测试环境 vs 生产」这一页",
     data: {
       pending: { rows: commits.filter((c) => c.kind === "待上生产") },
       test_only: { rows: commits.filter((c) => c.kind === "只留测试") },
@@ -145,14 +153,20 @@ function inventoryPage(): Record<string, unknown> {
       type: "stack",
       children: [
         {
-          type: "row",
-          children: [
-            { type: "metric", label: "待上生产提交", value: byKind("待上生产"), tone: "accent" },
-            { type: "metric", label: "只留测试", value: byKind("只留测试") },
-            { type: "metric", label: "环境配置", value: byKind("环境配置") },
-            { type: "metric", label: "待决定的开关", value: 1, tone: "warn" },
-            { type: "metric", label: "要人工看的文件", value: 0, tone: "ok" },
-            { type: "metric", label: "服务", value: services.length, hint: "测试比生产新" },
+          type: "callout",
+          tone: "warn",
+          title: "上线前要先决定一件事",
+          markdown: "`feature.new_checkout` 在测试开着、生产关着。决定开不开之前，「待上生产」里的 8 个提交可以先上。",
+        },
+        {
+          type: "metrics",
+          items: [
+            { label: "待上生产提交", value: byKind("待上生产"), tone: "accent", delta: { value: 3, good: "down" }, spark: [2, 4, 5, 5, 8] },
+            { label: "只留测试", value: byKind("只留测试") },
+            { label: "环境配置", value: byKind("环境配置") },
+            { label: "待决定的开关", value: 1, tone: "warn" },
+            { label: "要人工看的文件", value: 0, tone: "ok" },
+            { label: "服务", value: services.length, hint: "测试比生产新" },
           ],
         },
         {
@@ -238,11 +252,24 @@ function comparisonPage(): Record<string, unknown> {
   return {
     deskfolk_page: 1,
     title: "向量检索选型对比",
-    note: "压测：100 万条 768 维向量，top-10，单机 8 核 · 成本按月估算 · 2026-12-05",
+    subtitle: "四个方案的延迟、成本、运维和许可证，选一个先上",
+    icon: "target",
+    status: { label: "建议方案 A", tone: "ok" },
+    meta: [
+      { label: "压测", value: "100 万条 768 维 · top-10 · 单机 8 核" },
+      { label: "成本", value: "按月估算" },
+    ],
+    updated_at: "2026-12-05T08:00:00Z",
     data: { options: { rows: options } },
     layout: {
       type: "stack",
       children: [
+        {
+          type: "callout",
+          tone: "ok",
+          title: "先上方案 A",
+          markdown: "延迟最低、免运维；三个月后看账单再评估是否迁到方案 B。",
+        },
         {
           type: "grid",
           columns: 3,
@@ -285,15 +312,23 @@ function comparisonPage(): Record<string, unknown> {
             ],
           },
         },
+        { type: "chart", kind: "bar", data: "options", x: "name", y: ["latency"], title: "P95 延迟 (ms)，越低越好", height: "sm" },
         {
-          type: "section",
-          id: "conclusion",
-          title: "结论与下一步",
-          children: [
+          type: "accordion",
+          id: "faq",
+          items: [
+            { title: "为什么不选最便宜的方案 C？", child: { type: "text", markdown: "百万级以上召回明显变慢，只适合十万条以内的小场景。" } },
+            { title: "方案 D 还要确认什么？", child: { type: "text", markdown: "SSPL 许可证对托管再分发有限制，请法务确认后再列入候选。" } },
             {
-              type: "text",
-              markdown:
-                "1. 先上 **方案 A**，三个月后看账单再评估迁到 B。\n2. 方案 D 的 SSPL 许可证请法务确认后再列入候选。\n3. 方案 C 只适合十万条以内的小场景。",
+              title: "下一步",
+              child: {
+                type: "steps",
+                items: [
+                  { title: "申请方案 A 的账号", state: "done" },
+                  { title: "迁移 10% 流量试跑", state: "current" },
+                  { title: "三个月后复盘成本", state: "todo" },
+                ],
+              },
             },
           ],
         },
@@ -334,18 +369,25 @@ function ledgerPage(): Record<string, unknown> {
   return {
     deskfolk_page: 1,
     title: "机房巡检台账 · 12 月第一周",
-    note: "5 个机房 200 台设备 · 每台按 12 项打分 · 低于 70 分或有异常项要处理",
+    subtitle: "低于 70 分或有异常项的设备要处理；选中几台可以一起派给负责组",
+    icon: "server",
+    meta: [
+      { label: "范围", value: "5 个机房 · 200 台设备" },
+      { label: "打分", value: "每台 12 项" },
+    ],
+    updated_at: "2026-12-07T02:00:00Z",
+    refresh: "重新汇总这周的巡检台账",
     data: { checks: { rows } },
     layout: {
       type: "stack",
       children: [
         {
-          type: "row",
-          children: [
-            { type: "metric", label: "设备", value: rows.length },
-            { type: "metric", label: "异常", value: count("异常"), tone: "danger" },
-            { type: "metric", label: "关注", value: count("关注"), tone: "warn" },
-            { type: "metric", label: "待复检", value: count("待复检"), tone: "info" },
+          type: "metrics",
+          items: [
+            { label: "设备", value: rows.length },
+            { label: "异常", value: count("异常"), tone: "danger", delta: { value: -4, good: "down" } },
+            { label: "关注", value: count("关注"), tone: "warn" },
+            { label: "待复检", value: count("待复检") },
           ],
         },
         {
@@ -365,7 +407,7 @@ function ledgerPage(): Record<string, unknown> {
             { field: "site", title: "机房" },
             { field: "status", title: "状态", as: "badge", tones: { 正常: "ok", 关注: "warn", 异常: "danger", 待复检: "info" } },
             { field: "score", title: "得分", as: "number" },
-            { field: "owner", title: "负责" },
+            { field: "owner", title: "负责", as: "avatar" },
             { field: "kind", title: "类型" },
             { field: "checked_at", title: "巡检时间", as: "datetime" },
             { field: "due", title: "复检日期", as: "date" },
@@ -409,18 +451,22 @@ function checklistPage(): Record<string, unknown> {
   return {
     deskfolk_page: 1,
     title: "v3.2 发布核对清单",
-    note: "周四 20:00 发布窗口 · 勾选后按「标记为已完成」把结果告诉我，我来更新清单",
+    subtitle: "周四 20:00 发布窗口；勾选几项后按「标记为已完成」告诉我，我来更新清单",
+    icon: "check",
+    status: { label: "发布前", tone: "warn" },
+    updated_at: "2026-12-07T06:00:00Z",
+    refresh: "按最新进度更新发布核对清单",
     data: { items: { rows: items } },
     layout: {
       type: "stack",
       children: [
+        { type: "progress", label: "已完成", value: done, max: items.length, tone: "ok" },
         {
-          type: "grid",
-          columns: 3,
-          children: [
-            { type: "metric", label: "已完成", value: `${done} / ${items.length}`, tone: "ok" },
-            { type: "metric", label: "进行中", value: items.filter((r) => r.status === "进行中").length, tone: "warn" },
-            { type: "metric", label: "未开始", value: items.filter((r) => r.status === "未开始").length },
+          type: "steps",
+          items: [
+            { title: "发布前", state: "current", note: `${items.filter((r) => r.stage === "发布前" && r.status !== "已完成").length} 项未完成` },
+            { title: "发布中", state: "todo" },
+            { title: "发布后", state: "todo" },
           ],
         },
         {

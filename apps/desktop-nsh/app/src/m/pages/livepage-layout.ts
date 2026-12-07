@@ -59,6 +59,14 @@ export const CELL_MIN: Record<LivePageCellKind, number> & { first: number } = {
   path: 140,
   url: 140,
   code: 112,
+  check: 48,
+  percent: 64,
+  progress: 96,
+  tags: 120,
+  avatar: 112,
+  relative_time: 88,
+  currency: 96,
+  bytes: 72,
 };
 
 /** How many items of at least `min` fit side by side in `width`, between 1 and `max`. */
@@ -107,12 +115,23 @@ export function sectionInnerWidth(width: number): number {
   return width < TIGHT_WIDTH ? width : Math.max(0, width - 2 * LP_SPACE.sectionInset);
 }
 
-/** A split's two sides, or (narrow) the list alone with the detail as its own page. */
-export function splitWidths(width: number): { sideBySide: boolean; list: number; detail: number } {
+/** The widest a split's detail grows, however it is dragged: past it, lines get too long to read. */
+export const SPLIT_DETAIL_MAX = 560;
+/** The narrowest the list beside a detail may be dragged to. */
+export const SPLIT_LIST_MIN = 320;
+
+/**
+ * A split's two sides, or (narrow) the list alone with the detail as its own page. `detail` is the
+ * width the reader dragged the detail to (none: 40% of the room), kept between the detail's
+ * minimum and maximum and so the list keeps its own minimum.
+ */
+export function splitWidths(width: number, detail?: number | null): { sideBySide: boolean; list: number; detail: number } {
   const room = width - LP_SPACE.gap;
-  const detail = room * 0.4;
-  if (width >= SPLIT_SIDE_BY_SIDE && detail >= SPLIT_DETAIL_MIN) {
-    return { sideBySide: true, list: room - detail, detail };
+  const wanted = detail ?? room * 0.4;
+  const most = Math.min(SPLIT_DETAIL_MAX, room - SPLIT_LIST_MIN);
+  const side = Math.max(SPLIT_DETAIL_MIN, Math.min(most, wanted));
+  if (width >= SPLIT_SIDE_BY_SIDE && most >= SPLIT_DETAIL_MIN) {
+    return { sideBySide: true, list: room - side, detail: side };
   }
   return { sideBySide: false, list: width, detail: width };
 }

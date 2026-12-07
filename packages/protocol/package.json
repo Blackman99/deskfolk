@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./local-discovery": "./src/local-discovery.ts",
-    "./live-page-examples": "./src/live-page-examples.ts"
+    "./live-page-examples": "./src/live-page-examples.ts",
+    "./live-page-guide": "./src/live-page-guide.ts",
+    "./live-page-checks": "./src/live-page-checks.ts"
   },
   "scripts": {
     "test": "bun test",

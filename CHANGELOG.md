@@ -6,6 +6,15 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Live pages look designed, offer the common controls, and are easier to change in conversation
+
+- Live pages get a head: an icon, a status, a subtitle, where the data comes from and "updated x min ago", with the page's own buttons and Refresh (which only fills the composer). Sections are cards with a light shadow and their table's count beside the title; prose keeps to a reading width.
+- New blocks: a callout, a metrics strip (with units, the change since last time and a tiny trend), key–value pairs, progress bars, steps, dividers, bar/line/donut charts, pictures and galleries, local video and audio, code, before/after, boards, a month calendar, trees, and an accordion that opens one item at a time. Tables gain tick, percent, progress, tags, avatar, relative time, currency and file-size cells.
+- Forms: text, long text, number, slider, switch, checkbox, radio, select, multi-select, segmented, date, time and colour; what you fill in stays in the window until a button fills it into a line in the composer for you to send. Filters can also be a select, segmented control, switch, date range or number range.
+- Right-click (long-press on a phone) any block or row to quote it in the composer and say what to change: the Agent knows which block you mean. On desktop the composer takes the focus; on a phone the page is put away. A page can switch to its source to read or edit.
+- A split's seam can be dragged. Picking a row or dragging the seam no longer rebuilds the page's inner tabs and accordions.
+- Agents can read the new `describe_page` tool for the format, layout rules and four reference pages before writing a page; `show_page` points out misspelt fields, tones that match nothing and layout issues, and a failed validation comes with the right example of that block (ADR 0120, addendum 2).
+
 ### Live pages fit every window
 
 - Each block of a live page lays out from its own width: a table folds its less important columns into a line under each row before it turns into cards, only when fewer than three would be left; grids and rows of metrics wrap into even lines, so six metrics go 3 + 3, not 5 + 1.

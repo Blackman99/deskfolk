@@ -67,3 +67,38 @@ describe("livepage-query", () => {
     expect(formatLivePageCell("", "datetime")).toBe("");
   });
 });
+
+describe("livepage-query ranges and toggles", () => {
+  const rows = [
+    { id: "a", n: 1, d: "2026-01-05", done: true },
+    { id: "b", n: "5", d: "2026-02-10T08:00:00", done: "是" },
+    { id: "c", n: 9, d: "2026-03-01", done: false },
+    { id: "d", n: null, d: "", done: "no" },
+  ];
+  test("numeric range is inclusive and drops rows without a number", () => {
+    const out = filterAndSortRows({ rows, ranges: { n: { from: 5, to: 9 } } });
+    expect(out.map((r) => r.id)).toEqual(["b", "c"]);
+    expect(filterAndSortRows({ rows, ranges: { n: { to: 1 } } }).map((r) => r.id)).toEqual(["a"]);
+  });
+  test("date range compares days, inclusive", () => {
+    const out = filterAndSortRows({ rows, ranges: { d: { from: "2026-01-06", to: "2026-03-01" } } });
+    expect(out.map((r) => r.id)).toEqual(["b", "c"]);
+  });
+  test("empty range bounds filter nothing", () => {
+    expect(filterAndSortRows({ rows, ranges: { n: {} } })).toHaveLength(4);
+  });
+  test("toggle filter keeps only truthy rows", () => {
+    const out = filterAndSortRows({
+      rows,
+      filterSpecs: [{ field: "done", label: "完成", as: "toggle" }],
+      activeFilters: { done: ["__on"] },
+    });
+    expect(out.map((r) => r.id)).toEqual(["a", "b"]);
+    const off = filterAndSortRows({
+      rows,
+      filterSpecs: [{ field: "done", label: "完成", as: "toggle" }],
+      activeFilters: { done: [] },
+    });
+    expect(off).toHaveLength(4);
+  });
+});

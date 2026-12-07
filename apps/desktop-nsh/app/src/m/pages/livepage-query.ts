@@ -9,6 +9,7 @@ import type {
   LivePageScalar,
   LivePageSortSpec,
 } from "@real-bot/protocol";
+import { dayOf, numberOf } from "./livepage-forms.ts";
 
 export type LivePageListItem =
   | { kind: "group"; key: string; label: string; count: number }
@@ -36,6 +37,8 @@ export function filterAndSortRows(opts: {
   query?: string;
   filterSpecs?: readonly LivePageFilterSpec[];
   activeFilters?: Readonly<Record<string, readonly string[]>>;
+  /** Inclusive ranges by field: numbers compare as numbers, YYYY-MM-DD strings as days. A row with no value in the field is out. */
+  ranges?: Readonly<Record<string, { from?: string | number; to?: string | number }>>;
   sort?: LivePageSortSpec | null;
 }): LivePageRow[] {
   const needle = opts.query?.trim().toLowerCase() ?? "";
@@ -44,9 +47,32 @@ export function filterAndSortRows(opts: {
     .map((spec) => [spec.field, activeFilters[spec.field] ?? []] as const)
     .filter(([, selected]) => selected.length > 0);
 
+  const toggles = new Set(
+    (opts.filterSpecs ?? []).filter((spec) => spec.as === "toggle").map((spec) => spec.field),
+  );
+  const rangeEntries = Object.entries(opts.ranges ?? {}).filter(
+    ([, r]) => r && ((r.from !== undefined && r.from !== "") || (r.to !== undefined && r.to !== "")),
+  );
+  const inBound = (val: LivePageScalar | undefined, bound: string | number | undefined, side: "from" | "to") => {
+    if (bound === undefined || bound === "") return true;
+    if (typeof bound === "number") {
+      const n = numberOf(val);
+      return n !== null && (side === "from" ? n >= bound : n <= bound);
+    }
+    const day = dayOf(val);
+    return day !== null && (side === "from" ? day >= bound : day <= bound);
+  };
+
   let result = opts.rows.filter((row) => {
+    for (const [field, r] of rangeEntries) {
+      if (!inBound(row[field], r.from, "from") || !inBound(row[field], r.to, "to")) return false;
+    }
     for (const [field, selected] of filterEntries) {
       const val = row[field];
+      if (toggles.has(field) && selected.includes("__on")) {
+        if (!isTicked(val)) return false;
+        continue;
+      }
       const str = val === null || val === undefined ? "" : String(val).trim();
       if (!selected.includes(str)) return false;
     }
@@ -152,7 +178,78 @@ function momentOf(value: string | number): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-export function formatLivePageCell(value: LivePageScalar | undefined, kind: LivePageCellKind = "text"): string {
+export type CellFormatOptions = {
+  /** A number's unit, after it; a currency's symbol or code, before it. */
+  unit?: string;
+  /** For relative times. */
+  locale?: "zh" | "en";
+  /** Now, for relative times (tests pin it). */
+  now?: number;
+};
+
+/** True for the values a `check` cell reads as ticked. */
+export function isTicked(value: LivePageScalar | undefined): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === "string") return ["true", "yes", "y", "1", "✓", "是", "已完成", "done"].includes(value.trim().toLowerCase());
+  return false;
+}
+
+/** A `tags` cell's tags: split on commas, 、, ; or |. */
+export function tagsOf(value: LivePageScalar | undefined): string[] {
+  if (value === null || value === undefined || value === "") return [];
+  return String(value)
+    .split(/[,，、;；|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+/** A `progress` or `percent` cell's share, 0–1 (the value is a percentage, 0–100). */
+export function shareOf(value: LivePageScalar | undefined): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number.parseFloat(value) : Number.NaN;
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : null;
+}
+
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+export function formatBytes(n: number): string {
+  let v = Math.abs(n);
+  let i = 0;
+  while (v >= 1024 && i < BYTE_UNITS.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const shown = i === 0 ? String(Math.round(v)) : v >= 100 ? v.toFixed(0) : v.toFixed(1);
+  return `${n < 0 ? "-" : ""}${shown} ${BYTE_UNITS[i]}`;
+}
+
+/** "3 分钟前" / "3 min ago", or "3 天后" / "in 3 days" for a time ahead. */
+export function formatRelativeTime(ms: number, now: number, locale: "zh" | "en"): string {
+  const diff = Math.round((now - ms) / 1000);
+  const ahead = diff < 0;
+  const s = Math.abs(diff);
+  const [n, zhUnit, enUnit] =
+    s < 45
+      ? [0, "", ""]
+      : s < 3600
+        ? [Math.max(1, Math.round(s / 60)), "分钟", "min"]
+        : s < 86_400
+          ? [Math.round(s / 3600), "小时", "h"]
+          : s < 30 * 86_400
+            ? [Math.round(s / 86_400), "天", "d"]
+            : s < 365 * 86_400
+              ? [Math.round(s / (30 * 86_400)), "个月", "mo"]
+              : [Math.round(s / (365 * 86_400)), "年", "y"];
+  if (n === 0) return locale === "zh" ? "刚刚" : "just now";
+  if (locale === "zh") return ahead ? `${n} ${zhUnit}后` : `${n} ${zhUnit}前`;
+  return ahead ? `in ${n} ${enUnit}` : `${n} ${enUnit} ago`;
+}
+
+export function formatLivePageCell(
+  value: LivePageScalar | undefined,
+  kind: LivePageCellKind = "text",
+  opts: CellFormatOptions = {},
+): string {
+  if (kind === "check") return isTicked(value) ? "✓" : "—";
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "✓" : "—";
   if ((kind === "date" || kind === "datetime") && value !== "") {
@@ -164,9 +261,23 @@ export function formatLivePageCell(value: LivePageScalar | undefined, kind: Live
       return kind === "date" ? day : `${day} ${two(d.getHours())}:${two(d.getMinutes())}`;
     }
   }
-  if (kind === "number" && typeof value === "number") {
-    return value.toLocaleString();
+  if (kind === "relative_time" && value !== "") {
+    const d = momentOf(value);
+    if (d) return formatRelativeTime(d.getTime(), opts.now ?? Date.now(), opts.locale ?? "zh");
   }
+  if (kind === "number" && typeof value === "number") {
+    const text = value.toLocaleString();
+    return opts.unit ? `${text} ${opts.unit}` : text;
+  }
+  if ((kind === "percent" || kind === "progress") && typeof value === "number") {
+    return `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
+  }
+  if (kind === "currency" && typeof value === "number") {
+    const text = value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (!opts.unit) return text;
+    return /^[A-Z]{3}$/.test(opts.unit) ? `${opts.unit} ${text}` : `${opts.unit}${text}`;
+  }
+  if (kind === "bytes" && typeof value === "number") return formatBytes(value);
   if (kind === "duration" && typeof value === "number") {
     const s = Math.max(0, Math.round(value));
     if (s < 60) return `${s}s`;

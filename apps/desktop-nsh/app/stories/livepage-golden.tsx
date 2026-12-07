@@ -5,23 +5,31 @@
  */
 import { host, setColorScheme, signal, Text, View } from "nsh";
 import { LIVE_PAGE_EXAMPLES } from "@real-bot/protocol/live-page-examples";
+import { BLOCKS_PAGE, NESTED_PAGE } from "./livepage-fixtures";
 import { LivePageView } from "../src/ui/pages/LivePageView";
 import { runtime } from "../src/runtime";
 
 const STORY_SESSION = "story-livepage-golden";
 
+/** The reference pages, then the test fixtures. */
+const PAGES: { id: string; page: Record<string, unknown> }[] = [
+  ...LIVE_PAGE_EXAMPLES.map((e) => ({ id: e.id as string, page: e.page })),
+  { id: "blocks", page: BLOCKS_PAGE },
+  { id: "nested", page: NESTED_PAGE },
+];
+
 export default function LivePageGoldenStory(props: { page?: string; scheme?: "light" | "dark" } = {}) {
   const params = { ...(host.params as { page?: string; scheme?: string }), ...props };
-  const current = signal(LIVE_PAGE_EXAMPLES.find((e) => e.id === params.page)?.id ?? "inventory");
+  const current = signal(PAGES.find((e) => e.id === params.page)?.id ?? "inventory");
   const dark = signal(params.scheme === "dark");
   if (params.scheme) setColorScheme(dark() ? "dark" : "light");
-  const example = () => LIVE_PAGE_EXAMPLES.find((e) => e.id === current())!;
+  const example = () => PAGES.find((e) => e.id === current())!;
   const source = () => JSON.stringify(example().page);
 
   return (
     <View testID="story-livepage-golden" class="flex-1 min-h-0 bg-pane">
       <View class="flex-row flex-wrap items-center gap-2 px-3 py-1 border-b border-line bg-muted">
-        {LIVE_PAGE_EXAMPLES.map((e) => (
+        {PAGES.map((e) => (
           <View
             role="button"
             testID={`story-golden-${e.id}`}

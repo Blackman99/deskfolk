@@ -11,7 +11,7 @@
  * - in cards (a phone, a narrow pane) sorting and filtering live in a bottom sheet, with touch-sized
  *   filter chips in the toolbar.
  */
-import { computed, effect, List, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, List, platform, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type {
   LivePageAction,
@@ -28,9 +28,16 @@ import {
   distinctFilterOptions,
   filterAndSortRows,
   formatLivePageCell,
+  isTicked,
   rowKeyOf,
+  shareOf,
+  tagsOf,
   type LivePageListItem,
 } from "../../m/pages/livepage-query.ts";
+import { tip } from "../tip";
+import { narrowWindow } from "../Modal";
+import { activeRanges } from "../../m/pages/livepage-ranges.ts";
+import { LivePageFilterControl } from "../lazy-views";
 import type { ResolvedDatasetState } from "../../m/pages/livepage-datasets.svelte.ts";
 import { linkedStateOf, patchLinkedState } from "../../m/pages/livepage-state.svelte.ts";
 import { stepIn } from "../../platform/page-route";
@@ -44,8 +51,8 @@ import { resolveCellTone, toneLook } from "./livepage-tones";
 const SEARCH_DEBOUNCE_MS = 120;
 
 /** Cell kinds read as figures: right-aligned, so their digits line up down the column. */
-const FIGURE_KINDS: ReadonlySet<LivePageCellKind> = new Set(["number", "duration"]);
-const MONO_KINDS: ReadonlySet<LivePageCellKind> = new Set(["code", "path", "number", "duration"]);
+const FIGURE_KINDS: ReadonlySet<LivePageCellKind> = new Set(["number", "duration", "percent", "currency", "bytes"]);
+const MONO_KINDS: ReadonlySet<LivePageCellKind> = new Set(["code", "path", "number", "duration", "percent", "currency", "bytes"]);
 
 /** A column's share of the row: in proportion to its narrowest width, never below it once the plan fits. */
 function cellStyle(col: LivePageTableColumn, index: number) {
@@ -67,6 +74,8 @@ export function LivePageLinked(props: {
   detailIsPage?: boolean;
   onAction: (action: LivePageAction, rows: LivePageRow[]) => void;
   onOpenRowDetail?: () => void;
+  /** A right click (a long press on a phone) on a row, or on the block: offer to quote it. */
+  onQuote?: (at: { x: number; y: number }, row?: { key: string }) => void;
 }) {
   const lp = () => copy().livepage;
   const viewState = () => linkedStateOf(props.pageKey, props.node.id);
@@ -92,6 +101,8 @@ export function LivePageLinked(props: {
   const keyField = () => props.dataset?.keyField ?? "id";
   const effectiveSort = (): LivePageSortSpec | null => viewState().sort ?? props.node.sort ?? null;
 
+  /** Date and number ranges set from the filter bar (`as: date_range | range`), kept in the window. */
+  const ranges = computed(() => activeRanges(props.pageKey, props.node.id, props.node.filters ?? []));
   const filterOptions = computed(() => {
     const specs = props.node.filters ?? [];
     const all = rows();
@@ -109,6 +120,7 @@ export function LivePageLinked(props: {
       filterSpecs: props.node.filters,
       activeFilters: viewState().filters,
       sort: effectiveSort(),
+      ranges: ranges(),
     }),
   );
 
@@ -123,6 +135,7 @@ export function LivePageLinked(props: {
 
   const hasActiveFilters = computed(() => {
     if (viewState().query.trim()) return true;
+    if (Object.values(ranges()).some((r) => r.from !== undefined || r.to !== undefined)) return true;
     return Object.values(viewState().filters).some((vals) => vals.length > 0);
   });
 
@@ -229,6 +242,60 @@ export function LivePageLinked(props: {
     );
   };
 
+  const locale = (): "zh" | "en" => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
+
+  /**
+   * A table cell by its kind: badges and tags as chips, a tick, a small bar, an initial; text and
+   * figures (right-aligned) otherwise.
+   */
+  const renderCell = (col: LivePageTableColumn, val: string | number | boolean | null | undefined, first: boolean) => {
+    const kind = col.as ?? "text";
+    if (kind === "badge") return renderBadge(val, col.tones);
+    if (kind === "tags") {
+      const tags = tagsOf(val);
+      return (
+        <View class="flex-row flex-wrap gap-[4px] min-w-0">
+          {tags.length === 0 ? <Text class="text-[12px] text-ink-muted">—</Text> : tags.slice(0, 6).map((t) => renderBadge(t, col.tones))}
+        </View>
+      );
+    }
+    if (kind === "check") {
+      return isTicked(val) ? <Icon name="check" size={12} class="tint-ok-text" /> : <Text class="text-[12px] text-ink-muted">—</Text>;
+    }
+    if (kind === "progress") {
+      const share = shareOf(val);
+      return (
+        <View class="flex-row items-center gap-[6px] min-w-0">
+          <View class="flex-1 h-[5px] rounded-full bg-line overflow-hidden min-w-[24px]">
+            <View class={`h-full rounded-full ${toneLook(resolveCellTone(val, col.tones) === "neutral" ? "accent" : resolveCellTone(val, col.tones)).fill}`} style={{ width: `${(share ?? 0) * 100}%` }} />
+          </View>
+          <Text class="text-[11px] text-ink-secondary shrink-0">{share === null ? "—" : `${Math.round(share * 100)}%`}</Text>
+        </View>
+      );
+    }
+    if (kind === "avatar") {
+      const name = val === null || val === undefined ? "" : String(val);
+      return (
+        <View class="flex-row items-center gap-[6px] min-w-0">
+          <View class="w-[20px] h-[20px] rounded-full bg-accent-tint items-center justify-center shrink-0">
+            <Text class="text-[10px] font-semibold text-brand">{name.trim().slice(0, 1).toUpperCase() || "?"}</Text>
+          </View>
+          <Text class="text-[12px] text-ink-secondary line-clamp-1 shrink">{name || "—"}</Text>
+        </View>
+      );
+    }
+    const isLinkLike = kind === "url" || kind === "path";
+    return (
+      <Text
+        class={`text-[12px] line-clamp-2 ${MONO_KINDS.has(kind) ? "font-mono" : ""} ${FIGURE_KINDS.has(kind) ? "text-right" : ""} ${
+          isLinkLike ? "text-brand" : first ? "text-ink font-medium" : "text-ink-secondary"
+        }`}
+      >
+        {formatLivePageCell(val, col.as, { unit: col.unit, locale: locale() })}
+      </Text>
+    );
+  };
+
   const renderRow = (item: LivePageListItem) => {
     if (item.kind === "group") {
       return (
@@ -278,6 +345,8 @@ export function LivePageLinked(props: {
           testID={`livepage-row-${key}`}
           role={interactive() ? "button" : undefined}
           onPress={interactive() ? onPressRow : undefined}
+          onContextMenu={props.onQuote ? (e) => props.onQuote!(e.pagePosition, { key }) : undefined}
+          onLongPress={props.onQuote && (narrowWindow() || !platform.desktop) ? (e) => props.onQuote!(e.pagePosition, { key }) : undefined}
           class={`flex-row items-start gap-2 px-3 py-[10px] border-b border-line-subtle ${
             interactive() ? "cursor-pointer select-none hover:bg-row-hover" : ""
           } ${active() ? "bg-accent-tint/60" : "bg-pane"}`}
@@ -316,7 +385,7 @@ export function LivePageLinked(props: {
                 )}
                 {extras.map((col) => (
                   <Text class="text-[11px] text-ink-muted">
-                    {`${col.title}: ${formatLivePageCell(row[col.field], col.as)}`}
+                    {`${col.title}: ${formatLivePageCell(row[col.field], col.as, { unit: col.unit, locale: locale() })}`}
                   </Text>
                 ))}
               </View>
@@ -329,13 +398,15 @@ export function LivePageLinked(props: {
     const renderTableRow = () => {
       const folded = foldedColumns();
       const foldedLine = folded
-        .map((col) => `${col.title}: ${formatLivePageCell(row[col.field], col.as)}`)
+        .map((col) => `${col.title}: ${formatLivePageCell(row[col.field], col.as, { unit: col.unit, locale: locale() })}`)
         .join(" · ");
       return (
         <View
           testID={`livepage-row-${key}`}
           role={interactive() ? "button" : undefined}
           onPress={interactive() ? onPressRow : undefined}
+          onContextMenu={props.onQuote ? (e) => props.onQuote!(e.pagePosition, { key }) : undefined}
+          onLongPress={props.onQuote && (narrowWindow() || !platform.desktop) ? (e) => props.onQuote!(e.pagePosition, { key }) : undefined}
           class={`gap-[2px] px-3 py-[8px] border-b border-line-subtle ${
             interactive() ? "cursor-pointer select-none hover:bg-row-hover" : ""
           } ${active() ? "bg-accent-tint/60" : "bg-pane"}`}
@@ -350,25 +421,9 @@ export function LivePageLinked(props: {
                 />
               </View>
             </If>
-            {visibleColumns().map(({ col, index }) => {
-              const val = row[col.field];
-              if (col.as === "badge") {
-                return <View style={cellStyle(col, index)}>{renderBadge(val, col.tones)}</View>;
-              }
-              const kind = col.as ?? "text";
-              const isLinkLike = kind === "url" || kind === "path";
-              return (
-                <View style={cellStyle(col, index)}>
-                  <Text
-                    class={`text-[12px] line-clamp-2 ${MONO_KINDS.has(kind) ? "font-mono" : ""} ${
-                      FIGURE_KINDS.has(kind) ? "text-right" : ""
-                    } ${isLinkLike ? "text-brand" : index === 0 ? "text-ink font-medium" : "text-ink-secondary"}`}
-                  >
-                    {formatLivePageCell(val, col.as)}
-                  </Text>
-                </View>
-              );
-            })}
+            {visibleColumns().map(({ col, index }) => (
+              <View style={cellStyle(col, index)}>{renderCell(col, row[col.field], index === 0)}</View>
+            ))}
           </View>
           <If when={folded.length > 0}>
             <Text
@@ -436,7 +491,7 @@ export function LivePageLinked(props: {
           })}
         </If>
         {filterOptions().map(({ spec, options }) =>
-          options.length === 0 ? null : (
+          options.length === 0 || (spec.as && spec.as !== "chips" && spec.as !== "select" && spec.as !== "segmented") ? null : (
             <View class="gap-1">
               <SheetSeparator />
               <Text class="px-3 pt-1 pb-1 text-[12px] font-semibold text-ink-muted">{lp().filterHeading(spec.label)}</Text>
@@ -467,7 +522,10 @@ export function LivePageLinked(props: {
       style={height() !== null ? { height: height()! } : undefined}
     >
       <If when={hasToolbar()}>
-        <View class="gap-2 px-3 py-2 border-b border-line-subtle bg-muted/60">
+        <View
+          class="gap-2 px-3 py-2 border-b border-line-subtle bg-muted/60"
+          onContextMenu={props.onQuote ? (e) => props.onQuote!(e.pagePosition) : undefined}
+        >
           <View class="flex-row flex-wrap items-center gap-2">
             <If when={props.node.search && props.node.search.length > 0}>
               <View class="flex-1 min-w-[160px] max-w-[320px] flex-row items-center gap-[6px] h-[28px] px-2 rounded-(--radius-control-sm) border border-line bg-input-bg">
@@ -517,7 +575,18 @@ export function LivePageLinked(props: {
           <If when={filterOptions().some((g) => g.options.length > 0)}>
             <Scroll horizontal contentClass="flex-row items-center gap-2">
               {filterOptions().map(({ spec, options }) =>
-                options.length === 0 ? null : (
+                spec.as && spec.as !== "chips" ? (
+                  <LivePageFilterControl
+                    pageKey={props.pageKey}
+                    nodeId={props.node.id}
+                    spec={spec}
+                    options={options}
+                    rows={rows()}
+                    selected={viewState().filters[spec.field] ?? []}
+                    onSelect={(values) => patchLinkedState(props.pageKey, props.node.id, { filters: { ...viewState().filters, [spec.field]: values } })}
+                    compact={isCompact()}
+                  />
+                ) : options.length === 0 ? null : (
                   <View class="flex-row items-center gap-[4px] shrink-0">
                     <Text class="text-[11px] text-ink-muted mr-[2px]">{`${spec.label}:`}</Text>
                     {options.map((opt) => {
@@ -597,7 +666,7 @@ export function LivePageLinked(props: {
                 style={cellStyle(col, index)}
                 class={`flex-row items-center gap-1 ${figure ? "justify-end" : ""} ${sortable ? "cursor-pointer select-none" : ""}`}
               >
-                <Text class="text-[11px] font-semibold text-ink-muted line-clamp-1">{col.title}</Text>
+                <Text tooltip={tip(col.hint)} class="text-[11px] font-semibold text-ink-muted line-clamp-1">{col.title}</Text>
                 <If when={isSorted()}>
                   <Icon
                     name={sort()?.dir === "desc" ? "arrow-down" : "arrow-up"}

@@ -57,6 +57,7 @@ describe("builtinTools order", () => {
       "read_data_log",
       "describe_interface",
       "edit_interface",
+      "describe_page",
       "show_page",
     ]);
   });

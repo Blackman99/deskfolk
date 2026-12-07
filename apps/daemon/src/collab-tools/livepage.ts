@@ -1,5 +1,6 @@
 import type { ToolCtx, ToolResult } from "../collab-tools";
 import { executeShowPage } from "../live-page-tool";
+import { describeLivePageFormat } from "@real-bot/protocol/live-page-guide";
 import { toolFail as fail } from "../tool-result";
 
 export function showPageTool(ctx: ToolCtx, args: Record<string, unknown>): ToolResult {
@@ -20,7 +21,7 @@ export function showPageTool(ctx: ToolCtx, args: Record<string, unknown>): ToolR
     return {
       ok: false,
       error: { code: outcome.code, message: outcome.message },
-      ...(outcome.problems ? { data: { problems: outcome.problems } } : {}),
+      ...(outcome.problems ? { data: { problems: outcome.problems, ...(outcome.examples ? { examples: outcome.examples } : {}) } } : {}),
       emitted: [],
     };
   }
@@ -35,4 +36,11 @@ export function showPageTool(ctx: ToolCtx, args: Record<string, unknown>): ToolR
     },
     emitted: [],
   };
+}
+
+/** How to write a live page (ADR 0120, addendum 2): the guide, whole or one topic. Reads nothing of the user's. */
+export function describePageTool(ctx: ToolCtx, args: Record<string, unknown>): ToolResult {
+  const topic = typeof args.topic === "string" && args.topic.trim() ? args.topic.trim() : undefined;
+  const lang = ctx.store.settingsCached().locale === "en" ? "en" : "zh";
+  return { ok: true, data: { guide: describeLivePageFormat({ topic, lang }) }, emitted: [] };
 }

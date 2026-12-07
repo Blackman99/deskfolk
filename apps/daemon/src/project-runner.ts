@@ -32,7 +32,7 @@ import { carryContextLimit, claudeAssistantPromptTokens, claudeContextUsageField
 import { findClaudeSessionFile } from "./claude-code/sessions";
 import { inputQueue, LIMIT_ERRORS, SIGNED_OUT_ERRORS, userMessage, zodShape, type AgentToolBridge } from "./engine/agent-runner";
 import { CONSULT_SERVER, CONSULT_TOOL, CONSULT_WAIT_MS, type ConsultDesk } from "./project-consult";
-import { SHOW_PAGE_TOOL } from "./live-page-tool";
+import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { consultBrief } from "./project-consult-brief";
 import { outNote, pickClaudeAccount, seatOf, soonestBack } from "./claude-code/account-pick";
 import { LIMIT_GUESS_MS, resetMs, RESUME_MARGIN_MS } from "./engine/agent/account-switch";
@@ -179,7 +179,8 @@ const ACTIVITY_MAX = 160;
 /** The consult tool's call as Claude Code names it (ADR 0116). */
 const CONSULT_CALL = `mcp__${CONSULT_SERVER}__${CONSULT_TOOL}`;
 const SHOW_PAGE_CALL = `mcp__${CONSULT_SERVER}__${SHOW_PAGE_TOOL}`;
-const APP_MCP_CALLS = new Set([CONSULT_CALL, SHOW_PAGE_CALL]);
+const DESCRIBE_PAGE_CALL = `mcp__${CONSULT_SERVER}__${DESCRIBE_PAGE_TOOL}`;
+const APP_MCP_CALLS = new Set([CONSULT_CALL, SHOW_PAGE_CALL, DESCRIBE_PAGE_CALL]);
 /** How long Claude Code lets the consult tool hold a call: past the longest wait it makes. */
 const CONSULT_TOOL_TIMEOUT_MS = CONSULT_WAIT_MS.claude_code + 5 * 60_000;
 const PARTIAL_MAX = 4000;

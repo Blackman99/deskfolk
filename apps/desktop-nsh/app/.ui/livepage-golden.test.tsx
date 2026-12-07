@@ -84,11 +84,18 @@ test("ledger at 360: cards, sorted and filtered from the sheet", async () => {
 test("inventory: a document page; sections and tabs keep their state by id", async () => {
   const app = await openPage("inventory", 1200, 820);
   expect(app.shows("id:livepage-lead-document")).toBe(true);
+  // The head: icon, status, subtitle, how fresh, Refresh.
+  expect(app.shows("id:livepage-status")).toBe(true);
+  expect(app.shows("id:livepage-subtitle")).toBe(true);
+  expect(app.texts().some((t) => t.startsWith("更新于 "))).toBe(true);
   // The collapsed services section opens; the tabs switch.
-  await app.press("id:livepage-section-root.2");
+  await app.press("id:livepage-section-root.3");
   await app.waitFor("id:livepage-linked-services");
-  await app.press("id:livepage-tab-root.3.0-1");
+  await app.press("id:livepage-tab-root.4.0-1");
   await app.waitFor("id:livepage-linked-test-only");
+  // Refresh puts the page's line in the composer.
+  await app.press("id:livepage-refresh");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("draft:") && t.includes("刷新「测试环境 vs 生产」")));
 });
 
 test("comparison: side by side at 1200, one at a time at 600", async () => {
@@ -108,4 +115,87 @@ test("checklist at 390: a grouped list; a row's detail opens over it and its bac
   await app.waitFor("id:livepage-detail-back-checklist");
   await app.press("id:livepage-detail-back-checklist");
   await app.waitFor("id:livepage-row-k2");
+});
+
+test("every block draws at 1200: charts, board, calendar, tree, cells, form, accordion, code, diff, media placeholders", async () => {
+  const app = await openPage("blocks", 1200, 900);
+  for (const id of [
+    "livepage-callout-root.0",
+    "livepage-metrics-root.1",
+    "livepage-progress-root.2",
+    "livepage-steps-root.3",
+    "livepage-kv-root.4",
+    "livepage-chart-root.6",
+    "livepage-chart-root.7",
+    "livepage-chart-root.8",
+    "livepage-board-kanban",
+    "livepage-calendar-cal",
+    "livepage-tree-orgtree",
+    "livepage-linked-cells",
+    "livepage-form-ask",
+    "livepage-accordion-root.16",
+    "livepage-code-root.17",
+    "livepage-diff-root.18",
+    "livepage-gallery-root.19",
+    "livepage-image-root.20",
+    "livepage-media-root.21",
+  ]) {
+    await app.waitFor(`id:${id}`, { timeout: 10_000 });
+  }
+  // A board card picked shows its actions; the accordion opens one item at a time.
+  await app.press("id:livepage-card-k2");
+  await app.waitUntil(() => app.texts().includes("问进度"));
+  expect(app.texts()).toContain("第一个答案");
+  await app.press("id:livepage-accordion-root.16-1");
+  await app.waitUntil(() => app.texts().includes("第二个答案") && !app.texts().includes("第一个答案"));
+  // The tree: the top level opens by default; a branch opens and folds away again.
+  expect(app.shows("id:livepage-node-c")).toBe(true);
+  expect(app.shows("id:livepage-node-d")).toBe(false);
+  await app.press("id:livepage-node-toggle-c");
+  await app.waitFor("id:livepage-node-d");
+  await app.press("id:livepage-node-toggle-c");
+  await app.waitUntil(() => !app.shows("id:livepage-node-d"));
+});
+
+test("a form's action stays off until required fields are filled, then quotes the values", async () => {
+  const app = await openPage("blocks", 1200, 900);
+  await app.waitFor("id:livepage-form-ask", { timeout: 10_000 });
+  await app.type("id:livepage-field-ask-note-input", "按钮改成蓝色");
+  await app.press("id:livepage-form-action-ask-0");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("draft:") && t.includes("按「只改文案」改：按钮改成蓝色")));
+});
+
+test("a right click on a block or row offers to quote it, with its place in the file", async () => {
+  const app = await openPage("blocks", 1200, 900);
+  await app.waitFor("id:livepage-callout-root.0", { timeout: 10_000 });
+  await app.rightClick("id:livepage-callout-root.0");
+  await app.waitFor("id:livepage-quote-menu-block");
+  await app.press("id:livepage-quote-menu-block");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("draft:") && t.includes("「结论」（/layout/children/0）")));
+  await app.rightClick("id:livepage-row-p2");
+  await app.waitFor("id:livepage-quote-menu-row");
+  await app.press("id:livepage-quote-menu-row");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("「p2」这一行（/layout/children/13）")));
+});
+
+test("every block at 390 on the phone's page: all there, and a long press quotes", async () => {
+  const app = await openStory("livepage-golden", { width: 390, height: 844, platform: "web" }, { page: "blocks" });
+  await app.waitFor("id:livepage-view", { timeout: 15_000 });
+  for (const id of ["livepage-board-kanban", "livepage-calendar-cal", "livepage-tree-orgtree", "livepage-form-ask", "livepage-chart-root.6"]) {
+    await app.waitFor(`id:${id}`, { timeout: 10_000 });
+  }
+  // A long press quotes on a phone.
+  await app.longPress("id:livepage-callout-root.0");
+  await app.waitFor("id:livepage-quote-menu-block");
+});
+
+test("tables decide from their own width: half a row folds, a grid cell and a detail too", async () => {
+  const app = await openPage("nested", 1200, 900);
+  await app.waitFor("id:livepage-linked-inrow", { timeout: 10_000 });
+  // Half of a 1120 row: the low-priority note folds while the page-wide table would have kept it.
+  expect(app.shows("id:livepage-col-inrow-name")).toBe(true);
+  expect(app.shows("id:livepage-col-inrow-note")).toBe(false);
+  // Picking a row of the split shows the detail's own table beside it.
+  await app.press("id:livepage-row-w1");
+  await app.waitFor("id:livepage-linked-indetail");
 });

@@ -69,6 +69,7 @@ const NO_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   "query_data",
   "read_data_log",
   "describe_interface",
+  "describe_page",
   "end_turn",
 ]);
 
@@ -247,7 +248,7 @@ export function createTools(deps: ToolsDeps): Tools {
     // tools only reads, and read paths are not artifacts.
     if (isWorkspaceTool(toolName) && toolName !== "write_file" && toolName !== "shell") return;
     // Reading or resolving an annotation (or presenting a live page) names a file; it does not write one.
-    if (toolName === "list_annotations" || toolName === "resolve_annotation" || toolName === "show_page") return;
+    if (toolName === "list_annotations" || toolName === "resolve_annotation" || toolName === "show_page" || toolName === "describe_page") return;
     const root = store.workspacePath();
     if (!root) return;
     for (const raw of writtenPathFromToolData(result.data)) {

@@ -22,23 +22,36 @@ export const LIVE_PAGE_LIMITS = {
   maxActions: 12,
 } as const;
 
-export const LIVE_PAGE_TONES = ["neutral", "info", "ok", "warn", "danger", "accent"] as const;
-export type LivePageTone = (typeof LIVE_PAGE_TONES)[number];
-const TONE_SET: ReadonlySet<string> = new Set(LIVE_PAGE_TONES);
+import { LIVE_PAGE_HEAD_FIELDS, LIVE_PAGE_NODE_SPECS, METRIC_FIELDS_SPEC, type LivePageFieldSpec } from "./live-page-catalog.ts";
+import {
+  LIVE_PAGE_CELL_KINDS,
+  LIVE_PAGE_FILTER_CONTROLS,
+  LIVE_PAGE_ICONS,
+  LIVE_PAGE_TONES,
+  type LivePageCellKind,
+  type LivePageChartKind,
+  type LivePageFilterControl,
+  type LivePageFormInput,
+  type LivePageIcon,
+  type LivePageMediaKind,
+  type LivePageStepState,
+  type LivePageTone,
+} from "./live-page-enums.ts";
 
-export const LIVE_PAGE_CELL_KINDS = [
-  "text",
-  "number",
-  "date",
-  "datetime",
-  "duration",
-  "badge",
-  "path",
-  "url",
-  "code",
-] as const;
-export type LivePageCellKind = (typeof LIVE_PAGE_CELL_KINDS)[number];
+export * from "./live-page-enums.ts";
+export {
+  LIVE_PAGE_HEAD_FIELDS,
+  LIVE_PAGE_NODE_CATALOG,
+  LIVE_PAGE_NODE_SPECS,
+  type LivePageDoc,
+  type LivePageFieldSpec,
+  type LivePageNodeSpec,
+} from "./live-page-catalog.ts";
+
+const TONE_SET: ReadonlySet<string> = new Set(LIVE_PAGE_TONES);
 const CELL_KIND_SET: ReadonlySet<string> = new Set(LIVE_PAGE_CELL_KINDS);
+const ICON_SET: ReadonlySet<string> = new Set(LIVE_PAGE_ICONS);
+const FILTER_CONTROL_SET: ReadonlySet<string> = new Set(LIVE_PAGE_FILTER_CONTROLS);
 
 export type LivePageScalar = string | number | boolean | null;
 export type LivePageRow = Record<string, LivePageScalar>;
@@ -57,6 +70,8 @@ export type LivePageFilterSpec = {
   field: string;
   label: string;
   multi?: boolean;
+  /** How the filter offers its values (addendum 2, phase 2); chips when absent. */
+  as?: LivePageFilterControl;
 };
 
 export type LivePageSortSpec = {
@@ -85,6 +100,10 @@ export type LivePageTableColumn = {
   sortable?: boolean;
   /** `low`: among the first to fold away when the table is narrower than its columns (ADR 0120, addendum 2). */
   priority?: "low";
+  /** A number's or currency's unit (`currency`: its symbol or code, before the figure). */
+  unit?: string;
+  /** Help shown on the header. */
+  hint?: string;
 };
 
 export type LivePageTableNode = LivePageLinkedBase & {
@@ -110,20 +129,100 @@ export type LivePageFieldsItem = {
   as?: LivePageCellKind;
 };
 
+/** A metric's own fields, in `metric` and each of `metrics`' items (addendum 2 adds unit, delta, spark). */
+export type LivePageMetricBody = {
+  label: string;
+  value: string | number;
+  unit?: string;
+  tone?: LivePageTone;
+  hint?: string;
+  delta?: { value: string | number; good?: "up" | "down" };
+  spark?: number[];
+};
+
+/** Calendar, tree and board: a dataset's rows as cards (addendum 2, phase 2). */
+export type LivePageCollectionBase = {
+  id: string;
+  data: string;
+  title: string;
+  subtitle?: string;
+  badges?: LivePageListBadge[];
+  actions?: LivePageAction[];
+};
+export type LivePageCalendarNode = LivePageCollectionBase & { type: "calendar"; date: string };
+export type LivePageTreeNode = LivePageCollectionBase & { type: "tree"; parent: string };
+export type LivePageBoardNode = LivePageCollectionBase & { type: "board"; column: string; columns?: string[] };
+
+export type LivePageFormOption = { value: string; label: string };
+export type LivePageFormField = {
+  id: string;
+  label: string;
+  input: LivePageFormInput;
+  options?: LivePageFormOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+  default?: LivePageScalar | string[];
+  placeholder?: string;
+  required?: boolean;
+  hint?: string;
+};
+export type LivePageFormNode = {
+  type: "form";
+  id: string;
+  title?: string;
+  fields: LivePageFormField[];
+  actions?: LivePageAction[];
+};
+
+export type LivePageChartNode = {
+  type: "chart";
+  kind: LivePageChartKind;
+  data: string;
+  x: string;
+  /** Read as a list, one series each. */
+  y: string[];
+  title?: string;
+  stacked?: boolean;
+  height?: "sm" | "md" | "lg";
+  tones?: Record<string, LivePageTone>;
+};
+
 export type LivePageContainerNode =
   | { type: "stack"; children: LivePageNode[] }
   | { type: "row"; children: LivePageNode[] }
   | { type: "grid"; columns: 2 | 3 | 4; children: LivePageNode[] }
   /** `id` keeps a section's open/closed state across rewrites that move it (ADR 0120, addendum 2). */
-  | { type: "section"; id?: string; title: string; collapsed?: boolean; children: LivePageNode[] }
+  | { type: "section"; id?: string; title: string; hint?: string; collapsed?: boolean; children: LivePageNode[] }
   | { type: "tabs"; id?: string; tabs: { title: string; child: LivePageNode }[] }
+  | { type: "accordion"; id?: string; items: { title: string; hint?: string; child: LivePageNode }[] }
   | { type: "split"; list: LivePageTableNode | LivePageListNode; detail: LivePageNode };
 
 export type LivePageLeafNode =
   | { type: "text"; markdown: string }
-  | { type: "metric"; label: string; value: string | number; tone?: LivePageTone; hint?: string }
+  | ({ type: "metric" } & LivePageMetricBody)
+  | { type: "metrics"; items: LivePageMetricBody[] }
+  | { type: "callout"; tone?: LivePageTone; title?: string; markdown: string }
+  | {
+      type: "kv";
+      columns?: number;
+      items: { label: string; value: LivePageScalar; as?: LivePageCellKind; tone?: LivePageTone; hint?: string }[];
+    }
+  | { type: "progress"; label: string; value: number; max?: number; tone?: LivePageTone; hint?: string }
+  | { type: "steps"; items: { title: string; state?: LivePageStepState; note?: string }[] }
+  | { type: "divider"; label?: string }
+  | LivePageChartNode
+  | { type: "image"; path: string; alt?: string; caption?: string; fit?: "contain" | "cover" }
+  | { type: "code"; code: string; lang?: string; title?: string }
+  | { type: "diff"; before: string; after: string; lang?: string; title?: string }
+  | { type: "media"; kind: LivePageMediaKind; path: string; caption?: string }
+  | { type: "gallery"; images: { path: string; caption?: string }[] }
   | LivePageTableNode
   | LivePageListNode
+  | LivePageCalendarNode
+  | LivePageTreeNode
+  | LivePageBoardNode
+  | LivePageFormNode
   | { type: "fields"; items: LivePageFieldsItem[] }
   | { type: "actions"; actions: LivePageAction[] }
   /** A block this build cannot draw: an unknown type, or (`reason: "limit"`) one past the node or depth limit. */
@@ -131,7 +230,20 @@ export type LivePageLeafNode =
 
 export type LivePageNode = LivePageContainerNode | LivePageLeafNode;
 
-export type LivePageFile = {
+/** The page's head (addendum 2, phase 1). */
+export type LivePageHead = {
+  subtitle?: string;
+  icon?: LivePageIcon;
+  status?: { label: string; tone?: LivePageTone };
+  meta?: { label: string; value: string }[];
+  /** When the data was taken (ISO); the head shows how long ago. */
+  updated_at?: string;
+  /** What the head's Refresh puts in the composer. */
+  refresh?: string;
+  actions?: LivePageAction[];
+};
+
+export type LivePageFile = LivePageHead & {
   deskfolk_page: typeof LIVE_PAGE_VERSION;
   title: string;
   note?: string;
@@ -608,25 +720,24 @@ function validateActions(
   return out;
 }
 
-const TOP_FIELDS = new Set(["deskfolk_page", "title", "note", "data", "layout"]);
+const TOP_FIELDS = new Set(["deskfolk_page", "title", "note", "data", "layout", ...Object.keys(LIVE_PAGE_HEAD_FIELDS)]);
 const DATASET_INLINE_FIELDS = new Set(["rows", "key"]);
 const DATASET_FILE_FIELDS = new Set(["file", "key"]);
 const STACK_ROW_FIELDS = new Set(["type", "children"]);
 const GRID_FIELDS = new Set(["type", "columns", "children"]);
-const SECTION_FIELDS = new Set(["type", "id", "title", "collapsed", "children"]);
+const SECTION_FIELDS = new Set(["type", "id", "title", "hint", "collapsed", "children"]);
 const TABS_FIELDS = new Set(["type", "id", "tabs"]);
 const TAB_ITEM_FIELDS = new Set(["title", "child"]);
 const SPLIT_FIELDS = new Set(["type", "list", "detail"]);
 const TEXT_FIELDS = new Set(["type", "markdown"]);
-const METRIC_FIELDS = new Set(["type", "label", "value", "tone", "hint"]);
 const FIELDS_NODE_FIELDS = new Set(["type", "items"]);
 const FIELDS_ITEM_FIELDS = new Set(["label", "field", "as"]);
 const ACTIONS_NODE_FIELDS = new Set(["type", "actions"]);
 const TABLE_FIELDS = new Set(["type", "id", "data", "search", "filters", "sort", "group_by", "select", "actions", "columns"]);
-const TABLE_COL_FIELDS = new Set(["field", "title", "as", "tones", "sortable", "priority"]);
+const TABLE_COL_FIELDS = new Set(["field", "title", "as", "tones", "sortable", "priority", "unit", "hint"]);
 const LIST_FIELDS = new Set(["type", "id", "data", "search", "filters", "sort", "group_by", "select", "actions", "title", "subtitle", "badges"]);
 const LIST_BADGE_FIELDS = new Set(["field", "tones"]);
-const FILTER_FIELDS = new Set(["field", "label", "multi"]);
+const FILTER_FIELDS = new Set(["field", "label", "multi", "as"]);
 const SORT_FIELDS = new Set(["field", "dir"]);
 
 export type LivePageValidateOptions = {
@@ -765,6 +876,231 @@ export function validateLivePageObject(
     return undefined;
   }
 
+  /** An optional text field: a string, or dropped with a warning. */
+  function optionalString(raw: unknown, at: string): string | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw === "string") return raw;
+    warnings.push({ at, code: "expected_string", message: "Expected a string; ignored." });
+    return undefined;
+  }
+
+  /**
+   * One field read from its catalog spec. `ok: false` only when a required field cannot be read
+   * (the block is then dropped); a bad optional field is reported and left out.
+   */
+  function readField(spec: LivePageFieldSpec, raw: unknown, at: string, depth: number, inDetail: boolean): { ok: boolean; value?: unknown } {
+    const required = "req" in spec && spec.req === true;
+    if (raw === undefined) {
+      if (required) {
+        problems.push({ at, code: "missing_field", message: "This field is required." });
+        return { ok: false };
+      }
+      return { ok: true };
+    }
+    const fail = (code: string, message: string, softable = false): { ok: boolean } => {
+      report({ at, code, message }, softable);
+      return { ok: !required };
+    };
+    switch (spec.t) {
+      case "str":
+      case "text":
+        if (typeof raw !== "string") return fail("expected_string", "Expected a string.");
+        if (required && !raw.trim()) return fail("expected_string", "Must not be empty.");
+        return { ok: true, value: raw };
+      case "num": {
+        if (typeof raw !== "number" || !Number.isFinite(raw)) return fail("expected_number", "Expected a finite number.");
+        const below = spec.min !== undefined && raw < spec.min;
+        const above = spec.max !== undefined && raw > spec.max;
+        if (below || above) {
+          report({ at, code: "out_of_range", message: `Expected between ${spec.min ?? "-∞"} and ${spec.max ?? "∞"}.` }, true);
+          if (!lenient) return { ok: !required };
+          return { ok: true, value: Math.min(spec.max ?? raw, Math.max(spec.min ?? raw, raw)) };
+        }
+        return { ok: true, value: raw };
+      }
+      case "bool":
+        if (typeof raw !== "boolean") return fail("expected_boolean", "Expected true or false.");
+        return { ok: true, value: raw };
+      case "enum": {
+        if (typeof raw === "string" && spec.of.includes(raw)) return { ok: true, value: raw };
+        report({ at, code: "invalid_enum", message: `Unknown value "${String(raw)}". Expected one of: ${spec.of.join(", ")}.` }, true);
+        if (lenient && spec.fallback) return { ok: true, value: spec.fallback };
+        return { ok: !required };
+      }
+      case "tone":
+        if (typeof raw === "string" && TONE_SET.has(raw)) return { ok: true, value: raw };
+        report({ at, code: "invalid_tone", message: `Invalid tone "${String(raw)}". Expected one of: ${LIVE_PAGE_TONES.join(", ")}.` }, true);
+        return { ok: true };
+      case "cell":
+        return { ok: true, value: cellKindOf(raw, at) };
+      case "icon":
+        if (typeof raw === "string" && ICON_SET.has(raw)) return { ok: true, value: raw };
+        report({ at, code: "invalid_icon", message: `Unknown icon "${String(raw)}". Expected one of: ${LIVE_PAGE_ICONS.join(", ")}.` }, true);
+        return { ok: true };
+      case "tones":
+        return { ok: true, value: validateToneMap(raw, at, report) };
+      case "scalar":
+        if (!isScalar(raw)) return fail("invalid_value", "Expected a string, finite number, boolean or null.");
+        return { ok: true, value: raw };
+      case "strnum":
+        if (typeof raw === "string" || (typeof raw === "number" && Number.isFinite(raw))) return { ok: true, value: raw };
+        return fail("invalid_value", "Expected a string or a finite number.");
+      case "nums": {
+        if (!Array.isArray(raw) || raw.some((n) => typeof n !== "number" || !Number.isFinite(n))) return fail("expected_numbers", "Expected a list of finite numbers.");
+        if (raw.length > spec.max) report({ at, code: "too_many_items", message: `At most ${spec.max} numbers are drawn.` }, true);
+        return { ok: true, value: raw.slice(0, spec.max) };
+      }
+      case "strs": {
+        const list: unknown = typeof raw === "string" ? [raw] : raw;
+        if (!Array.isArray(list) || list.length === 0 || list.some((v) => typeof v !== "string" || !v.trim())) {
+          return fail("expected_strings", "Expected a non-empty string or a list of them.");
+        }
+        if (list.length > spec.max) report({ at, code: "too_many_items", message: `At most ${spec.max} are read.` }, true);
+        return { ok: true, value: (list as string[]).slice(0, spec.max) };
+      }
+      case "dataset":
+        if (typeof raw !== "string" || !raw.trim()) return fail("expected_string", "Expected a dataset name.");
+        if (!datasetNames.has(raw.trim())) return fail("unknown_dataset", `Dataset "${raw}" is not declared in top-level data.`);
+        return { ok: true, value: raw.trim() };
+      case "field":
+        if (typeof raw !== "string" || !raw.trim()) return fail("expected_string", "Expected a field name.");
+        return { ok: true, value: raw };
+      case "id": {
+        if (typeof raw !== "string" || !raw.trim()) return fail("expected_string", "Expected a non-empty id.");
+        const id = raw.trim();
+        if (seenLinkedIds.has(id)) return fail("duplicate_node_id", `Duplicate node id "${id}".`);
+        seenLinkedIds.add(id);
+        return { ok: true, value: id };
+      }
+      case "path":
+        if (typeof raw !== "string" || resolveLivePageRelativePath("page.page.json", raw) === null) {
+          return fail("invalid_path", `"${String(raw)}" must be a safe path relative to the page's folder.`);
+        }
+        return { ok: true, value: raw.trim() };
+      case "actions":
+        return { ok: true, value: validateActions(raw, at, report, warnings) };
+      case "badges": {
+        if (!Array.isArray(raw)) return fail("expected_array", "badges must be an array.");
+        const out: LivePageListBadge[] = [];
+        raw.forEach((b, i) => {
+          const bAt = pointer(at, i);
+          if (!isPlainRecord(b) || typeof b.field !== "string" || !b.field.trim()) {
+            problems.push({ at: bAt, code: "invalid_badge", message: "A badge requires a non-empty field name." });
+            return;
+          }
+          warnUnknownFields(b, LIST_BADGE_FIELDS, bAt, warnings);
+          const tones = validateToneMap(b.tones, pointer(bAt, "tones"), report);
+          out.push({ field: b.field, ...(tones ? { tones } : {}) });
+        });
+        return { ok: true, value: out };
+      }
+      case "options": {
+        if (!Array.isArray(raw)) return fail("expected_array", "options must be an array.");
+        if (raw.length > spec.max) report({ at, code: "too_many_items", message: `At most ${spec.max} options are read.` }, true);
+        const out: LivePageFormOption[] = [];
+        raw.slice(0, spec.max).forEach((o, i) => {
+          if (typeof o === "string" || (typeof o === "number" && Number.isFinite(o))) {
+            out.push({ value: String(o), label: String(o) });
+          } else if (isPlainRecord(o) && (typeof o.value === "string" || typeof o.value === "number")) {
+            out.push({ value: String(o.value), label: typeof o.label === "string" && o.label.trim() ? o.label : String(o.value) });
+          } else {
+            problems.push({ at: pointer(at, i), code: "invalid_option", message: 'An option is a string or { "value", "label" }.' });
+          }
+        });
+        return { ok: true, value: out };
+      }
+      case "value":
+        if (isScalar(raw) || (Array.isArray(raw) && raw.every((v) => typeof v === "string"))) return { ok: true, value: raw };
+        return fail("invalid_value", "Expected a scalar or a list of strings.");
+      case "list": {
+        if (!Array.isArray(raw)) return fail("expected_array", "Expected an array.");
+        if (spec.min !== undefined && raw.length < spec.min) return fail("too_few_items", `Expected at least ${spec.min}.`);
+        if (raw.length > spec.max) {
+          report({ at, code: "too_many_items", message: `At most ${spec.max} are allowed.` }, true);
+          if (!lenient) return { ok: !required };
+        }
+        const out: Record<string, unknown>[] = [];
+        raw.slice(0, spec.max).forEach((item, i) => {
+          const itemAt = pointer(at, i);
+          if (!isPlainRecord(item)) {
+            problems.push({ at: itemAt, code: "expected_object", message: "Each item must be an object." });
+            return;
+          }
+          const read = readObject(item, spec.of, itemAt, depth, inDetail);
+          if (read) out.push(read);
+        });
+        return { ok: true, value: out };
+      }
+      case "obj": {
+        if (!isPlainRecord(raw)) return fail("expected_object", "Expected an object.");
+        const read = readObject(raw, spec.of, at, depth, inDetail);
+        return read ? { ok: true, value: read } : { ok: !required };
+      }
+      case "node": {
+        const child = validateNode(raw, at, depth + 1, inDetail);
+        return child ? { ok: true, value: child } : { ok: !required };
+      }
+    }
+  }
+
+  /** An object read field by field from its catalog spec; null when a required field failed. */
+  function readObject(
+    raw: Record<string, unknown>,
+    spec: Readonly<Record<string, LivePageFieldSpec>>,
+    at: string,
+    depth: number,
+    inDetail: boolean,
+    opts: { skipUnknown?: boolean } = {},
+  ): Record<string, unknown> | null {
+    if (!opts.skipUnknown) warnUnknownFields(raw, new Set(Object.keys(spec)), at, warnings);
+    const out: Record<string, unknown> = {};
+    let ok = true;
+    for (const [key, fieldSpec] of Object.entries(spec)) {
+      const read = readField(fieldSpec, raw[key], pointer(at, key), depth, inDetail);
+      if (!read.ok) ok = false;
+      else if (read.value !== undefined) out[key] = read.value;
+    }
+    return ok ? out : null;
+  }
+
+  /** A block described in the catalog as `generic`, with the few checks its spec cannot say. */
+  function validateGenericNode(
+    type: string,
+    fields: Readonly<Record<string, LivePageFieldSpec>>,
+    nodeRaw: Record<string, unknown>,
+    at: string,
+    depth: number,
+    inDetail: boolean,
+  ): LivePageNode | null {
+    const body = readObject(nodeRaw, { type: { t: "str", doc: ["", ""] }, ...fields }, at, depth, inDetail);
+    if (!body) return null;
+    const node = { ...body, type } as LivePageNode;
+    if (node.type === "chart" && node.kind === "donut" && node.y.length > 1) {
+      warnings.push({ at: pointer(at, "y"), code: "donut_one_series", message: "A donut draws only its first y field." });
+    }
+    if (node.type === "form") {
+      const ids = new Set<string>();
+      node.fields.forEach((f, i) => {
+        const fAt = pointer(pointer(at, "fields"), i);
+        if (ids.has(f.id)) problems.push({ at: pointer(fAt, "id"), code: "duplicate_field_id", message: `Duplicate form field id "${f.id}".` });
+        ids.add(f.id);
+        const choice = f.input === "radio" || f.input === "select" || f.input === "multiselect" || f.input === "segmented";
+        if (choice && (!f.options || f.options.length === 0)) {
+          problems.push({ at: pointer(fAt, "options"), code: "missing_options", message: `A ${f.input} needs options.` });
+        }
+      });
+      for (const [i, action] of (node.actions ?? []).entries()) {
+        const template = action.do === "quote_to_composer" ? action.template : action.do === "copy" ? action.text : undefined;
+        for (const name of template ? livePageTemplateFields(template) : []) {
+          if (name.startsWith("form.") && !ids.has(name.slice(5))) {
+            warnings.push({ at: pointer(pointer(at, "actions"), i), code: "unknown_form_field", message: `{${name}} names no field of this form.` });
+          }
+        }
+      }
+    }
+    return node;
+  }
+
   /** A cell kind, or undefined (plain text) when absent — or unknown, in lenient mode. */
   function cellKindOf(raw: unknown, at: string): LivePageCellKind | undefined {
     if (raw === undefined) return undefined;
@@ -821,7 +1157,17 @@ export function validateLivePageObject(
             problems.push({ at: pointer(fAt, "multi"), code: "expected_boolean", message: "Filter multi must be a boolean." });
             continue;
           }
-          filters.push({ field: f.field, label: f.label, ...(f.multi !== undefined ? { multi: f.multi } : {}) });
+          let control: LivePageFilterControl | undefined;
+          if (f.as !== undefined) {
+            if (typeof f.as === "string" && FILTER_CONTROL_SET.has(f.as)) control = f.as as LivePageFilterControl;
+            else report({ at: pointer(fAt, "as"), code: "invalid_filter_control", message: `Unknown filter control "${String(f.as)}".` }, true);
+          }
+          filters.push({
+            field: f.field,
+            label: f.label,
+            ...(f.multi !== undefined ? { multi: f.multi } : {}),
+            ...(control ? { as: control } : {}),
+          });
         }
       }
     }
@@ -911,6 +1257,8 @@ export function validateLivePageObject(
         if (col.priority === "low") priority = "low";
         else report({ at: pointer(cAt, "priority"), code: "invalid_priority", message: 'Column priority must be "low".' }, true);
       }
+      const unit = optionalString(col.unit, pointer(cAt, "unit"));
+      const hint = optionalString(col.hint, pointer(cAt, "hint"));
       columns.push({
         field: col.field,
         title: col.title,
@@ -918,6 +1266,8 @@ export function validateLivePageObject(
         ...(tones ? { tones } : {}),
         ...(sortable !== undefined ? { sortable } : {}),
         ...(priority ? { priority } : {}),
+        ...(unit ? { unit } : {}),
+        ...(hint ? { hint } : {}),
       });
     }
     if (!base) return null;
@@ -1038,10 +1388,12 @@ export function validateLivePageObject(
           problems.push({ at: pointer(at, "collapsed"), code: "expected_boolean", message: "section collapsed must be a boolean." });
         }
         const sectionId = blockIdOf(nodeRaw.id, pointer(at, "id"));
+        const sectionHint = optionalString(nodeRaw.hint, pointer(at, "hint"));
         return {
           type: "section",
           ...(sectionId ? { id: sectionId } : {}),
           title: nodeRaw.title,
+          ...(sectionHint ? { hint: sectionHint } : {}),
           ...(typeof nodeRaw.collapsed === "boolean" ? { collapsed: nodeRaw.collapsed } : {}),
           children: validateChildren(nodeRaw.children, pointer(at, "children")),
         };
@@ -1103,33 +1455,9 @@ export function validateLivePageObject(
         return { type: "text", markdown: nodeRaw.markdown };
       }
       case "metric": {
-        warnUnknownFields(nodeRaw, METRIC_FIELDS, at, warnings);
-        if (typeof nodeRaw.label !== "string" || !nodeRaw.label.trim()) {
-          problems.push({ at: pointer(at, "label"), code: "expected_string", message: "metric requires a non-empty label." });
-          return null;
-        }
-        if (typeof nodeRaw.value !== "string" && (typeof nodeRaw.value !== "number" || !Number.isFinite(nodeRaw.value))) {
-          problems.push({ at: pointer(at, "value"), code: "invalid_metric_value", message: "metric value must be a string or finite number." });
-          return null;
-        }
-        let tone: LivePageTone | undefined;
-        if (nodeRaw.tone !== undefined) {
-          if (typeof nodeRaw.tone !== "string" || !TONE_SET.has(nodeRaw.tone)) {
-            report({ at: pointer(at, "tone"), code: "invalid_tone", message: `Invalid metric tone "${String(nodeRaw.tone)}".` }, true);
-          } else {
-            tone = nodeRaw.tone as LivePageTone;
-          }
-        }
-        if (nodeRaw.hint !== undefined && typeof nodeRaw.hint !== "string") {
-          problems.push({ at: pointer(at, "hint"), code: "expected_string", message: "metric hint must be a string." });
-        }
-        return {
-          type: "metric",
-          label: nodeRaw.label,
-          value: nodeRaw.value,
-          ...(tone ? { tone } : {}),
-          ...(typeof nodeRaw.hint === "string" ? { hint: nodeRaw.hint } : {}),
-        };
+        const body = readObject(nodeRaw, { type: { t: "str", doc: ["", ""] }, ...METRIC_FIELDS_SPEC }, at, depth, inDetail);
+        if (!body) return null;
+        return { ...(body as LivePageMetricBody), type: "metric" };
       }
       case "table":
         return validateTable(nodeRaw, at);
@@ -1170,6 +1498,8 @@ export function validateLivePageObject(
         return { type: "actions", actions };
       }
       default: {
+        const spec = LIVE_PAGE_NODE_SPECS.get(nodeRaw.type);
+        if (spec?.generic) return validateGenericNode(nodeRaw.type, spec.fields, nodeRaw, at, depth, inDetail);
         if (strict) {
           problems.push({ at: pointer(at, "type"), code: "unknown_node_type", message: `Unknown node type "${nodeRaw.type}".` });
           return null;
@@ -1180,6 +1510,11 @@ export function validateLivePageObject(
     }
   }
 
+  // The page's head (addendum 2): every head field but the title and note, read from the catalog.
+  const headSpec: Record<string, LivePageFieldSpec> = {};
+  for (const [key, spec] of Object.entries(LIVE_PAGE_HEAD_FIELDS)) if (key !== "title" && key !== "note") headSpec[key] = spec;
+  const head = (readObject(raw, headSpec, "", 0, false, { skipUnknown: true }) ?? {}) as LivePageHead;
+
   const layout = validateNode(raw.layout, "/layout", 1, false);
   if (problems.length > 0 || !layout) {
     return { ok: false, problems, warnings, stats };
@@ -1188,6 +1523,7 @@ export function validateLivePageObject(
   return {
     ok: true,
     page: {
+      ...head,
       deskfolk_page: LIVE_PAGE_VERSION,
       title: (raw.title as string).trim(),
       ...(typeof raw.note === "string" && raw.note.trim() ? { note: raw.note.trim() } : {}),

@@ -34,6 +34,7 @@ const TARGET_KEYS: Readonly<Record<string, readonly string[]>> = {
   read_data_log: ["name"],
   describe_interface: ["find"],
   show_page: ["path"],
+  describe_page: ["topic"],
 };
 
 /** Long enough for a deep path; the view clips again to what fits. */

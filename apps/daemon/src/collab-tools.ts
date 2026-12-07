@@ -5,7 +5,7 @@ import { addEndpoint, deleteEndpoint, listEndpoints, measureModelTool, updateEnd
 import { assertActive } from "./collab-tools/guards";
 import { addMcpServer, deleteMcpServer, listMcpServers, updateMcpServer } from "./collab-tools/mcp";
 import { describeInterface, editInterface } from "./collab-tools/interface";
-import { showPageTool } from "./collab-tools/livepage";
+import { describePageTool, showPageTool } from "./collab-tools/livepage";
 import { forget, remember } from "./collab-tools/memory";
 import { createBot, listBots, updateProfile } from "./collab-tools/roster";
 import { createRoutine, deleteRoutine, listRoutines, updateRoutine } from "./collab-tools/routines";
@@ -219,6 +219,8 @@ export async function runCollabTool(
       // Native live pages (ADR 0120): validates and registers a *.page.json independent tab.
       case "show_page":
         return showPageTool(ctx, args);
+      case "describe_page":
+        return describePageTool(ctx, args);
       // This machine's records, read-only (ADR 0065).
       case "describe_data":
         return await describeData(ctx, args);

@@ -39,7 +39,7 @@ import { continueNote, outOfUsageLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
-import { SHOW_PAGE_TOOL } from "./live-page-tool";
+import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
 import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 
@@ -126,7 +126,8 @@ const MCP_CALL = "Run mcp_";
 /** The consult & show_page tools' calls (ADR 0116, ADR 0120). */
 const CONSULT_CALL = `${MCP_CALL}${CONSULT_SERVER}_${CONSULT_TOOL}`;
 const SHOW_PAGE_CALL = `${MCP_CALL}${CONSULT_SERVER}_${SHOW_PAGE_TOOL}`;
-const APP_MCP_CALLS = new Set([CONSULT_CALL, SHOW_PAGE_CALL]);
+const DESCRIBE_PAGE_CALL = `${MCP_CALL}${CONSULT_SERVER}_${DESCRIBE_PAGE_TOOL}`;
+const APP_MCP_CALLS = new Set([CONSULT_CALL, SHOW_PAGE_CALL, DESCRIBE_PAGE_CALL]);
 const PARTIAL_MAX = 4000;
 const STDERR_KEEP = 8 * 1024;
 const SETTLE_MS = 2500;

@@ -13,12 +13,23 @@ import {
   parseLivePageText,
   resolveLivePageRelativePath,
   type LivePageProblem,
+  type LivePageRow,
   type LivePageRecord,
   type LivePageStats,
 } from "@real-bot/protocol";
+import { checkLivePage, exampleForProblem } from "@real-bot/protocol/live-page-checks";
 import type { Store } from "./store";
 
 export const SHOW_PAGE_TOOL = "show_page" as const;
+export const DESCRIBE_PAGE_TOOL = "describe_page" as const;
+
+/** Most warnings one `show_page` result carries; the rest are counted, not listed. */
+const MAX_WARNINGS = 30;
+/** Most distinct node types `examples` shows after a failed validation. */
+const MAX_EXAMPLES = 3;
+
+/** The correct shape of a block a problem points at, from the node catalog. */
+export type ShowPageExample = { type: string; example: Record<string, unknown> };
 
 export type ShowPageOutcome =
   | {
@@ -32,6 +43,8 @@ export type ShowPageOutcome =
       code: string;
       message: string;
       problems?: LivePageProblem[];
+      /** For `invalid_live_page`: the catalog example of up to three block types the problems point at. */
+      examples?: ShowPageExample[];
     };
 
 function isInsideRoot(root: string, candidate: string): boolean {
@@ -75,6 +88,23 @@ function resolveUnderRoot(opts: {
     return { absPath: real, storedPath: opts.storeRelative ? rel : real };
   }
   return null;
+}
+
+function examplesFor(text: string, problems: LivePageProblem[]): ShowPageExample[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const out: ShowPageExample[] = [];
+  for (const problem of problems) {
+    const found = exampleForProblem(raw, problem.at);
+    if (!found || out.some((e) => e.type === found.type)) continue;
+    out.push(found);
+    if (out.length >= MAX_EXAMPLES) break;
+  }
+  return out;
 }
 
 export function executeShowPage(opts: {
@@ -182,11 +212,13 @@ export function executeShowPage(opts: {
 
   const parsed = parseLivePageText(text, { strictNodeTypes: true });
   if (!parsed.ok) {
+    const examples = examplesFor(text, parsed.problems);
     return {
       ok: false,
       code: "invalid_live_page",
-      message: `Live page validation failed with ${parsed.problems.length} problem(s). Fix the file and call show_page again.`,
+      message: `Live page validation failed with ${parsed.problems.length} problem(s). Fix the file and call show_page again; describe_page shows the format.`,
       problems: parsed.problems,
+      ...(examples.length ? { examples } : {}),
     };
   }
 
@@ -198,8 +230,13 @@ export function executeShowPage(opts: {
     canonicalRoot = resolve(opts.rootDir);
   }
   const externalProblems: LivePageProblem[] = [];
+  const rowsByDataset: Record<string, LivePageRow[] | null> = {};
   for (const [name, def] of Object.entries(parsed.page.data ?? {})) {
-    if (!("file" in def)) continue;
+    if (!("file" in def)) {
+      rowsByDataset[name] = def.rows;
+      continue;
+    }
+    rowsByDataset[name] = null;
     const target = resolveLivePageRelativePath(resolved.absPath, def.file);
     if (!target || !existsSync(target)) {
       externalProblems.push({
@@ -247,7 +284,8 @@ export function executeShowPage(opts: {
     }
     const dsText = readFileSync(realData, "utf8");
     const dsParsed = parseLivePageDatasetText(dsText, def.file, { keyField: def.key });
-    if (!dsParsed.ok) {
+    if (dsParsed.ok) rowsByDataset[name] = dsParsed.rows;
+    else {
       for (const prob of dsParsed.problems.slice(0, 5)) {
         externalProblems.push({
           at: `/data/${name}${prob.at}`,
@@ -275,16 +313,27 @@ export function executeShowPage(opts: {
     runId: opts.runId ?? null,
   });
 
+  let warnings = [...parsed.warnings, ...checkLivePage(parsed.page, rowsByDataset)];
+  if (warnings.length > MAX_WARNINGS) {
+    const extra = warnings.length - MAX_WARNINGS;
+    warnings = [
+      ...warnings.slice(0, MAX_WARNINGS),
+      { at: "", code: "more_warnings", message: `${extra} more warning(s) not shown; fix these first.` },
+    ];
+  }
   return {
     ok: true,
     record,
     stats: parsed.stats,
-    warnings: parsed.warnings,
+    warnings,
   };
 }
 
 export const SHOW_PAGE_MCP_DESCRIPTION =
-  "Present a validated Deskfolk live page as an independent workbench tab in this session. Always prefer a native declarative *.page.json live page first (top-level deskfolk_page: 1, title, optional data inline rows or sibling .json/.jsonl file refs, layout using stack/row/grid/section/tabs/split + text/metric/table/list/fields/actions) — it works natively on desktop and mobile. Only when the user truly needs custom interactive scripts/canvas (and has enabled HTML live pages in Settings › Behavior) may you pass a single self-contained offline *.html file (<= 1 MiB, no external network/CDN calls, never auto-opens, desktop macOS only). Calling show_page again for the same path updates the existing live page in place and returns immediately.";
+  "Present a validated Deskfolk live page as an independent workbench tab in this session. Read describe_page first for the format, design rules and examples. Always prefer a native declarative *.page.json live page first (top-level deskfolk_page: 1, title, optional head fields subtitle, icon, status, meta, updated_at, refresh and actions, data with inline rows or sibling .json/.jsonl file refs, and a layout of containers stack/row/grid/section/tabs/accordion/split holding blocks text/callout/metric/metrics/kv/progress/steps/divider/chart/image/gallery/media/code/diff/table/list/board/calendar/tree/fields/form/actions) — it works natively on desktop and mobile. Only when the user truly needs custom interactive scripts/canvas (and has enabled HTML live pages in Settings › Behavior) may you pass a single self-contained offline *.html file (<= 1 MiB, no external network/CDN calls, never auto-opens, desktop macOS only). Calling show_page again for the same path updates the existing live page in place and returns immediately; the result lists warnings (unknown fields, design hints) worth fixing.";
+
+export const DESCRIBE_PAGE_MCP_DESCRIPTION =
+  "Read how to write a Deskfolk live page (*.page.json) before calling show_page: the format, the design rules, every block type with its fields and an example, data and actions. topic is optional: overview, nodes, examples, design, data, actions, or a block type name such as chart or table. Read-only.";
 
 export const SHOW_PAGE_MCP_SPEC = {
   name: SHOW_PAGE_TOOL,
@@ -302,6 +351,21 @@ export const SHOW_PAGE_MCP_SPEC = {
       },
     },
     required: ["path"],
+  },
+  readOnly: true,
+};
+
+export const DESCRIBE_PAGE_MCP_SPEC = {
+  name: DESCRIBE_PAGE_TOOL,
+  description: DESCRIBE_PAGE_MCP_DESCRIPTION,
+  inputSchema: {
+    type: "object",
+    properties: {
+      topic: {
+        type: "string",
+        description: "Optional: overview, nodes, examples, design, data, actions, or a block type name (for example chart). Leave out for the whole guide.",
+      },
+    },
   },
   readOnly: true,
 };

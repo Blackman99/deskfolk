@@ -11,7 +11,7 @@
  * (`livepage-layout.ts`, ADR 0120 addendum 2); a page whose body is one table, list or split gives
  * that body the window's remaining height.
  */
-import { cleanup, Clipboard, computed, effect, ErrorBoundary, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, ErrorBoundary, PanResponder, platform, Scroll, signal, Text, untracked, View } from "nsh";
 import {
   interpolateLivePageTemplate,
   isSafeLivePageUrl,
@@ -44,21 +44,36 @@ import { formatLivePageCell, rowKeyOf } from "../../m/pages/livepage-query.ts";
 import { holdLevels } from "../../platform/page-levels";
 import {
   activeTabIndexOf,
+  blockValueOf,
   linkedStateOf,
   patchLinkedState,
   sectionCollapsedOf,
   setActiveTabIndex,
+  setBlockValue,
   setSectionCollapsed,
 } from "../../m/pages/livepage-state.svelte.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
-import { MarkdownBody } from "../lazy-views";
+import { LivePageForm, MarkdownBody } from "../lazy-views";
 import { openWebLink } from "../open-web-link";
 import { settled } from "../workbench/drag-settle";
 import { LivePageLinked } from "./LivePageLinked";
 import { toneLook } from "./livepage-tones";
+import { tip } from "../tip";
+import { narrowWindow } from "../Modal";
+import { shadow } from "../styles";
+import type { LivePageBlockCtx } from "./blocks/block-ctx";
+import { LivePageBoard } from "./blocks/LivePageBoard";
+import { LivePageCalendar } from "./blocks/LivePageCalendar";
+import { LivePageChart } from "./blocks/LivePageChart";
+import { LivePageHead } from "./blocks/LivePageHead";
+import { LivePageGallery, LivePageImage } from "./blocks/LivePageImage";
+import { LivePageMedia } from "./blocks/LivePageMedia";
+import { LivePageQuoteMenu, type QuoteMenuEntry } from "./blocks/LivePageQuoteMenu";
+import { Callout, CodeBlockNode, DiffNode, Divider, KeyValues, MetricCard, MetricsStrip, ProgressBar, Steps } from "./blocks/LivePageSimpleBlocks";
+import { LivePageTree } from "./blocks/LivePageTree";
 
 /** The page's own padding (`p-4`) and the gap between its head and body (`gap-4`). */
 const PAGE_PAD = 16;
@@ -70,6 +85,110 @@ const NO_FILL = () => null;
 /** A metric beside other metrics grows to at most this (`METRIC_MAX_WIDTH`), packed to the left. */
 const METRIC_CAP = "max-w-[320px]";
 
+/** Blocks a right click (a long press on a phone) quotes as a whole; tables and lists quote their rows themselves. */
+const QUOTE_AS_BLOCK: ReadonlySet<string> = new Set([
+  "text",
+  "callout",
+  "metric",
+  "metrics",
+  "kv",
+  "progress",
+  "steps",
+  "chart",
+  "image",
+  "gallery",
+  "media",
+  "code",
+  "diff",
+  "board",
+  "calendar",
+  "tree",
+  "form",
+  "actions",
+  "fields",
+]);
+
+const clip = (text: string, n = 24) => {
+  const flat = text.replace(/[#*_`>\[\]()]/g, "").replace(/\s+/g, " ").trim();
+  return flat.length > n ? `${flat.slice(0, n)}…` : flat;
+};
+
+/** A block's name in a quote: its title or label, else what it is. */
+function blockLabel(node: LivePageNode): string {
+  switch (node.type) {
+    case "section":
+      return node.title;
+    case "tabs":
+      return node.tabs.map((t) => t.title).join(" / ");
+    case "accordion":
+      return node.items.map((t) => t.title).join(" / ");
+    case "split":
+      return node.list.id;
+    case "table":
+    case "list":
+    case "board":
+    case "calendar":
+    case "tree":
+      return node.id;
+    case "form":
+      return node.title ?? node.id;
+    case "chart":
+      return node.title ?? `${node.kind} chart`;
+    case "metric":
+    case "progress":
+      return node.label;
+    case "metrics":
+      return node.items
+        .slice(0, 3)
+        .map((m) => m.label)
+        .join(" · ");
+    case "kv":
+      return node.items
+        .slice(0, 3)
+        .map((m) => m.label)
+        .join(" · ");
+    case "callout":
+      return node.title ?? clip(node.markdown);
+    case "text":
+      return clip(node.markdown);
+    case "steps":
+      return node.items.map((s) => s.title).slice(0, 3).join(" → ");
+    case "image":
+    case "media":
+      return node.caption ?? node.path;
+    case "gallery":
+      return node.images[0]?.caption ?? node.images[0]?.path ?? "gallery";
+    case "code":
+    case "diff":
+      return node.title ?? node.type;
+    case "divider":
+      return node.label ?? "divider";
+    case "actions":
+      return node.actions.map((a) => a.label ?? a.do).join(" / ");
+    case "fields":
+      return node.items.map((f) => f.label).slice(0, 3).join(" · ");
+    default:
+      return node.type;
+  }
+}
+
+/** The dataset a section's or tab's count is of: its own table or list (or a split's), when it shows one. */
+function countedDataset(node: LivePageNode): string | null {
+  const direct = (n: LivePageNode): string | null =>
+    n.type === "table" || n.type === "list" || n.type === "board" || n.type === "calendar" || n.type === "tree"
+      ? n.data
+      : n.type === "split"
+        ? n.list.data
+        : null;
+  const own = direct(node);
+  if (own) return own;
+  if (node.type === "stack" || node.type === "section") {
+    const found = node.children.map(direct).filter((d): d is string => d !== null);
+    return found.length === 1 ? found[0]! : null;
+  }
+  return null;
+}
+
 export function LivePageView(props: {
   source: string;
   pagePath: string;
@@ -78,6 +197,8 @@ export function LivePageView(props: {
   api: MessengerApi | null;
   onOpenFile?: (relpath: string) => void;
   onTitle?: (title: string | null) => void;
+  /** After something was quoted into the composer on a phone's page: put the page away so the composer shows. */
+  onAfterQuote?: () => void;
 }) {
   const lp = () => copy().livepage;
   const pageKey = () => props.tabId || props.pagePath;
@@ -143,13 +264,18 @@ export function LivePageView(props: {
       const existing = view.draft.trim();
       view.draft = existing ? `${existing}\n${text} ` : `${text} `;
       showToast(lp().quotedToast, { tone: "info" });
+      // The user's next words go after the quote: the composer takes the focus (on a phone, once the page is put away).
+      view.askComposerFocus();
+      props.onAfterQuote?.();
       return;
     }
     void Clipboard.writeText(text).catch(() => {});
     showToast(lp().noSessionForQuote, { tone: "info" });
   };
 
-  const runAction = (action: LivePageAction, targetRows: LivePageRow[]) => {
+  const runAction = (action: LivePageAction, rows: LivePageRow[], vars?: Record<string, string>) => {
+    // A form's values fill `{form.<id>}` beside each row's own fields.
+    const targetRows = vars ? (rows.length > 0 ? rows : [{}]).map((r) => ({ ...r, ...vars })) : rows;
     const first = targetRows[0] ?? null;
     switch (action.do) {
       case "open_file": {
@@ -206,7 +332,32 @@ export function LivePageView(props: {
 
   const datasetOf = (name: string): ResolvedDatasetState | undefined => dsLoader.datasets[name];
 
-  const renderNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room) => {
+  /** What every block renderer reads through (`blocks/block-ctx.ts`). */
+  const ctx: LivePageBlockCtx = {
+    pageKey,
+    get pagePath() {
+      return props.pagePath;
+    },
+    get api() {
+      return props.api;
+    },
+    dataset: datasetOf,
+    runAction,
+    actionLabel,
+    openFile: (relpath) => props.onOpenFile?.(relpath),
+  };
+
+  /** The block or row a right click (a long press on a phone) asked about. */
+  const quoteMenu = signal<{ x: number; y: number; title: string; entries: QuoteMenuEntry[] } | null>(null);
+  const openBlockMenu = (node: LivePageNode, ptr: string, at: { x: number; y: number }, row?: { key: string }) => {
+    const label = blockLabel(node);
+    const entries: QuoteMenuEntry[] = [];
+    if (row) entries.push({ id: "row", label: lp().quoteRow, run: () => quoteIntoSession(lp().quoteRowText(props.pagePath, label, row.key, ptr)) });
+    entries.push({ id: "block", label: lp().quoteBlock, run: () => quoteIntoSession(lp().quoteBlockText(props.pagePath, label, ptr)) });
+    quoteMenu.set({ x: at.x, y: at.y, title: label, entries });
+  };
+
+  const renderNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room, ptr: string) => {
     return (
       <ErrorBoundary
         fallback={
@@ -215,18 +366,29 @@ export function LivePageView(props: {
           </View>
         }
       >
-        {renderInnerNode(node, pathKey, detailRow, room)}
+        {QUOTE_AS_BLOCK.has(node.type) ? (
+          <View
+            testID={`livepage-block-${pathKey}`}
+            class="min-w-0"
+            onContextMenu={(e) => openBlockMenu(node, ptr, e.pagePosition)}
+            onLongPress={narrowWindow() || !platform.desktop ? (e) => openBlockMenu(node, ptr, e.pagePosition) : undefined}
+          >
+            {renderInnerNode(node, pathKey, detailRow, room, ptr)}
+          </View>
+        ) : (
+          renderInnerNode(node, pathKey, detailRow, room, ptr)
+        )}
       </ErrorBoundary>
     );
   };
 
-  const renderInnerNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room) => {
+  const renderInnerNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room, ptr: string) => {
     const width = room.width;
     switch (node.type) {
       case "stack":
         return (
           <View class="gap-3 min-w-0">
-            {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, { width, fill: NO_FILL }))}
+            {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, { width, fill: NO_FILL }, `${ptr}/children/${i}`))}
           </View>
         );
       case "row": {
@@ -241,7 +403,7 @@ export function LivePageView(props: {
               <View class="flex-row items-stretch gap-3 min-w-0">
                 {line.map(({ child, i }) => (
                   <View class={`flex-1 min-w-0 ${metricsOnly ? METRIC_CAP : ""}`}>
-                    {renderNode(child, `${pathKey}.${i}`, detailRow, childRoom)}
+                    {renderNode(child, `${pathKey}.${i}`, detailRow, childRoom, `${ptr}/children/${i}`)}
                   </View>
                 ))}
               </View>
@@ -259,8 +421,8 @@ export function LivePageView(props: {
           <View class="gap-3 min-w-0">
             {lines().map((line, rIdx) => (
               <View class="flex-row items-stretch gap-3 min-w-0">
-                {line.map(({ child }, cIdx) => (
-                  <View class={`flex-1 min-w-0 ${cap}`}>{renderNode(child, `${pathKey}.${rIdx}_${cIdx}`, detailRow, cellRoom)}</View>
+                {line.map(({ child, i }, cIdx) => (
+                  <View class={`flex-1 min-w-0 ${cap}`}>{renderNode(child, `${pathKey}.${rIdx}_${cIdx}`, detailRow, cellRoom, `${ptr}/children/${i}`)}</View>
                 ))}
                 {Array.from({ length: cols() - line.length }, () => (
                   <View class={`flex-1 min-w-0 ${cap}`} />
@@ -276,20 +438,37 @@ export function LivePageView(props: {
         // Under 320 a section drops its frame: every point goes to what it holds.
         const tight = () => width() < TIGHT_WIDTH;
         const innerRoom: Room = { width: () => sectionInnerWidth(width()), fill: NO_FILL };
+        const counted = countedDataset(node);
+        const count = () => (counted ? (datasetOf(counted)?.rows.length ?? null) : null);
         return (
-          <View class={tight() ? "min-w-0" : "rounded-(--radius-card-sm) border border-line bg-pane overflow-hidden"}>
+          <View
+            class={tight() ? "min-w-0" : "rounded-(--radius-lg) border border-line bg-pane overflow-hidden"}
+            style={tight() ? undefined : { boxShadow: shadow("xs") }}
+          >
             <View
               role="button"
               testID={`livepage-section-${pathKey}`}
               onPress={() => setSectionCollapsed(pageKey(), key(), !collapsed())}
-              class={`cursor-pointer select-none flex-row items-center gap-2 py-2 hover:bg-row-hover ${tight() ? "px-1" : "px-3 bg-muted/60"}`}
+              onContextMenu={(e) => openBlockMenu(node, ptr, e.pagePosition)}
+              onLongPress={narrowWindow() || !platform.desktop ? (e) => openBlockMenu(node, ptr, e.pagePosition) : undefined}
+              class={`cursor-pointer select-none flex-row items-center gap-2 hover:bg-row-hover ${tight() ? "px-1 py-2" : "px-4 py-3"}`}
             >
               <Icon name={collapsed() ? "chevron-right" : "chevron-down"} size={12} class="tint-ink-muted shrink-0" />
-              <Text class="text-[13px] font-semibold text-ink line-clamp-1">{node.title}</Text>
+              <Text class="text-[14px] font-semibold text-ink line-clamp-1 shrink">{node.title}</Text>
+              <If when={count() !== null}>
+                <Text testID={`livepage-section-count-${pathKey}`} class="text-[12px] text-ink-muted shrink-0">
+                  {String(count() ?? "")}
+                </Text>
+              </If>
+              <If when={node.hint}>
+                <View tooltip={tip(node.hint)} accessibilityLabel={node.hint} class="shrink-0">
+                  <Icon name="info" size={12} class="tint-ink-muted" />
+                </View>
+              </If>
             </View>
             <If when={!collapsed()}>
-              <View class={`gap-3 min-w-0 ${tight() ? "pt-2" : "p-3 border-t border-line-subtle"}`}>
-                {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, innerRoom))}
+              <View class={`gap-3 min-w-0 ${tight() ? "pt-2" : "px-4 pb-4"}`}>
+                {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, innerRoom, `${ptr}/children/${i}`))}
               </View>
             </If>
           </View>
@@ -297,7 +476,8 @@ export function LivePageView(props: {
       }
       case "tabs": {
         const key = () => stateKeyOf(node, pathKey);
-        const activeIdx = () => Math.min(activeTabIndexOf(pageKey(), key()), Math.max(0, node.tabs.length - 1));
+        // Computed: the body below is made again only when the tab changes, not on every change of the page's state.
+        const activeIdx = computed(() => Math.min(activeTabIndexOf(pageKey(), key()), Math.max(0, node.tabs.length - 1)));
         const activeTab = () => node.tabs[activeIdx()];
         return (
           <View class="gap-3 min-w-0">
@@ -325,7 +505,7 @@ export function LivePageView(props: {
             {/* Re-run on every switch: an `If` would keep the first tab's body while the next is still truthy. */}
             {() => {
               const tab = activeTab();
-              return tab ? renderNode(tab.child, `${pathKey}.t${activeIdx()}`, detailRow, { width, fill: NO_FILL }) : null;
+              return tab ? renderNode(tab.child, `${pathKey}.t${activeIdx()}`, detailRow, { width, fill: NO_FILL }, `${ptr}/tabs/${activeIdx()}/child`) : null;
             }}
           </View>
         );
@@ -341,8 +521,20 @@ export function LivePageView(props: {
           if (!key) return null;
           return d.rows.find((r) => rowKeyOf(r, d.keyField) === key) ?? null;
         });
-        const sides = () => splitWidths(width());
-        const wide = () => sides().sideBySide;
+        // The detail's width, as the reader dragged the seam (kept in the window), else 40%.
+        const detailKey = `split:${listNode.id}:detail`;
+        const sides = () => splitWidths(width(), blockValueOf<number | null>(pageKey(), detailKey, null));
+        // Computed: the two sides are made again only when side by side turns on or off.
+        const wide = computed(() => sides().sideBySide);
+        let dragFrom = 0;
+        const seam = PanResponder.create({
+          onStartShouldSetPanResponder: () => true,
+          onPanResponderGrant: () => {
+            dragFrom = sides().detail;
+          },
+          onPanResponderMove: (_e, g) => setBlockValue(pageKey(), detailKey, Math.round(dragFrom - g.dx)),
+          onPanResponderTerminationRequest: () => false,
+        });
         const showDetailOnly = () => !wide() && st().detailOpen && selectedRow() !== null;
         const closeDetail = () => patchLinkedState(pageKey(), listNode.id, { detailOpen: false });
         // Narrow, the detail is a page of its own over the list: the phone's Back goes to the list first.
@@ -377,41 +569,68 @@ export function LivePageView(props: {
                 </View>
               }
             >
-              {renderNode(node.detail, `${pathKey}.detail`, selectedRow, {
-                // The detail panel's own padding (p-3) and border.
-                width: () => Math.max(0, sides().detail - 26),
-                fill: NO_FILL,
-              })}
+              {renderNode(
+                node.detail,
+                `${pathKey}.detail`,
+                selectedRow,
+                {
+                  // The detail panel's own padding (p-3) and border.
+                  width: () => Math.max(0, sides().detail - 26),
+                  fill: NO_FILL,
+                },
+                `${ptr}/detail`,
+              )}
             </If>
           </View>
         );
 
+        const listView = () => (
+          <LivePageLinked
+            pageKey={pageKey()}
+            node={listNode}
+            dataset={ds()}
+            width={sides().list}
+            viewport={paneHeight()}
+            fillRoom={room.fill()}
+            inSplit
+            detailIsPage={!wide()}
+            onAction={runAction}
+            onQuote={(at, row) => openBlockMenu(listNode, `${ptr}/list`, at, row)}
+          />
+        );
         return (
-          <View class={`gap-3 min-w-0 ${wide() ? "flex-row items-start" : ""}`}>
-            <If when={!showDetailOnly()}>
-              <View class={wide() ? "flex-[3] min-w-0" : "min-w-0"}>
-                <LivePageLinked
-                  pageKey={pageKey()}
-                  node={listNode}
-                  dataset={ds()}
-                  width={sides().list}
-                  viewport={paneHeight()}
-                  fillRoom={room.fill()}
-                  inSplit
-                  detailIsPage={!wide()}
-                  onAction={runAction}
-                />
-              </View>
-            </If>
-            <If when={wide() || showDetailOnly()}>
-              <View class={wide() ? "flex-[2] min-w-0" : "min-w-0"}>{detailPanel()}</View>
-            </If>
+          <View class="min-w-0">
+            {() =>
+              wide() ? (
+                <View class="flex-row items-start min-w-0">
+                  <View class="flex-1 min-w-0">{listView()}</View>
+                  {/* The seam between list and detail: drag it to give the detail more or less room. */}
+                  <View
+                    testID={`livepage-split-seam-${listNode.id}`}
+                    accessibilityLabel={lp().splitSeam}
+                    {...seam.panHandlers}
+                    class="w-[12px] self-stretch cursor-col-resize select-none items-center group"
+                  >
+                    <View class="w-[1px] h-full bg-transparent group-hover:bg-accent-border group-active:bg-brand" />
+                  </View>
+                  <View class="min-w-0 shrink-0" style={{ width: sides().detail }}>
+                    {detailPanel()}
+                  </View>
+                </View>
+              ) : (
+                <View class="gap-3 min-w-0">
+                  <If when={!showDetailOnly()}>{listView()}</If>
+                  <If when={showDetailOnly()}>{detailPanel()}</If>
+                </View>
+              )
+            }
           </View>
         );
       }
       case "text":
+        // Prose keeps to a reading width on a wide page; tables and charts use the room.
         return (
-          <View class="min-w-0">
+          <View class="min-w-0 max-w-[760px]">
             <MarkdownBody
               source={node.markdown}
               copyLabel={copy().chat.copyCode}
@@ -423,18 +642,70 @@ export function LivePageView(props: {
             />
           </View>
         );
-      case "metric": {
-        const look = toneLook(node.tone);
+      case "metric":
+        return <MetricCard body={node} width={width} testID={`livepage-metric-${pathKey}`} />;
+      case "metrics":
+        return <MetricsStrip node={node} width={width} pathKey={pathKey} />;
+      case "callout":
+        return <Callout node={node} ctx={ctx} pathKey={pathKey} />;
+      case "kv":
+        return <KeyValues node={node} ctx={ctx} width={width} pathKey={pathKey} />;
+      case "progress":
+        return <ProgressBar node={node} pathKey={pathKey} />;
+      case "steps":
+        return <Steps node={node} width={width} pathKey={pathKey} />;
+      case "divider":
+        return <Divider node={node} />;
+      case "code":
+        return <CodeBlockNode node={node} pathKey={pathKey} />;
+      case "diff":
+        return <DiffNode node={node} pathKey={pathKey} />;
+      case "chart":
+        return <LivePageChart node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "image":
+        return <LivePageImage node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "gallery":
+        return <LivePageGallery node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "media":
+        return <LivePageMedia node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "board":
+        return <LivePageBoard node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "calendar":
+        return <LivePageCalendar node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "tree":
+        return <LivePageTree node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "form":
+        return <LivePageForm node={node} width={width} ctx={ctx} pathKey={pathKey} />;
+      case "accordion": {
+        // One item open at a time; which one is kept by the block's id or its titles, not its place.
+        const key = () => `accordion:${node.id ?? node.items.map((i) => i.title).join("\u0000")}`;
+        const openIdx = computed(() => blockValueOf<number>(pageKey(), key(), 0));
         return (
-          <View
-            testID={`livepage-metric-${pathKey}`}
-            class={`px-3 py-[10px] rounded-(--radius-card-sm) border bg-pane gap-[4px] min-w-0 ${look.metricAccent}`}
-          >
-            <Text class="text-[11px] font-medium text-ink-muted line-clamp-1">{node.label}</Text>
-            <Text class={`text-[20px] font-semibold line-clamp-1 ${look.metricValue}`}>{String(node.value)}</Text>
-            <If when={node.hint}>
-              <Text class="text-[11px] text-ink-secondary line-clamp-2">{node.hint ?? ""}</Text>
-            </If>
+          <View testID={`livepage-accordion-${pathKey}`} class="rounded-(--radius-lg) border border-line bg-pane overflow-hidden min-w-0">
+            {node.items.map((item, i) => (
+              <View class={i > 0 ? "border-t border-line-subtle" : ""}>
+                <View
+                  role="button"
+                  testID={`livepage-accordion-${pathKey}-${i}`}
+                  accessibilityState={{ expanded: openIdx() === i }}
+                  onPress={() => setBlockValue(pageKey(), key(), openIdx() === i ? -1 : i)}
+                  class="cursor-pointer select-none flex-row items-center gap-2 px-4 py-3 min-h-[44px] hover:bg-row-hover"
+                >
+                  <Text class="flex-1 min-w-0 text-[14px] font-medium text-ink line-clamp-2">{item.title}</Text>
+                  <If when={item.hint}>
+                    <View tooltip={tip(item.hint)} accessibilityLabel={item.hint} class="shrink-0">
+                      <Icon name="info" size={12} class="tint-ink-muted" />
+                    </View>
+                  </If>
+                  <Icon name={openIdx() === i ? "chevron-down" : "chevron-right"} size={12} class="tint-ink-muted shrink-0" />
+                </View>
+                <If when={openIdx() === i}>
+                  <View class="px-4 pb-4 min-w-0">
+                    {renderNode(item.child, `${pathKey}.a${i}`, detailRow, { width: () => Math.max(0, width() - 34), fill: NO_FILL }, `${ptr}/items/${i}/child`)}
+                  </View>
+                </If>
+              </View>
+            ))}
           </View>
         );
       }
@@ -450,6 +721,7 @@ export function LivePageView(props: {
               viewport={paneHeight()}
               fillRoom={room.fill()}
               onAction={runAction}
+              onQuote={(at, row) => openBlockMenu(node, ptr, at, row)}
             />
           </View>
         );
@@ -558,23 +830,14 @@ export function LivePageView(props: {
           if (e.bounds.size.height > 0) leadHeight.set(e.bounds.size.height);
         }}
       >
-        <View class="gap-1 pb-2 border-b border-line-subtle min-w-0">
-          <Text testID="livepage-title" class="text-[18px] font-semibold text-ink">
-            {page.title}
-          </Text>
-          <If when={page.note}>
-            <Text testID="livepage-note" class="text-[12px] text-ink-muted">
-              {page.note ?? ""}
-            </Text>
-          </If>
-        </View>
+        <LivePageHead page={page} ctx={ctx} width={blockWidth} onRefresh={(text) => quoteIntoSession(text)} />
         <If when={staleNotice()}>
           <View testID="livepage-stale-notice" class="px-3 py-2 rounded-(--radius-card-sm) border border-warn-line bg-warn-bg">
             <Text class="text-[12px] text-warn-text">{lp().reloadStaleNotice}</Text>
           </View>
         </If>
         {leading.length > 0 ? (
-          <View class="gap-3 min-w-0">{leading.map((child, i) => renderNode(child, `root.${i}`, () => null, leadRoom))}</View>
+          <View class="gap-3 min-w-0">{leading.map((child, i) => renderNode(child, `root.${i}`, () => null, leadRoom, `/layout/children/${i}`))}</View>
         ) : null}
       </View>
     );
@@ -585,9 +848,9 @@ export function LivePageView(props: {
     const arr = arrangement();
     const layout = page.layout;
     if (arr.mode === "fill" && arr.main >= 0 && layout.type === "stack") {
-      return renderNode(layout.children[arr.main]!, `root.${arr.main}`, () => null, { width: blockWidth, fill: fillRoom });
+      return renderNode(layout.children[arr.main]!, `root.${arr.main}`, () => null, { width: blockWidth, fill: fillRoom }, `/layout/children/${arr.main}`);
     }
-    return renderNode(layout, "root", () => null, { width: blockWidth, fill: arr.mode === "fill" ? fillRoom : NO_FILL });
+    return renderNode(layout, "root", () => null, { width: blockWidth, fill: arr.mode === "fill" ? fillRoom : NO_FILL }, "/layout");
   };
 
   return (
@@ -610,6 +873,10 @@ export function LivePageView(props: {
           </Scroll>
         )}
       </If>
+      {() => {
+        const menu = quoteMenu();
+        return menu ? <LivePageQuoteMenu x={menu.x} y={menu.y} title={menu.title} entries={menu.entries} onClose={() => quoteMenu.set(null)} /> : null;
+      }}
       <If when={!lastValid() ? parseError() : null}>
         {(err) => (
           <Scroll class="flex-1 min-h-0" contentClass="p-5 gap-3 max-w-[720px]">

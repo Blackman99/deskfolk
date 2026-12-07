@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCollabTool } from "./collab-tools";
-import { executeShowPage, SHOW_PAGE_TOOL } from "./live-page-tool";
+import { describeLivePageFormat } from "@real-bot/protocol/live-page-guide";
+import { DESCRIBE_PAGE_TOOL, executeShowPage, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { createConsultDesk } from "./project-consult";
 import { Store } from "./store";
 
@@ -165,6 +166,121 @@ describe("live_pages store and show_page tool (ADR 0120)", () => {
       expect(rows[0]!.run_id).toBe(run.id);
       expect(rows[0]!.path.endsWith("/reports/audit.page.json")).toBe(true);
       mounted!.close();
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  test("returns reference-check warnings, covering inline and external datasets", () => {
+    const env = setupTempWorkspace();
+    try {
+      const bot = env.store.createBot({ name: "Analyst", duties: "Auditor", boundaries: "None" });
+      const page = {
+        deskfolk_page: 1,
+        title: "t",
+        data: { features: { rows: [{ id: "f1", title: "x" }] }, commits: { file: "commits.jsonl", key: "sha" } },
+        layout: {
+          type: "stack",
+          children: [
+            { type: "table", id: "t1", data: "features", columns: [{ field: "title", title: "T" }, { field: "nope", title: "N" }] },
+            { type: "list", id: "l1", data: "commits", title: "message" },
+          ],
+        },
+      };
+      writeFileSync(join(env.workspace, "reports", "w.page.json"), JSON.stringify(page));
+      writeFileSync(join(env.workspace, "reports", "commits.jsonl"), '{"sha":"a1","msg":"init"}\n');
+      const out = executeShowPage({ store: env.store, sessionId: bot.direct_session.id, rootDir: env.workspace, storeRelative: true, rawPath: "reports/w.page.json" });
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.warnings.map((w) => [w.code, w.at])).toEqual([
+        ["unknown_field", "/layout/children/0/columns/1/field"],
+        ["unknown_field", "/layout/children/1/title"],
+      ]);
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  test("caps warnings at 30 and says how many were left out", () => {
+    const env = setupTempWorkspace();
+    try {
+      const bot = env.store.createBot({ name: "Analyst", duties: "Auditor", boundaries: "None" });
+      const columns = Array.from({ length: 16 }, (_, i) => ({ field: `bad${i}`, title: `c${i}` }));
+      const tables = Array.from({ length: 3 }, (_, i) => ({ type: "table", id: `t${i}`, data: "d", columns }));
+      writeFileSync(
+        join(env.workspace, "reports", "cap.page.json"),
+        JSON.stringify({ deskfolk_page: 1, title: "t", data: { d: { rows: [{ id: "1", a: 1 }] } }, layout: { type: "stack", children: tables } }),
+      );
+      const out = executeShowPage({ store: env.store, sessionId: bot.direct_session.id, rootDir: env.workspace, storeRelative: true, rawPath: "reports/cap.page.json" });
+      expect(out.ok).toBe(true);
+      if (!out.ok) return;
+      expect(out.warnings.length).toBe(31);
+      expect(out.warnings[30]!.code).toBe("more_warnings");
+      expect(out.warnings[30]!.message).toContain("more warning");
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  test("an invalid page comes back with examples of the blocks it got wrong (at most 3 types)", async () => {
+    const env = setupTempWorkspace();
+    try {
+      const bot = env.store.createBot({ name: "Analyst", duties: "Auditor", boundaries: "None" });
+      const sessionId = bot.direct_session.id;
+      const page = {
+        deskfolk_page: 1,
+        title: "t",
+        layout: {
+          type: "stack",
+          children: [
+            { type: "metric", label: "A" },
+            { type: "metric", label: "B" },
+            { type: "kv" },
+            { type: "progress" },
+            { type: "steps" },
+          ],
+        },
+      };
+      writeFileSync(join(env.workspace, "reports", "bad.page.json"), JSON.stringify(page));
+      const out = executeShowPage({ store: env.store, sessionId, rootDir: env.workspace, storeRelative: true, rawPath: "reports/bad.page.json" });
+      expect(out.ok).toBe(false);
+      if (out.ok) return;
+      expect(out.code).toBe("invalid_live_page");
+      expect(out.examples!.length).toBeGreaterThan(0);
+      expect(out.examples!.length).toBeLessThanOrEqual(3);
+      const types = out.examples!.map((e) => e.type);
+      expect(new Set(types).size).toBe(types.length);
+      expect(types).toContain("metric");
+
+      const turn = env.store.createTurn({ sessionId, botId: bot.bot.id, triggerMessageId: env.store.insertMessage({ sessionId, kind: "user", author: "user", body: "show" }).id });
+      const res = await runCollabTool({ store: env.store, botId: bot.bot.id, sessionId, turnId: turn.id, parentId: null }, "show_page", { path: "reports/bad.page.json" });
+      expect(res.ok).toBe(false);
+      expect((res.data as { examples: unknown[] }).examples.length).toBeGreaterThan(0);
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  test("describe_page passes the guide through for a Bot, and the MCP bridge offers it", async () => {
+    const env = setupTempWorkspace();
+    try {
+      const bot = env.store.createBot({ name: "Analyst", duties: "Auditor", boundaries: "None" });
+      const sessionId = bot.direct_session.id;
+      const turn = env.store.createTurn({ sessionId, botId: bot.bot.id, triggerMessageId: env.store.insertMessage({ sessionId, kind: "user", author: "user", body: "show" }).id });
+      const expected = describeLivePageFormat({ topic: "chart", lang: env.store.settingsCached().locale === "en" ? "en" : "zh" });
+      const res = await runCollabTool({ store: env.store, botId: bot.bot.id, sessionId, turnId: turn.id, parentId: null }, "describe_page", { topic: "chart" });
+      expect(res.ok).toBe(true);
+      expect((res.data as { guide: string }).guide).toBe(expected);
+
+      const session = env.store.createProjectSession({ dir: env.project, agent: "claude_code", configDir: null, locale: "zh" });
+      const run = env.store.createAgentRun(session.id);
+      const desk = createConsultDesk({ store: env.store, runner: () => ({ send: async () => ({ id: "r" }) }) as never });
+      const mounted = desk.mount(session.id, run.id)!;
+      expect(mounted.bridge.tools.map((t) => t.name)).toContain(DESCRIBE_PAGE_TOOL);
+      const mcp = await mounted.bridge.call(DESCRIBE_PAGE_TOOL, { topic: "chart" });
+      expect(mcp.isError).toBe(false);
+      expect(mcp.text).toBe(describeLivePageFormat({ topic: "chart", lang: "en" }));
+      mounted.close();
     } finally {
       env.cleanup();
     }

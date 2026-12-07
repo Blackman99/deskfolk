@@ -44,7 +44,7 @@ import { continueNote, outOfUsageLine, switchedLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
-import { SHOW_PAGE_TOOL } from "./live-page-tool";
+import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
 import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 import { nodePathHost } from "./workspace-paths";
@@ -356,7 +356,7 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
     const permission = store.projectPermissionMode(live.sessionId);
     const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId) ?? null);
     /** Deskfolk's own MCP tools (`consult`, `show_page`) for a session of yours; a consultant gets none. */
-    const APP_MCP_TOOLS = new Set([`mcp__${CONSULT_SERVER}__${CONSULT_TOOL}`, `mcp__${CONSULT_SERVER}__${SHOW_PAGE_TOOL}`]);
+    const APP_MCP_TOOLS = new Set([`mcp__${CONSULT_SERVER}__${CONSULT_TOOL}`, `mcp__${CONSULT_SERVER}__${SHOW_PAGE_TOOL}`, `mcp__${CONSULT_SERVER}__${DESCRIBE_PAGE_TOOL}`]);
     const isConsultCall = (action: AppAction) => mount !== null && action.appName === "other" && APP_MCP_TOOLS.has(action.vendorTool);
     const mcpServers = (() => {
       if (!mount) return [];

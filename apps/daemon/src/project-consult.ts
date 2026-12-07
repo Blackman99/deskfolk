@@ -39,7 +39,8 @@ import { isoNow } from "./ids";
 import type { ProjectRunner } from "./project-runner";
 import { AGENT_NAMES } from "./store/project-sessions";
 import type { Store } from "./store";
-import { SHOW_PAGE_MCP_SPEC, SHOW_PAGE_TOOL, executeShowPage } from "./live-page-tool";
+import { DESCRIBE_PAGE_MCP_SPEC, DESCRIBE_PAGE_TOOL, SHOW_PAGE_MCP_SPEC, SHOW_PAGE_TOOL, executeShowPage } from "./live-page-tool";
+import { describeLivePageFormat } from "@real-bot/protocol/live-page-guide";
 
 /** The tool's name; the server it comes on is the app's own (`deskfolk`), as a Bot's tools are. */
 export const CONSULT_TOOL = "consult";
@@ -455,7 +456,10 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
       const detail = outcome.problems?.length
         ? `\n${outcome.problems.map((p) => `- ${p.at || "/"} [${p.code}]: ${p.message}`).join("\n")}`
         : "";
-      return fail(`${outcome.message}${detail}`);
+      const examples = outcome.examples?.length
+        ? `\nThe right shape of the blocks involved:\n${outcome.examples.map((e) => `- ${e.type}: ${JSON.stringify(e.example)}`).join("\n")}`
+        : "";
+      return fail(`${outcome.message}${detail}${examples}`);
     }
     return {
       text: JSON.stringify({
@@ -475,12 +479,16 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
       const project = store.projectOf(sessionId);
       if (!project || project.parentId) return null;
       const bridge: AgentToolBridge = {
-        tools: [CONSULT_TOOL_SPEC, SHOW_PAGE_MCP_SPEC],
+        tools: [CONSULT_TOOL_SPEC, DESCRIBE_PAGE_MCP_SPEC, SHOW_PAGE_MCP_SPEC],
         // Grok keeps MCP tools behind its own search: this says what to search for.
         instructions:
-          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok) or another model for its view on a plan. Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
+          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok) or another model for its view on a plan. Deskfolk's describe_page tool explains how to write a live page (read it before show_page). Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
         call: (name, args) => {
           if (name === CONSULT_TOOL) return call(sessionId, runId, args);
+          if (name === DESCRIBE_PAGE_TOOL) {
+            const topic = typeof args.topic === "string" && args.topic.trim() ? args.topic.trim() : undefined;
+            return Promise.resolve({ text: describeLivePageFormat({ topic, lang: "en" }), isError: false });
+          }
           if (name === SHOW_PAGE_TOOL) return Promise.resolve(callShowPage(sessionId, runId, args));
           return Promise.resolve(fail(`${name} is not a tool here`));
         },

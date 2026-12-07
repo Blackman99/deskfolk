@@ -243,7 +243,7 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
   const showTree = () =>
     !props.noTree && (treeSrc.lazy || Boolean(props.forceTree) || Boolean(props.taskId) || treeSrc.tree.length > 1 || treeSrc.tree.some((node) => node.kind === "dir"));
   const titleName = () => attachment()?.original_filename ?? (relpath() ? (relpath().split("/").pop() ?? relpath()) : t().stream.workspaceExplorer);
-  const canShowSource = () => kind() === "text" || kind() === "markdown" || kind() === "html";
+  const canShowSource = () => kind() === "text" || kind() === "markdown" || kind() === "html" || kind() === "livepage";
   /** Too much text to render without holding the window: Markdown and HTML open as source, with no switch. */
   // Once per text: a page's visible text is measured with a regex pass over all of it.
   const renderTooLarge = computed(() => loader.text !== null && tooLargeToRender(kind(), loader.text));
@@ -284,7 +284,8 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
     const a = viewAdapter();
     return a === "image" || a === "pdf" || a === "html";
   };
-  const canToggleSource = () => kind() === "markdown" || kind() === "html";
+  // A live page shows its JSON too (ADR 0120 addendum 2): to read what the Agent wrote, or fix it by hand.
+  const canToggleSource = () => kind() === "markdown" || kind() === "html" || kind() === "livepage";
   const showSourceToggle = () => canToggleSource() && loader.text !== null && !renderTooLarge();
   /** Why the text reads as it does: kept from editing for its encoding, or shown as source for its size. */
   const fileNotice = () => {
@@ -761,6 +762,10 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
           livePageTabId={props.livePageTabId ?? null}
           livePageSessionId={props.viewedSessionId ?? null}
           onLivePageTitle={props.onLivePageTitle}
+          onLivePageQuoted={() => {
+            // On a phone (or a sheet) the page lies over the conversation: put it away so the composer shows.
+            if (stacked() || props.sheet === true) requestClose();
+          }}
         />
       </View>
       <If when={mode() !== "workspace"}>

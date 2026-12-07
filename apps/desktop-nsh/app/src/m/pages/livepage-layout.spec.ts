@@ -139,6 +139,21 @@ describe("grids and rows", () => {
     expect(rowPerLine(200, metrics)).toBe(1);
   });
 
+  test("a dragged detail stays between its minimum and 560, and the list keeps 320", () => {
+    expect(splitWidths(1200, 1000).detail).toBe(560);
+    expect(splitWidths(1200, 100).detail).toBe(SPLIT_DETAIL_MIN);
+    for (const width of WIDTHS) {
+      for (const wanted of [null, 0, 300, 2000]) {
+        const s = splitWidths(width, wanted);
+        if (s.sideBySide) {
+          expect(s.list).toBeGreaterThanOrEqual(320);
+          expect(s.detail).toBeLessThanOrEqual(560);
+          expect(s.detail).toBeGreaterThanOrEqual(SPLIT_DETAIL_MIN);
+        }
+      }
+    }
+  });
+
   test("a section drops its frame below 320; a split goes side by side only with room for its detail", () => {
     expect(sectionInnerWidth(300)).toBe(300);
     expect(sectionInnerWidth(600)).toBe(600 - 26);

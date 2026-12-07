@@ -108,6 +108,17 @@ export function ChatStage(props: {
     scroll.scrollToBottom(false);
     setTimeout(() => scroll.scrollToBottom(false), 120);
   };
+  // Something outside the composer filled its draft and asked for the focus (a live page's quote).
+  // Per conversation: switching to another one is not an ask.
+  const seenFocusAsk = new Map<string, number>();
+  effect(() => {
+    const v = view();
+    if (!v) return;
+    const ask = v.composerFocusAsk;
+    const before = seenFocusAsk.get(v.sessionId);
+    seenFocusAsk.set(v.sessionId, ask);
+    if (before !== undefined && ask !== before) setTimeout(() => composer?.focus(), 0);
+  });
   const actions = createStageActions(ctx, {
     selected,
     onOpenArtifact: (...args) => props.onOpenArtifact(...args),

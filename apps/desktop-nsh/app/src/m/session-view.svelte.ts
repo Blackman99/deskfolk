@@ -60,6 +60,13 @@ export class SessionView {
 		this.#draft$s.set(value);
 		this.draftStore?.save(this.sessionId, value);
 	}
+  /**
+   * Asks this conversation's composer to take the focus: something outside it (a live page's
+   * quote, ADR 0120 addendum 2) just filled its draft. A count, so each ask is a change.
+   */
+  #composerFocusAsk$s = state(0);
+	get composerFocusAsk(): number { return this.#composerFocusAsk$s.get(); }
+	askComposerFocus(): void { this.#composerFocusAsk$s.set(untrack(() => this.#composerFocusAsk$s.get()) + 1); }
   /** The message a reply is aimed at, or null for an ordinary send. */
   #replyingToId$s = state<string | null>(null);
 	get replyingToId(): string | null { return this.#replyingToId$s.get(); }

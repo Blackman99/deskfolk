@@ -11,6 +11,7 @@
  * - `SheetView`: `DataTable`; `WordView`: `TextView`;
  * - `ArtifactTree`: `Tree`;
  * - `NotificationQuietHours`, `SpendHeader`: the date and time pickers;
+ * - `LivePageForm`, `LivePageFilterControl`: the pickers, number fields and the colour picker (a live page's form and filter bar);
  * - `PdfViewer`, `OfficeViewer`, `MarkdownAnnotator`, `RemoteScreenView`, `TerminalPane`, `PdfPane`:
  *   the app's own Rust (`deskfolk/native`: PDF pages, Office files, Markdown blocks, the remote
  *   screen), which is a side module of its own once nothing the app loads at start imports it.
@@ -36,6 +37,8 @@ import type { OfficeViewer as OfficeViewerView } from "./overlays/OfficeViewer";
 import type { MarkdownAnnotator as MarkdownAnnotatorView } from "./annotations/MarkdownAnnotator";
 import type { RemoteScreenView as RemoteScreenViewView } from "./overlays/RemoteScreenView";
 import type { GitPane as GitPaneView } from "./git/GitPane";
+import type { LivePageForm as LivePageFormView } from "./pages/blocks/LivePageForm";
+import type { LivePageFilterControl as LivePageFilterControlView } from "./pages/blocks/LivePageFilterControls";
 import { GitPanePending } from "./git/GitPanePending";
 
 type PropsOf<V> = V extends (props: infer P) => unknown ? P : never;
@@ -56,3 +59,7 @@ export const OfficeViewer = lazyView<PropsOf<typeof OfficeViewerView>>(() => imp
 export const MarkdownAnnotator = lazyView<PropsOf<typeof MarkdownAnnotatorView>>(() => import("./annotations/MarkdownAnnotator").then((m) => m.MarkdownAnnotator));
 export const RemoteScreenView = lazyView<PropsOf<typeof RemoteScreenViewView>>(() => import("./overlays/RemoteScreenView").then((m) => m.RemoteScreenView));
 export const GitPane = lazyView<PropsOf<typeof GitPaneView>>(() => import("./git/GitPane").then((m) => m.GitPane), { pending: GitPanePending });
+export const LivePageForm = lazyView<PropsOf<typeof LivePageFormView>>(() => import("./pages/blocks/LivePageForm").then((m) => m.LivePageForm));
+export const LivePageFilterControl = lazyView<PropsOf<typeof LivePageFilterControlView>>(() =>
+  import("./pages/blocks/LivePageFilterControls").then((m) => m.LivePageFilterControl),
+);

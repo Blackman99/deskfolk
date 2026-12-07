@@ -65,6 +65,20 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
   );
   step("a live page row's detail opens over the list on the phone and Back returns to the list");
 
+  // The blocks under the split draw on the phone's page: a chart on a Canvas, a tree, a calendar,
+  // a board, a picture read over the relay, a form (ADR 0120, addendum 2).
+  for (const id of ["livepage-chart-root.1", "livepage-tree-org", "livepage-calendar-cal", "livepage-board-risk", "livepage-gallery-root.5", "livepage-form-ask"]) {
+    const block = testid(page, id);
+    await block.waitFor({ state: "attached", timeout: 15_000 });
+    await block.scrollIntoViewIfNeeded();
+    await block.waitFor({ timeout: 10_000 });
+  }
+  await until("the gallery's picture came over the relay", 20_000, async () =>
+    !(await shownIn(page, "livepage-gallery-root.5", "图片读不出来")) && !(await shownIn(page, "livepage-gallery-root.5", "正在读取图片")),
+  );
+  await page.screenshot({ path: shot("3c-livepage-blocks") });
+  step("a live page's chart, tree, calendar, board, picture and form draw on the phone");
+
   const walkedNative = await backTwice(
     "native live page",
     `${absent("preview-sheet")} && ${present("conversation")}`,

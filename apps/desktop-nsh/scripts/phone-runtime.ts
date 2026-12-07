@@ -125,8 +125,15 @@ if (import.meta.main) {
               { id: "f3", title: "深色主题微调", risk: "low", owner: "陈默", age: 7 },
             ],
           },
+          org: { rows: [{ id: "a", name: "研发部", parent: null }, { id: "b", name: "支付组", parent: "a" }] },
+          releases: { rows: [{ id: "r1", name: "v3.2 发布", day: "2026-12-10" }] },
         },
+        // Under the split, the blocks a phone's page has to draw too (addendum 2): a chart on a
+        // Canvas, a tree, a calendar, a board, a picture read over the relay and a form.
         layout: {
+          type: "stack",
+          children: [
+            {
           type: "split",
           list: {
             type: "table",
@@ -141,8 +148,27 @@ if (import.meta.main) {
             ],
           },
           detail: { type: "fields", items: [{ label: "功能点", field: "title" }, { label: "负责", field: "owner" }] },
+            },
+            { type: "chart", kind: "bar", data: "items", x: "title", y: ["age"], title: "滞留天数" },
+            { type: "tree", id: "org", data: "org", parent: "parent", title: "name" },
+            { type: "calendar", id: "cal", data: "releases", date: "day", title: "name" },
+            { type: "board", id: "risk", data: "items", column: "risk", title: "title" },
+            { type: "gallery", images: [{ path: "shots/a.png", caption: "一张图" }] },
+            {
+              type: "form",
+              id: "ask",
+              fields: [{ id: "note", label: "补充", input: "text" }],
+              actions: [{ do: "quote_to_composer", label: "发给 Agent", template: "补充：{form.note}" }],
+            },
+          ],
         },
       }),
+    );
+    mkdirSync(join(workspace, "out", "shots"), { recursive: true });
+    // A 1×1 picture, read through the relay by the gallery.
+    writeFileSync(
+      join(workspace, "out", "shots", "a.png"),
+      Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"),
     );
     writeFileSync(join(workspace, "out", "calc.html"), "<!doctype html><title>Evil Title</title><body><p>calc</p></body>");
     store.patchSettingsSync({ live_page_html_enabled: true });

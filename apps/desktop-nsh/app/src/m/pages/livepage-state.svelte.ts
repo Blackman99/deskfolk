@@ -19,6 +19,12 @@ export type LivePageUiState = {
   linked: Record<string, LinkedViewState>;
   sections: Record<string, boolean>;
   tabs: Record<string, number>;
+  /**
+   * Any other block's view state, by a key the block names (ADR 0120, addendum 2): a form's
+   * values (`form:<id>:<field>`), a filter's range, the open accordion item, a calendar's month, a
+   * tree's open rows, a gallery's picture. In the window only: never written to a file or the daemon.
+   */
+  values: Record<string, unknown>;
 };
 
 const EMPTY_LINKED: LinkedViewState = {
@@ -32,8 +38,10 @@ const EMPTY_LINKED: LinkedViewState = {
 
 const store = state<Readonly<Record<string, LivePageUiState>>>({});
 
+const EMPTY_PAGE: LivePageUiState = { linked: {}, sections: {}, tabs: {}, values: {} };
+
 function ensurePage(pageKey: string): LivePageUiState {
-  return store.get()[pageKey] ?? { linked: {}, sections: {}, tabs: {} };
+  return store.get()[pageKey] ?? EMPTY_PAGE;
 }
 
 export function linkedStateOf(pageKey: string, nodeId: string): LinkedViewState {
@@ -46,7 +54,7 @@ export function patchLinkedState(
   patch: Partial<LinkedViewState>,
 ): void {
   const cur = store.get();
-  const page = cur[pageKey] ?? { linked: {}, sections: {}, tabs: {} };
+  const page = cur[pageKey] ?? EMPTY_PAGE;
   const prev = page.linked[nodeId] ?? EMPTY_LINKED;
   store.set({
     ...cur,
@@ -67,7 +75,7 @@ export function sectionCollapsedOf(pageKey: string, sectionKey: string, defaultC
 
 export function setSectionCollapsed(pageKey: string, sectionKey: string, collapsed: boolean): void {
   const cur = store.get();
-  const page = cur[pageKey] ?? { linked: {}, sections: {}, tabs: {} };
+  const page = cur[pageKey] ?? EMPTY_PAGE;
   store.set({
     ...cur,
     [pageKey]: {
@@ -83,7 +91,7 @@ export function activeTabIndexOf(pageKey: string, tabsKey: string): number {
 
 export function setActiveTabIndex(pageKey: string, tabsKey: string, index: number): void {
   const cur = store.get();
-  const page = cur[pageKey] ?? { linked: {}, sections: {}, tabs: {} };
+  const page = cur[pageKey] ?? EMPTY_PAGE;
   store.set({
     ...cur,
     [pageKey]: {
@@ -91,6 +99,18 @@ export function setActiveTabIndex(pageKey: string, tabsKey: string, index: numbe
       tabs: { ...page.tabs, [tabsKey]: index },
     },
   });
+}
+
+/** A block's view state under `key`, or `fallback` while it has none. */
+export function blockValueOf<T>(pageKey: string, key: string, fallback: T): T {
+  const values = ensurePage(pageKey).values ?? {};
+  return key in values ? (values[key] as T) : fallback;
+}
+
+export function setBlockValue(pageKey: string, key: string, value: unknown): void {
+  const cur = store.get();
+  const page = cur[pageKey] ?? EMPTY_PAGE;
+  store.set({ ...cur, [pageKey]: { ...page, values: { ...(page.values ?? {}), [key]: value } } });
 }
 
 export function clearLivePageUiState(pageKey: string): void {
