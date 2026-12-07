@@ -1354,3 +1354,47 @@ test("idle Claude Code sessions backfill authoritative context limits without cl
   await h.run(s4);
   expect(h.store.projectOf(s4)?.context).toEqual({ used: 214_963, limit: 1_000_000, model: "claude-opus-5-5" });
 });
+
+test("editing a sent message in a Claude Code project session updates the transcript, keeps versions, and tells the agent", async () => {
+  let stepCount = 0;
+  const h = start(async ({ line }) => {
+    stepCount += 1;
+    return stepCount === 1 ? `已读：${line}` : `收到修改：${line}`;
+  });
+  const id = (await h.call<SessionDetail>("POST", "/v1/project-sessions", { dir: h.dir })).body.id;
+  const posted = await h.say(id, "片长 30 秒");
+  expect(posted.status).toBe(201);
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(h.seen.lines).toEqual(["片长 30 秒"]);
+
+  // Edit after the first run ended: transcript updates, version is recorded, and a new run resumes with the correction note.
+  const quotesBefore = h.store.db.query<{ n: number }, [string]>(`SELECT count(*) AS n FROM user_quotes WHERE message_id = ?`).get(posted.body.id)!.n;
+  const edited = await h.call<Message>("PATCH", `/v1/messages/${posted.body.id}`, { body: "片长 45 秒" });
+  expect(edited.status).toBe(200);
+  expect(edited.body).toMatchObject({ id: posted.body.id, body: "片长 45 秒", edited_at: expect.any(String) });
+  expect(h.events.filter((event) => event.event === "message.upsert" && event.id === posted.body.id).at(-1)).toMatchObject({ body: "片长 45 秒" });
+  // Project sessions do not write extra user_quotes on edit.
+  expect(h.store.db.query<{ n: number }, [string]>(`SELECT count(*) AS n FROM user_quotes WHERE message_id = ?`).get(posted.body.id)!.n).toBe(quotesBefore);
+
+  const versions = await h.call<{ versions: Array<{ body: string; created_at: string }> }>("GET", `/v1/messages/${posted.body.id}/versions`);
+  expect(versions.status).toBe(200);
+  expect(versions.body.versions).toHaveLength(1);
+  expect(versions.body.versions[0]!.body).toBe("片长 30 秒");
+
+  await h.until(() => h.seen.lines.length === 2);
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(h.seen.options[1]?.resume).toBe("own-1");
+  expect(h.seen.lines[1]).toContain("片长 45 秒");
+  expect(h.seen.lines[1]).toContain("片长 30 秒");
+
+  // Agent replies, consultant sessions, and archived sessions cannot be edited.
+  const replyId = h.store.db.query<{ id: string }, [string]>(`SELECT id FROM messages WHERE session_id = ? AND kind = 'bot' LIMIT 1`).get(id)!.id;
+  expect((await h.call("PATCH", `/v1/messages/${replyId}`, { body: "改掉" })).status).toBe(422);
+
+  const consultant = h.store.createConsultantSession({ parentId: id, agent: "claude_code", model: null, effort: null, name: "参谋" });
+  const cMsg = h.store.postMessage(consultant.id, { body: "看看" });
+  expect((await h.call("PATCH", `/v1/messages/${cMsg.id}`, { body: "改" })).status).toBe(422);
+
+  await h.call("POST", `/v1/sessions/${id}/archive`);
+  expect((await h.call("PATCH", `/v1/messages/${posted.body.id}`, { body: "再改" })).status).toBe(422);
+});

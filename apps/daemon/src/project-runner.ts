@@ -43,6 +43,7 @@ import { recordLiveProc } from "./live-procs";
 import { HttpError } from "./errors";
 import { pictureMime } from "./loop-pictures";
 import type { Store } from "./store";
+import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 import { visionImage } from "./vision-image";
 
 /**
@@ -92,6 +93,8 @@ export type ProjectRunnerDeps = {
 export type ProjectRunner = {
   /** Your line in a project session: into the live run, or the start of a new one. */
   heard(message: Message): void;
+  /** A line of yours in a project session was edited (ADR 0063): update it if still queued, else tell the agent. */
+  noteEdited(result: EditMessageResult): void;
   /** Your answer on the run's approval card. */
   answer(runId: string, allow: boolean): AgentRun;
   /**
@@ -137,7 +140,7 @@ type Live = {
    * by, and the command it runs (`compact`) or null. Claude Code folds a line sent mid-step into the
    * step it is on, so one result can answer several.
    */
-  sent: Array<{ uuid: string; command: string | null; messageId: string | null }>;
+  sent: Array<{ uuid: ReturnType<typeof crypto.randomUUID>; command: string | null; messageId: string | null; editOf?: string; editBefore?: string }>;
   /**
    * The approvals waiting on you, oldest first, and how to answer each: Claude Code can ask about
    * two calls at once (it runs independent tools in parallel). The first is the card; answering it
@@ -378,24 +381,50 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
     startRun(sessionId, () => lineContent(store, message, locale() === "en"), message.id);
   }
 
+  function noteEdited(result: EditMessageResult): void {
+    const edit = result.edit;
+    if (!edit) return;
+    const message = result.message;
+    const sessionId = message.session_id;
+    if (!store.projectOf(sessionId)) return;
+    const live = lives.get(sessionId);
+    if (live && !live.stopped && !live.closing) {
+      const direct = live.sent.find((entry) => entry.messageId === message.id && !entry.editOf);
+      if (direct) {
+        const next = lineContent(store, message, locale() === "en");
+        if (live.input.replace((item) => item.uuid === direct.uuid, { ...userMessage(next), uuid: direct.uuid })) {
+          direct.command = commandOf(next);
+          return;
+        }
+      }
+      const corr = live.sent.find((entry) => entry.editOf === message.id);
+      if (corr) {
+        const before = corr.editBefore ?? edit.body_before;
+        const next = projectCorrectionBody(locale(), edit.body_after, before);
+        if (live.input.replace((item) => item.uuid === corr.uuid, { ...userMessage(next), uuid: corr.uuid })) return;
+      }
+    }
+    startRun(sessionId, () => projectCorrectionBody(locale(), edit.body_after, edit.body_before), null, { of: message.id, before: edit.body_before });
+  }
+
   /**
    * Into the session's live run, or the start of a new one: your line (`messageId`), or what the app
    * says to go on after a limit (null). The content is made when it goes in.
    */
-  function startRun(sessionId: string, contentOf: () => LineContent, messageId: string | null): void {
+  function startRun(sessionId: string, contentOf: () => LineContent, messageId: string | null, edit?: { of: string; before: string }): void {
     const project = store.projectOf(sessionId);
     if (!project) return;
     const live = lives.get(sessionId);
     if (live && (live.stopped || live.closing)) {
       // Winding down: the line opens the next run once this one is gone.
-      void live.done.then(() => startRun(sessionId, contentOf, messageId));
+      void live.done.then(() => startRun(sessionId, contentOf, messageId, edit));
       return;
     }
     if (live) {
       // A plan waiting on you is not approved by what you say next: it is what to change.
       if (live.waiting[0]?.approval.kind_key === PLAN_APPROVAL_KIND) live.waiting.shift()!.resolve("revise");
       // Read at Claude Code's next step: folded into the step it is on, or answered on its own.
-      send(live, contentOf(), messageId);
+      send(live, contentOf(), messageId, edit);
       setIdle(live, false);
       return;
     }
@@ -413,7 +442,7 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
       }),
     };
     lives.set(sessionId, fresh);
-    send(fresh, contentOf(), messageId);
+    send(fresh, contentOf(), messageId, edit);
     const running = runSession(fresh, project, taskCalls).catch((error) => {
       console.error(`[project ${sessionId}] run failed`, error);
       if (!fresh.stopped) fail(fresh, firstLine(String(error)) ?? "error");
@@ -426,9 +455,9 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
     void running.finally(() => settling.delete(running));
   }
 
-  function send(live: Live, content: LineContent, messageId: string | null = null): void {
+  function send(live: Live, content: LineContent, messageId: string | null = null, edit?: { of: string; before: string }): void {
     const uuid = crypto.randomUUID();
-    live.sent.push({ uuid, command: commandOf(content), messageId });
+    live.sent.push({ uuid, command: commandOf(content), messageId, ...(edit ? { editOf: edit.of, editBefore: edit.before } : {}) });
     live.input.push({ ...userMessage(content), uuid });
   }
 
@@ -996,6 +1025,7 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
 
   return {
     heard,
+    noteEdited,
     resumeAfterLimits,
     answerAsk(sessionId, askId, input) {
       const live = lives.get(sessionId);

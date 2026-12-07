@@ -46,6 +46,7 @@ import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRu
 import { CONSULT_CODEX_TIMEOUT_S, CONSULT_SERVER, type ConsultDesk } from "./project-consult";
 import { consultBrief } from "./project-consult-brief";
 import type { Store } from "./store";
+import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 
 export type CodexProjectDeps = {
   store: Store;
@@ -63,7 +64,7 @@ type Item = Record<string, unknown> & { id: string; type: string };
 type TurnEnd = { status?: string; error?: { message?: string; codexErrorInfo?: unknown } | null };
 
 /** A line Codex has not been sent yet: what it says, and the command it starts with (`/compact`, a skill's `/pdf:pdf`), if any. */
-type Queued = { input: CodexInput[]; command: { name: string; rest: string } | null; messageIds: string[] };
+type Queued = { input: CodexInput[]; command: { name: string; rest: string } | null; messageIds: string[]; editOf?: string; editBefore?: string };
 
 type Live = {
   runId: string;
@@ -303,6 +304,46 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
       input: lineInput(store, message, locale() === "en"),
       messageIds: [message.id],
       command: command ? { name: command, rest: message.body.trim().slice(command.length + 1).trim() } : null,
+    }));
+  }
+
+  function noteEdited(result: EditMessageResult): void {
+    const edit = result.edit;
+    if (!edit) return;
+    const message = result.message;
+    const sessionId = message.session_id;
+    if (!store.projectOf(sessionId)) return;
+    const live = lives.get(sessionId);
+    if (live && !live.stopped && !live.closing) {
+      const directAt = live.queue.findIndex((entry) => entry.messageIds.length === 1 && entry.messageIds[0] === message.id && !entry.editOf);
+      if (directAt >= 0) {
+        const command = slashCommandOf(message.body);
+        live.queue[directAt] = {
+          input: lineInput(store, message, locale() === "en"),
+          messageIds: [message.id],
+          command: command ? { name: command, rest: message.body.trim().slice(command.length + 1).trim() } : null,
+        };
+        return;
+      }
+      const corrAt = live.queue.findIndex((entry) => entry.editOf === message.id);
+      if (corrAt >= 0) {
+        const before = live.queue[corrAt]!.editBefore ?? edit.body_before;
+        live.queue[corrAt] = {
+          input: [{ type: "text", text: projectCorrectionBody(locale(), edit.body_after, before), text_elements: [] }],
+          command: null,
+          messageIds: [],
+          editOf: message.id,
+          editBefore: before,
+        };
+        return;
+      }
+    }
+    startRun(sessionId, () => ({
+      input: [{ type: "text", text: projectCorrectionBody(locale(), edit.body_after, edit.body_before), text_elements: [] }],
+      command: null,
+      messageIds: [],
+      editOf: message.id,
+      editBefore: edit.body_before,
     }));
   }
 
@@ -1137,6 +1178,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
 
   return {
     heard,
+    noteEdited,
     resumeAfterLimits(now = new Date()) {
       for (const due of store.projectResumes()) {
         if (due.at > now.getTime()) break;

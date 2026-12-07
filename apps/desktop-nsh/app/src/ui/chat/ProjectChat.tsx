@@ -345,6 +345,7 @@ export function ProjectChat(props: {
           hiddenWaiting={hiddenWaiting()}
           onJumpWaiting={() => scroll.scrollToBottom(true)}
           onSent={() => scroll.scrollToBottom(false)}
+          onEditLast={state.editLastLine}
           fileDragOver={fileOver()}
           readFiles={props.readFiles}
           onHandle={(handle) => (composer = handle)}
@@ -358,9 +359,14 @@ export function ProjectChat(props: {
           const sheet = () => open().touch || narrowWindow();
           const copyText = () => open().selected || open().message.body;
           const canSelectText = () => Boolean(open().message.body.trim());
+          const canEdit = () => state.editable(open().message);
           const roving = rovingMenu({
             open: () => !sheet(),
-            keys: () => (copyText().trim() ? ["copy", "copy-id"] : ["copy-id"]),
+            keys: () => [
+              ...(canEdit() ? ["edit"] : []),
+              ...(copyText().trim() ? ["copy"] : []),
+              "copy-id",
+            ],
             onTab: close,
           });
           return (
@@ -369,6 +375,25 @@ export function ProjectChat(props: {
               else={
                 <Overlay anchor={{ x: open().at.x, y: open().at.y }} placement="bottom" align="start" margin={8} onPressOutside={close} onCancel={close}>
                   <View role="menu" testID="project-line-menu" accessibilityLabel={t().chat.copyMessage} class={`min-w-[168px] gap-[2px] ${MENU_SURFACE}`} style={{ boxShadow: shadow("menu") }}>
+                    <If when={canEdit()}>
+                      <View
+                        role="menuitem"
+                        testID="project-menu-edit"
+                        ref={roving.ref("edit")}
+                        accessibilityLabel={t().chat.editMessage}
+                        onFocus={() => roving.focused("edit")}
+                        onBlur={() => roving.blurred("edit")}
+                        onPress={() => {
+                          const target = open().message;
+                          close();
+                          state.startEdit(target);
+                        }}
+                        class={`cursor-pointer select-none ${MENU_ITEM} group`}
+                      >
+                        <Icon name="edit" size={16} class="tint-ink opacity-75 group-hover:tint-brand group-hover:opacity-100 group-focus:tint-brand group-focus:opacity-100" />
+                        <Text class="text-[13px] font-medium text-ink group-hover:text-brand group-focus:text-brand">{t().chat.editMessage}</Text>
+                      </View>
+                    </If>
                     <View
                       role="menuitem"
                       testID="project-menu-copy"
@@ -408,6 +433,19 @@ export function ProjectChat(props: {
             >
               <BottomSheet label={t().chat.copyMessage} closeLabel={t().common.close} onClose={close}>
                 <View role="menu" testID="project-line-menu" accessibilityLabel={t().chat.copyMessage} class="gap-1 px-1">
+                  <If when={canEdit()}>
+                    <SheetItem
+                      role="menuitem"
+                      testID="project-menu-edit"
+                      icon="edit"
+                      label={t().chat.editMessage}
+                      onPress={() => {
+                        const target = open().message;
+                        close();
+                        state.startEdit(target);
+                      }}
+                    />
+                  </If>
                   <SheetItem
                     role="menuitem"
                     testID="project-menu-copy"

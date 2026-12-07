@@ -6,7 +6,7 @@
 import { Text, View } from "nsh";
 import type { Message } from "@real-bot/protocol";
 import { formatFullTimestamp, formatMessageTime } from "../../m/chat/chat-view.ts";
-import type { TranscriptStage } from "../../m/chat/transcript-stage.ts";
+import type { TranscriptStage, VersionsShown } from "../../m/chat/transcript-stage.ts";
 import { copy } from "../../runtime";
 import { tip } from "../tip";
 
@@ -27,12 +27,28 @@ export function LineButton(props: { label: string; title?: string; disabled?: bo
   );
 }
 
+/** The clickable 「已编辑」 / Edited label beside a changed line's time; opens its earlier versions. */
+export function EditedButton(props: { editedAt: string; open: boolean; onPress: () => void }) {
+  const t = () => copy();
+  return (
+    <View
+      role="button"
+      testID="msg-edited"
+      accessibilityState={{ expanded: props.open }}
+      tooltip={tip(t().chat.editedAt(formatFullTimestamp(props.editedAt)))}
+      onPress={props.onPress}
+      class="cursor-pointer select-none group"
+    >
+      <Text class={`text-[11px] ${props.open ? "text-ink underline" : "text-ink-muted group-hover:text-ink group-hover:underline"}`}>{t().chat.edited}</Text>
+    </View>
+  );
+}
+
 /**
  * Under the bubble, as under a Bot's line: when you sent it, then 「已编辑」 where what it said
  * before opens. Focus mode keeps only 「已编辑」: it says the words changed.
  */
 export function MessageFoot(props: { message: Message; stage: TranscriptStage }) {
-  const t = () => copy();
   const stage = () => props.stage;
   const edited = () => Boolean(props.message.edited_at && !props.message.withdrawn_at);
   const open = () => stage().versionsShown[props.message.id]?.at === (props.message.edited_at ?? "");
@@ -50,16 +66,11 @@ export function MessageFoot(props: { message: Message; stage: TranscriptStage })
               ·
             </Text>
           </If>
-          <View
-            role="button"
-            testID="msg-edited"
-            accessibilityState={{ expanded: open() }}
-            tooltip={tip(t().chat.editedAt(formatFullTimestamp(props.message.edited_at ?? props.message.created_at)))}
+          <EditedButton
+            editedAt={props.message.edited_at ?? props.message.created_at}
+            open={open()}
             onPress={() => void stage().toggleVersions(props.message)}
-            class="cursor-pointer select-none group"
-          >
-            <Text class={`text-[11px] ${open() ? "text-ink underline" : "text-ink-muted group-hover:text-ink group-hover:underline"}`}>{t().chat.edited}</Text>
-          </View>
+          />
         </If>
       </View>
     </If>
@@ -113,14 +124,10 @@ export function QueuedRow(props: { message: Message; stage: TranscriptStage }) {
 }
 
 /** What a changed line said before, newest first, under its bubble once 「已编辑」 is open. */
-export function VersionsBlock(props: { message: Message; stage: TranscriptStage }) {
+export function MessageVersionsCard(props: { shown: VersionsShown | null }) {
   const t = () => copy();
-  const shown = () => {
-    const row = props.stage.versionsShown[props.message.id];
-    return row && row.at === (props.message.edited_at ?? "") ? row : null;
-  };
   return (
-    <If when={shown()}>
+    <If when={props.shown}>
       {(row) => (
         <View
           role="region"
@@ -157,4 +164,13 @@ export function VersionsBlock(props: { message: Message; stage: TranscriptStage 
       )}
     </If>
   );
+}
+
+/** What a changed line said before, newest first, under its bubble once 「已编辑」 is open. */
+export function VersionsBlock(props: { message: Message; stage: TranscriptStage }) {
+  const shown = () => {
+    const row = props.stage.versionsShown[props.message.id];
+    return row && row.at === (props.message.edited_at ?? "") ? row : null;
+  };
+  return <MessageVersionsCard shown={shown()} />;
 }

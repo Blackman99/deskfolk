@@ -33,12 +33,14 @@ import { messageHover, MessagePill } from "./message-pill";
 import { ProjectAsks } from "./project-chat-asks";
 import { MarkdownBody } from "../lazy-views";
 import { MessageAttachments } from "./MessageAttachments";
+import { MessageEditor } from "./MessageEditor";
 import { ProjectSubagentEntry } from "./ProjectSubagentEntry";
 import { LivePageChip } from "../pages/LivePageChip";
 import { lineOf, type ProjectState } from "./project-chat-state";
 import { SendFlightOf } from "./send-flight";
 import { NewDivider } from "./stage-parts";
 import { toolbarWanted } from "./transcript-parts";
+import { EditedButton, MessageVersionsCard } from "./transcript-user-parts";
 import type { PressedPicture } from "./image-origin";
 
 export type ProjectRow =
@@ -139,23 +141,44 @@ export function ProjectLine(props: {
   );
   const hosted = () => s().placed().byLine.get(msg().id) ?? [];
   const kept = () => (focusMode.on ? [] : s().keptRows(hosted()));
+  const editable = () => s().editable(msg());
+  const editing = () => s().editingHere(msg());
+  const edited = () => Boolean(msg().edited_at && !msg().withdrawn_at);
+  const versionsRow = () => {
+    const row = s().versionsShown()[msg().id];
+    return row && row.at === (msg().edited_at ?? "") ? row : null;
+  };
   const time = () => <LineTime at={msg().created_at} />;
   const pill = () => (
-    <If when={hover.shown() && toolbarWanted() && anchor() !== null && Boolean(msg().body.trim())}>
+    <If when={hover.shown() && !editing() && toolbarWanted() && anchor() !== null && (Boolean(msg().body.trim()) || editable())}>
       <MessagePill anchor={anchor()!} hover={hover}>
         <View class="flex-row items-center gap-[1px] p-[2px] bg-pane border border-line rounded-(--radius-md)" style={{ boxShadow: shadow("md") }}>
-          <View
-            role="button"
-            testID="act-copy"
-            accessibilityLabel={t().chat.copyMessage}
-            tooltip={tip(t().chat.copyMessage)}
-            onPress={() => props.onCopy?.(msg())}
-            class={`cursor-pointer select-none group ${PILL_BUTTON}`}
-          >
-            <If when={copied()} else={<Icon name="copy" size={12} class="tint-ink-muted group-hover:tint-ink" />}>
-              <Text class="text-[11px] font-semibold text-ok">{`✓ ${t().chat.copied}`}</Text>
-            </If>
-          </View>
+          <If when={editable()}>
+            <View
+              role="button"
+              testID="act-edit"
+              accessibilityLabel={t().chat.editThisLine}
+              tooltip={tip(t().chat.editMessage)}
+              onPress={() => s().startEdit(msg())}
+              class={`cursor-pointer select-none group ${PILL_BUTTON}`}
+            >
+              <Icon name="edit" size={12} class="tint-ink-muted group-hover:tint-ink" />
+            </View>
+          </If>
+          <If when={Boolean(msg().body.trim())}>
+            <View
+              role="button"
+              testID="act-copy"
+              accessibilityLabel={t().chat.copyMessage}
+              tooltip={tip(t().chat.copyMessage)}
+              onPress={() => props.onCopy?.(msg())}
+              class={`cursor-pointer select-none group ${PILL_BUTTON}`}
+            >
+              <If when={copied()} else={<Icon name="copy" size={12} class="tint-ink-muted group-hover:tint-ink" />}>
+                <Text class="text-[11px] font-semibold text-ok">{`✓ ${t().chat.copied}`}</Text>
+              </If>
+            </View>
+          </If>
           <If when={props.onContextMenu}>
             <View
               role="button"
@@ -197,14 +220,32 @@ export function ProjectLine(props: {
             onLayout={() => {
               if (flies && bubble) flight?.placed(msg().id, bubble, ghost);
             }}
-            class="max-w-[88%] px-[14px] py-[10px] rounded-(--radius-bubble) bg-you gap-2"
+            class={`px-[14px] py-[10px] rounded-(--radius-bubble) gap-2 ${editing() ? "w-full border bg-pane border-accent-border" : "max-w-[88%] bg-you"}`}
           >
             {pill()}
-            <If when={msg().body}>
-              {/* In the transcript's selection, as no area of its own: an area here would take the right click (`pane-menu.ts`). */}
-              <View>
-                <Text testID="project-words" class="text-[14px] text-you-foreground">{msg().body}</Text>
-              </View>
+            <If
+              when={editing()}
+              else={
+                <If when={msg().body}>
+                  {/* In the transcript's selection, as no area of its own: an area here would take the right click (`pane-menu.ts`). */}
+                  <View>
+                    <Text testID="project-words" class="text-[14px] text-you-foreground">{msg().body}</Text>
+                  </View>
+                </If>
+              }
+            >
+              <MessageEditor
+                value={s().view().editDraft}
+                saving={s().view().editSaving}
+                error={s().editErrorText()}
+                onInput={(value) => {
+                  const v = s().view();
+                  v.editDraft = value;
+                  v.editError = null;
+                }}
+                onSave={() => void runtime.saveEdit(s().sessionId())}
+                onCancel={() => runtime.cancelEdit(s().sessionId())}
+              />
             </If>
             <If when={msg().attachments.length > 0}>
               <MessageAttachments
@@ -227,7 +268,20 @@ export function ProjectLine(props: {
               )}
             </If>
           </View>
-          <View class="mt-[3px]">{time()}</View>
+          <View class="flex-row justify-end items-baseline gap-[6px] mt-[3px]">
+            {time()}
+            <If when={edited()}>
+              <Text class="text-[11px] text-ink-muted" style={{ opacity: 0.6 }} accessible={false}>
+                ·
+              </Text>
+              <EditedButton
+                editedAt={msg().edited_at ?? msg().created_at}
+                open={versionsRow() !== null}
+                onPress={() => void s().toggleVersions(msg())}
+              />
+            </If>
+          </View>
+          <MessageVersionsCard shown={versionsRow()} />
         </View>
       </If>
       <If when={who() === "agent"}>

@@ -195,7 +195,11 @@ export function messageRoutes(ctx: RouteCtx): Response | Promise<Response> | nul
     options.admission?.assertNew();
     const result = store.editMessage(params.id!, { body: (body as { body?: unknown }).body, userActionId: scope?.requestId ?? ulid() });
     if (result.edit) {
-      store.afterCommit(() => engine.noteEdited(result));
+      if (store.projectOf(result.message.session_id) !== null) {
+        store.afterCommit(() => projects.noteEdited(result));
+      } else {
+        store.afterCommit(() => engine.noteEdited(result));
+      }
       publish({ event: "message.upsert", occurred_at: occurred(), ...result.message });
     }
     return jsonResponse(result.message, 200, null);

@@ -77,6 +77,8 @@ export function ProjectComposer(props: {
   state: ProjectState;
   /** The line went out: the stage goes to the newest one. */
   onSent: () => void;
+  /** ↑ in an empty box: open your newest line for changing; true when one opened. */
+  onEditLast?: () => boolean;
   /** The stage owns stick-to-bottom; this draws the jump control on the card. */
   showScrollBottom?: boolean;
   onScrollToBottom?: () => void;
@@ -381,6 +383,7 @@ export function ProjectComposer(props: {
             editable
             commands={s().caps().commands ? { agentName: s().agentName(), sessionId: props.selected.id } : null}
             onSend={() => void send()}
+            onEditLast={props.onEditLast}
             onPaste={onPaste}
             onHandle={(handle) => {
               if (handle) editor = mine = handle;

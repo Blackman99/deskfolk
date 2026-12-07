@@ -32,7 +32,7 @@ import { absoluteFrom, decideAction, type AppAction, type AppActionName } from "
 import { RESUME_MARGIN_MS } from "./engine/agent/account-switch";
 import { agentTrace } from "./engine/agent/trace";
 import { HttpError } from "./errors";
-import { acpCommandsOf, createCommandMemory, frameOf, lineBlocks, spawnRecorded, takeNext, type Block, type CommandMemory, type Queued } from "./project-acp";
+import { acpCommandsOf, createCommandMemory, frameOf, lineBlocks, spawnRecorded, takeNext, updateQueuedAcpEdit, type Block, type CommandMemory, type Queued } from "./project-acp";
 import { nodePathHost } from "./workspace-paths";
 import { questionDesk, type AgentAnswer, type AgentQuestion, type QuestionDesk } from "./project-asks";
 import { continueNote, outOfUsageLine } from "./project-limits";
@@ -41,6 +41,7 @@ import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
 import { SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
+import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 
 export type AgyProjectDeps = {
   store: Store;
@@ -310,6 +311,23 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     if (!command && live && !live.stopped && live.questions.takeLine(message)) return;
     if (!command) store.nameProjectSessionIfUnnamed(sessionId, message.body);
     startRun(sessionId, () => ({ blocks: lineBlocks(store, message, locale() === "en"), command, messageId: message.id }));
+  }
+
+  function noteEdited(result: EditMessageResult): void {
+    const edit = result.edit;
+    if (!edit) return;
+    const message = result.message;
+    const sessionId = message.session_id;
+    if (!store.projectOf(sessionId)) return;
+    const live = lives.get(sessionId);
+    if (live && !live.stopped && !live.closing && updateQueuedAcpEdit(live.queue, store, result, locale(), slashCommandOf)) return;
+    startRun(sessionId, () => ({
+      blocks: [{ type: "text", text: projectCorrectionBody(locale(), edit.body_after, edit.body_before) }],
+      command: null,
+      messageId: null,
+      editOf: message.id,
+      editBefore: edit.body_before,
+    }));
   }
 
   /** Into the session's live run, or the start of a new one. */
@@ -908,6 +926,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
 
   return {
     heard,
+    noteEdited,
     resumeAfterLimits(now = new Date()) {
       for (const due of store.projectResumes()) {
         if (due.at > now.getTime()) break;

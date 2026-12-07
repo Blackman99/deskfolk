@@ -22,7 +22,9 @@ import {
   type SessionSummary,
 } from "@real-bot/protocol";
 import { annotationsByMessage } from "../../m/annotations/model.ts";
+import { canEditMessage, lastEditableLine } from "../../m/chat/message-edit.ts";
 import { ProjectCitedPaths } from "../../m/chat/project-cited-path.ts";
+import type { VersionsShown } from "../../m/chat/transcript-stage.ts";
 import { accountChoices, agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus } from "../../m/chat/project-agent-options.svelte.ts";
 import { agentAccountOptions, agentStatusOf } from "../../m/runner-choice";
 import { isCommandTask, placeTasks, sessionTasks, taskCommandRow, taskStepRow, type TaskStopItem } from "../../m/chat/project-tasks.ts";
@@ -331,6 +333,51 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
     onOpenArtifact(row.relpath, undefined, row.target_message_id);
   }
 
+  // --- changing a line of yours (ADR 0063), as in a Bot's conversation ---
+  const lockedComposer = () => Boolean(selected().archived_at);
+  const editable = (message: Message): boolean =>
+    canEditMessage(message, {
+      messageEdits: snapshot().messageEdits,
+      connected: connected(),
+      lockedComposer: lockedComposer(),
+      annotated: (annotationsOf(message.id)?.length ?? 0) > 0,
+    });
+  const editingHere = (message: Message): boolean => view().editingMessageId === message.id;
+
+  function startEdit(message: Message): void {
+    if (!editable(message)) return;
+    runtime.startEdit(selected().id, message);
+  }
+
+  /** ↑ in an empty composer: your newest line here that can be changed. True when one opened. */
+  function editLastLine(): boolean {
+    const line = lastEditableLine(lines(), editable);
+    if (!line) return false;
+    startEdit(line);
+    return true;
+  }
+
+  const editErrorText = (): string | null => {
+    const error = view().editError;
+    return error === "not_editable" ? t().chat.editNotEditable : error === "empty" ? t().chat.editEmpty : error === "failed" ? t().chat.editFailed : null;
+  };
+
+  const versionsShown = signal<Record<string, VersionsShown>>({});
+  async function toggleVersions(message: Message): Promise<void> {
+    const at = message.edited_at ?? "";
+    const open = versionsShown()[message.id];
+    if (open && open.at === at) {
+      const { [message.id]: _closed, ...rest } = versionsShown();
+      versionsShown.set(rest);
+      return;
+    }
+    versionsShown.set({ ...versionsShown(), [message.id]: { at, loading: true, failed: false, versions: [] } });
+    const versions = await runtime.messageVersions(message.id, at);
+    // Closed, or changed again, while it loaded.
+    if (versionsShown()[message.id]?.at !== at) return;
+    versionsShown.set({ ...versionsShown(), [message.id]: { at, loading: false, failed: versions === null, versions: versions ?? [] } });
+  }
+
   return {
     snapshot,
     sessionId,
@@ -388,6 +435,13 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
     cardErrors,
     toggleAnnotation,
     openAnnotation,
+    editable,
+    editingHere,
+    startEdit,
+    editLastLine,
+    editErrorText,
+    versionsShown,
+    toggleVersions,
   };
 }
 

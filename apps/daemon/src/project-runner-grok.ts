@@ -38,7 +38,7 @@ import { agyContentOf, agyQuestionsOf } from "./project-runner-agy";
 import { LIMIT_GUESS_MS, RESUME_MARGIN_MS } from "./engine/agent/account-switch";
 import { agentTrace } from "./engine/agent/trace";
 import { HttpError } from "./errors";
-import { createCommandMemory, frameOf, lineBlocks, spawnRecorded, takeNext, type CommandMemory, type Queued } from "./project-acp";
+import { createCommandMemory, frameOf, lineBlocks, spawnRecorded, takeNext, updateQueuedAcpEdit, type CommandMemory, type Queued } from "./project-acp";
 import { questionDesk, type QuestionDesk } from "./project-asks";
 import { continueNote, outOfUsageLine, switchedLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
@@ -46,6 +46,7 @@ import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
 import { SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
+import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 import { nodePathHost } from "./workspace-paths";
 
 export type GrokProjectDeps = {
@@ -202,6 +203,39 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
     }
     if (!command) store.nameProjectSessionIfUnnamed(sessionId, message.body);
     startRun(sessionId, () => ({ blocks: lineBlocks(store, message, locale() === "en"), command, messageId: message.id }));
+  }
+
+  function noteEdited(result: EditMessageResult): void {
+    const edit = result.edit;
+    if (!edit) return;
+    const message = result.message;
+    const sessionId = message.session_id;
+    if (!store.projectOf(sessionId)) return;
+    const live = lives.get(sessionId);
+    if (live && !live.stopped && !live.closing) {
+      const directAt = live.queue.findIndex((entry) => entry.messageId === message.id && !entry.editOf);
+      if (directAt >= 0) {
+        const command = slashCommandOf(message.body);
+        if (command && GROK_HIDDEN_COMMANDS.has(command)) {
+          live.queue.splice(directAt, 1);
+          postLine(sessionId, "system", hiddenCommandLine(command, locale() === "en"));
+          return;
+        }
+      }
+      if (updateQueuedAcpEdit(live.queue, store, result, locale(), slashCommandOf)) return;
+    }
+    const note = projectCorrectionBody(locale(), edit.body_after, edit.body_before);
+    if (live && !live.stopped && live.waiting[0]?.approval.kind_key === PLAN_APPROVAL_KIND) {
+      live.waiting.shift()!.resolve("revise", note);
+      return;
+    }
+    startRun(sessionId, () => ({
+      blocks: [{ type: "text", text: note }],
+      command: null,
+      messageId: null,
+      editOf: message.id,
+      editBefore: edit.body_before,
+    }));
   }
 
   /** Into the session's live run, or the start of a new one. */
@@ -1052,6 +1086,7 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
 
   return {
     heard,
+    noteEdited,
     resumeAfterLimits(now = new Date()) {
       for (const due of store.projectResumes()) {
         if (due.at > now.getTime()) break;

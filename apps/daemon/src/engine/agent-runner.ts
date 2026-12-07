@@ -163,6 +163,13 @@ export function inputQueue<T>() {
         resolve({ value: item, done: false });
       } else items.push(item);
     },
+    /** Replaces an item still buffered (not yet yielded to the consumer). Returns true when replaced. */
+    replace(match: (item: T) => boolean, next: T): boolean {
+      const at = items.findIndex(match);
+      if (at < 0) return false;
+      items[at] = next;
+      return true;
+    },
     close() {
       closed = true;
       if (wake) {

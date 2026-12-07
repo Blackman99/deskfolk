@@ -7,19 +7,20 @@
 import { consultBrief } from "./project-consult-brief";
 import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
-import type { ClaudeCodeCommand, Message } from "@real-bot/protocol";
+import type { ClaudeCodeCommand, Locale, Message } from "@real-bot/protocol";
 import { agentAnnotations } from "./annotation-context";
 import { claudeLaunch, killsTree } from "./claude-code/spawn";
 import type { AppAction } from "./engine/agent/policy";
 import { recordLiveProc } from "./live-procs";
 import { pictureMime } from "./loop-pictures";
 import type { Store } from "./store";
+import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
 import { visionImage } from "./vision-image";
 
 /** One prompt block, as ACP takes it. */
 export type Block = { type: "text"; text: string } | { type: "image"; mimeType: string; data: string };
 /** A line the agent has not been sent yet: its blocks, the command it starts with, and your message. */
-export type Queued = { blocks: Block[]; command: string | null; messageId: string | null };
+export type Queued = { blocks: Block[]; command: string | null; messageId: string | null; editOf?: string; editBefore?: string };
 
 const PICTURE_BYTES_MAX = 5_000_000;
 
@@ -104,6 +105,40 @@ export function takeNext(queue: Queued[]): Queued | null {
   const at = queue.findIndex((line) => line.command);
   const words = queue.splice(0, at === -1 ? queue.length : at);
   return { blocks: words.flatMap((line) => line.blocks), command: null, messageId: words.at(-1)?.messageId ?? null };
+}
+
+/**
+ * If an edited message (or an unsent correction for it) is still waiting in `queue`, updates it in
+ * place so the agent only sees the latest wording. Returns true when handled in place.
+ */
+export function updateQueuedAcpEdit(
+  queue: Queued[],
+  store: Store,
+  result: EditMessageResult,
+  locale: Locale,
+  slashOf: (text: string) => string | null,
+): boolean {
+  const edit = result.edit;
+  if (!edit) return true;
+  const message = result.message;
+  const directAt = queue.findIndex((entry) => entry.messageId === message.id && !entry.editOf);
+  if (directAt >= 0) {
+    queue[directAt] = { blocks: lineBlocks(store, message, locale === "en"), command: slashOf(message.body), messageId: message.id };
+    return true;
+  }
+  const corrAt = queue.findIndex((entry) => entry.editOf === message.id);
+  if (corrAt >= 0) {
+    const before = queue[corrAt]!.editBefore ?? edit.body_before;
+    queue[corrAt] = {
+      blocks: [{ type: "text", text: projectCorrectionBody(locale, edit.body_after, before) }],
+      command: null,
+      messageId: null,
+      editOf: message.id,
+      editBefore: before,
+    };
+    return true;
+  }
+  return false;
 }
 
 /** The agent's process for a run: its own process group, on record for cleanup, ended with the run. */

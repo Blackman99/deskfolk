@@ -14,6 +14,7 @@ import { isoNow, ulid } from "../ids";
 import { takeCodePoints } from "../text";
 import { heldSql } from "./holds";
 import { assertUserMayPost, getMessage, withReplyMention } from "./messages";
+import { projectOf } from "./project-sessions";
 import { changedWords, recordQuote, type UserQuote } from "./quotes";
 import { settingsCached } from "./settings";
 import { messageRow, sessionRow, LIVE_TURN_STATUSES, type MessageRow, type StoreContext } from "./shared";
@@ -75,6 +76,9 @@ export function editRefusal(ctx: StoreContext, row: MessageRow): string | null {
   }
   const session = sessionRow(ctx, row.session_id);
   if (session.archived_at) return "the conversation is archived";
+  if (session.kind === "project" && projectOf(ctx, row.session_id)?.parentId) {
+    return "a consultant session cannot be edited";
+  }
   if (session.kind === "direct" && session.id !== FILE_DROP_SESSION_ID && !ctx.db.query(
     `SELECT 1 FROM session_participants p JOIN bots b ON b.id = p.member
      WHERE p.session_id = ? AND p.left_at IS NULL AND b.deleted_at IS NULL LIMIT 1`,
@@ -118,9 +122,10 @@ export function editMessage(ctx: StoreContext, id: string, input: { body: unknow
         `INSERT INTO message_edits (id, message_id, body_before, body_after, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *`,
       )
       .get(ulid(Date.parse(now)), id, row.body, body, now)!;
-    // The file drop has no Bot: nothing said there is asked of anyone, so nothing is kept of it.
-    const quote = row.session_id === FILE_DROP_SESSION_ID ? null : quoteChange(ctx, row, body, now);
-    const told = tellReaders(ctx, row, edit);
+    // The file drop and project sessions have no Bot or plan ledger: nothing is kept in user_quotes or Bot inboxes.
+    const isProject = projectOf(ctx, row.session_id) !== null;
+    const quote = row.session_id === FILE_DROP_SESSION_ID || isProject ? null : quoteChange(ctx, row, body, now);
+    const told = isProject ? 0 : tellReaders(ctx, row, edit);
     recordWorkEvent(ctx, {
       kind: "message.edited",
       actor: "user",
@@ -297,6 +302,26 @@ export function correctionBody(locale: Locale, after: string, before: string): s
   return locale === "en"
     ? `You changed this line. It now reads: “${after.trim()}” (it was: “${was}”)`
     : `你改了这句。现在是：「${after.trim()}」（原来是：「${was}」）`;
+}
+
+/** What a project session's agent is told when you edit a line it already received. */
+export function projectCorrectionBody(locale: Locale, after: string, before: string): string {
+  const next = after.trim();
+  const cut = takeCodePoints(before.trim(), BEFORE_MAX);
+  const was = cut.truncated ? `${cut.text}…` : cut.text;
+  if (!next) {
+    return locale === "en"
+      ? `(Deskfolk) The user cleared the text of an earlier message (it was: “${was}”)`
+      : `（Deskfolk）用户清空了之前一条消息的文字（原来是：「${was}」）`;
+  }
+  if (!was) {
+    return locale === "en"
+      ? `(Deskfolk) The user edited an earlier message. It now reads: “${next}” (previously had no text)`
+      : `（Deskfolk）用户编辑了之前发的一条消息。现在是：「${next}」（原来没有文字）`;
+  }
+  return locale === "en"
+    ? `(Deskfolk) The user edited an earlier message. It now reads: “${next}” (it was: “${was}”)`
+    : `（Deskfolk）用户编辑了之前发的一条消息。现在是：「${next}」（原来是：「${was}」）`;
 }
 
 /**

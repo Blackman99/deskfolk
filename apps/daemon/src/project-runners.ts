@@ -64,6 +64,7 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
   const ofRun = (runId: string): ProjectRunner => of(store.getAgentRun(runId).session_id);
   whole = {
     heard: (message) => of(message.session_id).heard(message),
+    noteEdited: (result) => of(result.message.session_id).noteEdited(result),
     answer: (runId, allow) => ofRun(runId).answer(runId, allow),
     answerAsk: (sessionId, askId, input) => of(sessionId).answerAsk(sessionId, askId, input),
     // A session's consultants stop with it (ADR 0116): its Stop, its history cleared, it deleted.

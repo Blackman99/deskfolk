@@ -847,3 +847,27 @@ test("deleting a session that carried on your terminal's agy session leaves that
   await h.api.projects.idle();
   expect(h.discarded).toEqual([]);
 });
+
+test("editing a sent message in an Antigravity project session replaces queued lines in place and sends a correction for already-read lines", async () => {
+  const h = start([
+    { prompts: [[{ sleep: 200 }, { say: "一" }], [{ say: "二" }]] },
+    { prompts: [[{ say: "已按新要求处理" }]] },
+  ]);
+  const id = await h.open();
+  const first = await h.say(id, "第一句");
+  await h.until(() => h.sent(0, "session/prompt").length === 1);
+  // While the first prompt runs, a second line waits in live.queue; editing it replaces it in place.
+  const second = await h.say(id, "第二句初稿");
+  expect((await h.call("PATCH", `/v1/messages/${second.body.id}`, { body: "第二句定稿" })).status).toBe(200);
+  await h.settled(id);
+
+  const prompts0 = h.sent(0, "session/prompt").map((params) => (params.prompt as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join(""));
+  expect(prompts0).toEqual(["第一句", "第二句定稿"]);
+
+  // Editing an already-read line starts a new run resuming the session with a correction note.
+  expect((await h.call("PATCH", `/v1/messages/${first.body.id}`, { body: "第一句改后" })).status).toBe(200);
+  await h.until(async () => h.sent(1, "session/prompt").length === 1 && (await h.run(id))?.status === "completed");
+  const corr = ((h.sent(1, "session/prompt")[0]!.prompt as Array<{ type: string; text?: string }>).find((b) => b.type === "text")?.text) ?? "";
+  expect(corr).toContain("第一句改后");
+  expect(corr).toContain("第一句");
+});

@@ -4,7 +4,7 @@ import { copyFor } from "../src/m/copy.ts";
 import { openStory } from "./fixture";
 
 const t = copyFor("zh");
-const said = (app: any): string => app.texts().find((x: string) => /^(sent:|tune:|answer:|ask:|stop|profile:|artifact:|annotation:|create-bot|cleaned|—)/.test(x)) ?? "";
+const said = (app: any): string => app.texts().find((x: string) => /^(sent:|edited:|tune:|answer:|ask:|stop|profile:|artifact:|annotation:|create-bot|cleaned|—)/.test(x)) ?? "";
 
 async function project() {
   const app = await openStory("chat-stage");
@@ -572,4 +572,76 @@ test("on a phone width a project line's menu offers Select text and opens Messag
   expect(app.texts().some((line) => line.includes(t.common.you))).toBe(true);
   await app.keyboard.press("escape");
   await app.waitFor("id:message-text-sheet", { state: "gone", timeout: 5_000 });
+});
+
+test("a sent user message in a project session can be edited via menu, hover pill, or ↑, and shows Edited with earlier versions", async () => {
+  const app = await project();
+  await app.waitFor("text:再看一下测试", { timeout: 10_000 });
+
+  // Agent lines and annotated batches are not editable.
+  await app.rightClick("id:project-line-agent");
+  await app.waitFor("id:project-line-menu", { timeout: 5_000 });
+  expect(app.shows("id:project-menu-edit")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:project-line-menu", { state: "gone", timeout: 5_000 });
+
+  // Right-click a user bubble -> Edit -> inline editor opens -> save -> updates text, shows Edited and earlier version.
+  await app.rightClick("id:project-line-pj-4 >> id:project-line-you");
+  await app.waitFor("id:project-menu-edit", { timeout: 5_000 });
+  await app.press("id:project-menu-edit");
+  await app.waitFor("id:msg-editor", { timeout: 5_000 });
+  expect(app.value("id:msg-editor-field")).toBe("再看一下测试");
+  await app.type("id:msg-editor-field", "，加上边界用例");
+  await app.press("id:msg-editor-save");
+  await app.waitFor("id:msg-editor", { state: "gone", timeout: 5_000 });
+  await app.waitUntil(() => app.texts().includes("再看一下测试，加上边界用例"), { timeout: 5_000 });
+  await app.waitFor("id:project-line-pj-4 >> id:msg-edited", { timeout: 5_000 });
+  await app.press("id:project-line-pj-4 >> id:msg-edited");
+  await app.waitFor("id:project-line-pj-4 >> id:msg-versions", { timeout: 5_000 });
+  expect(app.shows("id:project-line-pj-4 >> id:msg-version")).toBe(true);
+  expect(app.texts()).toContain("再看一下测试");
+
+  // Hovering a user bubble reveals Edit in the hover pill; Escape cancels without changing.
+  await app.hover("id:project-line-pj-1 >> id:project-line-you");
+  await app.waitFor("id:act-edit", { timeout: 5_000 });
+  await app.press("id:act-edit");
+  await app.waitFor("id:msg-editor", { timeout: 5_000 });
+  expect(app.value("id:msg-editor-field")).toBe("把 README 的安装一节改短");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:msg-editor", { state: "gone", timeout: 5_000 });
+
+  // ↑ in an empty composer opens the latest editable user line (pj-4).
+  await app.type("id:project-input", "x");
+  await app.keyboard.press("backspace");
+  await app.waitUntil(() => app.value("id:project-input") === "", { timeout: 5_000 });
+  await app.keyboard.press("up");
+  await app.waitFor("id:msg-editor", { timeout: 5_000 });
+  expect(app.value("id:msg-editor-field")).toBe("再看一下测试，加上边界用例");
+  await app.press("id:msg-editor-cancel");
+  await app.waitFor("id:msg-editor", { state: "gone", timeout: 5_000 });
+
+  // A batch of annotations is not editable.
+  await app.press("id:story-annotated");
+  await app.waitFor("id:project-line-pj-5", { timeout: 5_000 });
+  await app.rightClick("id:project-line-pj-5 >> id:project-line-you");
+  await app.waitFor("id:project-line-menu", { timeout: 5_000 });
+  expect(app.shows("id:project-menu-edit")).toBe(false);
+  await app.keyboard.press("escape");
+});
+
+test("on a phone width a project user line's BottomSheet menu offers Edit and saves inline", async () => {
+  const app = await openStory("chat-stage", { width: 390, height: 844 });
+  await app.waitFor("id:show-project", { timeout: 15_000 });
+  await app.press("id:show-project");
+  await app.waitFor("id:project-line-pj-4", { timeout: 15_000 });
+
+  await app.rightClick("id:project-line-pj-4 >> id:project-line-you");
+  await app.waitFor("id:bottom-sheet-panel >> id:project-menu-edit", { timeout: 5_000 });
+  await app.press("id:project-menu-edit");
+  await app.waitFor("id:msg-editor", { timeout: 5_000 });
+  await app.type("id:msg-editor-field", "（手机改）");
+  await app.press("id:msg-editor-save");
+  await app.waitFor("id:msg-editor", { state: "gone", timeout: 5_000 });
+  await app.waitFor("id:project-line-pj-4 >> id:msg-edited", { timeout: 5_000 });
+  expect(app.texts()).toContain("再看一下测试（手机改）");
 });

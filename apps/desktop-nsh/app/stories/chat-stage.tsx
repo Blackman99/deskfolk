@@ -58,6 +58,8 @@ const projectContext = signal<ProjectContextUsage | null>(null);
 const projectAgent = signal<"claude_code" | "codex" | "grok">("claude_code");
 const projectLines = signal<Message[]>([]);
 const projectEmpty = signal(false);
+/** Edits made to synthetic project lines in this story: new body, edited_at, and previous versions oldest first. */
+const projectEdits = signal<Record<string, { body: string; edited_at: string; versions: Array<{ body: string; created_at: string }> }>>({});
 /** The batch of annotations in the project session (ADR 0095 decision 28), and each card's status. */
 const annotated = signal(false);
 const annotationStatus = signal<Record<string, "open" | "resolved">>({ "pa-1": "open", "pa-2": "open" });
@@ -204,7 +206,10 @@ function projectBase(): Message[] {
         ]
       : []),
     ...projectLines(),
-  ];
+  ].map((row) => {
+    const edited = projectEdits()[row.id];
+    return edited ? { ...row, body: edited.body, edited_at: edited.edited_at } : row;
+  });
 }
 
 const PROJECT_FILE = "/Users/dev/my-projects/real-bot/src/a.ts";
@@ -373,6 +378,25 @@ api.answerAsk = function (this: unknown, ...args: unknown[]) {
   // The run goes on once every question it waits on has its answer.
   if (runAsks().every((ask) => askAnswers()[ask])) runOn.set("running");
   return Promise.resolve(askLine(id, "", D2));
+};
+const realEditMessage = api.editMessage!;
+api.editMessage = function (this: unknown, ...args: unknown[]) {
+  const [id, body] = args as [string, string];
+  if (!id.startsWith("pj-")) return realEditMessage.apply(this, args);
+  const current = projectBase().find((row) => row.id === id);
+  if (!current) return realEditMessage.apply(this, args);
+  const editedAt = new Date().toISOString();
+  const prev = projectEdits()[id];
+  const versions = [...(prev?.versions ?? []), { body: current.body, created_at: current.edited_at ?? current.created_at }];
+  projectEdits.set({ ...projectEdits(), [id]: { body, edited_at: editedAt, versions } });
+  said.set(`edited:${id}:${body}`);
+  return Promise.resolve({ ...current, body, edited_at: editedAt });
+};
+const realMessageVersions = api.messageVersions!;
+api.messageVersions = function (this: unknown, ...args: unknown[]) {
+  const [id] = args as [string];
+  if (!id.startsWith("pj-")) return realMessageVersions.apply(this, args);
+  return Promise.resolve({ versions: projectEdits()[id]?.versions ?? [] });
 };
 // Your local agents as a fixed list (`story-agents`), so the consultant menu's models do not hang on
 // what this computer has installed; what was asked before (the Bot's picker asks as the story opens)

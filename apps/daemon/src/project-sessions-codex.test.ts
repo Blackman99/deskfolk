@@ -878,3 +878,28 @@ test("with the consultant switch on, Codex reads whom to ask after your line, an
   expect(text).toContain("1. Grok —— 新请： agent=grok");
   expect(h.lines(id)[0]!.body).toBe("看看方案");
 });
+
+test("editing a sent message in a Codex project session updates queued lines in place and notifies Codex for already-read lines", async () => {
+  const h = start([
+    { turns: [[{ sleep: 250 }, { say: "第一句完成" }], [{ say: "第二句完成" }]] },
+    { turns: [[{ say: "收到修改" }]] },
+  ]);
+  const id = await h.open();
+  const first = await h.say(id, "先做第一件事");
+  await h.until(() => h.sent(0, "turn/start").length === 1);
+  // Queue a command and a follow-up line behind it so the follow-up waits in live.queue.
+  await h.say(id, "/compact");
+  const queued = await h.say(id, "第二件事初版");
+  expect((await h.call("PATCH", `/v1/messages/${queued.body.id}`, { body: "第二件事改版" })).status).toBe(200);
+  await h.settled(id);
+
+  const turns0 = h.sent(0, "turn/start").map((params) => (params.input as Array<{ type: string; text?: string }>).map((part) => part.text ?? "").join(""));
+  expect(turns0).toEqual(["先做第一件事", "第二件事改版"]);
+
+  // Editing an already-read line starts a new run resuming the thread with a correction note.
+  expect((await h.call("PATCH", `/v1/messages/${first.body.id}`, { body: "先做第一件事（补充）" })).status).toBe(200);
+  await h.until(async () => h.sent(1, "turn/start").length === 1 && (await h.run(id))?.status === "completed");
+  const corr = ((h.sent(1, "turn/start")[0]!.input as Array<{ type: string; text?: string }>).find((part) => part.type === "text")?.text) ?? "";
+  expect(corr).toContain("先做第一件事（补充）");
+  expect(corr).toContain("先做第一件事");
+});

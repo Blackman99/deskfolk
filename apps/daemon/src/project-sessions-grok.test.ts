@@ -549,3 +549,25 @@ test("with the consultant switch on, the agent reads whom to ask after your line
   expect(text).toContain("1. Codex · gpt-5.6-terra —— 新请： agent=codex, model=gpt-5.6-terra");
   expect(h.lines(id)[0]!.body).toBe("看看方案");
 });
+
+test("editing a sent message in a Grok project session replaces queued lines in place and sends a correction for already-read lines", async () => {
+  const h = start([
+    { prompts: [[{ sleep: 200 }, { say: "一" }], [{ say: "二" }]] },
+    { prompts: [[{ say: "收到改动" }]] },
+  ]);
+  const id = await h.open();
+  const first = await h.say(id, "第一句");
+  await h.until(() => h.sent(0, "session/prompt").length === 1);
+  const second = await h.say(id, "第二句旧版");
+  expect((await h.call("PATCH", `/v1/messages/${second.body.id}`, { body: "第二句新版" })).status).toBe(200);
+  await h.settled(id);
+
+  const prompts0 = h.sent(0, "session/prompt").map((params) => (params.prompt as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join(""));
+  expect(prompts0).toEqual(["第一句", "第二句新版"]);
+
+  expect((await h.call("PATCH", `/v1/messages/${first.body.id}`, { body: "第一句新版" })).status).toBe(200);
+  await h.until(async () => h.sent(1, "session/prompt").length === 1 && (await h.run(id))?.status === "completed");
+  const corr = ((h.sent(1, "session/prompt")[0]!.prompt as Array<{ type: string; text?: string }>).find((b) => b.type === "text")?.text) ?? "";
+  expect(corr).toContain("第一句新版");
+  expect(corr).toContain("第一句");
+});
