@@ -36,6 +36,7 @@ test("ledger: searched down to a few rows they all show at full height; cleared,
   const app = await openPage("ledger", 1200, 820);
   await app.waitFor("id:livepage-list-ledger");
   const shownBefore = LEDGER_IDS.filter((id) => app.shows(`id:livepage-row-${id}`)).length;
+  expect(shownBefore).toBeGreaterThan(9);
   expect(shownBefore).toBeLessThan(200);
   // Asset names end in the row number: "-00" matches the first nine rows only.
   await app.type("id:livepage-search-ledger", "-00");
@@ -45,7 +46,7 @@ test("ledger: searched down to a few rows they all show at full height; cleared,
   await app.press("id:livepage-clear-filters-ledger");
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("共 200 条")));
   const shownAfter = LEDGER_IDS.filter((id) => app.shows(`id:livepage-row-${id}`)).length;
-  expect(shownAfter).toBeGreaterThanOrEqual(15);
+  expect(shownAfter).toBeGreaterThanOrEqual(shownBefore);
   expect(shownAfter).toBeLessThan(200);
 });
 
