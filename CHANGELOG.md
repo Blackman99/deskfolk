@@ -6,6 +6,14 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+### Live pages fit every window
+
+- Each block of a live page lays out from its own width: a table folds its less important columns into a line under each row before it turns into cards, only when fewer than three would be left; grids and rows of metrics wrap into even lines, so six metrics go 3 + 3, not 5 + 1.
+- On a page whose body is one big table, the table takes the window's remaining height: a dozen or more rows at 1440×900. Other pages scroll as a whole, and short tables show every row. Only table pages run the full width of a wide screen; the rest are capped and centred instead of spread thin.
+- Cards on a phone or a narrow pane get a Sort and filter sheet and finger-sized filter chips; after opening a row's detail on the phone, Back returns to the list first.
+- When an Agent rewrites a page and moves its sections or tabs around, the sections you opened and the tabs you picked stay with them. Switching a page's inner tab now switches what it shows. Times show in local time instead of raw ISO text.
+- A colour, cell kind, button or amount this build does not know is skipped at that one spot instead of the page failing to open, and templates written as `{{field}}` fill in correctly (ADR 0120, addendum 2).
+
 ### Live pages reattach, end and reopen like terminals
 
 - Closing a live page's tab only puts it away: Tools › Live pages and every pane's + list it under Reattach, one press away, beside the terminals. Pages an agent presented while their conversation wasn't open, or with auto-open off, are there too.

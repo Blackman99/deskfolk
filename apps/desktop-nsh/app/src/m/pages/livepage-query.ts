@@ -133,9 +133,37 @@ export function buildVirtualListItems(opts: {
   return out;
 }
 
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * A date or time cell's moment: an ISO string, or a number of seconds (or, past 1e11, milliseconds)
+ * since 1970. Null when it is not one — the cell then shows the value as written.
+ */
+function momentOf(value: string | number): Date | null {
+  if (typeof value === "number") {
+    const ms = Math.abs(value) > 1e11 ? value : value * 1000;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const text = value.trim();
+  // Only ISO-like text: Date's own parser takes looser forms differently per engine.
+  if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(text)) return null;
+  const d = new Date(text.includes("T") || text.length === 10 ? text : text.replace(" ", "T"));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function formatLivePageCell(value: LivePageScalar | undefined, kind: LivePageCellKind = "text"): string {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "✓" : "—";
+  if ((kind === "date" || kind === "datetime") && value !== "") {
+    // A bare date stays as written (no time zone to shift it); anything with a time reads in local time.
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+    const d = momentOf(value);
+    if (d) {
+      const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+      return kind === "date" ? day : `${day} ${two(d.getHours())}:${two(d.getMinutes())}`;
+    }
+  }
   if (kind === "number" && typeof value === "number") {
     return value.toLocaleString();
   }

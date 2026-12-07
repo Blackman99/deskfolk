@@ -1,7 +1,9 @@
 /**
  * Phone web E2E steps for Live pages (ADR 0120):
- * 1. Tapping a native `*.page.json` chip under a reply opens a full-screen NSH native live page
- *    and Back returns cleanly to the conversation (and next Back to the roster in Chromium).
+ * 1. Tapping a native `*.page.json` chip under a reply opens a full-screen NSH native live page;
+ *    its table is cards that sort from a sheet Back puts away first, a row's detail opens over the
+ *    list and Back returns to the list (ADR 0120, addendum 2); then Back returns cleanly to the
+ *    conversation (and next Back to the roster in Chromium).
  * 2. Tapping an `.html` live page chip opens the app-owned header + degradation notice without
  *    mounting a `<WebView>`, and Back returns cleanly.
  */
@@ -37,6 +39,32 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
   await testid(page, "livepage-view").waitFor({ timeout: 15_000 });
   await until("native live page content", 15_000, () => shownIn(page, "livepage-view", "多币种结算"));
   await page.screenshot({ path: shot("3c-livepage-native") });
+
+  // The table is cards on a phone: sorting and filtering come from a sheet, which Back puts away
+  // before the page (ADR 0120, addendum 2).
+  await testid(page, "livepage-sheet-open-l1").tap();
+  await until("sort and filter sheet over the live page", 10_000, () => onTop(page, "livepage-sheet-l1"));
+  await testid(page, "livepage-sort-l1-age").tap();
+  await until("sorted by days waiting", 10_000, () => shownIn(page, "livepage-sheet-l1", "滞留天数：从小到大"));
+  await page.screenshot({ path: shot("3c-livepage-sheet") });
+  await back();
+  await until("Back puts the sheet away and keeps the page", 10_000, async () =>
+    (await testid(page, "livepage-sheet-l1").count()) === 0 && (await testid(page, "livepage-view").count()) > 0,
+  );
+  step("a live page's table on the phone sorts from its sheet, and Back puts the sheet away first");
+
+  // A row's detail is a page of its own over the list: Back returns to the list, not the conversation.
+  await testid(page, "livepage-row-f2").tap();
+  await testid(page, "livepage-detail-back-l1").waitFor({ timeout: 10_000 });
+  await until("the row's detail", 10_000, () => shownIn(page, "livepage-detail-l1", "周舟"));
+  await back();
+  await until("Back from a row's detail returns to the list", 10_000, async () =>
+    (await testid(page, "livepage-detail-back-l1").count()) === 0 &&
+    (await testid(page, "livepage-row-f2").count()) > 0 &&
+    (await testid(page, "preview-sheet").count()) > 0,
+  );
+  step("a live page row's detail opens over the list on the phone and Back returns to the list");
+
   const walkedNative = await backTwice(
     "native live page",
     `${absent("preview-sheet")} && ${present("conversation")}`,

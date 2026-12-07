@@ -1,20 +1,28 @@
 /**
  * Native NSH table and list renderer for live pages (`table` and `list` nodes).
  *
- * Uses virtualised `List` with row recycling — all interactive state (search query, facet filters,
- * sort spec, selection) lives outside the rows in `livepage-state.svelte.ts`. Wide panes render a
- * multi-column tabular layout with sortable headers; narrow panes and phones collapse cleanly into
- * structured cards.
+ * All interactive state (search query, facet filters, sort spec, selection) lives outside the rows
+ * in `livepage-state.svelte.ts`. How the block lays out follows its own width (ADR 0120, addendum 2,
+ * `livepage-layout.ts`):
+ * - a table shows the columns that fit and folds the rest under each row as `title: value`,
+ *   least important first; it turns into cards only when fewer than three columns would be left;
+ * - up to 20 items grow to their natural height inside the page; more scroll inside a virtual
+ *   list whose height is what a fill page's head leaves, or the window less a margin;
+ * - in cards (a phone, a narrow pane) sorting and filtering live in a bottom sheet, with touch-sized
+ *   filter chips in the toolbar.
  */
 import { computed, effect, List, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type {
   LivePageAction,
+  LivePageCellKind,
   LivePageListNode,
   LivePageRow,
   LivePageSortSpec,
+  LivePageTableColumn,
   LivePageTableNode,
 } from "@real-bot/protocol";
+import { columnMinWidth, linkedHeight, planTableColumns, type TablePlan } from "../../m/pages/livepage-layout.ts";
 import {
   buildVirtualListItems,
   distinctFilterOptions,
@@ -25,27 +33,45 @@ import {
 } from "../../m/pages/livepage-query.ts";
 import type { ResolvedDatasetState } from "../../m/pages/livepage-datasets.svelte.ts";
 import { linkedStateOf, patchLinkedState } from "../../m/pages/livepage-state.svelte.ts";
-import { copy } from "../../runtime";
+import { stepIn } from "../../platform/page-route";
+import { copy, runtime } from "../../runtime";
+import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
 import { Button } from "../Button";
 import { Checkbox } from "../Checkbox";
 import { Icon } from "../Icon";
 import { resolveCellTone, toneLook } from "./livepage-tones";
 
-const COMPACT_WIDTH = 560;
 const SEARCH_DEBOUNCE_MS = 120;
+
+/** Cell kinds read as figures: right-aligned, so their digits line up down the column. */
+const FIGURE_KINDS: ReadonlySet<LivePageCellKind> = new Set(["number", "duration"]);
+const MONO_KINDS: ReadonlySet<LivePageCellKind> = new Set(["code", "path", "number", "duration"]);
+
+/** A column's share of the row: in proportion to its narrowest width, never below it once the plan fits. */
+function cellStyle(col: LivePageTableColumn, index: number) {
+  return { flexGrow: columnMinWidth(col, index), flexShrink: 1, flexBasis: 0, minWidth: 0 };
+}
 
 export function LivePageLinked(props: {
   pageKey: string;
   node: LivePageTableNode | LivePageListNode;
   dataset: ResolvedDatasetState | undefined;
-  paneWidth: number;
+  /** This block's own width (ADR 0120, addendum 2). */
+  width: number;
+  /** The pane's height: a long list in a document page is about this tall. */
+  viewport: number;
+  /** On a fill page's body, the height its head leaves; null elsewhere. */
+  fillRoom: number | null;
   inSplit?: boolean;
+  /** A split too narrow for side by side: a row's detail is a page of its own over the list. */
+  detailIsPage?: boolean;
   onAction: (action: LivePageAction, rows: LivePageRow[]) => void;
   onOpenRowDetail?: () => void;
 }) {
   const lp = () => copy().livepage;
   const viewState = () => linkedStateOf(props.pageKey, props.node.id);
   const queryDraft = signal(viewState().query);
+  const sheetOpen = signal(false);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   effect(() => {
@@ -109,7 +135,26 @@ export function LivePageLinked(props: {
   });
 
   const selectMode = () => props.node.select ?? (props.inSplit ? "one" : "none");
-  const isCompact = () => props.node.type === "list" || props.paneWidth < COMPACT_WIDTH;
+
+  /** Which columns this table shows at its width, and which fold under each row. */
+  const plan = computed<TablePlan>(() =>
+    props.node.type === "table"
+      ? planTableColumns(props.width, props.node.columns, { selectMany: selectMode() === "many" })
+      : { mode: "cards", visible: [], folded: [] },
+  );
+  const isCompact = () => props.node.type === "list" || plan().mode === "cards";
+  const tableColumns = (): LivePageTableColumn[] => (props.node.type === "table" ? props.node.columns : []);
+  const visibleColumns = () => plan().visible.map((i) => ({ col: tableColumns()[i]!, index: i }));
+  /** Folded only as a table: cards show every field anyway. */
+  const foldedColumns = () => (isCompact() ? [] : plan().folded.map((i) => tableColumns()[i]!));
+
+  /** Null: natural height. A number: the block's height, its rows scrolling inside. */
+  const height = computed(() => linkedHeight({ items: items().length, viewport: props.viewport, fillRoom: props.fillRoom }));
+
+  const sortableColumns = () => tableColumns().filter((c) => c.sortable !== false);
+  /** Cards have no header to sort from: the sheet carries sorting (and the filters, roomier). */
+  const hasSheet = () =>
+    isCompact() && (sortableColumns().length > 0 || filterOptions().some((g) => g.options.length > 0));
 
   const toggleFilterValue = (field: string, value: string, multi: boolean) => {
     const prev = viewState().filters;
@@ -150,8 +195,14 @@ export function LivePageLinked(props: {
   };
 
   const selectSingleRow = (key: string) => {
-    patchLinkedState(props.pageKey, props.node.id, { selectedKey: key, detailOpen: true });
-    props.onOpenRowDetail?.();
+    const apply = () => {
+      patchLinkedState(props.pageKey, props.node.id, { selectedKey: key, detailOpen: true });
+      props.onOpenRowDetail?.();
+    };
+    // On the phone's page the detail's history entry is written first, then the detail drawn: a
+    // back swipe's picture of the list is taken while the list still shows.
+    if (runtime.hosted && props.detailIsPage) stepIn(apply);
+    else apply();
   };
 
   const actionLabel = (action: LivePageAction): string => {
@@ -276,45 +327,57 @@ export function LivePageLinked(props: {
     };
 
     const renderTableRow = () => {
-      const table = props.node as LivePageTableNode;
+      const folded = foldedColumns();
+      const foldedLine = folded
+        .map((col) => `${col.title}: ${formatLivePageCell(row[col.field], col.as)}`)
+        .join(" · ");
       return (
         <View
           testID={`livepage-row-${key}`}
           role={interactive() ? "button" : undefined}
           onPress={interactive() ? onPressRow : undefined}
-          class={`flex-row items-center gap-2 px-3 py-[8px] border-b border-line-subtle ${
+          class={`gap-[2px] px-3 py-[8px] border-b border-line-subtle ${
             interactive() ? "cursor-pointer select-none hover:bg-row-hover" : ""
           } ${active() ? "bg-accent-tint/60" : "bg-pane"}`}
         >
-          <If when={selectMode() === "many"}>
-            <View class="w-[24px] shrink-0">
-              <Checkbox
-                checked={checked()}
-                accessibilityLabel={key}
-                onChange={(next) => toggleMultiRow(key, next)}
-              />
-            </View>
-          </If>
-          {table.columns.map((col, idx) => {
-            const val = row[col.field];
-            const flexClass = idx === 0 ? "flex-[2] min-w-[140px]" : "flex-1 min-w-[76px]";
-            if (col.as === "badge") {
-              return <View class={`${flexClass} min-w-0`}>{renderBadge(val, col.tones)}</View>;
-            }
-            const isMono = col.as === "code" || col.as === "path" || col.as === "number" || col.as === "duration";
-            const isLinkLike = col.as === "url" || col.as === "path";
-            return (
-              <View class={`${flexClass} min-w-0`}>
-                <Text
-                  class={`text-[12px] line-clamp-2 ${isMono ? "font-mono" : ""} ${
-                    isLinkLike ? "text-brand" : idx === 0 ? "text-ink font-medium" : "text-ink-secondary"
-                  }`}
-                >
-                  {formatLivePageCell(val, col.as)}
-                </Text>
+          <View class="flex-row items-center gap-2 min-w-0">
+            <If when={selectMode() === "many"}>
+              <View class="w-[24px] shrink-0">
+                <Checkbox
+                  checked={checked()}
+                  accessibilityLabel={key}
+                  onChange={(next) => toggleMultiRow(key, next)}
+                />
               </View>
-            );
-          })}
+            </If>
+            {visibleColumns().map(({ col, index }) => {
+              const val = row[col.field];
+              if (col.as === "badge") {
+                return <View style={cellStyle(col, index)}>{renderBadge(val, col.tones)}</View>;
+              }
+              const kind = col.as ?? "text";
+              const isLinkLike = kind === "url" || kind === "path";
+              return (
+                <View style={cellStyle(col, index)}>
+                  <Text
+                    class={`text-[12px] line-clamp-2 ${MONO_KINDS.has(kind) ? "font-mono" : ""} ${
+                      FIGURE_KINDS.has(kind) ? "text-right" : ""
+                    } ${isLinkLike ? "text-brand" : index === 0 ? "text-ink font-medium" : "text-ink-secondary"}`}
+                  >
+                    {formatLivePageCell(val, col.as)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+          <If when={folded.length > 0}>
+            <Text
+              testID={`livepage-row-folded-${key}`}
+              class={`text-[11px] text-ink-muted line-clamp-1 ${selectMode() === "many" ? "pl-[32px]" : ""}`}
+            >
+              {foldedLine}
+            </Text>
+          </If>
         </View>
       );
     };
@@ -331,8 +394,78 @@ export function LivePageLinked(props: {
     Boolean(props.node.filters && props.node.filters.length > 0) ||
     rows().length > 0;
 
+  /** Filter chips: touch-sized in cards (a phone's), compact beside a table's header. */
+  const chipClass = (picked: boolean) =>
+    `rounded-full border justify-center ${
+      isCompact() ? "min-h-[32px] px-3" : "px-[8px] py-[2px]"
+    } ${picked ? "bg-accent-tint border-accent-border" : "bg-pane border-line hover:bg-row-hover"}`;
+
+  const sortSheet = () => (
+    <BottomSheet
+      title={lp().sortAndFilter}
+      closeLabel={lp().done}
+      onClose={() => sheetOpen.set(false)}
+      testID={`livepage-sheet-${props.node.id}`}
+    >
+      <View class="gap-1 pb-2">
+        <If when={sortableColumns().length > 0}>
+          <Text class="px-3 pt-1 pb-1 text-[12px] font-semibold text-ink-muted">{lp().sortHeading}</Text>
+          <SheetItem
+            testID={`livepage-sort-default-${props.node.id}`}
+            label={lp().sortDefault}
+            active={viewState().sort === null}
+            onPress={() => patchLinkedState(props.pageKey, props.node.id, { sort: null })}
+          />
+          {sortableColumns().map((col) => {
+            const current = () => (viewState().sort?.field === col.field ? viewState().sort!.dir : null);
+            return (
+              <SheetItem
+                testID={`livepage-sort-${props.node.id}-${col.field}`}
+                label={current() === "desc" ? lp().sortDesc(col.title) : current() === "asc" ? lp().sortAsc(col.title) : col.title}
+                active={current() !== null}
+                trailing={
+                  current() ? <Icon name={current() === "desc" ? "arrow-down" : "arrow-up"} size={16} class="tint-brand" /> : undefined
+                }
+                onPress={() =>
+                  patchLinkedState(props.pageKey, props.node.id, {
+                    sort: { field: col.field, dir: current() === "asc" ? "desc" : "asc" },
+                  })
+                }
+              />
+            );
+          })}
+        </If>
+        {filterOptions().map(({ spec, options }) =>
+          options.length === 0 ? null : (
+            <View class="gap-1">
+              <SheetSeparator />
+              <Text class="px-3 pt-1 pb-1 text-[12px] font-semibold text-ink-muted">{lp().filterHeading(spec.label)}</Text>
+              {options.map((opt) => (
+                <SheetItem
+                  testID={`livepage-sheet-filter-${spec.field}-${opt}`}
+                  label={opt}
+                  active={(viewState().filters[spec.field] ?? []).includes(opt)}
+                  trailing={
+                    (viewState().filters[spec.field] ?? []).includes(opt) ? (
+                      <Icon name="check" size={16} class="tint-brand" />
+                    ) : undefined
+                  }
+                  onPress={() => toggleFilterValue(spec.field, opt, Boolean(spec.multi))}
+                />
+              ))}
+            </View>
+          ),
+        )}
+      </View>
+    </BottomSheet>
+  );
+
   return (
-    <View testID={`livepage-linked-${props.node.id}`} class="flex-1 min-h-[200px] min-w-0 rounded-(--radius-card-sm) border border-line bg-pane overflow-hidden">
+    <View
+      testID={`livepage-linked-${props.node.id}`}
+      class="min-w-0 rounded-(--radius-card-sm) border border-line bg-pane overflow-hidden"
+      style={height() !== null ? { height: height()! } : undefined}
+    >
       <If when={hasToolbar()}>
         <View class="gap-2 px-3 py-2 border-b border-line-subtle bg-muted/60">
           <View class="flex-row flex-wrap items-center gap-2">
@@ -351,14 +484,30 @@ export function LivePageLinked(props: {
                 />
               </View>
             </If>
+            <If when={hasSheet()}>
+              <View
+                role="button"
+                testID={`livepage-sheet-open-${props.node.id}`}
+                accessibilityLabel={lp().sortAndFilter}
+                onPress={() => sheetOpen.set(true)}
+                hitSlop={8}
+                class="cursor-pointer select-none flex-row items-center gap-[4px] min-h-[32px] px-2 rounded-(--radius-control-sm) border border-line bg-pane hover:bg-row-hover"
+              >
+                <Icon name="sliders" size={12} class="tint-ink-secondary" />
+                <Text class="text-[12px] text-ink-secondary">{lp().sortAndFilter}</Text>
+              </View>
+            </If>
             <Text testID={`livepage-count-${props.node.id}`} class="text-[11px] text-ink-muted ml-auto">
-              {lp().rowCount(filteredRows().length, rows().length)}
+              {foldedColumns().length > 0
+                ? `${lp().rowCount(filteredRows().length, rows().length)} · ${lp().foldedColumns(foldedColumns().length)}`
+                : lp().rowCount(filteredRows().length, rows().length)}
             </Text>
             <If when={hasActiveFilters()}>
               <View
                 role="button"
                 testID={`livepage-clear-filters-${props.node.id}`}
                 onPress={clearAllFilters}
+                hitSlop={6}
                 class="cursor-pointer select-none px-[8px] py-[3px] rounded-(--radius-control-xs) hover:bg-row-hover"
               >
                 <Text class="text-[11px] text-brand">{lp().clearFilters}</Text>
@@ -378,11 +527,8 @@ export function LivePageLinked(props: {
                           role="button"
                           testID={`livepage-filter-${spec.field}-${opt}`}
                           onPress={() => toggleFilterValue(spec.field, opt, Boolean(spec.multi))}
-                          class={`cursor-pointer select-none px-[8px] py-[2px] rounded-full border ${
-                            picked()
-                              ? "bg-accent-tint border-accent-border"
-                              : "bg-pane border-line hover:bg-row-hover"
-                          }`}
+                          hitSlop={isCompact() ? 6 : 4}
+                          class={`cursor-pointer select-none ${chipClass(picked())}`}
                         >
                           <Text class={`text-[11px] ${picked() ? "text-brand font-medium" : "text-ink-secondary"}`}>
                             {opt}
@@ -417,6 +563,7 @@ export function LivePageLinked(props: {
           <View
             role="button"
             onPress={() => patchLinkedState(props.pageKey, props.node.id, { selectedKeys: [] })}
+            hitSlop={6}
             class="cursor-pointer select-none ml-auto px-[6px] py-[2px] rounded-(--radius-control-xs) hover:bg-pane/50"
           >
             <Text class="text-[11px] text-ink-secondary">{lp().clearSelection}</Text>
@@ -437,17 +584,18 @@ export function LivePageLinked(props: {
           <If when={selectMode() === "many"}>
             <View class="w-[24px] shrink-0" />
           </If>
-          {(props.node as LivePageTableNode).columns.map((col, idx) => {
-            const flexClass = idx === 0 ? "flex-[2] min-w-[140px]" : "flex-1 min-w-[76px]";
+          {visibleColumns().map(({ col, index }) => {
             const sortable = col.sortable !== false;
             const sort = () => effectiveSort();
             const isSorted = () => sort()?.field === col.field;
+            const figure = FIGURE_KINDS.has(col.as ?? "text");
             return (
               <View
                 role={sortable ? "button" : undefined}
                 testID={`livepage-col-${props.node.id}-${col.field}`}
                 onPress={sortable ? () => toggleSort(col.field) : undefined}
-                class={`${flexClass} flex-row items-center gap-1 min-w-0 ${sortable ? "cursor-pointer select-none" : ""}`}
+                style={cellStyle(col, index)}
+                class={`flex-row items-center gap-1 ${figure ? "justify-end" : ""} ${sortable ? "cursor-pointer select-none" : ""}`}
               >
                 <Text class="text-[11px] font-semibold text-ink-muted line-clamp-1">{col.title}</Text>
                 <If when={isSorted()}>
@@ -481,16 +629,27 @@ export function LivePageLinked(props: {
             </View>
           }
         >
-          <List
-            testID={`livepage-list-${props.node.id}`}
-            class="flex-1 min-h-[160px]"
-            each={items()}
-            keyExtractor={(item) => item.key}
+          <If
+            when={height() !== null}
+            else={
+              <View testID={`livepage-list-${props.node.id}`} class="min-w-0">
+                {items().map((item) => renderRow(item))}
+              </View>
+            }
           >
-            {(item) => renderRow(item())}
-          </List>
+            <List
+              testID={`livepage-list-${props.node.id}`}
+              class="flex-1 min-h-0"
+              each={items()}
+              keyExtractor={(item) => item.key}
+            >
+              {(item) => renderRow(item())}
+            </List>
+          </If>
         </If>
       </If>
+
+      <If when={sheetOpen()}>{sortSheet()}</If>
     </View>
   );
 }

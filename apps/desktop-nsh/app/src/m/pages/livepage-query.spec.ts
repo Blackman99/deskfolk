@@ -55,4 +55,15 @@ describe("livepage-query", () => {
     expect(formatLivePageCell(125, "duration")).toBe("2m 5s");
     expect(formatLivePageCell(3660, "duration")).toBe("1h 1m");
   });
+
+  test("dates and times read as dates and times, not raw ISO text (ADR 0120 addendum 2)", () => {
+    expect(formatLivePageCell("2026-12-01T03:15:00", "datetime")).toBe("2026-12-01 03:15");
+    expect(formatLivePageCell("2026-12-01T03:15:00Z", "datetime")).toMatch(/^2026-12-0[12] \d{2}:\d{2}$/);
+    expect(formatLivePageCell("2026-12-01T03:15:00", "date")).toBe("2026-12-01");
+    expect(formatLivePageCell("2026-12-21", "date")).toBe("2026-12-21");
+    expect(formatLivePageCell("2026-12-21", "datetime")).toBe("2026-12-21");
+    expect(formatLivePageCell(new Date(2026, 11, 1, 9, 5).getTime(), "datetime")).toBe("2026-12-01 09:05");
+    expect(formatLivePageCell("下周三", "date")).toBe("下周三");
+    expect(formatLivePageCell("", "datetime")).toBe("");
+  });
 });

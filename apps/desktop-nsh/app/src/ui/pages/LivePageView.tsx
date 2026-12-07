@@ -1,10 +1,15 @@
 /**
  * Native NSH Live Page renderer (ADR 0120).
  *
- * Parses a `*.page.json` document through `@real-bot/protocol`, preserves the last valid page if a
- * live reload hits an in-flight write, loads referenced `.json`/`.jsonl` datasets, wraps every
- * layout node in an `ErrorBoundary`, and routes closed actions (`open_file`, `open_url`, `copy`,
- * `quote_to_composer`) safely through Deskfolk's existing primitives.
+ * Parses a `*.page.json` document through `@real-bot/protocol` (leniently: a value this build does
+ * not know falls back rather than failing the page), preserves the last valid page if a live reload
+ * hits an in-flight write, loads referenced `.json`/`.jsonl` datasets, wraps every layout node in an
+ * `ErrorBoundary`, and routes closed actions (`open_file`, `open_url`, `copy`, `quote_to_composer`)
+ * safely through Deskfolk's existing primitives.
+ *
+ * Every block decides how to lay itself out from its own width, worked out from the page down
+ * (`livepage-layout.ts`, ADR 0120 addendum 2); a page whose body is one table, list or split gives
+ * that body the window's remaining height.
  */
 import { cleanup, Clipboard, computed, effect, ErrorBoundary, Scroll, signal, Text, untracked, View } from "nsh";
 import {
@@ -18,9 +23,25 @@ import {
   type LivePageProblem,
   type LivePageRow,
 } from "@real-bot/protocol";
+import { holdBack } from "../../m/chat/message-text-pages.ts";
 import type { MessengerApi } from "../../m/messenger-api.ts";
 import { createLivePageDatasetLoader, type ResolvedDatasetState } from "../../m/pages/livepage-datasets.svelte.ts";
+import {
+  blockStateKeys,
+  chunk,
+  gridColumns,
+  LP_SPACE,
+  pageArrangement,
+  pageBlockWidth,
+  rowPerLine,
+  sectionInnerWidth,
+  shareWidth,
+  splitWidths,
+  TIGHT_WIDTH,
+  type PageArrangement,
+} from "../../m/pages/livepage-layout.ts";
 import { formatLivePageCell, rowKeyOf } from "../../m/pages/livepage-query.ts";
+import { holdLevels } from "../../platform/page-levels";
 import {
   activeTabIndexOf,
   linkedStateOf,
@@ -39,8 +60,15 @@ import { settled } from "../workbench/drag-settle";
 import { LivePageLinked } from "./LivePageLinked";
 import { toneLook } from "./livepage-tones";
 
-const SPLIT_WIDE_PX = 720;
-const ROW_STACK_PX = 560;
+/** The page's own padding (`p-4`) and the gap between its head and body (`gap-4`). */
+const PAGE_PAD = 16;
+const PAGE_GAP = 16;
+
+/** A block's width, and (for a fill page's body only) the height left for it under the page's head. */
+type Room = { width: () => number; fill: () => number | null };
+const NO_FILL = () => null;
+/** A metric beside other metrics grows to at most this (`METRIC_MAX_WIDTH`), packed to the left. */
+const METRIC_CAP = "max-w-[320px]";
 
 export function LivePageView(props: {
   source: string;
@@ -54,17 +82,35 @@ export function LivePageView(props: {
   const lp = () => copy().livepage;
   const pageKey = () => props.tabId || props.pagePath;
   const rawWidth = signal(960);
+  const rawHeight = signal(720);
   const paneWidth = settled(rawWidth);
+  const paneHeight = settled(rawHeight);
+  /** How tall the page's head (and, on a fill page, the blocks above its body) stands. */
+  const leadHeight = signal(0);
 
   const lastValid = signal<LivePageFile | null>(null);
   const parseError = signal<{ unsupportedVersion?: number; problems: LivePageProblem[] } | null>(null);
   const staleNotice = signal(false);
 
+  const arrangement = computed<PageArrangement>(() => {
+    const page = lastValid();
+    return page ? pageArrangement(page.layout) : { mode: "document", main: -1, wide: false };
+  });
+  const stateKeys = computed(() => {
+    const page = lastValid();
+    return page ? blockStateKeys(page.layout) : new Map<LivePageNode, string>();
+  });
+  /** The state key of a section or tabs block: its id or title, never its position. */
+  const stateKeyOf = (node: LivePageNode, pathKey: string) => stateKeys().get(node) ?? pathKey;
+  const blockWidth = () => pageBlockWidth(paneWidth(), arrangement());
+  /** The height a fill page's body has under the head: the pane less the page's padding, head and gap. */
+  const fillRoom = () => Math.max(0, paneHeight() - 2 * PAGE_PAD - leadHeight() - PAGE_GAP);
+
   const dsLoader = createLivePageDatasetLoader();
   cleanup(() => dsLoader.dispose());
 
   effect(() => {
-    const res = parseLivePageText(props.source);
+    const res = parseLivePageText(props.source, { lenient: true });
     untracked(() => {
       if (res.ok) {
         lastValid.set(res.page);
@@ -160,7 +206,7 @@ export function LivePageView(props: {
 
   const datasetOf = (name: string): ResolvedDatasetState | undefined => dsLoader.datasets[name];
 
-  const renderNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null) => {
+  const renderNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room) => {
     return (
       <ErrorBoundary
         fallback={
@@ -169,53 +215,33 @@ export function LivePageView(props: {
           </View>
         }
       >
-        {renderInnerNode(node, pathKey, detailRow)}
+        {renderInnerNode(node, pathKey, detailRow, room)}
       </ErrorBoundary>
     );
   };
 
-  const renderInnerNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null) => {
+  const renderInnerNode = (node: LivePageNode, pathKey: string, detailRow: () => LivePageRow | null, room: Room) => {
+    const width = room.width;
     switch (node.type) {
       case "stack":
         return (
           <View class="gap-3 min-w-0">
-            {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow))}
+            {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, { width, fill: NO_FILL }))}
           </View>
         );
       case "row": {
-        const stacked = () => paneWidth() < ROW_STACK_PX;
-        return (
-          <View class={`gap-3 min-w-0 ${stacked() ? "" : "flex-row items-stretch"}`}>
-            {node.children.map((child, i) => (
-              <View class={stacked() ? "min-w-0" : "flex-1 min-w-0"}>
-                {renderNode(child, `${pathKey}.${i}`, detailRow)}
-              </View>
-            ))}
-          </View>
-        );
-      }
-      case "grid": {
-        const effectiveCols = () => {
-          const w = paneWidth();
-          if (w < 460) return 1;
-          if (w < 720) return Math.min(2, node.columns);
-          return node.columns;
-        };
-        const rowsOfChildren = computed(() => {
-          const cols = effectiveCols();
-          const out: LivePageNode[][] = [];
-          for (let i = 0; i < node.children.length; i += cols) {
-            out.push(node.children.slice(i, i + cols));
-          }
-          return out;
-        });
+        // Wraps into even lines; a line of metrics keeps each at a readable width, packed left.
+        const metricsOnly = node.children.every((c) => c.type === "metric");
+        const perLine = () => rowPerLine(width(), node.children);
+        const lines = computed(() => chunk(node.children.map((child, i) => ({ child, i })), perLine()));
+        const childRoom: Room = { width: () => shareWidth(width(), perLine()), fill: NO_FILL };
         return (
           <View class="gap-3 min-w-0">
-            {rowsOfChildren().map((group, rIdx) => (
-              <View class="flex-row gap-3 min-w-0">
-                {group.map((child, cIdx) => (
-                  <View class="flex-1 min-w-0">
-                    {renderNode(child, `${pathKey}.${rIdx}_${cIdx}`, detailRow)}
+            {lines().map((line) => (
+              <View class="flex-row items-stretch gap-3 min-w-0">
+                {line.map(({ child, i }) => (
+                  <View class={`flex-1 min-w-0 ${metricsOnly ? METRIC_CAP : ""}`}>
+                    {renderNode(child, `${pathKey}.${i}`, detailRow, childRoom)}
                   </View>
                 ))}
               </View>
@@ -223,29 +249,55 @@ export function LivePageView(props: {
           </View>
         );
       }
-      case "section": {
-        const collapsed = () => sectionCollapsedOf(pageKey(), pathKey, Boolean(node.collapsed));
+      case "grid": {
+        // The declared columns are a ceiling; a short last line keeps its cells the same width as above.
+        const cols = () => gridColumns(width(), node.columns);
+        const cap = node.children.every((c) => c.type === "metric") ? METRIC_CAP : "";
+        const lines = computed(() => chunk(node.children.map((child, i) => ({ child, i })), cols()));
+        const cellRoom: Room = { width: () => shareWidth(width(), cols()), fill: NO_FILL };
         return (
-          <View class="rounded-(--radius-card-sm) border border-line bg-pane overflow-hidden">
+          <View class="gap-3 min-w-0">
+            {lines().map((line, rIdx) => (
+              <View class="flex-row items-stretch gap-3 min-w-0">
+                {line.map(({ child }, cIdx) => (
+                  <View class={`flex-1 min-w-0 ${cap}`}>{renderNode(child, `${pathKey}.${rIdx}_${cIdx}`, detailRow, cellRoom)}</View>
+                ))}
+                {Array.from({ length: cols() - line.length }, () => (
+                  <View class={`flex-1 min-w-0 ${cap}`} />
+                ))}
+              </View>
+            ))}
+          </View>
+        );
+      }
+      case "section": {
+        const key = () => stateKeyOf(node, pathKey);
+        const collapsed = () => sectionCollapsedOf(pageKey(), key(), Boolean(node.collapsed));
+        // Under 320 a section drops its frame: every point goes to what it holds.
+        const tight = () => width() < TIGHT_WIDTH;
+        const innerRoom: Room = { width: () => sectionInnerWidth(width()), fill: NO_FILL };
+        return (
+          <View class={tight() ? "min-w-0" : "rounded-(--radius-card-sm) border border-line bg-pane overflow-hidden"}>
             <View
               role="button"
               testID={`livepage-section-${pathKey}`}
-              onPress={() => setSectionCollapsed(pageKey(), pathKey, !collapsed())}
-              class="cursor-pointer select-none flex-row items-center gap-2 px-3 py-2 bg-muted/60 hover:bg-row-hover"
+              onPress={() => setSectionCollapsed(pageKey(), key(), !collapsed())}
+              class={`cursor-pointer select-none flex-row items-center gap-2 py-2 hover:bg-row-hover ${tight() ? "px-1" : "px-3 bg-muted/60"}`}
             >
               <Icon name={collapsed() ? "chevron-right" : "chevron-down"} size={12} class="tint-ink-muted shrink-0" />
               <Text class="text-[13px] font-semibold text-ink line-clamp-1">{node.title}</Text>
             </View>
             <If when={!collapsed()}>
-              <View class="p-3 gap-3 min-w-0 border-t border-line-subtle">
-                {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow))}
+              <View class={`gap-3 min-w-0 ${tight() ? "pt-2" : "p-3 border-t border-line-subtle"}`}>
+                {node.children.map((child, i) => renderNode(child, `${pathKey}.${i}`, detailRow, innerRoom))}
               </View>
             </If>
           </View>
         );
       }
       case "tabs": {
-        const activeIdx = () => Math.min(activeTabIndexOf(pageKey(), pathKey), Math.max(0, node.tabs.length - 1));
+        const key = () => stateKeyOf(node, pathKey);
+        const activeIdx = () => Math.min(activeTabIndexOf(pageKey(), key()), Math.max(0, node.tabs.length - 1));
         const activeTab = () => node.tabs[activeIdx()];
         return (
           <View class="gap-3 min-w-0">
@@ -256,7 +308,7 @@ export function LivePageView(props: {
                   <View
                     role="button"
                     testID={`livepage-tab-${pathKey}-${i}`}
-                    onPress={() => setActiveTabIndex(pageKey(), pathKey, i)}
+                    onPress={() => setActiveTabIndex(pageKey(), key(), i)}
                     class={`cursor-pointer select-none px-3 py-[6px] rounded-(--radius-control-sm) border ${
                       selected()
                         ? "bg-accent-tint border-accent-border"
@@ -270,9 +322,11 @@ export function LivePageView(props: {
                 );
               })}
             </Scroll>
-            <If when={activeTab()}>
-              {(tab) => renderNode(tab().child, `${pathKey}.t${activeIdx()}`, detailRow)}
-            </If>
+            {/* Re-run on every switch: an `If` would keep the first tab's body while the next is still truthy. */}
+            {() => {
+              const tab = activeTab();
+              return tab ? renderNode(tab.child, `${pathKey}.t${activeIdx()}`, detailRow, { width, fill: NO_FILL }) : null;
+            }}
           </View>
         );
       }
@@ -287,8 +341,16 @@ export function LivePageView(props: {
           if (!key) return null;
           return d.rows.find((r) => rowKeyOf(r, d.keyField) === key) ?? null;
         });
-        const wide = () => paneWidth() >= SPLIT_WIDE_PX;
+        const sides = () => splitWidths(width());
+        const wide = () => sides().sideBySide;
         const showDetailOnly = () => !wide() && st().detailOpen && selectedRow() !== null;
+        const closeDetail = () => patchLinkedState(pageKey(), listNode.id, { detailOpen: false });
+        // Narrow, the detail is a page of its own over the list: the phone's Back goes to the list first.
+        effect(() => {
+          if (!runtime.hosted || !showDetailOnly()) return;
+          return holdBack(closeDetail);
+        });
+        cleanup(holdLevels({ name: "livepage-detail", depth: () => (showDetailOnly() ? 1 : 0), inModal: false, stepOut: closeDetail }));
 
         const detailPanel = () => (
           <View
@@ -299,7 +361,8 @@ export function LivePageView(props: {
               <View
                 role="button"
                 testID={`livepage-detail-back-${listNode.id}`}
-                onPress={() => patchLinkedState(pageKey(), listNode.id, { detailOpen: false })}
+                onPress={closeDetail}
+                hitSlop={8}
                 class="cursor-pointer select-none flex-row items-center gap-1 self-start px-2 py-1 rounded-(--radius-control-xs) hover:bg-row-hover"
               >
                 <Icon name="arrow-left" size={12} class="tint-brand" />
@@ -314,27 +377,34 @@ export function LivePageView(props: {
                 </View>
               }
             >
-              {renderNode(node.detail, `${pathKey}.detail`, selectedRow)}
+              {renderNode(node.detail, `${pathKey}.detail`, selectedRow, {
+                // The detail panel's own padding (p-3) and border.
+                width: () => Math.max(0, sides().detail - 26),
+                fill: NO_FILL,
+              })}
             </If>
           </View>
         );
 
         return (
-          <View class={`gap-3 min-w-0 ${wide() ? "flex-row items-stretch min-h-[360px]" : ""}`}>
+          <View class={`gap-3 min-w-0 ${wide() ? "flex-row items-start" : ""}`}>
             <If when={!showDetailOnly()}>
-              <View class={wide() ? "flex-[3] min-w-0 min-h-[360px]" : "min-w-0 min-h-[320px]"}>
+              <View class={wide() ? "flex-[3] min-w-0" : "min-w-0"}>
                 <LivePageLinked
                   pageKey={pageKey()}
                   node={listNode}
                   dataset={ds()}
-                  paneWidth={wide() ? Math.round(paneWidth() * 0.58) : paneWidth()}
+                  width={sides().list}
+                  viewport={paneHeight()}
+                  fillRoom={room.fill()}
                   inSplit
+                  detailIsPage={!wide()}
                   onAction={runAction}
                 />
               </View>
             </If>
             <If when={wide() || showDetailOnly()}>
-              <View class={wide() ? "flex-[2] min-w-[260px]" : "min-w-0"}>{detailPanel()}</View>
+              <View class={wide() ? "flex-[2] min-w-0" : "min-w-0"}>{detailPanel()}</View>
             </If>
           </View>
         );
@@ -371,12 +441,14 @@ export function LivePageView(props: {
       case "table":
       case "list":
         return (
-          <View class="min-w-0 min-h-[260px]">
+          <View class="min-w-0">
             <LivePageLinked
               pageKey={pageKey()}
               node={node}
               dataset={datasetOf(node.data)}
-              paneWidth={paneWidth()}
+              width={width()}
+              viewport={paneHeight()}
+              fillRoom={room.fill()}
               onAction={runAction}
             />
           </View>
@@ -460,11 +532,62 @@ export function LivePageView(props: {
       }
       case "unknown":
         return (
-          <View class="px-3 py-2 rounded-(--radius-card-sm) border border-warn-line bg-warn-bg">
-            <Text class="text-[12px] text-warn-text">{lp().unknownBlock(node.rawType)}</Text>
+          <View testID={`livepage-unknown-${pathKey}`} class="px-3 py-2 rounded-(--radius-card-sm) border border-warn-line bg-warn-bg">
+            <Text class="text-[12px] text-warn-text">
+              {node.reason === "limit" ? lp().limitBlock : lp().unknownBlock(node.rawType)}
+            </Text>
           </View>
         );
     }
+  };
+
+  /**
+   * The page's head and, on a fill page, the blocks above its body: measured, so the body knows
+   * how much height is left under them.
+   */
+  const renderLead = (page: LivePageFile) => {
+    const arr = arrangement();
+    const layout = page.layout;
+    const leading = arr.mode === "fill" && arr.main > 0 && layout.type === "stack" ? layout.children.slice(0, arr.main) : [];
+    const leadRoom: Room = { width: blockWidth, fill: NO_FILL };
+    return (
+      <View
+        testID={`livepage-lead-${arr.mode}`}
+        class="gap-4 min-w-0"
+        onLayout={(e) => {
+          if (e.bounds.size.height > 0) leadHeight.set(e.bounds.size.height);
+        }}
+      >
+        <View class="gap-1 pb-2 border-b border-line-subtle min-w-0">
+          <Text testID="livepage-title" class="text-[18px] font-semibold text-ink">
+            {page.title}
+          </Text>
+          <If when={page.note}>
+            <Text testID="livepage-note" class="text-[12px] text-ink-muted">
+              {page.note ?? ""}
+            </Text>
+          </If>
+        </View>
+        <If when={staleNotice()}>
+          <View testID="livepage-stale-notice" class="px-3 py-2 rounded-(--radius-card-sm) border border-warn-line bg-warn-bg">
+            <Text class="text-[12px] text-warn-text">{lp().reloadStaleNotice}</Text>
+          </View>
+        </If>
+        {leading.length > 0 ? (
+          <View class="gap-3 min-w-0">{leading.map((child, i) => renderNode(child, `root.${i}`, () => null, leadRoom))}</View>
+        ) : null}
+      </View>
+    );
+  };
+
+  /** The page's body: the whole layout (document), or the one block that fills what the head leaves (fill). */
+  const renderBody = (page: LivePageFile) => {
+    const arr = arrangement();
+    const layout = page.layout;
+    if (arr.mode === "fill" && arr.main >= 0 && layout.type === "stack") {
+      return renderNode(layout.children[arr.main]!, `root.${arr.main}`, () => null, { width: blockWidth, fill: fillRoom });
+    }
+    return renderNode(layout, "root", () => null, { width: blockWidth, fill: arr.mode === "fill" ? fillRoom : NO_FILL });
   };
 
   return (
@@ -472,28 +595,18 @@ export function LivePageView(props: {
       testID="livepage-view"
       onLayout={(e) => {
         if (e.bounds.size.width > 0) rawWidth.set(e.bounds.size.width);
+        if (e.bounds.size.height > 0) rawHeight.set(e.bounds.size.height);
       }}
       class="flex-1 min-h-0 min-w-0 bg-pane"
     >
       <If when={lastValid()}>
         {(page) => (
-          <Scroll class="flex-1 min-h-0" contentClass="p-4 gap-4 max-w-[1120px] w-full self-center">
-            <View class="gap-1 pb-2 border-b border-line-subtle min-w-0">
-              <Text testID="livepage-title" class="text-[18px] font-semibold text-ink">
-                {page().title}
-              </Text>
-              <If when={page().note}>
-                <Text testID="livepage-note" class="text-[12px] text-ink-muted">
-                  {page().note ?? ""}
-                </Text>
-              </If>
-            </View>
-            <If when={staleNotice()}>
-              <View testID="livepage-stale-notice" class="px-3 py-2 rounded-(--radius-card-sm) border border-warn-line bg-warn-bg">
-                <Text class="text-[12px] text-warn-text">{lp().reloadStaleNotice}</Text>
-              </View>
-            </If>
-            {renderNode(page().layout, "root", () => null)}
+          <Scroll
+            class="flex-1 min-h-0"
+            contentClass={`p-4 gap-4 w-full self-center ${arrangement().mode === "fill" && arrangement().wide ? "" : "max-w-[1152px]"}`}
+          >
+            {renderLead(page())}
+            {renderBody(page())}
           </Scroll>
         )}
       </If>

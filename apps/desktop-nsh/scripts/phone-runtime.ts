@@ -112,16 +112,35 @@ if (import.meta.main) {
     mkdirSync(join(workspace, "out"), { recursive: true });
     writeFileSync(
       join(workspace, "out", "release-audit.page.json"),
+      // A split over a table: on the phone it draws as cards, sorted and filtered from a sheet,
+      // and a row's detail is a page of its own that Back leaves first (ADR 0120, addendum 2).
       JSON.stringify({
         deskfolk_page: 1,
         title: "发版功能盘点",
-        data: { items: { rows: [{ id: "f1", title: "多币种结算", risk: "high" }] } },
+        data: {
+          items: {
+            rows: [
+              { id: "f1", title: "多币种结算", risk: "high", owner: "林夏", age: 11 },
+              { id: "f2", title: "发票导出重试", risk: "low", owner: "周舟", age: 3 },
+              { id: "f3", title: "深色主题微调", risk: "low", owner: "陈默", age: 7 },
+            ],
+          },
+        },
         layout: {
-          type: "list",
-          id: "l1",
-          data: "items",
-          title: "title",
-          badges: [{ field: "risk", tones: { high: "danger" } }],
+          type: "split",
+          list: {
+            type: "table",
+            id: "l1",
+            data: "items",
+            filters: [{ field: "risk", label: "风险" }],
+            columns: [
+              { field: "title", title: "功能点" },
+              { field: "risk", title: "风险", as: "badge", tones: { high: "danger", low: "ok" } },
+              { field: "owner", title: "负责" },
+              { field: "age", title: "滞留天数", as: "number" },
+            ],
+          },
+          detail: { type: "fields", items: [{ label: "功能点", field: "title" }, { label: "负责", field: "owner" }] },
         },
       }),
     );
