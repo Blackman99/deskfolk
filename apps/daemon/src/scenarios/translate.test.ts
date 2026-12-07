@@ -45,7 +45,8 @@ test("selected words go to the default model inside the translation prompt, come
   expect(request!.prompt?.id).toBe("call.translate");
   expect(request!.messages).toHaveLength(2);
   expect(request!.messages[0]).toMatchObject({ role: "system" });
-  expect(String(request!.messages[0]!.content)).toContain("译成简体中文");
+  expect(String(request!.messages[0]!.content)).toContain("把它译成简体中文。");
+  expect(String(request!.messages[0]!.content)).not.toContain("英文");
   // The words alone, as selected: nothing of the conversation goes with them.
   expect(request!.messages[1]).toEqual({ role: "user", content: "Hello, world." });
   // Room for the answer, and the time to write it out: a built-in call is not streamed.
@@ -62,7 +63,7 @@ test("a long selection gets the room and the time to be written out whole, withi
   expect(translationTimeMs(8192)).toBe(60_000 + 8192 * 40);
 });
 
-test("in English the prompt asks for English, and Chinese the other way", async () => {
+test("each version of the prompt translates into its own language, whatever the words are in", async () => {
   const { h, session } = await setup("en");
   let system = "";
   h.judge("translate").handle(({ request }) => {
@@ -70,7 +71,8 @@ test("in English the prompt asks for English, and Chinese the other way", async 
     return "Hello.";
   });
   expect((await h.engine.translate("你好。", session)).text).toBe("Hello.");
-  expect(system).toContain("Translate it into English; if it is mostly English already, translate it into Simplified Chinese.");
+  expect(system).toContain("Translate it into English.");
+  expect(system).not.toContain("Chinese");
 });
 
 test("a model chosen for translating is the one asked", async () => {

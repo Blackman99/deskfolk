@@ -18,7 +18,7 @@ export const zh = {
   offline: "连不上运行时，没法翻译。",
   /** The section in Settings › Models. */
   section: "翻译",
-  intro: "在对话里选中文字，右键选「翻译」，就用这里选的模型把它译成中文；本来就是中文的，译成英文。译成哪种语言、怎么译，都写在下面的提示词里，可以改。",
+  intro: "在对话里选中文字，右键选「翻译」，就用这里选的模型把它译成中文（英文界面译成英文）。译成哪种语言、怎么译，都写在下面的提示词里，可以改。",
   unset: "跟随默认模型",
 };
 
@@ -36,6 +36,6 @@ export const en: CopyShape<typeof zh> = {
   tooLong: "The selection is too long; select less and try again.",
   offline: "Can't reach the runtime, so nothing can be translated.",
   section: "Translation",
-  intro: "Select words in a conversation, right-click and choose Translate: the model chosen here translates them into English, or into Chinese when they are English already. Which language and how is all in the prompt below, which you can change.",
+  intro: "Select words in a conversation, right-click and choose Translate: the model chosen here translates them into English (into Chinese in the Chinese interface). Which language and how is all in the prompt below, which you can change.",
   unset: "Follows the default model",
 };
