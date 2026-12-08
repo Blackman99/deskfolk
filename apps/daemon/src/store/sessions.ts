@@ -136,10 +136,10 @@ function buildSessions(ctx: StoreContext, filterIds?: readonly string[]): Sessio
   const matchedArgs = matchedIds ?? [];
   const participants = matchedIds
     ? ctx.db
-        .query<ParticipantRow, string[]>(`SELECT * FROM session_participants WHERE session_id IN (${matchedMarks})`)
+        .query<ParticipantRow, string[]>(`SELECT * FROM session_participants WHERE session_id IN (${matchedMarks}) ORDER BY rowid`)
         .all(...matchedArgs)
     : ctx.db
-        .query<ParticipantRow, []>(`SELECT * FROM session_participants`)
+        .query<ParticipantRow, []>(`SELECT * FROM session_participants ORDER BY rowid`)
         .all();
   const bySession = new Map<string, SessionParticipant[]>();
   for (const p of participants) {

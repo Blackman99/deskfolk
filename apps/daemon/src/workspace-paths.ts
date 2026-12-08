@@ -44,6 +44,42 @@ export const nodePathHost: PathHost = {
 };
 
 /**
+ * Per-batch memoizing wrapper around {@link PathHost}. Intended strictly for short-lived batch
+ * operations (such as hydrating attachments for a single query) so shared ancestor directories are
+ * `lstat`/`realpath`'d once instead of once per file. Never retained across requests.
+ */
+export function createMemoizedPathHost(base: PathHost = nodePathHost): PathHost {
+  const lstatCache = new Map<string, { ok: true; v: { isSymbolicLink(): boolean; isDirectory(): boolean } } | { ok: false; err: unknown }>();
+  const realpathCache = new Map<string, { ok: true; v: string } | { ok: false; err: unknown }>();
+  const readlinkCache = new Map<string, { ok: true; v: string } | { ok: false; err: unknown }>();
+  const fileIdCache = new Map<string, { ok: true; v: string } | { ok: false; err: unknown }>();
+  let home: string | undefined;
+  const memo = <T>(cache: Map<string, { ok: true; v: T } | { ok: false; err: unknown }>, key: string, load: (k: string) => T): T => {
+    const hit = cache.get(key);
+    if (hit) {
+      if (hit.ok) return hit.v;
+      throw hit.err;
+    }
+    try {
+      const v = load(key);
+      cache.set(key, { ok: true, v });
+      return v;
+    } catch (err) {
+      cache.set(key, { ok: false, err });
+      throw err;
+    }
+  };
+  return {
+    platform: base.platform,
+    lstat: (path) => memo(lstatCache, path, base.lstat),
+    realpath: (path) => memo(realpathCache, path, base.realpath),
+    readlink: (path) => memo(readlinkCache, path, base.readlink),
+    homedir: () => (home ??= base.homedir()),
+    ...(base.fileId ? { fileId: (path: string) => memo(fileIdCache, path, base.fileId!) } : {}),
+  };
+}
+
+/**
  * The shell that will read a command. Unknown means every shell it could be: on Windows a `/x`
  * is Git Bash's `/x` and PowerShell's `\x` at once, and both have to stay inside.
  */

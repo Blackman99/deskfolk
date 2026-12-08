@@ -19,7 +19,7 @@ import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { ensureReplyMention } from "../mentions";
 import { classifyBotMessage } from "../notification-policy";
-import { classifyPath } from "../workspace-paths";
+import { classifyPath, createMemoizedPathHost, type PathHost } from "../workspace-paths";
 import { prepareFile, commitPreparedFile, discardFile, type FileCommit } from "./files";
 import { getBot, listBots } from "./bots";
 import { notBotOnlyLine } from "./check-backs";
@@ -530,19 +530,20 @@ function statAttachmentPath(
   inboxRoot: string,
   relpath: string,
   cache?: Map<string, ResolvedAttachmentStat>,
+  pathHost?: PathHost,
 ): ResolvedAttachmentStat {
   const hit = cache?.get(relpath);
   if (hit) return hit;
   let abs: string | null = null;
   if (wsRoot) {
     try {
-      const classified = classifyPath(wsRoot, relpath);
+      const classified = classifyPath(wsRoot, relpath, pathHost);
       if (classified.zone === "inside") abs = classified.abs;
     } catch { /* unreadable */ }
   } else {
     try {
-      const inbox = classifyPath(inboxRoot, "inbox");
-      const classified = classifyPath(inboxRoot, relpath);
+      const inbox = classifyPath(inboxRoot, "inbox", pathHost);
+      const classified = classifyPath(inboxRoot, relpath, pathHost);
       if (inbox.zone === "inside" && classified.zone === "inside" && inbox.rel !== "." && (classified.rel === inbox.rel || classified.rel.startsWith(`${inbox.rel}/`))) {
         abs = classified.abs;
       }
@@ -585,9 +586,10 @@ function hydrateAttachmentsBatch(ctx: StoreContext, rows: AttachmentRow[]): Map<
   if (rows.length === 0) return out;
   const wsRoot = workspacePath(ctx);
   const statCache = new Map<string, ResolvedAttachmentStat>();
+  const pathHost = createMemoizedPathHost();
   const missingRelpaths = new Set<string>();
   const prelim = rows.map((row) => {
-    const st = statAttachmentPath(wsRoot, ctx.inboxRoot, row.workspace_relpath, statCache);
+    const st = statAttachmentPath(wsRoot, ctx.inboxRoot, row.workspace_relpath, statCache, pathHost);
     if (!st.exists) missingRelpaths.add(row.workspace_relpath);
     return { row, st };
   });

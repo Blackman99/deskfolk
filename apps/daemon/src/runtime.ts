@@ -1,4 +1,5 @@
 import { setAgentMcpPort } from "./agent-mcp/bridge";
+import { warmDisplayAvatar } from "./avatar-display";
 import { LOCAL_API_BIND, LOCAL_API_NAME } from "@real-bot/protocol";
 import {
   defaultDataDir,
@@ -309,6 +310,9 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
     // Not awaited: a group gets 3 s between SIGTERM and SIGKILL, and boot does not wait on that.
     void stopOrphanProcs(store, { log: bootLog }).catch(() => {});
     recoverLifecycle(store);
+    // Warm shrunk display avatars in background so the first `/v1/snapshot` and `/v1/search` ship
+    // small 128 px copies instead of raw 50–130 KB uploaded portraits.
+    for (const bot of store.listBots()) void warmDisplayAvatar(bot.avatar);
     // Remote credentials live in a file (ADR 0033). The compiled daemon always uses it and confirms
     // through its window; source runs only with REAL_BOT_DEV_REMOTE=1, confirming by stand-in. On
     // Linux the window confirms through polkit, so it uses the file store like Windows.
