@@ -79,10 +79,11 @@ export type MessageLookup = {
   previousInSession: ReadonlyMap<string, Message>;
 };
 
-let lookupCache: { messages: readonly Message[]; lookup: MessageLookup } | null = null;
+const lookupByMessages = new WeakMap<readonly Message[], MessageLookup>();
 
 export function buildMessageLookup(messages: readonly Message[]): MessageLookup {
-  if (lookupCache && lookupCache.messages === messages) return lookupCache.lookup;
+  const cached = lookupByMessages.get(messages);
+  if (cached) return cached;
   const byId = new Map<string, Message>();
   const bySession = new Map<string, Message[]>();
   for (const message of messages) {
@@ -99,7 +100,7 @@ export function buildMessageLookup(messages: readonly Message[]): MessageLookup 
     for (let i = 1; i < list.length; i++) previousInSession.set(list[i]!.id, list[i - 1]!);
   }
   const lookup: MessageLookup = { byId, previousInSession };
-  lookupCache = { messages, lookup };
+  lookupByMessages.set(messages, lookup);
   return lookup;
 }
 

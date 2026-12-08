@@ -34,7 +34,7 @@ import { floor } from "../interface/floor";
 import { dismissRailTips, RailTooltip } from "./RailTooltip";
 import { settingsEntryColours } from "./foot-action";
 import { ToolsMenu, type TerminalToReattach, type ToolsLivePages } from "./ToolsMenu";
-import { previewIndex, statusMessages } from "./sidebar-previews";
+import { messagePreviewIndex, statusMessages } from "./sidebar-previews";
 import { SIDE_MUTED_TINT } from "../glass";
 import { foldMotion } from "./fold-motion";
 import { RAIL_STAGGER_CAP } from "../shell/sidebar-fold";
@@ -161,8 +161,8 @@ export function SidebarRail(props: {
   const pop = (order: () => number, child: JSX.Element) => <View style={fold?.railIcon(order())}>{child}</View>;
   const footScale = fold?.railScale(RAIL_STAGGER_CAP);
 
-  /** Each conversation's newest message, from one pass over the messages (each rail item read them all). */
-  const index = computed(() => previewIndex(snapshot().messages, snapshot().turns));
+  /** Each conversation's newest message, shared with `Sidebar` and decoupled from streaming `turns`. */
+  const index = computed(() => messagePreviewIndex(snapshot().messages));
   const statusOf = (session: SessionSummary) =>
     sidebarStatus(session, snapshot().turns, snapshot().approvals, statusLabels(), snapshot().pendingJudgements, statusMessages(index(), session));
   /**

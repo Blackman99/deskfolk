@@ -32,6 +32,7 @@ import { placeProjectLivePages } from "../../m/pages/livepage-placement.ts";
 import { describeStep, stepRow, type StepRow } from "../../m/chat/turn-activity.ts";
 import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import { isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups.ts";
+import { messagesForSession } from "../../m/snapshot.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { citedOnDisk, onThisComputer, type FileOnDisk } from "../file-on-disk";
@@ -62,10 +63,13 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
   const awaitsAsk = (id: string) => runAwaitsAsk(run(), id);
   const planWaiting = () => waiting()?.kind_key === PLAN_APPROVAL_KIND;
 
+  /** Per-session slice: messages in other sessions keep this array identity unchanged. */
+  const myMessages = computed(() => messagesForSession(snapshot().messages, sessionId()));
+
   /** Oldest first; what the app keeps out of a transcript stays out. */
   const lines = computed(() =>
-    snapshot()
-      .messages.filter((m) => m.session_id === selected().id && !isHiddenTranscriptKind(m.kind) && !m.withdrawn_at)
+    myMessages()
+      .filter((m) => !isHiddenTranscriptKind(m.kind) && !m.withdrawn_at)
       .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1)),
   );
 

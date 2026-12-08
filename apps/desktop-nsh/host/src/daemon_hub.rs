@@ -34,6 +34,14 @@ struct CachedSnapshot {
     fetched_at: Instant,
 }
 
+type SnapshotWaiter = Box<dyn FnOnce(Result<Arc<String>, String>) + Send>;
+
+struct InFlightSnapshot {
+    origin: String,
+    token: String,
+    waiters: Vec<SnapshotWaiter>,
+}
+
 struct Upstream {
     origin: String,
     token: String,
@@ -54,6 +62,7 @@ struct HubState {
     upstream: Option<Upstream>,
     next_generation: u64,
     snapshot: Option<CachedSnapshot>,
+    snapshot_in_flight: Option<InFlightSnapshot>,
 }
 
 pub struct DaemonHub {
@@ -68,6 +77,7 @@ impl DaemonHub {
                 upstream: None,
                 next_generation: 1,
                 snapshot: None,
+                snapshot_in_flight: None,
             }),
         }
     }
@@ -173,6 +183,11 @@ pub fn shutdown_all() {
         }
     }
     st.snapshot = None;
+    if let Some(in_flight) = st.snapshot_in_flight.take() {
+        for waiter in in_flight.waiters {
+            waiter(Err("app quitting".into()));
+        }
+    }
 }
 
 fn prune_expired_snapshot(st: &mut HubState) {
@@ -185,55 +200,122 @@ fn prune_expired_snapshot(st: &mut HubState) {
     }
 }
 
-/// Fetches `/v1/snapshot` for `(origin, token)`, sharing a fresh cached response across windows
-/// opening or reconnecting together.
+/// Fetches `/v1/snapshot` for `(origin, token)`, sharing a fresh cached response AND coalescing
+/// concurrent in-flight requests across windows opening or reconnecting together.
 pub fn fetch_snapshot(origin: String, token: String, force: bool, call: HostCall) {
     let h = hub().clone();
-    if !force {
+    fetch_snapshot_on(
+        h,
+        origin,
+        token,
+        force,
+        Box::new(move |res| match res {
+            Ok(shared) => call.resolve(Value::String((*shared).clone())),
+            Err(err) => call.reject(err),
+        }),
+    );
+}
+
+fn fetch_snapshot_on(h: Arc<DaemonHub>, origin: String, token: String, force: bool, waiter: SnapshotWaiter) {
+    {
         let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
         prune_expired_snapshot(&mut st);
-        if let Some(cached) = &st.snapshot {
-            if cached.origin == origin && cached.token == token {
-                call.resolve(Value::String((*cached.body).clone()));
-                return;
+        if !force {
+            if let Some(cached) = &st.snapshot {
+                if cached.origin == origin && cached.token == token {
+                    let body = Arc::clone(&cached.body);
+                    drop(st);
+                    waiter(Ok(body));
+                    return;
+                }
             }
+            if let Some(in_flight) = st.snapshot_in_flight.as_mut() {
+                if in_flight.origin == origin && in_flight.token == token {
+                    in_flight.waiters.push(waiter);
+                    return;
+                }
+            }
+        }
+        if st.snapshot_in_flight.is_none() {
+            st.snapshot_in_flight = Some(InFlightSnapshot {
+                origin: origin.clone(),
+                token: token.clone(),
+                waiters: vec![waiter],
+            });
+        } else {
+            // Forced refresh or different endpoint while another request is in flight: run directly
+            // without joining the stale waiter batch.
+            drop(st);
+            spawn_direct_snapshot(h, origin, token, waiter);
+            return;
         }
     }
     std::thread::spawn(move || {
-        let url = format!("{}/v1/snapshot", origin.trim_end_matches('/'));
-        let agent = ureq::AgentBuilder::new()
-            .try_proxy_from_env(false)
-            .timeout_connect(CONNECT_TIMEOUT)
-            .timeout_read(Duration::from_secs(15))
-            .build();
-        let resp = agent
-            .get(&url)
-            .set("Authorization", &format!("Bearer {token}"))
-            .call();
-        match resp {
-            Ok(response) => {
-                let mut text = String::new();
-                if let Err(err) = response.into_reader().read_to_string(&mut text) {
-                    call.reject(format!("snapshot read failed: {err}"));
-                    return;
+        let result = http_get_snapshot(&origin, &token);
+        let waiters = {
+            let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+            let taken = st.snapshot_in_flight.take();
+            if let Ok(ref shared) = result {
+                st.snapshot = Some(CachedSnapshot {
+                    origin,
+                    token,
+                    body: Arc::clone(shared),
+                    fetched_at: Instant::now(),
+                });
+            }
+            taken.map(|f| f.waiters).unwrap_or_default()
+        };
+        match result {
+            Ok(shared) => {
+                for waiter in waiters {
+                    waiter(Ok(Arc::clone(&shared)));
                 }
-                let shared = Arc::new(text);
-                {
-                    let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
-                    st.snapshot = Some(CachedSnapshot {
-                        origin,
-                        token,
-                        body: Arc::clone(&shared),
-                        fetched_at: Instant::now(),
-                    });
-                }
-                call.resolve(Value::String((*shared).clone()));
             }
             Err(err) => {
-                call.reject(format!("snapshot fetch failed: {err}"));
+                for waiter in waiters {
+                    waiter(Err(err.clone()));
+                }
             }
         }
     });
+}
+
+fn spawn_direct_snapshot(h: Arc<DaemonHub>, origin: String, token: String, waiter: SnapshotWaiter) {
+    std::thread::spawn(move || match http_get_snapshot(&origin, &token) {
+        Ok(shared) => {
+            {
+                let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.snapshot = Some(CachedSnapshot {
+                    origin,
+                    token,
+                    body: Arc::clone(&shared),
+                    fetched_at: Instant::now(),
+                });
+            }
+            waiter(Ok(shared));
+        }
+        Err(err) => waiter(Err(err)),
+    });
+}
+
+fn http_get_snapshot(origin: &str, token: &str) -> Result<Arc<String>, String> {
+    let url = format!("{}/v1/snapshot", origin.trim_end_matches('/'));
+    let agent = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(Duration::from_secs(15))
+        .build();
+    let response = agent
+        .get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("snapshot fetch failed: {err}"))?;
+    let mut text = String::new();
+    response
+        .into_reader()
+        .read_to_string(&mut text)
+        .map_err(|err| format!("snapshot read failed: {err}"))?;
+    Ok(Arc::new(text))
 }
 
 fn current_ready_frame(u: &Upstream) -> Option<String> {
@@ -529,6 +611,7 @@ mod tests {
                 body: Arc::new("{}".into()),
                 fetched_at: Instant::now() - SNAPSHOT_CACHE_TTL - Duration::from_millis(10),
             }),
+            snapshot_in_flight: None,
         };
         prune_expired_snapshot(&mut st);
         assert!(st.snapshot.is_none());
@@ -541,5 +624,51 @@ mod tests {
         });
         prune_expired_snapshot(&mut st);
         assert!(st.snapshot.is_some());
+    }
+
+    #[test]
+    fn concurrent_fetch_snapshot_coalesces_into_one_http_request() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            // Hold briefly so concurrent callers join `snapshot_in_flight`.
+            std::thread::sleep(Duration::from_millis(60));
+            let body = r#"{"ok":true}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let h = Arc::new(DaemonHub::new());
+        let results = Arc::new(Mutex::new(Vec::<Result<Arc<String>, String>>::new()));
+        let make_waiter = |out: Arc<Mutex<Vec<Result<Arc<String>, String>>>>| -> SnapshotWaiter {
+            Box::new(move |res| out.lock().unwrap().push(res))
+        };
+        fetch_snapshot_on(h.clone(), origin.clone(), "tok".into(), false, make_waiter(results.clone()));
+        fetch_snapshot_on(h.clone(), origin.clone(), "tok".into(), false, make_waiter(results.clone()));
+        fetch_snapshot_on(h.clone(), origin.clone(), "tok".into(), false, make_waiter(results.clone()));
+
+        server.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while results.lock().unwrap().len() < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let got = results.lock().unwrap();
+        assert_eq!(got.len(), 3);
+        for item in got.iter() {
+            assert_eq!(item.as_ref().unwrap().as_str(), r#"{"ok":true}"#);
+        }
     }
 }

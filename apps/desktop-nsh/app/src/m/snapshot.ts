@@ -89,6 +89,100 @@ export type Snapshot = {
   fileDropFilter: boolean;
 };
 
+const EMPTY_MESSAGES: readonly Message[] = Object.freeze([]);
+
+type MessageIndex = {
+  bySession: Map<string, Message[]>;
+  byId: Map<string, Message>;
+  /** Count of unlinked interrupt system lines: lets `turn.upsert` skip scanning all messages in O(1). */
+  unlinkedInterrupts: number;
+};
+
+const messageIndices = new WeakMap<readonly Message[], MessageIndex>();
+
+function isUnlinkedInterrupt(m: Message): boolean {
+  return m.kind === "system" && m.body === INTERRUPT_NOTE_BODY && !m.source_turn_id;
+}
+
+function getMessageIndex(messages: readonly Message[]): MessageIndex {
+  const cached = messageIndices.get(messages);
+  if (cached) return cached;
+  const bySession = new Map<string, Message[]>();
+  const byId = new Map<string, Message>();
+  let unlinkedInterrupts = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    byId.set(m.id, m);
+    if (isUnlinkedInterrupt(m)) unlinkedInterrupts++;
+    let bucket = bySession.get(m.session_id);
+    if (!bucket) {
+      bucket = [];
+      bySession.set(m.session_id, bucket);
+    }
+    bucket.push(m);
+  }
+  const idx: MessageIndex = { bySession, byId, unlinkedInterrupts };
+  messageIndices.set(messages, idx);
+  return idx;
+}
+
+/**
+ * Returns the messages belonging to `sessionId` with a stable array reference across events that
+ * only touch other conversations, allowing per-pane `computed` graphs to skip unrelated work.
+ */
+export function messagesForSession(messages: readonly Message[], sessionId: string): readonly Message[] {
+  if (!sessionId || messages.length === 0) return EMPTY_MESSAGES;
+  return getMessageIndex(messages).bySession.get(sessionId) ?? EMPTY_MESSAGES;
+}
+
+/** O(1) lookup by message id over any snapshot message array. */
+export function messageById(messages: readonly Message[], id: string): Message | undefined {
+  if (!id || messages.length === 0) return undefined;
+  return getMessageIndex(messages).byId.get(id);
+}
+
+/** Shallow element-identity equality for filtered per-session reactive slices (`turns`, `judgements`). */
+export function sameRefArray<T>(a: readonly T[] | undefined, b: readonly T[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function linkMessageIndex(nextMessages: Message[], prev: MessageIndex, sessionId: string, nextBucket: Message[] | null, oldMsg: Message | undefined, newMsg: Message | undefined): void {
+  const bySession = new Map(prev.bySession);
+  if (nextBucket && nextBucket.length > 0) bySession.set(sessionId, nextBucket);
+  else bySession.delete(sessionId);
+  const byId = new Map(prev.byId);
+  let unlinkedInterrupts = prev.unlinkedInterrupts;
+  if (oldMsg) {
+    byId.delete(oldMsg.id);
+    if (isUnlinkedInterrupt(oldMsg)) unlinkedInterrupts--;
+  }
+  if (newMsg) {
+    byId.set(newMsg.id, newMsg);
+    if (isUnlinkedInterrupt(newMsg)) unlinkedInterrupts++;
+  }
+  messageIndices.set(nextMessages, { bySession, byId, unlinkedInterrupts });
+}
+
+function dropSessionMessages(messages: Message[], sessionId: string): Message[] {
+  const idx = getMessageIndex(messages);
+  const removed = idx.bySession.get(sessionId);
+  if (!removed || removed.length === 0) return messages;
+  const next = messages.filter((m) => m.session_id !== sessionId);
+  const bySession = new Map(idx.bySession);
+  bySession.delete(sessionId);
+  const byId = new Map(idx.byId);
+  let unlinkedInterrupts = idx.unlinkedInterrupts;
+  for (const m of removed) {
+    byId.delete(m.id);
+    if (isUnlinkedInterrupt(m)) unlinkedInterrupts--;
+  }
+  messageIndices.set(next, { bySession, byId, unlinkedInterrupts });
+  return next;
+}
+
 export function emptySnapshot(): Snapshot {
   return {
     settings: {
@@ -260,7 +354,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
         annotations: filterChanged(snapshot.annotations, (a) => a.session_id !== event.id && a.target_session_id !== event.id),
         livePages: filterChanged(snapshot.livePages, (lp) => lp.session_id !== event.id),
         livePageList: filterChanged(snapshot.livePageList, (lp) => lp.session_id !== event.id),
-        messages: filterChanged(snapshot.messages, (m) => m.session_id !== event.id),
+        messages: dropSessionMessages(snapshot.messages, event.id),
         turns: filterChanged(snapshot.turns, (t) => t.session_id !== event.id),
         judgements: filterChanged(snapshot.judgements, (j) => j.session_id !== event.id),
         pendingJudgements: filterChanged(snapshot.pendingJudgements, (j) => j.session_id !== event.id),
@@ -269,16 +363,16 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
     case "session.cleared": {
       return {
         ...snapshot,
-        sessions: snapshot.sessions.map((s) =>
+        sessions: mapChanged(snapshot.sessions, (s) =>
           s.id === event.id ? { ...s, last_message: null, live_turns: [], unread_count: 0 } : s,
         ),
-        annotations: snapshot.annotations.filter((a) => a.session_id !== event.id && a.target_session_id !== event.id),
-        livePages: snapshot.livePages.filter((lp) => lp.session_id !== event.id),
-        livePageList: snapshot.livePageList.filter((lp) => lp.session_id !== event.id),
-        messages: snapshot.messages.filter((m) => m.session_id !== event.id),
-        turns: snapshot.turns.filter((t) => t.session_id !== event.id),
-        judgements: snapshot.judgements.filter((j) => j.session_id !== event.id),
-        pendingJudgements: snapshot.pendingJudgements.filter((j) => j.session_id !== event.id),
+        annotations: filterChanged(snapshot.annotations, (a) => a.session_id !== event.id && a.target_session_id !== event.id),
+        livePages: filterChanged(snapshot.livePages, (lp) => lp.session_id !== event.id),
+        livePageList: filterChanged(snapshot.livePageList, (lp) => lp.session_id !== event.id),
+        messages: dropSessionMessages(snapshot.messages, event.id),
+        turns: filterChanged(snapshot.turns, (t) => t.session_id !== event.id),
+        judgements: filterChanged(snapshot.judgements, (j) => j.session_id !== event.id),
+        pendingJudgements: filterChanged(snapshot.pendingJudgements, (j) => j.session_id !== event.id),
       };
     }
     case "attribution.changed": {
@@ -286,28 +380,52 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
       const update = (message: Message): Message => message.id === event.message_id && message.session_id === event.session_id
         ? { ...message, filing_state: event.filing_state, filings: event.filings, task_id: primary?.task_id ?? null, ticket_id: primary?.ticket_id ?? null }
         : message;
+      const idx = getMessageIndex(snapshot.messages);
+      const existing = idx.byId.get(event.message_id);
+      let nextMessages = snapshot.messages;
+      if (existing && existing.session_id === event.session_id) {
+        const updated = update(existing);
+        nextMessages = mapChanged(snapshot.messages, (m) => (m.id === event.message_id ? updated : m));
+        const prevBucket = idx.bySession.get(event.session_id) ?? [];
+        const nextBucket = mapChanged(prevBucket, (m) => (m.id === event.message_id ? updated : m));
+        linkMessageIndex(nextMessages, idx, event.session_id, nextBucket, existing, updated);
+      }
       return {
         ...snapshot,
-        messages: snapshot.messages.map(update),
-        sessions: snapshot.sessions.map((session) => session.last_message?.id === event.message_id
+        messages: nextMessages,
+        sessions: mapChanged(snapshot.sessions, (session) => session.last_message?.id === event.message_id
           ? { ...session, last_message: update(session.last_message) } : session),
       };
     }
     case "message.upsert": {
       const { event: _e, occurred_at: _at, ...message } = event;
       if (isHiddenTranscriptKind(message.kind)) return snapshot;
+      const idx = getMessageIndex(snapshot.messages);
+      const existing = idx.byId.get(message.id);
+      const nextMessages = existing
+        ? mapChanged(snapshot.messages, (m) => (m.id === message.id ? message : m))
+        : [...snapshot.messages, message];
+      const prevBucket = idx.bySession.get(message.session_id) ?? [];
+      const nextBucket = existing
+        ? mapChanged(prevBucket, (m) => (m.id === message.id ? message : m))
+        : [...prevBucket, message];
+      linkMessageIndex(nextMessages, idx, message.session_id, nextBucket, existing, message);
       return {
         ...snapshot,
-        messages: upsert(snapshot.messages, message),
+        messages: nextMessages,
         sessions: mapChanged(snapshot.sessions, (s) => s.last_message?.id === message.id ? { ...s, last_message: message } : s),
       };
     }
     case "message.created": {
       const { event: _e, occurred_at: _at, ...message } = event;
       if (isHiddenTranscriptKind(message.kind)) return snapshot;
-      if (snapshot.messages.some((m) => m.id === message.id)) return snapshot;
+      const idx = getMessageIndex(snapshot.messages);
+      if (idx.byId.has(message.id)) return snapshot;
+      const nextMessages = [...snapshot.messages, message];
+      const prevBucket = idx.bySession.get(message.session_id) ?? [];
+      linkMessageIndex(nextMessages, idx, message.session_id, [...prevBucket, message], undefined, message);
       // A consultant's lines are read in its task's popup, never counted as unread (ADR 0116).
-      const sessions = snapshot.sessions.map((s) =>
+      const sessions = mapChanged(snapshot.sessions, (s) =>
         s.id === message.session_id
           ? {
               ...s,
@@ -319,24 +437,29 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
             }
           : s,
       );
-      return { ...snapshot, messages: [...snapshot.messages, message], sessions };
+      return { ...snapshot, messages: nextMessages, sessions };
     }
     case "turn.upsert": {
       const { event: _e, occurred_at: _at, ...turn } = event;
       const voidApprovals = turn.status === "stopped" || turn.status === "redirected" || turn.status === "interrupted";
+      const idx = getMessageIndex(snapshot.messages);
+      let nextMessages = snapshot.messages;
+      if (idx.unlinkedInterrupts > 0) {
+        const target = idx.byId.get(turn.trigger_message_id);
+        if (target && isUnlinkedInterrupt(target)) {
+          const updated = { ...target, source_turn_id: turn.id };
+          nextMessages = mapChanged(snapshot.messages, (m) => (m.id === target.id ? updated : m));
+          const prevBucket = idx.bySession.get(target.session_id) ?? [];
+          const nextBucket = mapChanged(prevBucket, (m) => (m.id === target.id ? updated : m));
+          linkMessageIndex(nextMessages, idx, target.session_id, nextBucket, target, updated);
+        }
+      }
       return {
         ...snapshot,
         turns: upsert(snapshot.turns, turn),
-        messages: mapChanged(snapshot.messages, (message) =>
-          message.id === turn.trigger_message_id &&
-          message.kind === "system" &&
-          message.body === INTERRUPT_NOTE_BODY &&
-          !message.source_turn_id
-            ? { ...message, source_turn_id: turn.id }
-            : message,
-        ),
+        messages: nextMessages,
         approvals: voidApprovals
-          ? snapshot.approvals.map((approval) =>
+          ? mapChanged(snapshot.approvals, (approval) =>
               approval.turn_id === turn.id && approval.status === "pending"
                 ? { ...approval, status: "voided", resolved_at: turn.updated_at }
                 : approval,
@@ -491,29 +614,31 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
       return { ...snapshot, holds: known ? snapshot.holds.map((row) => (row.id === hold.id ? hold : row)) : [hold, ...rest], holdsOn: true };
     }
     case "reaction.changed": {
-      return {
-        ...snapshot,
-        messages: snapshot.messages.map((m) => {
-          if (m.id !== event.message_id) return m;
-          const reactions =
-            event.op === "add"
-              ? [
-                  ...m.reactions.filter(
-                    (r) => !(r.actor === event.actor && r.emoji === event.emoji),
-                  ),
-                  {
-                    message_id: m.id,
-                    actor: event.actor,
-                    emoji: event.emoji,
-                    created_at: event.occurred_at,
-                  },
-                ]
-              : m.reactions.filter(
-                  (r) => !(r.actor === event.actor && r.emoji === event.emoji),
-                );
-          return { ...m, reactions };
-        }),
-      };
+      const idx = getMessageIndex(snapshot.messages);
+      const target = idx.byId.get(event.message_id);
+      if (!target) return snapshot;
+      const reactions =
+        event.op === "add"
+          ? [
+              ...target.reactions.filter(
+                (r) => !(r.actor === event.actor && r.emoji === event.emoji),
+              ),
+              {
+                message_id: target.id,
+                actor: event.actor,
+                emoji: event.emoji,
+                created_at: event.occurred_at,
+              },
+            ]
+          : target.reactions.filter(
+              (r) => !(r.actor === event.actor && r.emoji === event.emoji),
+            );
+      const updated = { ...target, reactions };
+      const nextMessages = mapChanged(snapshot.messages, (m) => (m.id === event.message_id ? updated : m));
+      const prevBucket = idx.bySession.get(target.session_id) ?? [];
+      const nextBucket = mapChanged(prevBucket, (m) => (m.id === event.message_id ? updated : m));
+      linkMessageIndex(nextMessages, idx, target.session_id, nextBucket, target, updated);
+      return { ...snapshot, messages: nextMessages };
     }
     default:
       return snapshot;

@@ -1,7 +1,7 @@
 import "../platform/install";
 import { expect, test } from "nsh/test";
 import { aHold } from "./test-fixtures.ts";
-import { applyEvent, emptySnapshot, fromRuntimeSnapshot } from "./snapshot.ts";
+import { applyEvent, emptySnapshot, fromRuntimeSnapshot, messageById, messagesForSession } from "./snapshot.ts";
 
 test("settings.changed replaces the GET-shaped settings, never a key", () => {
   const next = applyEvent(emptySnapshot(), {
@@ -983,4 +983,33 @@ test("a consultant's lines raise no unread, and its parent id survives an update
     reactions: [],
   });
   expect(s.sessions[0]?.unread_count).toBe(0);
+});
+
+test("messagesForSession preserves array identity for untouched conversations across events", () => {
+  const m1 = { id: "m1", session_id: "s1", turn_id: null, parent_id: null, kind: "bot", author: "writer", body: "one", source_turn_id: null, created_at: "t1", attachments: [], reactions: [] };
+  const m2 = { id: "m2", session_id: "s2", turn_id: null, parent_id: null, kind: "bot", author: "writer", body: "two", source_turn_id: null, created_at: "t2", attachments: [], reactions: [] };
+  let s = applyEvent(emptySnapshot(), { event: "message.created", occurred_at: "t1", ...m1 } as never);
+  s = applyEvent(s, { event: "message.created", occurred_at: "t2", ...m2 } as never);
+  const s1Before = messagesForSession(s.messages, "s1");
+  const s2Before = messagesForSession(s.messages, "s2");
+  expect(messageById(s.messages, "m1")?.body).toBe("one");
+
+  // New message in s2 must not replace s1's bucket array identity.
+  s = applyEvent(s, {
+    event: "message.created", occurred_at: "t3", id: "m3", session_id: "s2", turn_id: null, parent_id: null,
+    kind: "bot", author: "writer", body: "three", source_turn_id: null, created_at: "t3", attachments: [], reactions: [],
+  } as never);
+  expect(messagesForSession(s.messages, "s1")).toBe(s1Before);
+  expect(messagesForSession(s.messages, "s2")).not.toBe(s2Before);
+  expect(messagesForSession(s.messages, "s2")).toHaveLength(2);
+
+  // Reaction in s2 leaves s1's bucket identity untouched.
+  s = applyEvent(s, { event: "reaction.changed", occurred_at: "t4", op: "add", message_id: "m2", actor: "user", emoji: "👍" });
+  expect(messagesForSession(s.messages, "s1")).toBe(s1Before);
+  expect(messageById(s.messages, "m2")?.reactions).toHaveLength(1);
+
+  // Clearing s2 leaves s1's bucket identity untouched.
+  s = applyEvent(s, { event: "session.cleared", occurred_at: "t5", id: "s2" });
+  expect(messagesForSession(s.messages, "s1")).toBe(s1Before);
+  expect(messagesForSession(s.messages, "s2")).toHaveLength(0);
 });

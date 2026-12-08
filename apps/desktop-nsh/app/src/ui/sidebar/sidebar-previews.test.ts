@@ -3,7 +3,7 @@ import { expect, test } from "nsh/test";
 import type { Message, SessionSummary, Turn } from "@real-bot/protocol";
 import { latestPreview } from "../../m/chat/transcript.ts";
 import { sidebarStatus } from "../../m/sidebar/session-status.ts";
-import { previewIndex, previewOf, statusMessages } from "./sidebar-previews";
+import { messagePreviewIndex, previewFrom, previewIndex, previewOf, runningTurnIndex, statusMessages } from "./sidebar-previews";
 
 const msg = (id: string, session: string, at: string, body: string, kind = "bot"): Message => ({ id, session_id: session, created_at: at, body, kind }) as unknown as Message;
 const turn = (id: string, session: string, status: string, partial: string): Turn => ({ id, session_id: session, status, partial_text: partial }) as unknown as Turn;
@@ -39,4 +39,19 @@ test("a row's status from the index is the status from every message", () => {
   const sessions = [session("a"), session("b"), session("c", msg("lm", "c", "2026-11-01T00:00:09Z", "x", "system"))];
   const index = previewIndex(messages, []);
   for (const s of sessions) expect(sidebarStatus(s, [], [], labels, [], statusMessages(index, s))).toEqual(sidebarStatus(s, [], [], labels, [], messages));
+});
+
+test("split messagePreviewIndex stays cached across streaming turn updates and matches previewOf", () => {
+  const messages = [
+    msg("m1", "a", "2026-11-01T00:00:01Z", "hello"),
+    msg("m2", "b", "2026-11-01T00:00:02Z", "world"),
+  ];
+  const turns1 = [turn("t1", "a", "running", "part 1")];
+  const turns2 = [turn("t1", "a", "running", "part 1 + 2")];
+  const mp1 = messagePreviewIndex(messages);
+  const mp2 = messagePreviewIndex(messages);
+  expect(mp1).toBe(mp2);
+  expect(previewFrom(mp1, runningTurnIndex(turns1), session("a"))).toBe("part 1");
+  expect(previewFrom(mp1, runningTurnIndex(turns2), session("a"))).toBe("part 1 + 2");
+  expect(previewFrom(mp1, runningTurnIndex(turns2), session("b"))).toBe("world");
 });

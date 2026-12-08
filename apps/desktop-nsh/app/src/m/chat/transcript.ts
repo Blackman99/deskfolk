@@ -7,6 +7,7 @@ import {
   type Turn,
   type TurnStatus,
 } from "@real-bot/protocol";
+import { messagesForSession } from "../snapshot.ts";
 
 /**
  * A Bot still deciding whether to join in on a line. A Bot at work is a streaming item of its own,
@@ -52,22 +53,31 @@ function messageItem(message: Message): TranscriptItem {
 }
 
 /**
- * The sorted message list for one session, remembered for as long as the snapshot's message
- * array is the same one. A streamed token replaces `turns`, not `messages`, so without this the
- * whole history would be filtered and sorted again several times a second.
+ * Per-session sorted transcript cache keyed by each session's stable message bucket array.
+ *
+ * Unlike a single global slot, split panes showing multiple conversations never thrash each other's
+ * cache, and events in unrelated sessions keep the bucket array identity intact (O(1) cache hit).
  */
-let sortedMain: { messages: readonly Message[]; sessionId: string; items: readonly TranscriptItem[] } | null = null;
+const sortedByBucket = new WeakMap<readonly Message[], readonly TranscriptItem[]>();
 
 function mainItems(messages: readonly Message[], sessionId: string): TranscriptItem[] {
-  if (sortedMain && sortedMain.messages === messages && sortedMain.sessionId === sessionId) {
-    return sortedMain.items.slice();
+  const bucket = messagesForSession(messages, sessionId);
+  let items = sortedByBucket.get(bucket);
+  if (!items) {
+    const visible: Message[] = [];
+    let ordered = true;
+    let prev: Message | null = null;
+    for (let i = 0; i < bucket.length; i++) {
+      const m = bucket[i]!;
+      if (isHiddenTranscriptKind(m.kind)) continue;
+      if (ordered && prev && byTime(prev, m) > 0) ordered = false;
+      visible.push(m);
+      prev = m;
+    }
+    if (!ordered) visible.sort(byTime);
+    items = visible.map(messageItem);
+    sortedByBucket.set(bucket, items);
   }
-  const items = messages
-    .filter((m) => m.session_id === sessionId && !isHiddenTranscriptKind(m.kind))
-    .slice()
-    .sort(byTime)
-    .map(messageItem);
-  sortedMain = { messages, sessionId, items };
   // The caller splices live turns into this list, so it never gets the cached array itself.
   return items.slice();
 }
@@ -187,11 +197,13 @@ export function latestPreview(
   if (runningTurn?.partial_text) {
     return runningTurn.partial_text.slice(-limit);
   }
-  const last = messages
-    .filter((m) => m.session_id === sessionId && !isHiddenTranscriptKind(m.kind))
-    .slice()
-    .sort(byTime)
-    .at(-1);
+  const bucket = messagesForSession(messages, sessionId);
+  let last: Message | null = null;
+  for (let i = 0; i < bucket.length; i++) {
+    const m = bucket[i]!;
+    if (isHiddenTranscriptKind(m.kind)) continue;
+    if (!last || byTime(last, m) <= 0) last = m;
+  }
   if (last) return last.body.slice(0, limit);
   if (session?.last_message && !isHiddenTranscriptKind(session.last_message.kind)) {
     return session.last_message.body.slice(0, limit);
@@ -225,18 +237,17 @@ function lastIndexForTrigger(
   triggerId: string,
   turnId?: string,
 ): number {
-  let last = -1;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
     if (item.type === "message") {
-      if (item.message.id === triggerId || (turnId && item.message.turn_id === turnId)) last = i;
+      if (item.message.id === triggerId || (turnId && item.message.turn_id === turnId)) return i;
     } else if (item.type === "streaming") {
-      if (item.turn.id === turnId || item.turn.trigger_message_id === triggerId) last = i;
+      if (item.turn.id === turnId || item.turn.trigger_message_id === triggerId) return i;
     } else if (item.trigger_message_id === triggerId) {
-      last = i;
+      return i;
     }
   }
-  return last;
+  return -1;
 }
 
 function byTime(a: { created_at: string; id: string }, b: { created_at: string; id: string }): number {

@@ -16,6 +16,7 @@ import { messageDisplayBody } from "../../m/chat/message-body.ts";
 import { INDEX_MIN_MARKS, messageIndexMarks, sameIndexMarks } from "../../m/chat/message-index.ts";
 import { ReadMark } from "../../m/chat/read-mark.ts";
 import { composeTranscript, isLiveStatus } from "../../m/chat/transcript.ts";
+import { messagesForSession, sameRefArray } from "../../m/snapshot.ts";
 import type { TranscriptStage } from "../../m/chat/transcript-stage.ts";
 import { waitingCards } from "../../m/chat/waiting.ts";
 import { classifySession, isFileDropSession, presentBotIds, youBotPeer } from "../../m/sidebar/session-groups.ts";
@@ -60,10 +61,31 @@ export function createStageContext(selected: () => SessionSummary | null) {
   const statusLabels = () => statusLabelsOf(t());
   const titleOf = (session: SessionSummary): string => sessionTitle(session, botsById(), rosterLabels());
 
+  // Per-session reactive slices: events in other conversations keep these references unchanged,
+  // skipping transcript composition, lookup rebuilding, and row diffing for untouched panes.
+  const myMessages = computed(() => {
+    const id = sessionId();
+    return id ? messagesForSession(snapshot().messages, id) : [];
+  });
+  const myTurns = computed(
+    () => {
+      const id = sessionId();
+      return id ? snapshot().turns.filter((turn) => turn.session_id === id) : [];
+    },
+    { equals: sameRefArray },
+  );
+  const myPendingJudgements = computed(
+    () => {
+      const id = sessionId();
+      return id ? snapshot().pendingJudgements.filter((row) => row.session_id === id) : [];
+    },
+    { equals: sameRefArray },
+  );
+
   // A Bot's question about a job names the job and its ticket: the names load with the question.
   const workQuestionKey = computed(() =>
-    snapshot()
-      .messages.filter((row) => row.session_id === sessionId() && row.control?.kind === "work_question")
+    myMessages()
+      .filter((row) => row.control?.kind === "work_question")
       .map((row) => `${row.id}:${row.control?.kind === "work_question" ? row.control.task_id : ""}`)
       .join("|"),
   );
@@ -72,7 +94,7 @@ export function createStageContext(selected: () => SessionSummary | null) {
     const questions = workQuestionKey();
     if (id && connected() && !fileDrop() && questions) {
       untracked(() => {
-        const question = snapshot().messages.find((row) => row.session_id === id && row.control?.kind === "work_question");
+        const question = myMessages().find((row) => row.control?.kind === "work_question");
         void runtime.loadAttributionPlans(id, question?.id);
       });
     }
@@ -101,9 +123,10 @@ export function createStageContext(selected: () => SessionSummary | null) {
   const stream = computed(() => {
     const s = selected();
     if (!s) return [];
-    return composeTranscript(snapshot().messages, snapshot().turns, s.id, snapshot().pendingJudgements).filter(
-      (item) => item.type !== "message" || !linkedDelegationMessages().has(item.message.id),
-    );
+    const composed = composeTranscript(myMessages(), myTurns(), s.id, myPendingJudgements());
+    const linked = linkedDelegationMessages();
+    if (linked.size === 0) return composed;
+    return composed.filter((item) => item.type !== "message" || !linked.has(item.message.id));
   });
 
   /** Rows that have just arrived, so only they rise into place. */
@@ -113,7 +136,7 @@ export function createStageContext(selected: () => SessionSummary | null) {
   const readMark = new ReadMark();
   const newMarkId = computed(() => readMark.observe(selected()?.id ?? null, selected()?.last_read_at, stream()));
   /** Approvals and questions here still waiting on you. */
-  const waiting = computed(() => waitingCards(stream(), snapshot().approvals, snapshot().turns, runtime.notificationCapabilities.pending_ask_v1));
+  const waiting = computed(() => waitingCards(stream(), snapshot().approvals, myTurns(), runtime.notificationCapabilities.pending_ask_v1));
   /** The newest message, by id alone, so a read (which publishes a new snapshot) does not re-arm itself. */
   const lastMessageId = computed(() => {
     const items = stream();
@@ -124,11 +147,11 @@ export function createStageContext(selected: () => SessionSummary | null) {
     return null;
   });
   const announced = computed(() => restartAnnounced(stream().flatMap((item) => (item.type === "message" ? [item.message] : []))));
-  const messageLookup = computed(() => buildMessageLookup(snapshot().messages));
+  const messageLookup = computed(() => buildMessageLookup(myMessages()));
   const groups = computed(() => groupTranscript(stream()));
   /** The reply each finished turn's commands go under: its last Bot message here. */
   const commandHosts = computed(() => {
-    const running = new Set(snapshot().turns.filter((turn) => turn.status === "running").map((turn) => turn.id));
+    const running = new Set(myTurns().filter((turn) => turn.status === "running").map((turn) => turn.id));
     const last = new Map<string, string>();
     for (const item of stream()) {
       if (item.type === "message" && item.message.kind === "bot" && item.message.turn_id && !running.has(item.message.turn_id)) {
@@ -140,10 +163,7 @@ export function createStageContext(selected: () => SessionSummary | null) {
   // The stream changes with every streamed token; the marks only with the messages, so an equal list is the old one.
   const indexMarks = computed(() => messageIndexMarks(stream()), { equals: sameIndexMarks });
   const showMessageIndex = () => indexMarks().length >= INDEX_MIN_MARKS || Boolean(view()?.hasOlderMessages);
-  const liveTurnsHere = computed(() => {
-    const s = selected();
-    return s ? snapshot().turns.filter((turn) => turn.session_id === s.id && isLiveStatus(turn.status)) : [];
-  });
+  const liveTurnsHere = computed(() => myTurns().filter((turn) => isLiveStatus(turn.status)));
 
   // The working bubbles' clock.
   const nowMs = signal(Date.now());

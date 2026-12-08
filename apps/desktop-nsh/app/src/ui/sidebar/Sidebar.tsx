@@ -63,7 +63,7 @@ import { WorkingFilter } from "./WorkingFilter";
 import { SidebarList, SidebarSectionHeading, type SidebarListEnv } from "./sidebar-list";
 import { useSidebarGitSync } from "./sidebar-git-sync";
 import { botSectionRows, createListRowKeeper, listRows, projectSectionRows } from "./sidebar-list-model";
-import { previewIndex, previewOf as lineOf, statusMessages } from "./sidebar-previews";
+import { messagePreviewIndex, previewFrom, runningTurnIndex, statusMessages } from "./sidebar-previews";
 import type { SessionDragHandler } from "./session-drag";
 import { SIDE_MUTED_LIGHT_TINT, SIDE_MUTED_TEXT, SIDE_MUTED_TINT } from "../glass";
 import { foldMotion } from "./fold-motion";
@@ -295,11 +295,12 @@ export function Sidebar(props: {
   const toolsAnchor = signal<ViewRef | null>(null);
   const toolsFocusLast = signal(false);
 
-  /** Every row's line from one pass over the messages and turns (`sidebar-previews.ts`). */
-  const previews = computed(() => previewIndex(snapshot().messages, snapshot().turns));
+  /** Split message and running-turn indexes so streaming chunks never re-scan `snapshot.messages`. */
+  const msgPreviews = computed(() => messagePreviewIndex(snapshot().messages));
+  const runningTurns = computed(() => runningTurnIndex(snapshot().turns));
   const titleOf = (session: SessionSummary) => sessionTitle(session, botsById(), rosterLabels());
   const statusOf = (session: SessionSummary) =>
-    sidebarStatus(session, snapshot().turns, snapshot().approvals, statusLabels(), snapshot().pendingJudgements, statusMessages(previews(), session));
+    sidebarStatus(session, snapshot().turns, snapshot().approvals, statusLabels(), snapshot().pendingJudgements, statusMessages(msgPreviews(), session));
   /** A project session has runs, not turns: its run while one is live, else what its row would say anyway. */
   const projectStatusOf = (session: SessionSummary) => agentRunStatus(snapshot().agentRuns[session.id], statusLabels()) ?? statusOf(session);
 
@@ -346,7 +347,7 @@ export function Sidebar(props: {
   /** A row's line as plain text; the same text gives the same line without working it out again. */
   const plainOf = new Map<string, string>();
   const previewOf = (session: SessionSummary) => {
-    const raw = lineOf(previews(), session, 400);
+    const raw = previewFrom(msgPreviews(), runningTurns(), session, 400);
     let plain = plainOf.get(raw);
     if (plain === undefined) {
       if (plainOf.size > 400) plainOf.clear();
