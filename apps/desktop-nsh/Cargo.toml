@@ -69,6 +69,8 @@ opt-level = 3
 [profile.dev.package.libghostty-vt-sys]
 debug = false
 
-# NSH's macOS platform with a smaller pool of text surfaces (`vendor/README.md`, ADR 0107 addendum 84).
+# NSH's macOS platform with a smaller pool of text surfaces (`vendor/README.md`, ADR 0107 addendum 84),
+# and NSH's Windows platform decoding layout-animated images at their target frame (`vendor/README.md`).
 [patch.crates-io]
 nsh-platform-macos = { path = "vendor/nsh-platform-macos" }
+nsh-platform-windows = { path = "vendor/nsh-platform-windows" }

@@ -6,7 +6,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
-(none)
+- Windows: enlarging an image to full screen now decodes it at the enlarged size instead of keeping the chip thumbnail's low-resolution bitmap after the grow animation.
 
 ## 0.9.0 — 2026-12-08
 

@@ -1,0 +1,151 @@
+diff --git a/src/image.rs b/src/image.rs
+index 4df32c31..2c778e28 100644
+--- a/src/image.rs
++++ b/src/image.rs
+@@ -1170,6 +1170,19 @@ fn want(surface: &Surface, frame: Size<Points>, mode: ResizeMode) -> Want {
+     }
+ }
+ 
++/// The box an image view decodes for: its layout animation's target while one
++/// is moving it, else its current frame. `transition::frame_changed` restores
++/// `old` into `state.frame` until the first tick, so reading `state.frame`
++/// directly in `mount.rs` kept an enlarged image at the thumbnail it grew from.
++fn target_frame(state: &ViewState) -> Size<Points> {
++    state
++        .live
++        .as_ref()
++        .and_then(|l| l.frame_target())
++        .unwrap_or(state.frame)
++        .size
++}
++
+ /// An image view's source changed.
+ pub(crate) fn set(
+     surface: &Rc<Surface>,
+@@ -1211,7 +1224,7 @@ pub(crate) fn set(
+     }
+     view.changed();
+     let laid_out = {
+-        let frame = view.state().frame.size;
++        let frame = target_frame(&view.state());
+         frame.width.0 > 0.0 || frame.height.0 > 0.0
+     };
+     if laid_out {
+@@ -1248,7 +1261,7 @@ pub(crate) fn set(
+ fn start(surface: &Rc<Surface>, view: &NshView) {
+     let (generation, events, owner, source, frame, mode) = {
+         let s = view.state();
+-        let (events, frame) = (s.events, s.frame.size);
++        let (events, frame) = (s.events, target_frame(&s));
+         let Some(image) = s.image.as_ref() else {
+             return;
+         };
+@@ -1370,7 +1383,7 @@ fn start(surface: &Rc<Surface>, view: &NshView) {
+ pub(crate) fn resized(surface: &Rc<Surface>, view: &NshView) {
+     let (generation, owner, source, want) = {
+         let s = view.state();
+-        let frame = s.frame.size;
++        let frame = target_frame(&s);
+         let Some(image) = s.image.as_ref() else {
+             return;
+         };
+@@ -2306,4 +2319,83 @@ mod tests {
+             assert_eq!(right, [255, 0, 0, 255]);
+         }
+     }
++
++    #[test]
++    fn layout_animation_grows_image_decode_target() {
++        use std::io::Cursor;
++
++        use nsh_core::{
++            Bounds, ImageOptions, ImageScales, LayoutAnimation, LayoutCurve, LayoutTransition,
++            MountItem, Point, ROOT_ID, ViewKind,
++        };
++
++        let mut png = Vec::new();
++        image::RgbaImage::from_pixel(512, 256, image::Rgba([40, 120, 220, 255]))
++            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
++            .unwrap();
++        let data = ImageData::new(png);
++        let source = ImageSource {
++            uri: "blob:layout-anim-grow-test".into(),
++            size: None,
++            scales: ImageScales::NONE,
++            data: Some(data),
++        };
++        let thumb = decoded(source.data.as_ref().unwrap(), 64).unwrap();
++        assert_eq!(thumb.frame.size(), (64, 32));
++
++        let surface = Surface::new(nsh_core::platform::Environment::default());
++        let id: NodeId = 42;
++        let small = Bounds::new(Point::default(), size(Points(36.0), Points(36.0)));
++        let large = Bounds::new(Point::default(), size(Points(512.0), Points(256.0)));
++        {
++            let mut m = surface.mounter.borrow_mut();
++            m.apply(&surface, &MountItem::Create { id, kind: ViewKind::Image });
++            m.apply(
++                &surface,
++                &MountItem::Insert {
++                    parent: ROOT_ID,
++                    child: id,
++                    before: None,
++                },
++            );
++            m.apply(&surface, &MountItem::Frame { id, frame: small });
++            m.end_batch(&surface);
++        }
++        let view = surface.view(id).unwrap();
++        {
++            let mut s = view.state_mut();
++            let image = s.image.as_mut().unwrap();
++            image.owner = (surface.key(), id);
++            image.source = Some(source);
++            image.mode = ResizeMode::Cover;
++            image.options = ImageOptions::default();
++            image.image = Some(thumb);
++        }
++
++        // Grow from thumbnail to fullscreen with a LayoutAnimation: `state.frame`
++        // stays at `small` until the first tick, while `target_frame` is `large`
++        // so `resized` starts decoding the full-size bitmap immediately.
++        let anim = LayoutAnimation {
++            create: None,
++            update: Some(LayoutTransition::new(LayoutCurve::EaseInEaseOut, 220.0)),
++            delete: None,
++        };
++        {
++            let mut m = surface.mounter.borrow_mut();
++            m.apply(&surface, &MountItem::LayoutAnimation(anim));
++            m.apply(&surface, &MountItem::Frame { id, frame: large });
++            m.end_batch(&surface);
++        }
++
++        let s = view.state();
++        assert_eq!(s.frame.size, small.size);
++        assert_eq!(target_frame(&s), large.size);
++        let image = s.image.as_ref().unwrap();
++        let upgraded = image.load.is_some()
++            || image
++                .image
++                .as_ref()
++                .is_some_and(|p| p.frame.size() == (512, 256));
++        assert!(upgraded, "layout-animated growth must trigger a larger decode");
++    }
+ }
+diff --git a/src/transition.rs b/src/transition.rs
+index e6659bf8..8f500c10 100644
+--- a/src/transition.rs
++++ b/src/transition.rs
+@@ -283,6 +283,11 @@ fn tick(surface: &Rc<Surface>, view: &NshView, now: f64) -> Next {
+         // the one it had when the layout animation started (#2517).
+         crate::native::resized(view);
+     }
++    if step.finished && view.kind() == ViewKind::Image {
++        // Deskfolk: catch an image whose earlier decode was still in flight
++        // when the layout animation began (`vendor/patches/0002-windows-image-layout-animation.patch`).
++        crate::image::resized(surface, view);
++    }
+     match deadline {
+         _ if step.finished => Next::Done,
+         Some(ms) => Next::At(ms / 1000.0),
