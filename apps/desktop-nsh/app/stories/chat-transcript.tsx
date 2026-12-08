@@ -186,6 +186,8 @@ export default function ChatTranscript() {
   const annotations = new Map<string, Annotation[]>([["you-annotated", [ANNOTATION]]]);
   const stage = {
     snapshot: { turns: TURNS, approvals: [], holds: [], messages: ALL, interface: { recent: [] }, pendingJudgements: [], queuedLineActions: true },
+    myMessages: ALL,
+    myTurns: TURNS,
     view,
     selected: SESSION,
     selectedKind: "you-bot",

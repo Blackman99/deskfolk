@@ -12,6 +12,7 @@ import { cleanup, Overlay, Text, View, signal, type JSX } from "nsh";
 import { viewportSize } from "../../platform/viewport";
 import type { Attachment } from "@real-bot/protocol";
 import { targetFor } from "../../m/annotations/model.ts";
+import { messageById, messagesForSession } from "../../m/snapshot.ts";
 import { isPlaceholderAttachment } from "../../m/overlays/artifacts.ts";
 import { fileIconFor } from "../../m/overlays/file-icon.ts";
 import { holdFullscreenPreview } from "../../m/overlays/fullscreen-preview.ts";
@@ -48,10 +49,13 @@ export function MessageFileOverlay(props: {
   const shownPath = () => picked()?.relpath ?? props.relpath;
   const shownAttachment = () => (picked() ? picked()!.attachment : props.attachment);
   const name = () => shownAttachment()?.original_filename ?? (shownPath().split("/").pop() || shownPath());
-  const owner = () => (props.messageId ? runtime.snapshot.messages.find((message) => message.id === props.messageId) : undefined);
+  const owner = () => (props.messageId ? messageById(runtime.snapshot.messages, props.messageId) : undefined);
   const sessionId = () => owner()?.session_id ?? runtime.selectedId ?? null;
-  const target = () =>
-    targetFor(runtime.snapshot.messages, shownPath(), owner(), { sessionId: sessionId(), taskId: owner()?.task_id ?? null });
+  const target = () => {
+    const sid = sessionId();
+    const pool = sid ? messagesForSession(runtime.snapshot.messages, sid) : runtime.snapshot.messages;
+    return targetFor(pool, shownPath(), owner(), { sessionId: sid, taskId: owner()?.task_id ?? null });
+  };
 
   let preview: (() => void) | null = null;
   let release: (() => void) | null = null;

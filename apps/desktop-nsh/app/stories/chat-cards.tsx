@@ -133,6 +133,8 @@ function makeStage(): TranscriptStage {
   const submitted = signal("—");
   const stage = {
     snapshot: { turns: TURNS, approvals: APPROVALS, interface: { recent: [] } },
+    myMessages: [],
+    myTurns: TURNS,
     view: null,
     selected: null,
     botsById: new Map([[WRITER.id, WRITER], [EDITOR.id, EDITOR]]),

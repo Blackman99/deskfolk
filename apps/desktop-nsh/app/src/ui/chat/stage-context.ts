@@ -216,6 +216,8 @@ export function createStageContext(selected: () => SessionSummary | null) {
 
   return {
     snapshot,
+    myMessages,
+    myTurns,
     view,
     sessionId,
     locale,

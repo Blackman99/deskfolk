@@ -19,6 +19,9 @@ export type VersionsShown = { at: string; loading: boolean; failed: boolean; ver
  */
 export type TranscriptStage = {
   readonly snapshot: MessengerRuntime["snapshot"];
+  /** Messages and turns scoped to this stage's conversation so other sessions never wake rows here. */
+  readonly myMessages: readonly Message[];
+  readonly myTurns: readonly Turn[];
   readonly view: SessionView | null;
   readonly selected: SessionSummary | null;
   readonly selectedKind: SessionGroup | null;

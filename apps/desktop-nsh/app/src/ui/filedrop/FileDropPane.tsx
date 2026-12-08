@@ -7,6 +7,7 @@
 import { signal, Text, View } from "nsh";
 import { FILE_DROP_SESSION_ID, type Attachment, type SessionSummary } from "@real-bot/protocol";
 import { loadFileDropMode, saveFileDropMode, type FileDropViewMode } from "../../m/filedrop/archive-model.ts";
+import { messageById } from "../../m/snapshot.ts";
 import { showToast } from "../../m/toast.svelte";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
@@ -86,9 +87,7 @@ export function FileDropPane(props: {
   async function locateInChat(messageId: string): Promise<void> {
     setMode("chat");
     await runtime.selectSession(FILE_DROP_SESSION_ID, { messageId });
-    const loaded = runtime.snapshot.messages.some(
-      (m) => m.session_id === FILE_DROP_SESSION_ID && m.id === messageId,
-    );
+    const loaded = messageById(runtime.snapshot.messages, messageId)?.session_id === FILE_DROP_SESSION_ID;
     if (!loaded) showToast(t().filedrop.locateNotFound, { tone: "error" });
   }
 

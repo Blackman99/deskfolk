@@ -20,6 +20,12 @@ export function buildStage(
     get snapshot() {
       return ctx.snapshot();
     },
+    get myMessages() {
+      return ctx.myMessages();
+    },
+    get myTurns() {
+      return ctx.myTurns();
+    },
     get view() {
       return ctx.view();
     },

@@ -62,7 +62,7 @@ function Row(props: {
   const isInterrupt = () => isInterruptNote(msg());
   const showContinue = () =>
     msg().control?.kind !== "work_question" &&
-    canContinueInterrupt(msg(), stage.snapshot.turns, {
+    canContinueInterrupt(msg(), stage.myTurns ?? stage.snapshot.turns, {
       locked: stage.lockedComposer,
       readOnly: stage.selectedKind === "bot-bot",
       hasLiveTurnForBot: stage.liveTurnsHere.some((turn) => turn.bot_id === msg().author),

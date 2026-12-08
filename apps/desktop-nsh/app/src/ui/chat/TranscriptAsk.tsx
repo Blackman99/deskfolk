@@ -40,7 +40,7 @@ export function TranscriptAsk(props: {
       {(msg: () => Message) => {
         const bot = () => props.stage.botsById.get(msg().author);
         const pal = () => botAvatarColor(msg().author);
-        const pending = () => isPendingAsk(msg(), props.stage.snapshot.turns, runtime.notificationCapabilities.pending_ask_v1);
+        const pending = () => isPendingAsk(msg(), props.stage.myTurns ?? props.stage.snapshot.turns, runtime.notificationCapabilities.pending_ask_v1);
         const waiting = () => !msg().ask_answer && pending();
         const hit = () => props.stage.highlightedId === msg().id;
         const selected = () => props.stage.selectedMessageId === msg().id;

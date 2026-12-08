@@ -153,7 +153,7 @@ function Reply(props: { item: MessageItem; last: boolean; stage: TranscriptStage
   const grounded = () => hover.hot() && !ringed() && stage.selectedMessageId === null;
   /** The turn whose commands this part hosts, if it is this part. */
   const ranIn = () => (msg().turn_id && stage.commandHosts.has(msg().id) ? msg().turn_id : null);
-  const duration = () => calculateBotDuration(msg(), stage.snapshot.messages, stage.snapshot.turns, stage.messageLookup);
+  const duration = () => calculateBotDuration(msg(), stage.myMessages ?? stage.snapshot.messages, stage.myTurns ?? stage.snapshot.turns, stage.messageLookup);
   const took = () => {
     const d = duration();
     return d ? formatDurationMs(d.ms, t().chat.spanPart) : null;
