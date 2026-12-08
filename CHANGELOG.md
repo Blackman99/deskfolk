@@ -6,6 +6,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ## Unreleased
 
+- Performance & memory: daemon commits now refresh only affected conversations instead of rescanning every session; pure reads skip SQLite write-transaction overhead; `EventStream` evicts old frames as a sliding window instead of forcing live clients to resnapshot; SQLite adds composite indexes, batched message hydration, and an external-content FTS5 trigram index for message search; global search now returns paginated pages (`200` messages at a time, newest first) and loads older matches as you scroll; streaming replies from external Bots, Antigravity and Grok coalesce partial writes every 120 ms with a live 8,000-code-point trailing window on long Bot streams (ADR 0122); and the desktop app shards `snapshot.messages` per conversation, decouples sidebar message previews from live turn streaming, and coalesces concurrent multi-window snapshot fetches in the Rust host.
 - Windows: enlarging an image to full screen now decodes it at the enlarged size instead of keeping the chip thumbnail's low-resolution bitmap after the grow animation.
 
 ## 0.9.0 — 2026-12-08
