@@ -285,4 +285,41 @@ export function migrateNotifications(db: Database): void {
   `);
 
   backfillInitialNotifications(db);
+  markReadStaleMessagelessNotifications(db);
+}
+
+/**
+ * Catch-up for session notifications without a message (`agent_failure`, voided `agent_approval`)
+ * that `markNotificationsReadThroughMessage` previously skipped: mark them read once the session
+ * has already been read past their creation time, and mark already-voided `agent_approval` rows
+ * read since their transient prompt is gone.
+ */
+function markReadStaleMessagelessNotifications(db: Database): void {
+  const voided = db.run(
+    `UPDATE notifications
+     SET read_at = COALESCE(terminal_at, created_at), revision = revision + 1
+     WHERE message_id IS NULL
+       AND read_at IS NULL
+       AND semantic_key LIKE 'agent_approval:%'
+       AND action_state = 'voided'`,
+  ).changes;
+
+  const alreadyRead = db.run(
+    `UPDATE notifications
+     SET read_at = (SELECT s.last_read_at FROM sessions s WHERE s.id = notifications.session_id),
+         revision = revision + 1
+     WHERE message_id IS NULL
+       AND read_at IS NULL
+       AND session_id IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM sessions s
+         WHERE s.id = notifications.session_id
+           AND s.last_read_at IS NOT NULL
+           AND s.last_read_at >= notifications.created_at
+       )`,
+  ).changes;
+
+  if (voided > 0 || alreadyRead > 0) {
+    db.run("UPDATE notification_counters SET val = val + 1 WHERE name = 'cleanup_revision'");
+  }
 }

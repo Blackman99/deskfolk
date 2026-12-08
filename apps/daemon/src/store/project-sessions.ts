@@ -448,8 +448,10 @@ function closeOpenAgentApprovalNotifs(
       "SELECT id FROM notifications WHERE semantic_key LIKE ? AND action_state = 'open'",
     )
     .all(`agent_approval:${runId}:%`);
+  // An agent approval lives only on the live run (no message row), so once resolved or voided
+  // there is nothing left in the conversation to read about it.
   for (const row of rows) {
-    updateNotificationActionState(ctx, { id: row.id }, state, state, state === "resolved");
+    updateNotificationActionState(ctx, { id: row.id }, state, state, true);
   }
 }
 

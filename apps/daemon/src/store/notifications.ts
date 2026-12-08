@@ -249,9 +249,10 @@ export function markNotificationsReadBatch(
 
 /**
  * Reading through a line reads what the conversation shows up to it, and also the notes it does not
- * list (a stalled plan's review, `messages.bot_only`) that sit after it with no listed line in
- * between: there is nothing more on screen to scroll to, so a notification about one would
- * otherwise wait for the next line anyone writes, and hold the Dock badge up until then.
+ * list (a stalled plan's review, `messages.bot_only`) and session-level notifications without a
+ * message (such as a project run's `agent_failure` or `agent_approval`): up to `readAt` while later
+ * listed lines remain unread, or all of them once you have read through the latest listed line, so
+ * none of them hold the Dock badge up with nothing left to scroll to.
  */
 export function markNotificationsReadThroughMessage(
   ctx: StoreContext,
@@ -259,18 +260,29 @@ export function markNotificationsReadThroughMessage(
   messageSeq: number,
   readAt: string,
 ): void {
+  const nextVisibleSeq = ctx.db
+    .query<{ seq: number | null }, [string, number]>(
+      `SELECT MIN(v.message_seq) AS seq FROM messages v
+       WHERE v.session_id = ? AND v.message_seq > ? AND v.kind != 'profile_change' AND ${notBotOnlyLine("v")}`,
+    )
+    .get(sessionId, messageSeq)?.seq ?? null;
+
+  const upperSeq = nextVisibleSeq ?? 9007199254740991;
   ctx.db.run(
     `UPDATE notifications
      SET read_at = COALESCE(read_at, MAX(?, created_at)), revision = revision + 1
      WHERE session_id = ?
-       AND message_id IN (
-         SELECT id FROM messages WHERE session_id = ? AND message_seq < COALESCE(
-           (SELECT MIN(v.message_seq) FROM messages v
-            WHERE v.session_id = ? AND v.message_seq > ? AND v.kind != 'profile_change' AND ${notBotOnlyLine("v")}),
-           9007199254740991)
-       )
-       AND read_at IS NULL`,
-    [readAt, sessionId, sessionId, sessionId, messageSeq],
+       AND read_at IS NULL
+       AND (
+         message_id IN (
+           SELECT id FROM messages WHERE session_id = ? AND message_seq < ?
+         )
+         OR (
+           message_id IS NULL
+           AND (? IS NULL OR created_at <= ?)
+         )
+       )`,
+    [readAt, sessionId, sessionId, upperSeq, nextVisibleSeq, readAt],
   );
   bumpCleanupRevision(ctx);
 }

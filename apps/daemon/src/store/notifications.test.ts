@@ -242,6 +242,106 @@ describe("store notifications", () => {
     }
   });
 
+  it("reading a project session clears message-less agent_failure notifications and voided agent approvals do not hold the badge", () => {
+    const store = new Store();
+    try {
+      const project = store.createProjectSession({ dir: "/tmp/proj", agent: "claude_code", configDir: null, locale: "zh" });
+      const first = store.insertAgentLine(project.id, { kind: "bot", body: "第一步做完了" });
+      const run = store.createAgentRun(project.id);
+
+      // Failure notification has no message_id; a later visible line follows it.
+      store.updateAgentRun(run.id, { status: "failed", error: "5-hour limit" });
+      const failNotif = store.getNotificationBySemanticKey(`agent_failure:${run.id}`);
+      expect(failNotif?.message_id).toBeNull();
+      expect(failNotif?.read_at).toBeNull();
+
+      // Bump timestamps explicitly so ordering between first, failNotif, and second is unambiguous.
+      store.db.run("UPDATE messages SET created_at = '2026-12-07T09:40:00.000Z' WHERE id = ?", [first.id]);
+      store.db.run("UPDATE notifications SET created_at = '2026-12-07T09:41:00.000Z' WHERE id = ?", [failNotif!.id]);
+      const second = store.insertAgentLine(project.id, { kind: "system", body: "Claude Code 出错停下了" });
+      store.db.run("UPDATE messages SET created_at = '2026-12-07T09:41:01.000Z' WHERE id = ?", [second.id]);
+
+      // Reading only through `first` leaves the later failure unread because `second` is still unread.
+      store.markSessionRead(project.id, { through_message_id: first.id });
+      expect(store.getNotification(failNotif!.id)?.read_at).toBeNull();
+
+      // Reading through `second` clears the failure notification and lifts the Dock badge.
+      store.markSessionRead(project.id, { through_message_id: second.id });
+      expect(store.getNotification(failNotif!.id)?.read_at).toBeTruthy();
+      expect(store.getNotificationSummary().attention_count).toBe(0);
+
+      // A failure created AFTER the latest visible line (no trailing message) is still cleared when
+      // reading through the latest visible line.
+      const run2 = store.createAgentRun(project.id);
+      store.updateAgentRun(run2.id, { status: "failed", error: "account switched" });
+      const trailingFail = store.getNotificationBySemanticKey(`agent_failure:${run2.id}`);
+      store.db.run("UPDATE notifications SET created_at = '2026-12-07T09:45:00.000Z' WHERE id = ?", [trailingFail!.id]);
+      expect(store.getNotificationSummary().attention_count).toBe(1);
+      store.markSessionRead(project.id, { through_message_id: second.id });
+      expect(store.getNotification(trailingFail!.id)?.read_at).toBe("2026-12-07T09:45:00.000Z");
+      expect(store.getNotificationSummary().attention_count).toBe(0);
+
+      // A superseded or interrupted agent_approval is voided AND marked read so it never holds the badge.
+      const run3 = store.createAgentRun(project.id);
+      store.updateAgentRun(run3.id, {
+        status: "waiting_approval",
+        approval: { kind_key: "shell", target: "rm a", summary: "rm a" },
+      });
+      expect(store.getNotificationSummary().attention_count).toBe(1);
+      store.updateAgentRun(run3.id, {
+        status: "waiting_approval",
+        approval: { kind_key: "shell", target: "rm b", summary: "rm b" },
+      });
+      expect(store.getNotificationSummary().attention_count).toBe(1);
+      store.interruptLiveAgentRuns();
+      expect(store.getNotificationSummary().attention_count).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("migration marks stale read-past message-less notifications and voided agent approvals as read", () => {
+    const store = new Store();
+    try {
+      const project = store.createProjectSession({ dir: "/tmp/proj-mig", agent: "claude_code", configDir: null, locale: "zh" });
+      store.db.run("UPDATE sessions SET last_read_at = '2026-12-07T14:44:24.459Z' WHERE id = ?", [project.id]);
+
+      const staleFail = store.createNotification({
+        semantic_key: "agent_failure:stale",
+        kind: "failure",
+        session_id: project.id,
+        created_at: "2026-12-07T09:41:15.965Z",
+        action_state: "open",
+      });
+      const newerFail = store.createNotification({
+        semantic_key: "agent_failure:newer",
+        kind: "failure",
+        session_id: project.id,
+        created_at: "2026-12-07T15:00:00.000Z",
+        action_state: "open",
+      });
+      const voidedApproval = store.createNotification({
+        semantic_key: "agent_approval:old:1",
+        kind: "approval",
+        session_id: project.id,
+        created_at: "2026-12-07T15:05:00.000Z",
+        action_state: "voided",
+      });
+      expect(store.getNotificationSummary().attention_count).toBe(3);
+
+      // Re-run migrations as on daemon startup.
+      const { migrateNotifications } = require("./notification-migration") as typeof import("./notification-migration");
+      migrateNotifications(store.db);
+
+      expect(store.getNotification(staleFail.id)?.read_at).toBe("2026-12-07T14:44:24.459Z");
+      expect(store.getNotification(newerFail.id)?.read_at).toBeNull();
+      expect(store.getNotification(voidedApproval.id)?.read_at).toBe("2026-12-07T15:05:00.000Z");
+      expect(store.getNotificationSummary().attention_count).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
+
   it("paginates notifications with cursor", () => {
     const store = new Store();
     try {
