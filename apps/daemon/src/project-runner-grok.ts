@@ -185,12 +185,10 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
       // run may have closed before timer fired
     }
   });
+  const updatePartial = (runId: string, partial: string): void => {
+    partialCoalescer.push(runId, partial);
+  };
   const update = (runId: string, patch: Parameters<Store["updateAgentRun"]>[1]) => {
-    const keys = Object.keys(patch);
-    if (keys.length === 1 && typeof patch.partial === "string") {
-      partialCoalescer.push(runId, patch.partial);
-      return undefined as unknown as ReturnType<Store["updateAgentRun"]>;
-    }
     if (patch.partial !== undefined) {
       partialCoalescer.cancel(runId);
       return store.updateAgentRun(runId, patch);
@@ -619,7 +617,7 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
           }
           live.said = joined(live.said, content.text);
           afterTool = false;
-          update(live.runId, { partial: clip(live.said, PARTIAL_MAX) });
+          updatePartial(live.runId, clip(live.said, PARTIAL_MAX));
           return;
         }
         case "tool_call":

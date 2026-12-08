@@ -13,6 +13,27 @@ export const PARTIAL_FLUSH_MS = 120;
 /** Max streamed `turns.partial_text` code points persisted/broadcast per chunk; `live.partial` keeps full text. */
 export const BOT_PARTIAL_MAX = 8_000;
 
+/**
+ * Keeps the trailing `max` Unicode code points of `text`, prefixed with `…` when truncated.
+ * Preserves live tail updates for replies longer than `max` without splitting UTF-16 surrogate pairs.
+ */
+export function clipTailCodePoints(text: string, max: number): string {
+  if (max <= 0) return "";
+  if (text.length <= max) return text;
+  let count = 0;
+  let idx = text.length;
+  while (idx > 0 && count < max) {
+    idx -= 1;
+    const code = text.charCodeAt(idx);
+    if (code >= 0xdc00 && code <= 0xdfff && idx > 0) {
+      const prev = text.charCodeAt(idx - 1);
+      if (prev >= 0xd800 && prev <= 0xdbff) idx -= 1;
+    }
+    count += 1;
+  }
+  return idx === 0 ? text : `…${text.slice(idx)}`;
+}
+
 type Slot<V> = {
   lastFlushAt: number;
   hasPending: boolean;

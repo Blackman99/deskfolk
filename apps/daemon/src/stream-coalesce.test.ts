@@ -1,5 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { PartialCoalescer } from "./stream-coalesce";
+import { clipTailCodePoints, PartialCoalescer } from "./stream-coalesce";
+
+describe("clipTailCodePoints", () => {
+  test("returns text unchanged when within code-point limit, including surrogate pairs", () => {
+    expect(clipTailCodePoints("hello", 5)).toBe("hello");
+    // 4 emoji = 8 UTF-16 units but only 4 code points: must not truncate at max = 4.
+    expect(clipTailCodePoints("😀😁😂😃", 4)).toBe("😀😁😂😃");
+  });
+
+  test("keeps the live tail without splitting surrogate pairs so long streams keep updating", () => {
+    expect(clipTailCodePoints("abcdef", 4)).toBe("…cdef");
+    expect(clipTailCodePoints("😀😁😂😃😄", 3)).toBe("…😂😃😄");
+    const base = "a".repeat(8_000);
+    const first = clipTailCodePoints(`${base}X`, 8_000);
+    const second = clipTailCodePoints(`${base}XY`, 8_000);
+    expect(first).not.toBe(second);
+    expect(second.endsWith("XY")).toBe(true);
+    expect(first.startsWith("…")).toBe(true);
+  });
+});
 
 describe("PartialCoalescer", () => {
   test("flushes first chunk immediately and coalesces rapid chunks into one trailing flush", async () => {

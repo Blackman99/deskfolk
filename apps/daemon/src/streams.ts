@@ -2,9 +2,9 @@
  * Live bytes that are worth watching while they happen and not worth keeping afterwards:
  * a terminal's output, and a Bot's `shell` while it runs.
  *
- * Deliberately **not** {@link EventStream}. That ring is 2000 frames / 16 MiB and an overflow
- * makes every client resnapshot; one `pnpm build` would blow through it and cost everyone a
- * full reload. Streams get their own ring per stream, their own cursor, no catch-up and no
+ * Deliberately **not** {@link EventStream}. That ring is a 2000-frame / 16 MiB sliding window:
+ * one noisy `pnpm build` would push its `floorSeq` past offline or lagging clients and force
+ * them to resnapshot. Streams get their own ring per stream, their own cursor, no catch-up and no
  * place in the sequenced event protocol — the same standing as `turn.token`.
  *
  * The cursor is a **byte offset**, not a chunk number. Resuming is then exact no matter how the

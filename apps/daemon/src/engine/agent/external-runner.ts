@@ -33,7 +33,7 @@ import { ENGINE_LEVELS } from "../../store/schema-gate";
 import { heardNote } from "../../turn-inbox";
 import { emptyReplyNote } from "../../turn-pace";
 import { classifyPath } from "../../workspace-paths";
-import { BOT_PARTIAL_MAX, PartialCoalescer } from "../../stream-coalesce";
+import { BOT_PARTIAL_MAX, clipTailCodePoints, PartialCoalescer } from "../../stream-coalesce";
 import { producedPaths, snapshotWorkDir } from "../../workspace-tools";
 import { AGENT_MCP_PREFIX, AGENT_MCP_TOKEN_ENV, AGENT_MCP_URL_ENV, mintAgentMcp, revokeAgentMcp } from "../../agent-mcp/bridge";
 import { agentMcpShim } from "../../agent-mcp/launch";
@@ -603,7 +603,10 @@ export async function runExternalSession(input: {
   const partialCoalescer = new PartialCoalescer<string, string>((_id, text) => {
     if (state.ended || live.abort.signal.aborted) return;
     try {
-      publishTurn(store.getTurn(turnId), text);
+      const turn = store.getTurn(turnId);
+      // Do not resurrect `partial_text` if an approval/ask transition already paused the turn.
+      if (turn.status !== "running") return;
+      publishTurn(turn, text);
     } catch {
       // turn may have already closed
     }
@@ -624,7 +627,7 @@ export async function runExternalSession(input: {
       touchThrottled(false);
       if (event.text.trim() && !state.ended) {
         live.partial = event.text;
-        partialCoalescer.push(turnId, clip(event.text, BOT_PARTIAL_MAX));
+        partialCoalescer.push(turnId, clipTailCodePoints(event.text, BOT_PARTIAL_MAX));
       }
       return;
     }
@@ -646,7 +649,7 @@ export async function runExternalSession(input: {
         if (event.calls.length > 0) live.loop.push({ role: "assistant", content: event.text || null, tool_calls: event.calls });
         if (event.text.trim() && !state.ended) {
           live.partial = event.text;
-          publishTurn(store.getTurn(turnId), clip(event.text, BOT_PARTIAL_MAX));
+          publishTurn(store.getTurn(turnId), clipTailCodePoints(event.text, BOT_PARTIAL_MAX));
         }
         return;
       }
