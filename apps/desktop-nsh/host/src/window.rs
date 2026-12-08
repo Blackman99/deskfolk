@@ -631,6 +631,9 @@ fn closed(window: &NSWindow) {
                 entry.view.stop();
                 entry.host_window.close();
             }
+            if !any_open() {
+                crate::image_cache::clear_unused();
+            }
         });
     }
 }
@@ -810,6 +813,7 @@ fn retire(replaced: Replaced) {
     }
     replaced.view.stop();
     replaced.host_window.close();
+    crate::image_cache::clear_unused();
 }
 
 /// The newest window that is there (not one still being made).

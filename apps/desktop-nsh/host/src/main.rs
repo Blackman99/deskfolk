@@ -14,6 +14,7 @@ mod dev_build;
 mod endpoint;
 #[cfg(target_os = "linux")]
 mod gtk;
+mod image_cache;
 #[cfg(target_os = "macos")]
 mod ime_keys;
 #[cfg(target_os = "macos")]
@@ -128,6 +129,7 @@ fn main() -> std::process::ExitCode {
     if std::env::args().any(|arg| arg == "--quit") {
         return std::process::ExitCode::SUCCESS;
     }
+    image_cache::configure();
     #[cfg(target_os = "macos")]
     return app::run(config);
     #[cfg(windows)]

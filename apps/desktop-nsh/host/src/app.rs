@@ -207,6 +207,7 @@ pub fn run(config: Config) -> std::process::ExitCode {
 
     // Once, before the first view: what the app's TSX may import, NSH's and the app's own crate.
     nsh_platform_macos::set_ui_sets(vec![nsh_base::registry(), deskfolk_app_native::registry(), deskfolk_app_pdf::registry()]);
+    crate::image_cache::watch_memory_pressure();
     // The shell's own application class: keys typed while an input method composes reach it (`ime_keys.rs`).
     let app = crate::ime_keys::application(mtm);
     // Input methods' candidates under the caret when the text view cannot tell where (`ime_rect.rs`).

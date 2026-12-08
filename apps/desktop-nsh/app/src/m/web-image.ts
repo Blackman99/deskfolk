@@ -80,7 +80,7 @@ export class WebImageCache {
   #chars = 0;
 
   constructor(
-    private readonly limits: { entries: number; chars: number } = { entries: 32, chars: 48 * 1024 * 1024 },
+    private readonly limits: { entries: number; chars: number } = { entries: 16, chars: 12 * 1024 * 1024 },
   ) {}
 
   /** The picture at `src`, read with `read` unless it already was (or is being). */

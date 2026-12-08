@@ -175,17 +175,25 @@ pub fn shutdown_all() {
     st.snapshot = None;
 }
 
+fn prune_expired_snapshot(st: &mut HubState) {
+    if st
+        .snapshot
+        .as_ref()
+        .is_some_and(|cached| cached.fetched_at.elapsed() >= SNAPSHOT_CACHE_TTL)
+    {
+        st.snapshot = None;
+    }
+}
+
 /// Fetches `/v1/snapshot` for `(origin, token)`, sharing a fresh cached response across windows
 /// opening or reconnecting together.
 pub fn fetch_snapshot(origin: String, token: String, force: bool, call: HostCall) {
     let h = hub().clone();
     if !force {
-        let st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+        prune_expired_snapshot(&mut st);
         if let Some(cached) = &st.snapshot {
-            if cached.origin == origin
-                && cached.token == token
-                && cached.fetched_at.elapsed() < SNAPSHOT_CACHE_TTL
-            {
+            if cached.origin == origin && cached.token == token {
                 call.resolve(Value::String((*cached.body).clone()));
                 return;
             }
@@ -409,7 +417,8 @@ fn connect_and_pump(h: &Arc<DaemonHub>, epoch: u64, origin: &str, token: &str) -
                     || err.kind() == std::io::ErrorKind::TimedOut =>
             {
                 let active = {
-                    let st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut st = h.state.lock().unwrap_or_else(|e| e.into_inner());
+                    prune_expired_snapshot(&mut st);
                     st.upstream.as_ref().is_some_and(|u| u.generation == epoch)
                         && !st.subscribers.is_empty()
                 };
@@ -506,5 +515,31 @@ mod tests {
         server.join().unwrap();
         reader.join().unwrap();
         assert_eq!(connections.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn expired_snapshot_cache_is_pruned() {
+        let mut st = HubState {
+            subscribers: HashMap::new(),
+            upstream: None,
+            next_generation: 1,
+            snapshot: Some(CachedSnapshot {
+                origin: "http://127.0.0.1:17890".into(),
+                token: "tok".into(),
+                body: Arc::new("{}".into()),
+                fetched_at: Instant::now() - SNAPSHOT_CACHE_TTL - Duration::from_millis(10),
+            }),
+        };
+        prune_expired_snapshot(&mut st);
+        assert!(st.snapshot.is_none());
+
+        st.snapshot = Some(CachedSnapshot {
+            origin: "http://127.0.0.1:17890".into(),
+            token: "tok".into(),
+            body: Arc::new("{}".into()),
+            fetched_at: Instant::now(),
+        });
+        prune_expired_snapshot(&mut st);
+        assert!(st.snapshot.is_some());
     }
 }
