@@ -6,6 +6,7 @@ import { sha256 } from "../request-digest";
 import { classifyPath, workspaceRelative } from "../workspace-paths";
 import { HttpError } from "../errors";
 import { ulid } from "../ids";
+import { invalidateWorkspaceFileCache } from "./search";
 import type { StoreContext } from "./shared";
 
 export type FileCommit = { id: string; root: string; temp_rel: string; final_rel: string; sha256: string };
@@ -96,6 +97,7 @@ export function commitPreparedFile(ctx: StoreContext, row: FileCommit): void {
   ctx.tx.afterCommit(() => {
     ctx.activeStages.delete(row.id);
     finish(ctx, row);
+    invalidateWorkspaceFileCache(row.root);
   });
 }
 

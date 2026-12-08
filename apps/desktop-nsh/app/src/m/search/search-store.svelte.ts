@@ -34,6 +34,13 @@ export class SearchStore {
   #searchError$s = state(false);
 	get searchError() { return this.#searchError$s.get(); }
 	set searchError(value) { this.#searchError$s.set(value); }
+  #searchNext$s = state<string | null>(null);
+	get searchNext() { return this.#searchNext$s.get(); }
+	set searchNext(value) { this.#searchNext$s.set(value); }
+  get searchHasMore(): boolean { return this.searchNext !== null; }
+  #searchLoadingMore$s = state(false);
+	get searchLoadingMore() { return this.#searchLoadingMore$s.get(); }
+	set searchLoadingMore(value) { this.#searchLoadingMore$s.set(value); }
   searchSeq = 0;
 
   clearSearchHighlight(): void {
@@ -43,7 +50,9 @@ export class SearchStore {
   closeSearch(): void {
     this.searchQuery = "";
     this.searchHits = [];
+    this.searchNext = null;
     this.searchLoading = false;
+    this.searchLoadingMore = false;
     this.searchError = false;
     this.searchSeq++;
   }
@@ -52,6 +61,8 @@ export class SearchStore {
   async runSearch(q: string): Promise<void> {
     this.searchQuery = q;
     this.searchHits = [];
+    this.searchNext = null;
+    this.searchLoadingMore = false;
     this.searchError = false;
     const seq = ++this.searchSeq;
     const api = this.host.api;
@@ -65,16 +76,47 @@ export class SearchStore {
     const current = () =>
       seq === this.searchSeq && this.host.api === api && this.host.connectionSeq === connection;
     try {
-      const hits = await api.search(trimmed);
+      const page = typeof api.searchPage === "function"
+        ? await api.searchPage(trimmed)
+        : { items: await api.search(trimmed), next: null };
       if (!current()) return;
-      this.searchHits = hits;
+      this.searchHits = page.items;
+      this.searchNext = page.next ?? null;
       this.searchError = false;
     } catch {
       if (!current()) return;
       this.searchHits = [];
+      this.searchNext = null;
       this.searchError = true;
     } finally {
       if (current()) this.searchLoading = false;
+    }
+  }
+
+  /** Loads the next server page of message hits when the initial response was capped. */
+  async loadMoreSearch(): Promise<void> {
+    const cursor = this.searchNext;
+    const api = this.host.api;
+    const trimmed = this.searchQuery.trim();
+    if (!cursor || !api || typeof api.searchPage !== "function" || this.host.connection !== "connected" || !trimmed || this.searchLoading || this.searchLoadingMore) {
+      return;
+    }
+    const seq = this.searchSeq;
+    const connection = this.host.connectionSeq;
+    const current = () =>
+      seq === this.searchSeq && this.host.api === api && this.host.connectionSeq === connection;
+    this.searchLoadingMore = true;
+    try {
+      const page = await api.searchPage(trimmed, { cursor });
+      if (!current()) return;
+      const seen = new Set(this.searchHits.map((hit) => `${hit.kind}:${hit.id ?? hit.path ?? ""}`));
+      const extra = page.items.filter((hit) => !seen.has(`${hit.kind}:${hit.id ?? hit.path ?? ""}`));
+      if (extra.length > 0) this.searchHits = [...this.searchHits, ...extra];
+      this.searchNext = page.next ?? null;
+    } catch {
+      // Keep already-loaded hits intact; user can retry scrolling / clicking Load more.
+    } finally {
+      if (current()) this.searchLoadingMore = false;
     }
   }
 }

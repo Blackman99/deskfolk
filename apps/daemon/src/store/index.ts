@@ -1075,6 +1075,7 @@ export class Store {
 
   // Search ---------------------------------------------------------------------------------
   readonly search = this.bindRead(search.search);
+  readonly searchPage = this.bindRead(search.searchPage);
 
   // Notifications -------------------------------------------------------------------------
   readonly createNotification = this.bind(notifications.createNotification);

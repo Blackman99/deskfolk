@@ -484,8 +484,14 @@ export class RemoteApi extends ApiBase<PendingRemote> {
   async composerSuggestions(sessionId: string, signal?: AbortSignal): Promise<ComposerSuggestion[]> {
     return (await this.get<ListPage<ComposerSuggestion>>(`/v1/sessions/${sessionId}/composer-suggestions`, signal)).items;
   }
+  async searchPage(q: string, opts?: { cursor?: string | null; limit?: number }): Promise<ListPage<SearchHit>> {
+    const params = new URLSearchParams({ q });
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    if (opts?.cursor) params.set("cursor", opts.cursor);
+    return this.get<ListPage<SearchHit>>(`/v1/search?${params.toString()}`);
+  }
   async search(q: string): Promise<SearchHit[]> {
-    return (await this.get<ListPage<SearchHit>>(`/v1/search?q=${encodeURIComponent(q)}`)).items;
+    return (await this.searchPage(q)).items;
   }
   async postMessage(sessionId: string, body: string, opts: {
     fork?: boolean; askId?: string | null; attachments?: File[]; paths?: string[]; parentId?: string | null; requestId?: string;

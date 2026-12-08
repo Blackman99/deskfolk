@@ -277,9 +277,15 @@ export class LocalApi extends ApiBase<PendingRequest> {
     return page.items;
   }
 
+  async searchPage(q: string, opts?: { cursor?: string | null; limit?: number }): Promise<ListPage<SearchHit>> {
+    const params = new URLSearchParams({ q });
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    if (opts?.cursor) params.set("cursor", opts.cursor);
+    return this.get<ListPage<SearchHit>>(`/v1/search?${params.toString()}`);
+  }
+
   async search(q: string): Promise<SearchHit[]> {
-    const page = await this.get<ListPage<SearchHit>>(`/v1/search?q=${encodeURIComponent(q)}`);
-    return page.items;
+    return (await this.searchPage(q)).items;
   }
 
   async postMessage(

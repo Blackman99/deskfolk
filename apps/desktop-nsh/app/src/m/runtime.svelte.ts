@@ -912,9 +912,12 @@ export class MessengerRuntime {
   set searchLoading(value: boolean) { this.searchStore.searchLoading = value; }
   get searchError(): boolean { return this.searchStore.searchError; }
   set searchError(value: boolean) { this.searchStore.searchError = value; }
+  get searchHasMore(): boolean { return this.searchStore.searchHasMore; }
+  get searchLoadingMore(): boolean { return this.searchStore.searchLoadingMore; }
   clearSearchHighlight(): void { this.searchStore.clearSearchHighlight(); }
   closeSearch(): void { this.searchStore.closeSearch(); }
   runSearch(q: string): Promise<void> { return this.searchStore.runSearch(q); }
+  loadMoreSearch(): Promise<void> { return this.searchStore.loadMoreSearch(); }
 
   // --- Private, forwarded: `ingest`, `start`/`destroy`, the window handlers and the tests reach these by name. ---
   private get traceWatchers(): Map<string, number> { return this.overlayState.traceWatchers; }

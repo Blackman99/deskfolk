@@ -80,6 +80,7 @@ export function GlobalSearch(props: {
   /** The hits that have rows; the same objects, so a page more keeps the rows already made. */
   const visible = computed(() => hits().slice(0, shown()));
   const more = () => shown() < hits().length;
+  const serverMore = () => Boolean(runtime.searchHasMore) && (category() === "all" || category() === "message");
   /** Whether each row can be opened, for the rows there are; kept while no row's answer changed. */
   const available = computed(
     () => {
@@ -89,9 +90,22 @@ export function GlobalSearch(props: {
     { equals: sameFlags },
   );
 
-  // A new list starts on its first row that can be opened, at the top.
+  // A new list starts on its first row that can be opened, at the top; appending older server
+  // pages keeps existing rows, selection, and scroll position intact and reveals the next page.
+  let prevHits: SearchHit[] = [];
+  let prevCategory: Category = category();
   effect(() => {
     const list = hits();
+    const cat = category();
+    const isAppend = prevHits.length > 0 && cat === prevCategory && list.length > prevHits.length && list[0] === prevHits[0];
+    prevHits = list;
+    prevCategory = cat;
+    if (isAppend) {
+      untracked(() => {
+        if (shown() < list.length) shown.set(shown() + PAGE);
+      });
+      return;
+    }
     untracked(() => {
       bounds.clear();
       revealPending = -1;
@@ -107,8 +121,11 @@ export function GlobalSearch(props: {
    * that row is laid out, as the list it replaced (the intro, say) was short. */
   const growNearEnd = () => {
     const last = bounds.get(visible().length - 1);
-    if (!more() || !last || viewport.height === 0) return;
-    if (viewport.y + viewport.height * 2 >= viewport.top + last.y + last.height) shown.set(shown() + PAGE);
+    if ((!more() && !serverMore()) || !last || viewport.height === 0) return;
+    if (viewport.y + viewport.height * 2 >= viewport.top + last.y + last.height) {
+      if (more()) shown.set(shown() + PAGE);
+      else if (serverMore()) void runtime.loadMoreSearch();
+    }
   };
 
   /** Focuses the query and selects it, so typing replaces it. */
@@ -165,6 +182,10 @@ export function GlobalSearch(props: {
       return nextSearchIndex(available(), from, -1);
     }
     while (more() && !available().slice(from + 1).some(Boolean)) shown.set(shown() + PAGE);
+    if (!more() && serverMore() && !available().slice(from + 1).some(Boolean)) {
+      void runtime.loadMoreSearch();
+      return from;
+    }
     return nextSearchIndex(available(), from, 1);
   };
 
@@ -290,7 +311,7 @@ export function GlobalSearch(props: {
               growNearEnd();
             }}
           >
-            <State hits={hits} connected={connected} queried={queried} />
+            <State hits={hits} connected={connected} queried={queried} hasMore={serverMore} />
             <View
               testID="search-results"
               role="list"
@@ -316,6 +337,26 @@ export function GlobalSearch(props: {
                 )}
               </Each>
             </View>
+            <If when={!more() && serverMore()}>
+              <View class="items-center py-2">
+                <If when={runtime.searchLoadingMore} else={
+                  <View
+                    role="button"
+                    testID="search-load-more"
+                    accessibilityLabel={t().searchLoadMore}
+                    onPress={() => void runtime.loadMoreSearch()}
+                    class="cursor-pointer select-none px-3 py-[5px] rounded-(--radius-sm) border border-line hover:bg-row-hover"
+                  >
+                    <Text class="text-[12px] text-ink-muted">{t().searchLoadMore}</Text>
+                  </View>
+                }>
+                  <View testID="search-loading-more" class="flex-row items-center gap-2 py-1">
+                    <Icon name="spinner" size={16} class="animate-spin tint-brand" />
+                    <Text class="text-[12px] text-ink-muted">{t().searchLoading}</Text>
+                  </View>
+                </If>
+              </View>
+            </If>
           </Scroll>
 
           <If when={!phone()}>
@@ -343,7 +384,7 @@ function Kbd(props: { children: string }) {
 }
 
 /** What stands over the list: offline, working, failed (with a retry), the intro, no results, or the count. */
-function State(props: { hits: () => SearchHit[]; connected: () => boolean; queried: () => boolean }) {
+function State(props: { hits: () => SearchHit[]; connected: () => boolean; queried: () => boolean; hasMore: () => boolean }) {
   const t = () => copy().sidebar;
   const note = (text: string, testID: string) => (
     <Text testID={testID} role="text" class="mt-10 mx-4 mb-2 text-center text-[13px] text-ink-muted">
@@ -362,7 +403,7 @@ function State(props: { hits: () => SearchHit[]; connected: () => boolean; queri
                 <Text class="text-[12px] text-ink-muted text-center">{t().searchHint}</Text>
               </View>
             }>
-              <If when={props.hits().length === 0} else={<Text testID="search-count" class="px-[10px] pt-3 pb-[6px] text-[11px] text-ink-muted">{t().searchResults(props.hits().length)}</Text>}>
+              <If when={props.hits().length === 0} else={<Text testID="search-count" class="px-[10px] pt-3 pb-[6px] text-[11px] text-ink-muted">{props.hasMore() ? t().searchResultsMore(props.hits().length) : t().searchResults(props.hits().length)}</Text>}>
                 <EmptyState
                   size="inline"
                   level={3}

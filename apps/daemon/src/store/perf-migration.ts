@@ -3,8 +3,48 @@
  *
  * Kept out of `SCHEMA_SQL` per `docs/agents/code-structure.md`: indexes and virtual tables belong
  * in migrations so opening any older fixture or production database succeeds cleanly.
+ *
+ * Note on `messages_fts` rowid coupling: `messages` uses a TEXT primary key (`id`), so its
+ * implicit `rowid` can be renumbered by `VACUUM` / `VACUUM INTO` or a table rebuild. Do not run
+ * `VACUUM` without rebuilding `messages_fts`; `migratePerfIndexes` also checks `messages` vs
+ * `messages_fts_docsize` row count and min/max rowid on open and automatically calls
+ * {@link rebuildMessageFts} whenever drift is detected.
  */
 import type { Database } from "bun:sqlite";
+
+/**
+ * Rebuilds the external-content `messages_fts` index from scratch. Safe to call after `VACUUM`,
+ * `VACUUM INTO`, or any bulk table rebuild that may renumber implicit `messages.rowid` values.
+ */
+export function rebuildMessageFts(db: Database): void {
+  db.run(`INSERT INTO messages_fts(messages_fts) VALUES('delete-all')`);
+  db.run(`
+    INSERT INTO messages_fts(rowid, body, ask_answer)
+    SELECT rowid, body, ask_answer FROM messages
+    WHERE kind != 'profile_change' AND COALESCE(bot_only, 0) = 0
+  `);
+}
+
+function ftsNeedsRebuild(db: Database): boolean {
+  try {
+    const src = db
+      .query<{ n: number; lo: number; hi: number }, []>(
+        `SELECT COUNT(*) AS n, COALESCE(MIN(rowid), 0) AS lo, COALESCE(MAX(rowid), 0) AS hi
+         FROM messages
+         WHERE kind != 'profile_change' AND COALESCE(bot_only, 0) = 0`,
+      )
+      .get()!;
+    const fts = db
+      .query<{ n: number; lo: number; hi: number }, []>(
+        `SELECT COUNT(*) AS n, COALESCE(MIN(id), 0) AS lo, COALESCE(MAX(id), 0) AS hi
+         FROM messages_fts_docsize`,
+      )
+      .get()!;
+    return src.n !== fts.n || src.lo !== fts.lo || src.hi !== fts.hi;
+  } catch {
+    return true;
+  }
+}
 
 export function migratePerfIndexes(db: Database): void {
   // Eliminates temp B-tree sorts on `listMessages`, `listSessions` last-message seeks,
@@ -38,6 +78,8 @@ export function migratePerfIndexes(db: Database): void {
       SELECT rowid, body, ask_answer FROM messages
       WHERE kind != 'profile_change' AND COALESCE(bot_only, 0) = 0
     `);
+  } else if (ftsNeedsRebuild(db)) {
+    rebuildMessageFts(db);
   }
 
   db.run(`DROP TRIGGER IF EXISTS messages_fts_ai`);

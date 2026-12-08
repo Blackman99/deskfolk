@@ -1,4 +1,5 @@
 import type { CreateRoutineRequest, PatchRoutineRequest } from "@real-bot/protocol";
+import { displayAvatar } from "../../avatar-display";
 import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
 import { occurred, spendFilterFrom } from "../helpers";
@@ -176,7 +177,15 @@ export function configRoutes(ctx: RouteCtx): Response | Promise<Response> | null
 
   if (method === "GET" && path === "/v1/search") {
     const q = url.searchParams.get("q") ?? "";
-    return jsonResponse({ items: store.search(q) }, 200, null);
+    const limitText = url.searchParams.get("limit");
+    const limit = limitText ? Number(limitText) : undefined;
+    if (limitText && (!Number.isInteger(limit) || limit! < 1 || limit! > 1000)) {
+      throw new HttpError(422, "invalid_args", "limit must be an integer between 1 and 1000");
+    }
+    const cursor = url.searchParams.get("cursor");
+    const page = store.searchPage(q, { ...(limit ? { messageLimit: limit } : {}), ...(cursor ? { cursor } : {}) });
+    const items = page.items.map((hit) => (hit.kind === "bot" && hit.avatar ? { ...hit, avatar: displayAvatar(hit.avatar) } : hit));
+    return jsonResponse({ items, ...(page.next ? { next: page.next } : {}) }, 200, null);
   }
 
   return null;

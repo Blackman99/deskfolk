@@ -266,7 +266,11 @@ const spendQuery = {
 };
 get("spend/summary", { ...spendQuery, group_by: one("model", "session", "bot", "kind", "day"), tz: iana });
 get("spend", { ...spendQuery, limit: pageLimit, cursor: spendCursor });
-get("search", { q: string }, ["q"]);
+get("search", {
+  q: string,
+  limit: (v) => typeof v === "string" && /^[1-9][0-9]{0,3}$/.test(v) && Number(v) <= 1000,
+  cursor: (v) => typeof v === "string" && v.length <= 256,
+}, ["q"]);
 get("notifications", { filter: one("actionable", "unread", "all"), limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) && Number(v) <= 100, cursor: v => typeof v === "string" && v.length <= 256 });
 get("notifications/:id");
 get("notification-policy");
