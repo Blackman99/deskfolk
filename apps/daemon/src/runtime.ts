@@ -74,6 +74,8 @@ export type RuntimeOptions = {
   projectQuery?: import("./project-runner").ProjectQuery;
   /** A test fixture's stand-in for probing installed local agents (ADR 0079), so screen tests do not depend on the host's PATH. `main.ts` never sets it. */
   agentDescribe?: import("./agents/status").AgentProbeDeps["describe"];
+  /** A test fixture's stand-in for probing Claude Code (ADR 0061), so screen tests do not depend on the host's PATH. `main.ts` never sets it. */
+  claudeDescribe?: (deps: import("./claude-code/status").DescribeDeps) => Promise<import("@real-bot/protocol").ClaudeCodeStatus>;
 };
 
 export type RuntimeHandle = {
@@ -333,6 +335,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
       agentQuery: options.agentQuery,
       ...(options.projectQuery ? { projectQuery: options.projectQuery } : {}),
       ...(options.agentDescribe ? { agentDescribe: options.agentDescribe } : {}),
+      ...(options.claudeDescribe ? { claudeDescribe: options.claudeDescribe } : {}),
       installedApp,
       log: bootLog,
       // Before the scheduler's first tick, a line for each job the restart cut off where you will

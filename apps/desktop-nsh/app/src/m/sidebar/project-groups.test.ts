@@ -1,9 +1,12 @@
 import "../../platform/install";
 import { expect, test } from "nsh/test";
-import type { ClaudeCodeSessionListing } from "@real-bot/protocol";
+import type { AgentsStatusResponse, ClaudeCodeSessionListing, ClaudeCodeStatus } from "@real-bot/protocol";
 import { aProjectSession, anAgentRun } from "../test-fixtures.ts";
 import { classifySession, groupSessions } from "./session-groups.ts";
-import { dirDisplay, groupProjectSessions, isAbsoluteDir, isLiveRun, listingSpansAccounts, liveRunSessionIds, pickerDirs, projectDirLabel } from "./project-groups.ts";
+import {
+  dirDisplay, groupProjectSessions, installedProjectAgents, isAbsoluteDir, isLiveRun, listingSpansAccounts,
+  liveRunSessionIds, pickerDirs, projectAgentInstalled, projectDirLabel,
+} from "./project-groups.ts";
 
 test("a directory is labelled by its last segment, either separator", () => {
   expect(projectDirLabel("/Users/a/proj")).toBe("proj");
@@ -139,4 +142,29 @@ test("manual directory and session order overrides default timestamps and puts n
   expect(groups.map((g) => g.dir)).toEqual(["/w/c", "/w/a", "/w/b"]);
   // Inside /w/a: new session aNew comes first, then manual order a2 before a1 despite a1 having newer updated_at.
   expect(groups[1]!.sessions.map((s) => s.id)).toEqual(["aNew", "a2", "a1"]);
+});
+
+test("projectAgentInstalled and installedProjectAgents filter strictly by local binary presence in PROJECT_AGENTS order", () => {
+  expect(projectAgentInstalled("claude_code", null, null)).toBeNull();
+  expect(projectAgentInstalled("codex", null, null)).toBeNull();
+  expect(installedProjectAgents(null, null)).toEqual([]);
+
+  const claudeMissing = { path: null } as unknown as ClaudeCodeStatus;
+  const claudeSignedOut = { path: "/usr/local/bin/claude", logged_in: false } as unknown as ClaudeCodeStatus;
+  const agents = {
+    items: [
+      { runner: "codex", custom_id: null, path: "/usr/local/bin/codex", logged_in: false },
+      { runner: "antigravity", custom_id: null, path: null, logged_in: null },
+      { runner: "grok", custom_id: null, path: "/usr/local/bin/grok", logged_in: true },
+    ],
+    custom_agents: [],
+  } as unknown as AgentsStatusResponse;
+
+  expect(projectAgentInstalled("claude_code", claudeMissing, agents)).toBe(false);
+  expect(projectAgentInstalled("codex", claudeMissing, agents)).toBe(true);
+  expect(projectAgentInstalled("antigravity", claudeMissing, agents)).toBe(false);
+  expect(projectAgentInstalled("grok", claudeMissing, agents)).toBe(true);
+  expect(installedProjectAgents(claudeMissing, agents)).toEqual(["codex", "grok"]);
+  expect(installedProjectAgents(claudeSignedOut, agents)).toEqual(["claude_code", "codex", "grok"]);
+  expect(installedProjectAgents(claudeMissing, { items: [], custom_agents: [] })).toEqual([]);
 });

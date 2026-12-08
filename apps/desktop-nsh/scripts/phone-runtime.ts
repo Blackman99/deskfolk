@@ -13,6 +13,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ClaudeCodeStatus } from "@real-bot/protocol";
+import { AGENT_SDK_CLAUDE_CODE_VERSION } from "../../daemon/src/claude-code/status";
 import { startRuntime } from "../../daemon/src/runtime";
 import { memoryKeyStore } from "../../daemon/src/secrets";
 
@@ -45,6 +47,32 @@ if (import.meta.main) {
     endpointKey: memoryKeyStore(),
     schedule: false,
     supervisor: "none",
+    claudeDescribe: async (): Promise<ClaudeCodeStatus> => ({
+      path: "/usr/local/bin/claude",
+      source: "path",
+      version: AGENT_SDK_CLAUDE_CODE_VERSION,
+      sdk_version: AGENT_SDK_CLAUDE_CODE_VERSION,
+      outdated: false,
+      logged_in: true,
+      auth_method: "claude.ai",
+      subscription_type: "pro",
+      email: "fixture@deskfolk.invalid",
+      base_url_set: false,
+      proxy: null,
+      proxy_source: null,
+      checked_at: new Date().toISOString(),
+      error: null,
+      accounts: [{
+        config_dir: null,
+        config_directory: "/Users/fixture/.claude",
+        logged_in: true,
+        auth_method: "claude.ai",
+        subscription_type: "pro",
+        email: "fixture@deskfolk.invalid",
+        error: null,
+        login_command: "claude auth login",
+      }],
+    }),
   });
   let stopping = false;
   const stop = async () => {

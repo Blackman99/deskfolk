@@ -31,7 +31,7 @@ import { notificationRoutes } from "./local-api/routes/notifications";
 import { planRoutes } from "./local-api/routes/plans";
 import { playbookRoutes } from "./local-api/routes/playbooks";
 import { interfaceRoutes } from "./local-api/routes/interface";
-import { projectSessionRoutes, readImportOf } from "./local-api/routes/project-sessions";
+import { assertProjectAgentInstalled, projectSessionRoutes, readImportOf } from "./local-api/routes/project-sessions";
 import { projectGitRoutes } from "./local-api/routes/project-git";
 import { projectGithubRoutes } from "./local-api/routes/project-github";
 import { qualityAndPromptRoutes } from "./local-api/routes/quality-and-prompts";
@@ -79,6 +79,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     claudeCode: options.claudeCode ?? createClaudeCodeProbe({
       setting: () => options.store.claudeCodePath(),
       configDirs: () => options.store.claudeCodeConfigDirs(),
+      ...(options.claudeDescribe ? { describe: options.claudeDescribe } : {}),
     }),
   };
   const claudeCode = options.claudeCode!;
@@ -415,8 +416,12 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
         const posting = request.method === "POST" && parsed.files.length ? matchPath(url.pathname, "/v1/sessions/:id/messages") : null;
         if (posting) options.store.assertUserMayPost(posting.id!);
         if (parsed.files.some((file) => !file.staged)) options.store.prepareAttachments(parsed.files);
-        // Carrying a terminal session on asks its agent first; the write itself stays synchronous.
-        if (request.method === "POST" && url.pathname === "/v1/project-sessions") parsed.imported = await readImportOf(options.agentSessions!, parsed.body);
+        // Verify the agent is installed on this machine, and read any terminal session it carries on, before the synchronous write.
+        if (request.method === "POST" && url.pathname === "/v1/project-sessions") {
+          await assertProjectAgentInstalled(options, parsed.body);
+          parsed.agentInstalledChecked = true;
+          parsed.imported = await readImportOf(options.agentSessions!, parsed.body);
+        }
         if (request.method === "PUT" && url.pathname === "/v1/workspace/file" && typeof parsed.body.path === "string" && typeof parsed.body.content === "string" && Buffer.byteLength(parsed.body.content) <= 1_000_000) {
           const target = writableTarget(options.store.workspacePath(), options.store.projectDirs(), parsed.body.path);
           const located = locateWorkspaceFile(target.root, target.rel);

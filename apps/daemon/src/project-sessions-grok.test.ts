@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { estimateAgentCost } from "./agents/agent-prices";
-import { PLAN_APPROVAL_KIND, type AgentReplay, type AgentRun, type AgentSessionList, type AgentTaskDetail, type ClaudeCodeCommandList, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
+import { AGENT_KINDS, PLAN_APPROVAL_KIND, type AgentReplay, type AgentRun, type AgentSessionList, type AgentStatus, type AgentTaskDetail, type ClaudeCodeCommandList, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
 import { ulid } from "./ids";
 import { createLocalApi } from "./local-api";
 import { validateBusiness } from "./remote/routes";
@@ -30,6 +30,12 @@ function start(scripts: Script[], opts: { holdMs?: number; billing?: { percent: 
   const frames: ToolFrame[] = [];
   const api = createLocalApi({
     store, token: "grok-test", schedule: false, projectSettleMs: 80,
+    agentDescribe: async (runner, custom): Promise<AgentStatus> => ({
+      runner, custom_id: custom?.id ?? null, label: runner === "custom" && custom ? custom.name : AGENT_KINDS[runner].label,
+      path: runner === "grok" ? process.execPath : null, source: runner === "grok" ? "known" : null, version: null,
+      logged_in: runner === "grok" ? true : null, auth: null, login_command: null, models: [], default_model: null,
+      proxy: null, proxy_source: null, checked_at: new Date().toISOString(), error: null,
+    }),
     ...(opts.holdMs !== undefined ? { projectGrokHoldMs: opts.holdMs } : {}),
     ...(opts.billing ? { projectGrokBilling: async () => opts.billing! } : {}),
     projectGrok: async (configDir) => {

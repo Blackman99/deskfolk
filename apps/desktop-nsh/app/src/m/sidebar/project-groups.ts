@@ -1,10 +1,38 @@
-import { PROJECT_AGENT_CAPS, PROJECT_AGENTS, type AgentRun, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
+import {
+  PROJECT_AGENT_CAPS,
+  PROJECT_AGENTS,
+  type AgentRun,
+  type AgentsStatusResponse,
+  type ClaudeCodeStatus,
+  type ProjectAgent,
+  type SessionSummary,
+} from "@real-bot/protocol";
+import { agentStatusOf } from "../runner-choice.ts";
 import { isConsultantSession } from "./session-groups.ts";
 import { listingAgent, tildePath, type ImportListing } from "./import-claude-session.ts";
 import { applyKeyOrder, type SidebarOrder } from "./sidebar-order.ts";
 
 /** The agents a project session can run, in the order the sheet offers them (ADR 0095: Claude Code first, ADR 0099: then Codex). */
 export { PROJECT_AGENTS };
+
+/** Whether a project agent is installed on this computer; null while the daemon has not reported yet. */
+export function projectAgentInstalled(
+  agent: ProjectAgent,
+  claude: ClaudeCodeStatus | null,
+  agents: AgentsStatusResponse | null,
+): boolean | null {
+  if (agent === "claude_code") return claude ? Boolean(claude.path) : null;
+  if (!agents) return null;
+  return Boolean(agentStatusOf(agents, agent)?.path);
+}
+
+/** The project agents confirmed installed on this computer, in `PROJECT_AGENTS` order. */
+export function installedProjectAgents(
+  claude: ClaudeCodeStatus | null,
+  agents: AgentsStatusResponse | null,
+): ProjectAgent[] {
+  return PROJECT_AGENTS.filter((agent) => projectAgentInstalled(agent, claude, agents) === true);
+}
 
 /**
  * One directory of the 「项目」 section and the project sessions that ran in it, newest first,

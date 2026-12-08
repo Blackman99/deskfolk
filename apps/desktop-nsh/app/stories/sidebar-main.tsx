@@ -6,7 +6,8 @@
  * reach the network itself.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
-import type { AgentRun, GitRepoSummary, Hold, SessionSummary, Turn } from "@real-bot/protocol";
+import { AGENT_KINDS, PROJECT_AGENTS, type AgentRun, type AgentsStatusResponse, type ClaudeCodeStatus, type GitRepoSummary, type Hold, type ProjectAgent, type SessionSummary, type Turn } from "@real-bot/protocol";
+import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { projectGitStore } from "../src/m/git/git-store.svelte";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
 import { classifySession } from "../src/m/sidebar/session-groups";
@@ -18,6 +19,21 @@ import { Sidebar, type SidebarHandle } from "../src/ui/sidebar/Sidebar";
 const working = signal(false);
 const hold = signal(false);
 const unreadOverlay = signal(false);
+
+const installedParam = (host.params as { installedAgents?: ProjectAgent[] }).installedAgents;
+if (installedParam !== undefined) {
+  const has = (agent: ProjectAgent) => installedParam.includes(agent);
+  rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
+  rememberAgentsStatus({
+    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+      runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
+      source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
+      login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,
+      checked_at: "2026-11-01T10:00:00.000Z", error: null,
+    })),
+    custom_agents: [],
+  } satisfies AgentsStatusResponse);
+}
 
 /** The runtime's snapshot with the story's overlay: a running turn in the group, a running project, unread counts, and a hold to lift. */
 const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(runtime), "snapshot")!;

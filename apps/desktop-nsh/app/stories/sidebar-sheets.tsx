@@ -8,6 +8,8 @@
  * being made.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
+import { AGENT_KINDS, PROJECT_AGENTS, type AgentsStatusResponse, type ClaudeCodeStatus, type ProjectAgent } from "@real-bot/protocol";
+import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { runtime } from "../src/runtime";
 import { CreateBotSheet } from "../src/ui/sidebar/CreateBotSheet";
 import { CreateGroupSheet } from "../src/ui/sidebar/CreateGroupSheet";
@@ -24,6 +26,23 @@ if (slowCreate > 0) {
     },
   });
 }
+
+const installedParam = (host.params as { installedAgents?: ProjectAgent[] }).installedAgents;
+function applyInstalledAgents() {
+  if (installedParam === undefined) return;
+  const has = (agent: ProjectAgent) => installedParam.includes(agent);
+  rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
+  rememberAgentsStatus({
+    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+      runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
+      source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
+      login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,
+      checked_at: "2026-11-01T10:00:00.000Z", error: null,
+    })),
+    custom_agents: [],
+  } satisfies AgentsStatusResponse);
+}
+applyInstalledAgents();
 
 /**
  * `host.params.fakeSessions`: the agents' terminal sessions are made up, so the import sheet has

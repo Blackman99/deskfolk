@@ -13,10 +13,11 @@
  *
  * `bind:open` is `open` with `onOpenChange`; `anchor` is the + view's ref (or null).
  */
-import { effect, keymap, signal, Overlay, Text, View, type JSX, type ViewRef } from "nsh";
-import type { GitPaneView, ProjectAgent } from "@real-bot/protocol";
-import { PROJECT_AGENTS } from "../../m/sidebar/project-groups";
-import { copy } from "../../runtime";
+import { effect, keymap, signal, untracked, Overlay, Text, View, type JSX, type ViewRef } from "nsh";
+import { PROJECT_AGENT_CAPS, type GitPaneView, type ProjectAgent } from "@real-bot/protocol";
+import { agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus, projectAgentsChecking } from "../../m/chat/project-agent-options.svelte";
+import { installedProjectAgents } from "../../m/sidebar/project-groups";
+import { copy, runtime } from "../../runtime";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
 import { Icon, type IconName } from "../Icon";
 import { narrowWindow } from "../Modal";
@@ -36,9 +37,15 @@ type ProjectAddMenuProps = {
   title?: string;
   /** A folder is picked after: each "new" says so with an ellipsis. */
   picksFolder: boolean;
+  /** Installed project agents to offer; defaults to the shared runtime detection state. */
+  agents?: readonly ProjectAgent[];
+  /** True while local agent detection is still in flight; defaults to shared state. */
+  checking?: boolean;
   onNew: (agent: ProjectAgent) => void;
   /** Carrying on a terminal session; a directory's + leaves it out. */
   onImport?: () => void;
+  /** Opens Settings so the user can inspect or configure local agents when none are installed. */
+  onOpenAgentsSettings?: () => void;
   /** Opening the directory in the preview; only a directory's menu has one. */
   onOpenDir?: () => void;
   /** A terminal started in the directory; only a directory's menu has one. */
@@ -50,6 +57,16 @@ type ProjectAddMenuProps = {
 };
 
 export function ProjectAddMenu(props: ProjectAddMenuProps) {
+  effect(() => {
+    void runtime.connection;
+    if (!props.open) return;
+    const api = runtime.client;
+    if (!api) return;
+    untracked(() => {
+      loadClaudeStatus(api);
+      loadAgentsStatus(api);
+    });
+  });
   return (
     <If when={props.open}>
       <If when={narrowWindow()} else={<Dropdown {...props} />}>
@@ -59,18 +76,30 @@ export function ProjectAddMenu(props: ProjectAddMenuProps) {
   );
 }
 
+function installedOf(props: ProjectAddMenuProps): readonly ProjectAgent[] {
+  return props.agents ?? installedProjectAgents(claudeStatus(), agentsStatus());
+}
+
+function checkingOf(props: ProjectAddMenuProps): boolean {
+  return props.checking ?? projectAgentsChecking();
+}
+
 /** The entries in order, as the Svelte menu lays them out; separators go between groups. */
-function groupsOf(props: ProjectAddMenuProps, compactGit = false): Entry[][] {
+function groupsOf(props: ProjectAddMenuProps, compactGit = false): { groups: Entry[][]; notice: { testID: string; text: string } | null } {
   const t = copy();
-  const agents: Entry[] = PROJECT_AGENTS.map((agent) => ({
+  const installed = installedOf(props);
+  const checking = checkingOf(props);
+  const agents: Entry[] = installed.map((agent) => ({
     id: `new-${agent}`,
     testID: `project-add-new-${agent}`,
     label: `${t.project.newWith(t.project.agentNames[agent])}${props.picksFolder ? "…" : ""}`,
     agent,
     run: () => props.onNew(agent),
   }));
-  const out: Entry[][] = [agents];
-  if (props.onImport) out.push([{ id: "import", testID: "project-add-import", label: t.project.importSession, icon: "file-down", run: props.onImport }]);
+  const out: Entry[][] = agents.length > 0 ? [agents] : [];
+  if (props.onImport && installed.some((agent) => PROJECT_AGENT_CAPS[agent].importable)) {
+    out.push([{ id: "import", testID: "project-add-import", label: t.project.importSession, icon: "file-down", run: props.onImport }]);
+  }
   const dir: Entry[] = [];
   if (props.onOpenDir) dir.push({ id: "dir", testID: "project-add-open-dir", label: t.project.openDir, icon: "folder", run: props.onOpenDir });
   if (props.onOpenTerminal) dir.push({ id: "terminal", testID: "project-add-open-terminal", label: t.project.openTerminal, icon: "terminal", run: props.onOpenTerminal });
@@ -87,7 +116,18 @@ function groupsOf(props: ProjectAddMenuProps, compactGit = false): Entry[][] {
       ]);
     }
   }
-  return out;
+  let notice: { testID: string; text: string } | null = null;
+  if (out.length === 0) {
+    if (checking) {
+      notice = { testID: "project-add-checking", text: t.project.checkingAgents };
+    } else {
+      notice = { testID: "project-add-none", text: t.project.noInstalledAgents };
+      if (props.onOpenAgentsSettings) {
+        out.push([{ id: "settings", testID: "project-add-open-settings", label: t.project.openAgentsSettings, icon: "settings", run: props.onOpenAgentsSettings }]);
+      }
+    }
+  }
+  return { groups: out, notice };
 }
 
 /** The phone's: a sheet from the bottom, rows sized for a thumb. Escape and Back are the sheet's. */
@@ -112,12 +152,16 @@ function InSheet(props: ProjectAddMenuProps): JSX.Element {
   return (
     <BottomSheet title={props.title ?? props.label} closeLabel={t().common.close} onClose={close}>
       <View role="menu" testID="project-add-menu" accessibilityLabel={props.label}>
-        {() =>
-          groupsOf(props, true).flatMap((group, i) => [
-            ...(i > 0 ? [<SheetSeparator />] : []),
-            ...group.map(row),
-          ])
-        }
+        {() => {
+          const { groups, notice } = groupsOf(props, true);
+          return [
+            ...(notice ? [<Text testID={notice.testID} class="px-4 py-2 text-[13px] text-ink-muted">{notice.text}</Text>] : []),
+            ...groups.flatMap((group, i) => [
+              ...(i > 0 ? [<SheetSeparator />] : []),
+              ...group.map(row),
+            ]),
+          ];
+        }}
       </View>
     </BottomSheet>
   );
@@ -136,7 +180,8 @@ function Dropdown(props: ProjectAddMenuProps): JSX.Element {
     action();
   };
 
-  const groups = () => groupsOf(props);
+  const built = () => groupsOf(props);
+  const groups = () => built().groups;
   const flat = () => groups().flat();
   const step = (by: number) => {
     const n = flat().length;
@@ -193,12 +238,16 @@ function Dropdown(props: ProjectAddMenuProps): JSX.Element {
         class={`min-w-[200px] ${MENU_SURFACE}`}
         style={{ boxShadow: shadow("menu") }}
       >
-        {() =>
-          groups().flatMap((group, i) => [
-            ...(i > 0 ? [<View class="h-[1px] mx-[6px] my-1 bg-line" />] : []),
-            ...group.map(row),
-          ])
-        }
+        {() => {
+          const { groups: gs, notice } = built();
+          return [
+            ...(notice ? [<Text testID={notice.testID} class="px-[10px] py-[8px] text-[12px] text-ink-muted">{notice.text}</Text>] : []),
+            ...gs.flatMap((group, i) => [
+              ...(i > 0 ? [<View class="h-[1px] mx-[6px] my-1 bg-line" />] : []),
+              ...group.map(row),
+            ]),
+          ];
+        }}
       </View>
     </Overlay>
   );

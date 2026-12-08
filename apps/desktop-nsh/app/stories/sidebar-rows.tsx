@@ -5,7 +5,8 @@
  * a project session in each state), plus the add menu.
  */
 import { host, List, Scroll, signal, Text, View, type ViewRef } from "nsh";
-import type { Bot, ProjectAgent, SessionSummary } from "@real-bot/protocol";
+import { AGENT_KINDS, PROJECT_AGENTS, type AgentsStatusResponse, type Bot, type ClaudeCodeStatus, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
+import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { dangerCopy, dangerTarget, type DangerKind } from "../src/m/overlays/danger-confirm";
 import { formatListTime, listTimeSource } from "../src/m/sidebar/list-time";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
@@ -28,6 +29,21 @@ import { ProjectAddMenu } from "../src/ui/sidebar/ProjectAddMenu";
 import { ProjectSessionRow } from "../src/ui/sidebar/ProjectSessionRow";
 import { SessionContextMenu } from "../src/ui/sidebar/SessionContextMenu";
 import { SessionRow } from "../src/ui/sidebar/SessionRow";
+
+const installedParam = (host.params as { installedAgents?: ProjectAgent[] }).installedAgents;
+if (installedParam !== undefined) {
+  const has = (agent: ProjectAgent) => installedParam.includes(agent);
+  rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
+  rememberAgentsStatus({
+    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+      runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
+      source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
+      login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,
+      checked_at: "2026-11-01T10:00:00.000Z", error: null,
+    })),
+    custom_agents: [],
+  } satisfies AgentsStatusResponse);
+}
 
 const botsById = (): ReadonlyMap<string, Bot> => new Map(runtime.snapshot.bots.map((b) => [b.id, b] as const));
 const statusLabels = () => ({ ...statusLabelsOf(copy()), background: copy().sidebar.statusBackground });
@@ -399,6 +415,7 @@ export default function SidebarRows() {
         point={addPoint()}
         onNew={(agent) => say(`new:${agent}`)}
         onImport={addPoint() ? undefined : () => say("import")}
+        onOpenAgentsSettings={addPoint() ? undefined : () => say("open-settings")}
         onOpenDir={addPoint() ? () => say("open-dir") : undefined}
         onOpenTerminal={addPoint() ? () => say("open-terminal") : undefined}
       />

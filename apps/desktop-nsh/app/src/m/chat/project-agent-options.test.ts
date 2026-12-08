@@ -6,7 +6,8 @@ import type { MessengerApi } from "../messenger-api.ts";
 import { claudeModelsOf, loadClaudeModels } from "../claude-models.svelte.ts";
 import { settle } from "../test-async.ts";
 import {
-  OPTIONS_FRESH_MS, accountChoices, agentsStatus, changedAccounts, claudeStatus, forgetClaudeOptions, loadAgentsStatus, loadClaudeStatus,
+  OPTIONS_FRESH_MS, accountChoices, agentsStatus, changedAccounts, claudeStatus, forgetClaudeOptions,
+  loadAgentsStatus, loadClaudeStatus, projectAgentsChecking, rememberAgentStatus, rememberAgentsStatus, rememberClaudeStatus,
 } from "./project-agent-options.svelte.ts";
 
 test("accounts read by their email, this computer's own first", () => {
@@ -115,6 +116,48 @@ test("your local agents are asked for again once the answer has aged, not at eve
     expect(snapshot(agentsStatus())).toEqual({ items: [] } as unknown as ReturnType<typeof agentsStatus>);
   } finally {
     setSystemTime();
+    forgetClaudeOptions();
+  }
+});
+
+test("projectAgentsChecking tracks initial loading, remember* updates cache immediately, and refreshing agents triggers wait=1 follow-up", async () => {
+  forgetClaudeOptions();
+  let releaseClaude: () => void = () => {};
+  const calls: Array<[boolean | undefined, boolean | undefined]> = [];
+  const api = {
+    claudeCode: () => new Promise<ClaudeCodeStatus>((resolve) => {
+      releaseClaude = () => resolve({ path: "/usr/local/bin/claude" } as unknown as ClaudeCodeStatus);
+    }),
+    agents: async (refresh?: boolean, wait?: boolean) => {
+      calls.push([refresh, wait]);
+      if (wait) return { items: [{ runner: "codex", custom_id: null, path: "/usr/local/bin/codex" }], custom_agents: [] };
+      return { items: [{ runner: "codex", custom_id: null, path: null }], custom_agents: [], refreshing: true };
+    },
+  } as unknown as MessengerApi;
+  try {
+    expect(projectAgentsChecking()).toBe(false);
+    loadClaudeStatus(api);
+    loadAgentsStatus(api);
+    expect(projectAgentsChecking()).toBe(true);
+    await settle();
+    // Agents finished (and followed up with wait=1), but Claude is still in flight.
+    expect(calls).toEqual([[undefined, undefined], [false, true]]);
+    expect(snapshot(agentsStatus())?.items[0]?.path).toBe("/usr/local/bin/codex");
+    expect(projectAgentsChecking()).toBe(true);
+
+    releaseClaude();
+    await settle();
+    expect(projectAgentsChecking()).toBe(false);
+    expect(claudeStatus()?.path).toBe("/usr/local/bin/claude");
+
+    // Settings updates patch cache immediately.
+    rememberClaudeStatus({ path: null } as unknown as ClaudeCodeStatus);
+    expect(claudeStatus()?.path).toBeNull();
+    rememberAgentsStatus({ items: [{ runner: "codex", custom_id: null, path: null } as never], custom_agents: [] });
+    expect(agentsStatus()?.items[0]?.path).toBeNull();
+    rememberAgentStatus({ runner: "codex", custom_id: null, path: "/opt/codex" } as never);
+    expect(agentsStatus()?.items[0]?.path).toBe("/opt/codex");
+  } finally {
     forgetClaudeOptions();
   }
 });

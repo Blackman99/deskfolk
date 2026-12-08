@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentReplay, SessionDetail } from "@real-bot/protocol";
+import { AGENT_KINDS, type AgentReplay, type AgentStatus, type SessionDetail } from "@real-bot/protocol";
 import { agyReplayOf } from "./agents/agy-replay";
 import { codexReplayOf } from "./agents/codex-replay";
 import type { AgyReplayEntry } from "./agents/agy-sessions";
@@ -116,6 +116,12 @@ test("the replay route asks agy to load the session and times its calls by the a
   ] }] };
   const api = createLocalApi({
     store, token: "agy-test", schedule: false,
+    agentDescribe: async (runner, custom): Promise<AgentStatus> => ({
+      runner, custom_id: custom?.id ?? null, label: runner === "custom" && custom ? custom.name : AGENT_KINDS[runner].label,
+      path: runner === "antigravity" ? process.execPath : null, source: runner === "antigravity" ? "known" : null, version: null,
+      logged_in: runner === "antigravity" ? true : null, auth: null, login_command: null, models: [], default_model: null,
+      proxy: null, proxy_source: null, checked_at: new Date().toISOString(), error: null,
+    }),
     projectAgyVersion: async () => "1.5.10",
     projectAgy: async () => ({ ok: true, executable: process.execPath, source: "known", args: [FAKE, "acp"], proxy: null, env: { ...process.env as Record<string, string>, FAKE_AGY_SCRIPT: JSON.stringify(script) } }),
   });

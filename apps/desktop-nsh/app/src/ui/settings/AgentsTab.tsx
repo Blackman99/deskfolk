@@ -22,6 +22,7 @@ import { effect, signal, untracked, Text, View, type JSX } from "nsh";
 import type { AgentStatus, AgentsStatusResponse, Bot, BotRunner, ClaudeCodeStatus } from "@real-bot/protocol";
 import { stepIn } from "../../platform/page-route";
 import { copy, runtime } from "../../runtime";
+import { rememberAgentStatus, rememberAgentsStatus, rememberClaudeStatus } from "../../m/chat/project-agent-options.svelte";
 import { agentCommand, agentKey, agentUnreachable } from "../../m/settings/agents.ts";
 import { claudeAccountLabel } from "../../m/settings/claude-agent.ts";
 import { UsageFeed, type UsageApi } from "../../m/usage/usage-feed.svelte.ts";
@@ -95,7 +96,9 @@ export function AgentsTab(props: {
     loading.set(true);
     failed.set(false);
     try {
-      list.set(await client.agents(refresh));
+      const next = await client.agents(refresh);
+      list.set(next);
+      rememberAgentsStatus(next);
       unavailable.set(false);
     } catch (error) {
       if (agentUnreachable(error)) unavailable.set(true);
@@ -114,7 +117,9 @@ export function AgentsTab(props: {
     catchingUp.set(true);
     try {
       const fresh = await client.agents(false, true);
-      list.set({ ...fresh, refreshing: false });
+      const settled = { ...fresh, refreshing: false };
+      list.set(settled);
+      rememberAgentsStatus(settled);
     } catch {
       // The lines stay as last seen; "Check all again" asks afresh.
     } finally {
@@ -124,7 +129,9 @@ export function AgentsTab(props: {
 
   async function loadClaude(client: AgentsTabApi, refresh = false): Promise<void> {
     try {
-      claude.set(await (refresh ? client.detectClaudeCode() : client.claudeCode()));
+      const next = await (refresh ? client.detectClaudeCode() : client.claudeCode());
+      claude.set(next);
+      rememberClaudeStatus(next);
       claudeUnreachable.set(false);
     } catch (error) {
       if ((error as { status?: number }).status === 404) claudeUnreachable.set(true);
@@ -154,6 +161,7 @@ export function AgentsTab(props: {
   }
 
   function changed(next: AgentStatus): void {
+    rememberAgentStatus(next);
     const current = list();
     if (!current) return;
     list.set({ ...current, items: current.items.map((item) => (agentKey(item) === agentKey(next) ? next : item)) });

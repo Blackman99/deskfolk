@@ -18,6 +18,7 @@
 import { effect, signal, untracked, View } from "nsh";
 import type { ClaudeCodeStatus, UsageAgent } from "@real-bot/protocol";
 import { copy } from "../../runtime";
+import { rememberClaudeStatus } from "../../m/chat/project-agent-options.svelte";
 import { claudeAccountLabel, claudeAgentPaysPerToken } from "../../m/settings/claude-agent.ts";
 import { UsageLine } from "../usage/UsageLine";
 import { AccountBox, AccountsHeading, AgentError, AgentFrame, AgentInput, AgentNote, AgentTitle, AgentWarn, Code, Fact, FactText, QuietButton, Source, WrapRow } from "./agent-parts";
@@ -98,7 +99,10 @@ export function ClaudeAgentCard(props: {
 
   effect(() => {
     const current = status();
-    if (current) untracked(() => props.onstatus?.(current));
+    if (current) untracked(() => {
+      rememberClaudeStatus(current);
+      props.onstatus?.(current);
+    });
   });
 
   const account = () => {

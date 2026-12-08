@@ -50,8 +50,8 @@ export function ProjectDirPicker(props: {
   const picked = signal<ImportListing | null>(null);
   const typed = signal("");
   const pending = signal(false);
-  const startError = signal<"invalid" | "failed" | null>(null);
-  const importError = signal<"missing" | "failed" | null>(null);
+  const startError = signal<"invalid" | "not_installed" | "failed" | null>(null);
+  const importError = signal<"missing" | "not_installed" | "failed" | null>(null);
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
   const now = Date.now();
   const canPick = workspacePickerAvailable();
@@ -80,7 +80,7 @@ export function ProjectDirPicker(props: {
     startError.set(null);
     const failure = await runtime.createProjectSession(newProjectRequest(dir, props.agent));
     pending.set(false);
-    if (failure) startError.set(failure.status === 422 || failure.status === 404 ? "invalid" : "failed");
+    if (failure) startError.set(failure.code === "agent_not_installed" ? "not_installed" : failure.status === 422 || failure.status === 404 ? "invalid" : "failed");
     else props.onDone?.();
   }
 
@@ -92,7 +92,7 @@ export function ProjectDirPicker(props: {
     const failure = await runtime.createProjectSession(importRequest(session));
     pending.set(false);
     // A session file that went away since the list was read.
-    if (failure) importError.set(failure.status === 404 ? "missing" : "failed");
+    if (failure) importError.set(failure.code === "agent_not_installed" ? "not_installed" : failure.status === 404 ? "missing" : "failed");
     else props.onDone?.();
   }
 
@@ -110,7 +110,11 @@ export function ProjectDirPicker(props: {
 
   const startFailure = () => (
     <If when={startError()}>
-      {(error) => <FieldError testID="project-error">{error() === "invalid" ? t().project.dirInvalid : t().sidebar.saveFailed}</FieldError>}
+      {(error) => (
+        <FieldError testID="project-error">
+          {error() === "not_installed" ? t().project.agentNotInstalled(agentName()) : error() === "invalid" ? t().project.dirInvalid : t().sidebar.saveFailed}
+        </FieldError>
+      )}
     </If>
   );
 
@@ -186,7 +190,11 @@ export function ProjectDirPicker(props: {
                       <View testID="import-form" class={`flex-col gap-2 pt-3 -mx-[10px] px-[10px] border-t border-line`}>
                         <FieldHint>{t().project.importHint(agentName(), PROJECT_AGENT_CAPS[props.agent].branches)}</FieldHint>
                         <If when={importError()}>
-                          {(error) => <FieldError testID="import-error">{error() === "missing" ? t().sidebar.importClaudeMissing : t().sidebar.saveFailed}</FieldError>}
+                          {(error) => (
+                            <FieldError testID="import-error">
+                              {error() === "not_installed" ? t().project.agentNotInstalled(agentName()) : error() === "missing" ? t().sidebar.importClaudeMissing : t().sidebar.saveFailed}
+                            </FieldError>
+                          )}
                         </If>
                         <View class="flex-row">
                           <Button variant="primary" testID="import-submit" disabled={pending()} onPress={() => void carryOn()}>

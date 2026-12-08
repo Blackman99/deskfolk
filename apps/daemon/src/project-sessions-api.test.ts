@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallbackMatcher, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Database } from "bun:sqlite";
-import type { AgentReplay, AgentRun, Annotation, ClaudeCodeStatus, ClientEvent, Message, ProjectPathLookup, SessionDetail, ToolFrame } from "@real-bot/protocol";
+import { AGENT_KINDS, type AgentReplay, type AgentRun, type AgentStatus, type Annotation, type ClaudeCodeStatus, type ClientEvent, type Message, type ProjectPathLookup, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
 import { claudeProjectKey } from "./claude-code/memory-dir";
 import type { ClaudeCommandList } from "./claude-code/commands";
 import type { ClaudeContextWindowProbe } from "./claude-code/context-window";
@@ -88,12 +88,13 @@ function scripted(seen: Seen, step: Step, ownSession = "own-1", preface: (line: 
   };
 }
 
-function start(step: Step, opts: { ownSession?: string; preface?: (line: string) => SDKMessage[]; claudeModels?: ClaudeModelList; claudeContextWindow?: ClaudeContextWindowProbe; claudeCommands?: ClaudeCommandList; query?: ProjectQuery; status?: ClaudeCodeStatus } = {}) {
+function start(step: Step, opts: { ownSession?: string; preface?: (line: string) => SDKMessage[]; claudeModels?: ClaudeModelList; claudeContextWindow?: ClaudeContextWindowProbe; claudeCommands?: ClaudeCommandList; query?: ProjectQuery; status?: ClaudeCodeStatus; agentDescribe?: (runner: Exclude<keyof typeof AGENT_KINDS, "claude_code">, custom: { id: string; name: string } | null) => Promise<AgentStatus> } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "project-session-")));
   const store = new Store({ endpointKey: memoryKeyStore() });
   const seen: Seen = { options: [], lines: [], closed: 0, models: [], efforts: [], modes: [], verdicts: [], answers: [] };
   const claudeCode: ClaudeCodeProbe = opts.status ? { last: () => opts.status!, current: async () => opts.status!, detect: async () => opts.status! } : probe;
   const api = createLocalApi({ store, token: "project-test", schedule: false, claudeCode, projectQuery: opts.query ?? scripted(seen, step, opts.ownSession, opts.preface),
+    ...(opts.agentDescribe ? { agentDescribe: opts.agentDescribe } : {}),
     ...(opts.claudeModels ? { claudeModels: opts.claudeModels } : {}),
     ...(opts.claudeContextWindow ? { claudeContextWindow: opts.claudeContextWindow } : {}),
     ...(opts.claudeCommands ? { claudeCommands: opts.claudeCommands } : {}) });
@@ -1397,4 +1398,60 @@ test("editing a sent message in a Claude Code project session updates the transc
 
   await h.call("POST", `/v1/sessions/${id}/archive`);
   expect((await h.call("PATCH", `/v1/messages/${posted.body.id}`, { body: "再改" })).status).toBe(422);
+});
+
+test("POST /v1/project-sessions refuses agents not installed locally (new, import, and remote), but allows installed signed-out agents", async () => {
+  const notInstalledAgent = async (runner: Exclude<keyof typeof AGENT_KINDS, "claude_code">, custom: { id: string; name: string } | null): Promise<AgentStatus> => ({
+    runner, custom_id: custom?.id ?? null, label: runner === "custom" && custom ? custom.name : AGENT_KINDS[runner].label,
+    path: runner === "codex" ? "/usr/local/bin/codex" : null,
+    source: runner === "codex" ? "path" : null, version: null,
+    logged_in: runner === "codex" ? false : null, auth: null, login_command: null, models: [], default_model: null,
+    proxy: null, proxy_source: null, checked_at: new Date().toISOString(), error: null,
+  });
+
+  // Claude Code missing: both new and import (even with a session file on disk) return 422 agent_not_installed.
+  const h = start(async () => "ok", {
+    status: { path: null, version: null, logged_in: null, accounts: [] } as unknown as ClaudeCodeStatus,
+    agentDescribe: notInstalledAgent,
+  });
+  const account = join(h.dir, "claude-acc");
+  const projDir = join(account, "projects", "-work");
+  mkdirSync(projDir, { recursive: true });
+  writeFileSync(join(projDir, "src-1.jsonl"), JSON.stringify({ type: "user", cwd: h.dir, timestamp: "2026-11-01T10:00:00.000Z", message: { role: "user", content: "hi" } }) + "\n");
+  h.store.setClaudeCodeConfigDirs([account]);
+
+  const missingClaudeNew = await h.call<{ error: { code: string } }>("POST", "/v1/project-sessions", { dir: h.dir });
+  expect(missingClaudeNew.status).toBe(422);
+  expect(missingClaudeNew.body.error.code).toBe("agent_not_installed");
+
+  const missingClaudeImport = await h.call<{ error: { code: string } }>("POST", "/v1/project-sessions", { agent: "claude_code", import: { session_id: "src-1", config_dir: account } });
+  expect(missingClaudeImport.status).toBe(422);
+  expect(missingClaudeImport.body.error.code).toBe("agent_not_installed");
+
+  // Uninstalled other agents (antigravity, grok) are refused too.
+  for (const agent of ["antigravity", "grok"] as const) {
+    const res = await h.call<{ error: { code: string } }>("POST", "/v1/project-sessions", { agent, dir: h.dir });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe("agent_not_installed");
+    const imp = await h.call<{ error: { code: string } }>("POST", "/v1/project-sessions", { agent, import: { session_id: "s1" } });
+    expect(imp.status).toBe(422);
+    expect(imp.body.error.code).toBe("agent_not_installed");
+  }
+
+  // Remote dispatch refuses uninstalled agents with the same error.
+  const remoteRes = await h.api.dispatchBusiness(
+    new Request("http://remote.invalid/v1/project-sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: "grok", dir: h.dir }),
+    }),
+    { deviceId: "phone-1", requestId: ulid() },
+  );
+  expect(remoteRes.status).toBe(422);
+  expect(((await remoteRes.json()) as { error: { code: string } }).error.code).toBe("agent_not_installed");
+
+  // Installed agent (codex, even though logged_in is false) is allowed.
+  const codexOk = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "codex", dir: h.dir });
+  expect(codexOk.status).toBe(201);
+  expect(codexOk.body.project_agent).toBe("codex");
 });

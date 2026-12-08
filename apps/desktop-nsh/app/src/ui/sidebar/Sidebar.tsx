@@ -16,16 +16,17 @@
  * space dragging the window (the list asks for `windowDrag`, its rows keep their presses).
  */
 import { cleanup, computed, effect, safeArea, signal, Text, untracked, View, type ViewRef } from "nsh";
-import type { GitPaneView, Hold, SessionSummary } from "@real-bot/protocol";
+import { PROJECT_AGENT_CAPS, type GitPaneView, type Hold, type SessionSummary } from "@real-bot/protocol";
 import { formatShortcut } from "../../m/keymap";
 import { focusMode } from "../../m/chat/focus-mode.svelte";
+import { agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus, projectAgentsChecking } from "../../m/chat/project-agent-options.svelte";
 import { searchShortcutLabel } from "../../m/search/shortcuts";
 import { usageWidget } from "../../m/usage/usage-widget.svelte";
 import { directElsewhere } from "../../m/sidebar/bot-elsewhere";
 import { holdLabel, listedHolds } from "../../m/sidebar/holds-list";
 import { formatListTime, listTimeSource } from "../../m/sidebar/list-time";
 import { newProjectIn, newProjectInFolder } from "../../m/sidebar/project-actions";
-import { dirSession, groupProjectSessions, isLiveRun, liveRunSessionIds, type ProjectDirGroup } from "../../m/sidebar/project-groups";
+import { dirSession, groupProjectSessions, installedProjectAgents, isLiveRun, liveRunSessionIds, type ProjectDirGroup } from "../../m/sidebar/project-groups";
 import { plainPreview } from "../../m/sidebar/preview-text";
 import { classifySession, groupSessions, isFileDropSession, isSessionArchived, youBotPeer } from "../../m/sidebar/session-groups";
 import { agentRunStatus, botWorkStatus, isWorkingStatus, sidebarStatus } from "../../m/sidebar/session-status";
@@ -232,6 +233,20 @@ export function Sidebar(props: {
   /** A directory's +, or a right-click on its row. `point` is where the right-click was. */
   const dirMenuOpen = signal(false);
   const dirMenuFor = signal<{ dir: string; label: string; anchor: ViewRef | null; point?: MenuAt } | null>(null);
+
+  // Ask which local agents are installed as soon as the sidebar connects, so project creation menus
+  // and empty states offer only agents installed on this computer.
+  effect(() => {
+    void runtime.connection;
+    const api = runtime.client;
+    if (!api) return;
+    untracked(() => {
+      loadClaudeStatus(api);
+      loadAgentsStatus(api);
+    });
+  });
+  const availableProjectAgents = computed(() => installedProjectAgents(claudeStatus(), agentsStatus()));
+  const canImportProject = () => availableProjectAgents().some((agent) => PROJECT_AGENT_CAPS[agent].importable);
   function openDirOfMenu(): void {
     const dir = dirMenuFor()?.dir;
     const group = dir ? projectGroups().find((row) => row.dir === dir) : undefined;
@@ -524,7 +539,10 @@ export function Sidebar(props: {
     onCreateBot: () => props.onCreateBot(),
     onCreateGroup: () => props.onCreateGroup(),
     onNewProject: (agent) => void newProjectInFolder(runtime, t(), agent),
-    onImportProject: () => runtime.openCreateProject("import"),
+    onImportProject: () => runtime.openCreateProject("import", availableProjectAgents().find((agent) => PROJECT_AGENT_CAPS[agent].importable)),
+    installedProjectAgents: availableProjectAgents,
+    checkingProjectAgents: projectAgentsChecking,
+    onOpenSettings: () => props.onOpenSettings(),
   };
 
   // The macOS traffic lights take the start of the brand row: the host places them where 0.4.0's
@@ -536,8 +554,10 @@ export function Sidebar(props: {
   const markHidden = () => mac() && brandWidth() > 0 && brandWidth() <= 123;
   const kbdHidden = () => phone() || (searchWidth() > 0 && searchWidth() <= 199);
 
+  const fabHasAction = () => showBots() || (showProjects() && availableProjectAgents().length > 0);
   const fabShown = () =>
     phone() &&
+    fabHasAction() &&
     !props.selected &&
     !props.searchOpen &&
     !viewingArchived() &&
@@ -850,8 +870,11 @@ export function Sidebar(props: {
           onOpenChange={(open) => projectMenuOpen.set(open)}
           label={t().project.add}
           picksFolder
+          agents={availableProjectAgents()}
+          checking={projectAgentsChecking()}
           onNew={(agent) => void newProjectInFolder(runtime, t(), agent)}
-          onImport={() => runtime.openCreateProject("import")}
+          onImport={() => runtime.openCreateProject("import", availableProjectAgents().find((agent) => PROJECT_AGENT_CAPS[agent].importable))}
+          onOpenAgentsSettings={props.onOpenSettings}
         />
         <ProjectAddMenu
           anchor={dirMenuFor()?.anchor ?? null}
@@ -861,6 +884,8 @@ export function Sidebar(props: {
           label={dirMenuFor() ? t().project.newHere(dirMenuFor()!.label) : t().project.add}
           title={dirMenuFor()?.label}
           picksFolder={false}
+          agents={availableProjectAgents()}
+          checking={projectAgentsChecking()}
           onNew={(agent) => {
             const dir = dirMenuFor()?.dir;
             if (dir) void newProjectIn(runtime, dir, agent);
@@ -921,8 +946,8 @@ export function Sidebar(props: {
           onCreateMenuOpenChange={props.onCreateMenuOpenChange}
           onCreateBot={showBots() ? props.onCreateBot : undefined}
           onCreateGroup={showBots() ? props.onCreateGroup : undefined}
-          onNewProject={showProjects() ? () => void newProjectInFolder(runtime, t()) : undefined}
-          onImportProject={showProjects() ? () => runtime.openCreateProject("import") : undefined}
+          onNewProject={showProjects() && availableProjectAgents().length > 0 ? () => void newProjectInFolder(runtime, t(), availableProjectAgents()[0]) : undefined}
+          onImportProject={showProjects() && canImportProject() ? () => runtime.openCreateProject("import", availableProjectAgents().find((agent) => PROJECT_AGENT_CAPS[agent].importable)) : undefined}
         />
       </If>
     </>

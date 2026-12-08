@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentReplay, AgentRun, AgentSessionList, ClaudeCodeCommandList, ClientEvent, SessionDetail, ToolFrame } from "@real-bot/protocol";
+import { AGENT_KINDS, type AgentReplay, type AgentRun, type AgentSessionList, type AgentStatus, type ClaudeCodeCommandList, type ClientEvent, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
 import { CODEX_BUILTIN_COMMANDS, type CodexCommandList } from "./agents/codex-commands";
 import type { ClaudeCommandList } from "./claude-code/commands";
 import { ulid } from "./ids";
@@ -35,6 +35,12 @@ function start(scripts: Script[], opts: { claudeCommands?: ClaudeCommandList; co
   let runs = 0;
   const api = createLocalApi({
     store, token: "codex-test", schedule: false,
+    agentDescribe: async (runner, custom): Promise<AgentStatus> => ({
+      runner, custom_id: custom?.id ?? null, label: runner === "custom" && custom ? custom.name : AGENT_KINDS[runner].label,
+      path: runner === "codex" ? process.execPath : null, source: runner === "codex" ? "known" : null, version: null,
+      logged_in: runner === "codex" ? true : null, auth: null, login_command: null, models: [], default_model: null,
+      proxy: null, proxy_source: null, checked_at: new Date().toISOString(), error: null,
+    }),
     ...(opts.claudeCommands ? { claudeCommands: opts.claudeCommands } : {}),
     ...(opts.codexCommands ? { codexCommands: opts.codexCommands } : {}),
     projectCodex: async () => {

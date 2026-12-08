@@ -2,8 +2,8 @@
 import { expect, test } from "nsh/test";
 import { openStory, seeded } from "./fixture";
 
-const open = async (options: Parameters<typeof openStory>[1] = {}) => {
-  const app = await openStory("sidebar-rows", options);
+const open = async (options: Parameters<typeof openStory>[1] = {}, params: Record<string, unknown> = {}) => {
+  const app = await openStory("sidebar-rows", options, params);
   await app.waitFor(`id:session-${seeded.writerDirect}`, { timeout: 15_000 });
   return app;
 };
@@ -83,8 +83,8 @@ test("the rename field of the fixture saves a typed name, and stays when it did 
   await app.waitFor("id:project-rename-field", { state: "gone" });
 });
 
-test("the add menu offers a new session of each agent, then import; its choice closes it", async () => {
-  const app = await open();
+test("the add menu offers a new session of each installed agent, then import; its choice closes it", async () => {
+  const app = await open({}, { installedAgents: ["claude_code", "codex", "antigravity", "grok"] });
   await app.press("id:add-open");
   await app.waitFor("id:project-add-menu");
   expect(app.shows("id:project-add-new-claude_code")).toBe(true);
@@ -109,6 +109,33 @@ test("the add menu offers a new session of each agent, then import; its choice c
   await app.waitFor("id:project-add-menu");
   await app.keyboard.press("escape");
   await app.waitFor("id:project-add-menu", { state: "gone" });
+});
+
+test("the add menu omits agents not installed locally, and shows a settings entry when none are installed", async () => {
+  // Only Claude Code installed (the fixture's default): Codex, Antigravity and Grok are not offered.
+  const partial = await open();
+  await partial.press("id:add-open");
+  await partial.waitFor("id:project-add-menu");
+  await partial.waitFor("id:project-add-new-claude_code");
+  expect(partial.shows("id:project-add-new-codex")).toBe(false);
+  expect(partial.shows("id:project-add-new-antigravity")).toBe(false);
+  expect(partial.shows("id:project-add-new-grok")).toBe(false);
+  expect(partial.shows("id:project-add-import")).toBe(true);
+
+  // None installed: no create or import entries, shows notice + link to Settings › Agents; directory menu still offers open-dir & terminal.
+  const none = await open({}, { installedAgents: [] });
+  await none.press("id:add-open");
+  await none.waitFor("id:project-add-menu");
+  expect(none.shows("id:project-add-none")).toBe(true);
+  expect(none.shows("id:project-add-import")).toBe(false);
+  expect(none.shows("id:project-add-new-claude_code")).toBe(false);
+  await none.press("id:project-add-open-settings");
+  await none.waitUntil(() => logged(none, "open-settings"));
+  await none.press("id:dir-add-open");
+  await none.waitFor("id:project-add-menu");
+  expect(none.shows("id:project-add-new-claude_code")).toBe(false);
+  expect(none.shows("id:project-add-open-dir")).toBe(true);
+  expect(none.shows("id:project-add-open-terminal")).toBe(true);
 });
 
 test("a directory's menu opens where it was asked: the agents in place, no import, the directory and a terminal", async () => {

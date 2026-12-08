@@ -93,6 +93,8 @@ export type LocalApiOptions = {
   log?: (line: string) => void;
   /** What the daemon knows of the user's own Claude Code (ADR 0061); one is made when absent. */
   claudeCode?: ClaudeCodeProbe;
+  /** Test stand-in for probing Claude Code while keeping the store-backed `createClaudeCodeProbe` wiring intact. */
+  claudeDescribe?: (deps: import("../claude-code/status").DescribeDeps) => Promise<import("@real-bot/protocol").ClaudeCodeStatus>;
   /** Your Claude plan's usage, asked of that Claude Code; one is made when absent. */
   claudeUsage?: ClaudeUsageProbe;
   /** Each Claude account's models, as Claude Code's `/model` lists them (ADR 0095). */

@@ -6,10 +6,10 @@
  */
 import { cleanup, computed, effect, List, Overlay, platform, signal, Text, View, type ViewRef } from "nsh";
 import { sessionPan, type SessionDragHandler } from "./session-drag";
-import type { Bot, GitPaneView, ProjectAgent, SessionSummary } from "@real-bot/protocol";
+import { PROJECT_AGENT_CAPS, type Bot, type GitPaneView, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
 import { HOSTED_MESSENGER } from "../../m/remote/mode.ts";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
-import { PROJECT_AGENTS, projectAgentOf, type ProjectDirGroup } from "../../m/sidebar/project-groups";
+import { projectAgentOf, type ProjectDirGroup } from "../../m/sidebar/project-groups";
 import { sameSessionStatus, type SessionStatusResult } from "../../m/sidebar/session-status";
 import { unreadBadge } from "../../m/sidebar/unread";
 import type { SidebarSectionKey } from "../../m/sidebar/sidebar-fold-state";
@@ -77,6 +77,9 @@ export type SidebarListEnv = {
   onCreateGroup: () => void;
   onNewProject: (agent: ProjectAgent) => void;
   onImportProject: () => void;
+  installedProjectAgents: () => readonly ProjectAgent[];
+  checkingProjectAgents: () => boolean;
+  onOpenSettings: () => void;
 };
 
 function rowOf<K extends ListRow["kind"]>(row: ListRow, kind: K): Extract<ListRow, { kind: K }> | null {
@@ -525,14 +528,36 @@ export function SidebarList(props: { rows: ListRow[]; env: SidebarListEnv; testI
       </If>
       <If when={rowOf(item(), "projects-empty")}>
         <View style={fold?.text}>
-          <EmptyState size="inline" level={3} title={t().project.emptyList} hint={t().project.emptyListHint}>
-            {PROJECT_AGENTS.map((agent, index) => (
-              <Button testID={`projects-empty-new-${agent}`} variant={index === 0 ? "primary" : "secondary"} onPress={() => env().onNewProject(agent)}>
-                {`${t().project.newWith(t().project.agentNames[agent])}…`}
-              </Button>
-            ))}
-            <Button testID="projects-empty-import" variant="secondary" onPress={() => env().onImportProject()}>{t().project.importSession}</Button>
-          </EmptyState>
+          <If
+            when={env().installedProjectAgents().length > 0}
+            else={
+              <If
+                when={env().checkingProjectAgents()}
+                else={
+                  <EmptyState size="inline" level={3} title={t().project.noInstalledAgents} hint={t().project.noInstalledAgentsHint}>
+                    <Button testID="projects-empty-open-settings" variant="secondary" onPress={() => env().onOpenSettings()}>
+                      {t().project.openAgentsSettings}
+                    </Button>
+                  </EmptyState>
+                }
+              >
+                <Note testID="projects-empty-checking" text={t().project.checkingAgents} />
+              </If>
+            }
+          >
+            <EmptyState size="inline" level={3} title={t().project.emptyList} hint={t().project.emptyListHint}>
+              <Each of={env().installedProjectAgents()} key={(agent) => agent}>
+                {(agent, index) => (
+                  <Button testID={`projects-empty-new-${agent()}`} variant={index() === 0 ? "primary" : "secondary"} onPress={() => env().onNewProject(agent())}>
+                    {`${t().project.newWith(t().project.agentNames[agent()])}…`}
+                  </Button>
+                )}
+              </Each>
+              <If when={env().installedProjectAgents().some((agent) => PROJECT_AGENT_CAPS[agent].importable)}>
+                <Button testID="projects-empty-import" variant="secondary" onPress={() => env().onImportProject()}>{t().project.importSession}</Button>
+              </If>
+            </EmptyState>
+          </If>
         </View>
       </If>
     </>

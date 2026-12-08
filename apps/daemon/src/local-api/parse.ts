@@ -13,6 +13,8 @@ export type ParsedMutation = {
   normalizedFiles?: NormalizedFile<AttachmentInput>[]; digestBody?: Record<string, unknown>;
   /** A terminal session a new project session carries on, read before the write (an agent is asked, which takes a while). */
   imported?: ImportedSession;
+  /** The project session's agent was verified installed on this computer before the synchronous write. */
+  agentInstalledChecked?: boolean;
 };
 
 export async function parseMutation(request: Request, staged?: AttachmentInput[]): Promise<ParsedMutation> {

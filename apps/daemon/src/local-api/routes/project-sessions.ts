@@ -25,9 +25,30 @@ import { sessionUpsertFields } from "../../session-events";
 import { locateProjectPath } from "../../project-paths";
 import { occurred } from "../helpers";
 import type { RouteCtx } from "../route-ctx";
+import type { LocalApiOptions } from "../types";
 
 /** As much of a finished task's output as its row in the list keeps, the size a Bot's kept command has. */
 const KEPT_OUTPUT = 4000;
+
+/**
+ * Verifies the agent a `POST /v1/project-sessions` names is installed on this computer before a
+ * session (new or carrying a terminal session on) is created. Runs before the synchronous write
+ * because locating an agent may probe the machine.
+ */
+export async function assertProjectAgentInstalled(
+  probes: Pick<LocalApiOptions, "claudeCode" | "agents">,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const request = body as CreateProjectSessionRequest;
+  const agent = request.agent ?? "claude_code";
+  if (!isProjectAgent(agent)) throw new HttpError(422, "invalid_args", `agent must be one of ${PROJECT_AGENTS.join(", ")}`);
+  const installed = agent === "claude_code"
+    ? Boolean((await probes.claudeCode!.current()).path)
+    : Boolean((await probes.agents!.current(agent)).path);
+  if (!installed) {
+    throw new HttpError(422, "agent_not_installed", `${AGENT_KINDS[agent].label} is not installed on this computer`);
+  }
+}
 
 /**
  * The terminal session a `POST /v1/project-sessions` carries on, read through its agent
@@ -189,23 +210,29 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       publish({ event: "session.upsert", occurred_at: occurred(), ...sessionUpsertFields(created) });
       return jsonResponse(created, 201, null);
     };
-    if (body.import) {
-      const configDir = body.import.config_dir ?? null;
-      const make = (read: ImportedSession) => {
-        if (!read.cwd) throw new HttpError(422, "invalid_args", "the session does not say which directory it ran in");
-        return done(store.createProjectSession({ dir: read.cwd, agent, configDir, imported: read, continues: !caps.branches, locale }));
-      };
-      // Read before the write when the request came through receipts; asked here otherwise.
-      if (input.imported) return make(input.imported);
-      return readImportOf(options.agentSessions!, body as Record<string, unknown>).then((read) => make(read!));
+    const proceed = (): Response | Promise<Response> => {
+      if (body.import) {
+        const configDir = body.import.config_dir ?? null;
+        const make = (read: ImportedSession) => {
+          if (!read.cwd) throw new HttpError(422, "invalid_args", "the session does not say which directory it ran in");
+          return done(store.createProjectSession({ dir: read.cwd, agent, configDir, imported: read, continues: !caps.branches, locale }));
+        };
+        // Read before the write when the request came through receipts; asked here otherwise.
+        if (input.imported) return make(input.imported);
+        return readImportOf(options.agentSessions!, body as Record<string, unknown>).then((read) => make(read!));
+      }
+      const dir = typeof body.dir === "string" ? body.dir.trim() : "";
+      if (!dir.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(dir)) throw new HttpError(422, "invalid_args", "dir must be an absolute path");
+      const configDir = body.config_dir ?? null;
+      if (configDir !== null && !accountsOf(agent).includes(configDir)) {
+        throw new HttpError(422, "invalid_args", `config_dir is not one of your ${agent === "claude_code" ? "Claude" : agent} accounts`);
+      }
+      return done(store.createProjectSession({ dir: dir.replace(/[\\/]+$/, "") || dir, agent, configDir, locale }));
+    };
+    if (!input.agentInstalledChecked) {
+      return assertProjectAgentInstalled(options, body as Record<string, unknown>).then(() => proceed());
     }
-    const dir = typeof body.dir === "string" ? body.dir.trim() : "";
-    if (!dir.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(dir)) throw new HttpError(422, "invalid_args", "dir must be an absolute path");
-    const configDir = body.config_dir ?? null;
-    if (configDir !== null && !accountsOf(agent).includes(configDir)) {
-      throw new HttpError(422, "invalid_args", `config_dir is not one of your ${agent === "claude_code" ? "Claude" : agent} accounts`);
-    }
-    return done(store.createProjectSession({ dir: dir.replace(/[\\/]+$/, "") || dir, agent, configDir, locale }));
+    return proceed();
   }
 
   // Everything its runs have sent to the background and every subagent, newest run first (ADR 0095, 25).

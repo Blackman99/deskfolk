@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { PLAN_APPROVAL_KIND, type AgentRun, type AgentSessionList, type AgentUsageWindow, type ClaudeCodeCommandList, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
+import { AGENT_KINDS, PLAN_APPROVAL_KIND, type AgentRun, type AgentSessionList, type AgentStatus, type AgentUsageWindow, type ClaudeCodeCommandList, type SessionDetail, type ToolFrame } from "@real-bot/protocol";
 import { ulid } from "./ids";
 import { createLocalApi } from "./local-api";
 import { mountedAgentMcp } from "./agent-mcp/bridge";
@@ -36,6 +36,12 @@ function start(scripts: Script[], opts: { version?: string; quota?: AgentUsageWi
   const frames: ToolFrame[] = [];
   const api = createLocalApi({
     store, token: "agy-test", schedule: false, projectSettleMs: 60,
+    agentDescribe: async (runner, custom): Promise<AgentStatus> => ({
+      runner, custom_id: custom?.id ?? null, label: runner === "custom" && custom ? custom.name : AGENT_KINDS[runner].label,
+      path: runner === "antigravity" ? process.execPath : null, source: runner === "antigravity" ? "known" : null, version: null,
+      logged_in: runner === "antigravity" ? true : null, auth: null, login_command: null, models: [], default_model: null,
+      proxy: null, proxy_source: null, checked_at: new Date().toISOString(), error: null,
+    }),
     projectAgyVersion: async () => opts.version ?? "1.5.10",
     // `agy -p "/quota"` as a failed prompt asks it: no window used up unless the test says so.
     projectAgyQuota: async () => {

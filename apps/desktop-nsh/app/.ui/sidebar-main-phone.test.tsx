@@ -5,8 +5,8 @@ import { openStory, seeded } from "./fixture";
 
 const t = copyFor("zh");
 type App = Awaited<ReturnType<typeof open>>;
-const open = async () => {
-  const app = await openStory("sidebar-main", { width: 390, height: 844 });
+const open = async (params: Record<string, unknown> = {}) => {
+  const app = await openStory("sidebar-main", { width: 390, height: 844 }, params);
   await app.waitFor(`id:session-${seeded.writerDirect}`, { timeout: 15_000 });
   return app;
 };
@@ -40,10 +40,11 @@ test("creating is the floating button, asking which once", async () => {
   await app.waitFor("id:fab-menu", { state: "gone" });
 });
 
-test("the projects page lists only projects, says how to start one, and its create button makes only project sessions", async () => {
+test("the projects page lists only projects, says how to start one with installed agents, and hides creation when none are installed", async () => {
   const app = await open();
   await app.press("id:phone-projects");
-  await app.waitFor("text:" + t.project.emptyList);
+  await app.waitFor("id:projects-empty-new-claude_code");
+  expect(app.shows("id:projects-empty-new-codex")).toBe(false);
   expect(app.shows(`id:session-${seeded.writerDirect}`)).toBe(false);
   expect(app.shows(`text:${t.sidebar.botsTab}`)).toBe(false);
   expect(app.shows("id:projects-empty-import")).toBe(true);
@@ -52,10 +53,17 @@ test("the projects page lists only projects, says how to start one, and its crea
   expect(app.shows("id:fab-add-bot")).toBe(false);
   expect(app.shows("id:project-add-new")).toBe(true);
   expect(app.shows("id:project-add-import")).toBe(true);
+
+  const none = await open({ installedAgents: [] });
+  await none.press("id:phone-projects");
+  await none.waitFor("id:projects-empty-open-settings");
+  expect(none.shows("id:projects-empty-new-claude_code")).toBe(false);
+  expect(none.shows("id:projects-empty-import")).toBe(false);
+  expect(none.shows("id:create-fab")).toBe(false);
 });
 
-test("a project directory's + asks in a sheet from the bottom named after the directory: the agents there, the directory and a terminal", async () => {
-  const app = await open();
+test("a project directory's + asks in a sheet from the bottom named after the directory: the installed agents there, the directory and a terminal", async () => {
+  const app = await open({ installedAgents: ["claude_code", "codex", "antigravity"] });
   const before = logText(app);
   await app.press("id:make-project");
   await app.waitUntil(() => logText(app) !== before && /made:\w+/.test(logText(app)));
@@ -71,6 +79,7 @@ test("a project directory's + asks in a sheet from the bottom named after the di
     expect(app.shows(`id:bottom-sheet-panel >> text:${labelOf(dir)}`)).toBe(true);
     expect(app.shows("id:bottom-sheet-close")).toBe(true);
     for (const agent of ["claude_code", "codex", "antigravity"]) expect(app.shows(`id:project-add-new-${agent}`)).toBe(true);
+    expect(app.shows("id:project-add-new-grok")).toBe(false);
     expect(app.shows("id:project-add-open-dir")).toBe(true);
     expect(app.shows("id:project-add-open-terminal")).toBe(true);
     expect(app.shows("id:project-add-import")).toBe(false);

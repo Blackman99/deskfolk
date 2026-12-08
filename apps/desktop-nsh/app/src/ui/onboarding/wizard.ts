@@ -20,8 +20,9 @@ import {
   type ProjectAgent,
 } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
+import { agentsStatus as sharedAgentsStatus, claudeStatus as sharedClaudeStatus, loadAgentsStatus, loadClaudeStatus } from "../../m/chat/project-agent-options.svelte";
 import { loadAgentSessions, type ImportListing } from "../../m/sidebar/import-claude-session";
-import { PROJECT_AGENTS } from "../../m/sidebar/project-groups";
+import { PROJECT_AGENTS, projectAgentInstalled } from "../../m/sidebar/project-groups";
 import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
 import { endpointSource } from "../../m/model-source.ts";
 import type { CreateBotDraft } from "../../m/panels/create-form.ts";
@@ -365,18 +366,31 @@ export function createWizard(props: WizardProps) {
    * of the wizard too.
    */
   const terminalLists = signal<Partial<Record<ProjectAgent, ImportListing[]>>>({});
-  let terminalAsked = false;
+  const terminalAsked = new Set<ProjectAgent>();
+  const effectiveClaude = () => claudeStatus() ?? sharedClaudeStatus();
+  const effectiveAgents = () => otherAgents() ?? sharedAgentsStatus();
   effect(() => {
+    void runtime.connection;
     const client = runtime.client as Parameters<typeof loadAgentSessions>[0] | null;
-    if (terminalAsked || !client?.claudeCodeSessions || !rosterEmpty()) return;
-    terminalAsked = true;
+    if (!client?.claudeCodeSessions || !rosterEmpty()) return;
+    untracked(() => {
+      loadClaudeStatus(runtime.client);
+      loadAgentsStatus(runtime.client);
+    });
+    const claude = effectiveClaude();
+    const agents = effectiveAgents();
     for (const agent of PROJECT_AGENTS.filter((each) => PROJECT_AGENT_CAPS[each].importable)) {
+      if (terminalAsked.has(agent)) continue;
+      if (projectAgentInstalled(agent, claude, agents) !== true) continue;
+      terminalAsked.add(agent);
       // Enough of them that a directory from last week still shows, as in the import sheet.
       void loadAgentSessions(client, agent, 120).then((items) => terminalLists.set({ ...untracked(terminalLists), [agent]: items }), () => undefined);
     }
   });
-  /** The agents with sessions to carry on, in the sheet's order; the first is picked until you pick another. */
-  const carryAgents = () => PROJECT_AGENTS.filter((agent) => (terminalLists()[agent]?.length ?? 0) > 0);
+  /** The installed agents with sessions to carry on, in the sheet's order; the first is picked until you pick another. */
+  const carryAgents = () => PROJECT_AGENTS.filter(
+    (agent) => projectAgentInstalled(agent, effectiveClaude(), effectiveAgents()) === true && (terminalLists()[agent]?.length ?? 0) > 0,
+  );
   const carryPicked = signal<ProjectAgent | null>(null);
   const carryAgent = (): ProjectAgent => {
     const picked = carryPicked();

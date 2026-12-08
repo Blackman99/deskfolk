@@ -17,8 +17,9 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AGENT_KINDS, type AgentStatus } from "@real-bot/protocol";
+import { AGENT_KINDS, type AgentStatus, type ClaudeCodeStatus } from "@real-bot/protocol";
 import { AGENT_LAUNCH } from "../../daemon/src/agents/registry";
+import { AGENT_SDK_CLAUDE_CODE_VERSION } from "../../daemon/src/claude-code/status";
 import { ptyHelperPath } from "../../daemon/src/pty";
 import { startRuntime } from "../../daemon/src/runtime";
 import { memoryKeyStore } from "../../daemon/src/secrets";
@@ -57,7 +58,34 @@ mkdirSync(workspace, { recursive: true });
 mkdirSync(workspaceAlt, { recursive: true });
 const port = await freePort();
 // Isolate agent probing from whatever CLIs happen to be installed on the developer's machine so
-// local runs see the same "not installed" state as a clean CI runner.
+// local runs see the same state as a clean CI runner (Claude Code present so project session
+// fixtures can be created, other local agents absent unless a story overrides them).
+const isolatedClaudeDescribe = async (): Promise<ClaudeCodeStatus> => ({
+  path: "/usr/local/bin/claude",
+  source: "path",
+  version: AGENT_SDK_CLAUDE_CODE_VERSION,
+  sdk_version: AGENT_SDK_CLAUDE_CODE_VERSION,
+  outdated: false,
+  logged_in: true,
+  auth_method: "claude.ai",
+  subscription_type: "pro",
+  email: "fixture@deskfolk.invalid",
+  base_url_set: false,
+  proxy: null,
+  proxy_source: null,
+  checked_at: new Date().toISOString(),
+  error: null,
+  accounts: [{
+    config_dir: null,
+    config_directory: "/Users/fixture/.claude",
+    logged_in: true,
+    auth_method: "claude.ai",
+    subscription_type: "pro",
+    email: "fixture@deskfolk.invalid",
+    error: null,
+    login_command: "claude auth login",
+  }],
+});
 const isolatedAgentDescribe = async (runner: keyof typeof AGENT_LAUNCH, custom: { id: string; name: string } | null): Promise<AgentStatus> => ({
   runner,
   custom_id: custom?.id ?? null,
@@ -82,6 +110,7 @@ const handle = await startRuntime({
   schedule: false,
   supervisor: "none",
   agentDescribe: isolatedAgentDescribe,
+  claudeDescribe: isolatedClaudeDescribe,
 });
 
 async function api(method: string, path: string, body?: unknown): Promise<unknown> {

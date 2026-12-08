@@ -38,8 +38,10 @@ async function openOther(app: App) {
   await app.waitFor("id:project-dir");
 }
 
-test("the project sheet offers all four agents, Claude Code first and chosen", async () => {
-  const { app } = await story();
+const ALL_AGENTS = ["claude_code", "codex", "antigravity", "grok"];
+
+test("the project sheet offers all four installed agents, Claude Code first and chosen", async () => {
+  const { app } = await story(undefined, { installedAgents: ALL_AGENTS });
   await app.press("id:story-open-project");
   await app.waitFor("id:project-session-sheet");
   expect(app.texts()).toContain("新开项目会话");
@@ -54,7 +56,7 @@ test("the project sheet offers all four agents, Claude Code first and chosen", a
 });
 
 test("it opens on the agent whose new session was chosen", async () => {
-  const { app } = await story();
+  const { app } = await story(undefined, { installedAgents: ALL_AGENTS });
   await app.press("id:story-open-codex");
   await app.waitFor("id:project-agent-codex");
   await app.waitFor("id:project-dirs");
@@ -65,7 +67,7 @@ test("it opens on the agent whose new session was chosen", async () => {
 });
 
 test("an agent that cannot ask first says so under the directory field, and Claude Code and Grok do not", async () => {
-  const { app } = await story();
+  const { app } = await story(undefined, { installedAgents: ALL_AGENTS });
   await app.press("id:story-open-antigravity");
   await app.waitFor("id:project-agent-antigravity");
   await app.waitFor("id:project-dirs");
@@ -113,8 +115,8 @@ test("the folder dialog's answer lands in the field", async () => {
   expect(app.enabled("id:project-start")).toBe(true);
 });
 
-test("carrying a terminal session on: both agents, directories that have sessions", async () => {
-  const { app } = await story();
+test("carrying a terminal session on: all installed agents, directories that have sessions", async () => {
+  const { app } = await story(undefined, { installedAgents: ALL_AGENTS });
   await app.press("id:story-open-import");
   await app.waitFor("id:project-session-sheet");
   expect(app.texts()).toContain("导入终端会话");
@@ -131,8 +133,8 @@ test("carrying a terminal session on: both agents, directories that have session
   await app.waitUntil(() => app.texts().includes("没找到可以接着聊的 Claude Code 会话。") || app.texts().some(() => false) || app.count("id:project-dirs") > 0);
 });
 
-test("the import sheet lists both agents; each lists its own terminal sessions", async () => {
-  const { app } = await story(undefined, { fakeSessions: true });
+test("the import sheet lists installed agents; each lists its own terminal sessions", async () => {
+  const { app } = await story(undefined, { fakeSessions: true, installedAgents: ALL_AGENTS });
   await app.press("id:story-open-import");
   await app.waitFor("id:project-agent-claude_code");
   expect(app.shows("id:project-agent-codex")).toBe(true);
@@ -151,7 +153,7 @@ test("the import sheet lists both agents; each lists its own terminal sessions",
 });
 
 test("Grok's terminal sessions are listed under its own tile, to carry on as a branch", async () => {
-  const { app } = await story(undefined, { fakeSessions: true });
+  const { app } = await story(undefined, { fakeSessions: true, installedAgents: ALL_AGENTS });
   await app.press("id:story-open-import");
   await app.waitFor("id:project-agent-grok");
   await app.press("id:project-agent-grok");
@@ -162,4 +164,29 @@ test("Grok's terminal sessions are listed under its own tile, to carry on as a b
   expect(app.shows("id:import-row-x1")).toBe(false);
   await app.press("id:import-row-g1");
   await app.waitFor("id:import-form");
+});
+
+test("the project sheet omits uninstalled agents, falls back to an installed one, and shows an empty state when none are installed", async () => {
+  // Partial: only Codex and Grok installed, opening with default claude_code falls back to Codex.
+  const { app: partial } = await story(undefined, { installedAgents: ["codex", "grok"] });
+  await partial.press("id:story-open-project");
+  await partial.waitFor("id:project-agent-codex");
+  expect(partial.shows("id:project-agent-grok")).toBe(true);
+  expect(partial.shows("id:project-agent-claude_code")).toBe(false);
+  expect(partial.shows("id:project-agent-antigravity")).toBe(false);
+  await partial.waitFor("id:project-dirs");
+  await openOther(partial);
+  // Submitting a Codex session against the fixture daemon (where Codex is not installed) shows the agentNotInstalled error.
+  await partial.type("id:project-dir", seeded.workspace);
+  await partial.press("id:project-start");
+  await partial.waitFor("id:project-error");
+  expect(partial.texts()).toContain("这台电脑上没有安装 Codex，没法创建它的项目会话。");
+
+  // None installed: shows empty state and Settings link, no agent tiles or dir picker.
+  const { app: none } = await story(undefined, { installedAgents: [] });
+  await none.press("id:story-open-project");
+  await none.waitFor("id:project-agents-empty");
+  expect(none.shows("id:project-agents")).toBe(false);
+  expect(none.shows("id:project-dirs")).toBe(false);
+  expect(none.shows("id:project-agents-open-settings")).toBe(true);
 });
