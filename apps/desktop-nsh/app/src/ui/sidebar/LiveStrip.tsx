@@ -9,6 +9,7 @@ import { projectAgentOf } from "../../m/sidebar/project-groups";
 import { unreadBadge } from "../../m/sidebar/unread";
 import { copy } from "../../runtime";
 import { Icon } from "../Icon";
+import { narrowWindow } from "../Modal";
 import { SessionAvatar } from "../SessionAvatar";
 import { tip } from "../tip";
 import { SEAM_BORDER, SIDE_MUTED_TEXT, SIDE_MUTED_TINT, windowGlass } from "../glass";
@@ -50,6 +51,7 @@ export function LiveStrip(props: {
 }) {
   const fold = foldMotion();
   const t = () => copy();
+  const phone = () => narrowWindow();
   const isOpen = () => props.open !== false;
   const totalUnread = () => props.items.reduce((sum, item) => sum + item.unread, 0);
   const at = (e: { pagePosition: { x: number; y: number } }): MenuAt => ({ x: e.pagePosition.x, y: e.pagePosition.y });
@@ -66,16 +68,16 @@ export function LiveStrip(props: {
         testID="live-strip"
         role="region"
         accessibilityLabel={t().sidebar.liveSection}
-        class={`mx-2 mb-[6px] px-[6px] ${isOpen() ? "pt-[5px] pb-[4px]" : "py-[4px]"} rounded-(--radius-md) bg-ink/4 border ${SEAM_BORDER} shrink-0`}
+        class={`${phone() ? `mx-4 mb-2 px-2 ${isOpen() ? "pt-[4px] pb-[6px]" : "py-[4px]"}` : `mx-2 mb-[6px] px-[6px] ${isOpen() ? "pt-[5px] pb-[4px]" : "py-[4px]"}`} rounded-(--radius-md) bg-ink/4 border ${SEAM_BORDER} shrink-0`}
         style={fold?.text}
       >
         <If
           when={props.onToggleOpen}
           else={
-            <View class="flex-row items-center gap-[5px] px-[4px] pb-[3px]">
+            <View class={`flex-row items-center ${phone() ? "gap-[6px] px-[6px] py-[6px]" : "gap-[5px] px-[4px] pb-[3px]"}`}>
               <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
-              <Text class={`text-[11px] font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
-              <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
+              <Text class={`${phone() ? "text-[12.5px]" : "text-[11px]"} font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
+              <Text testID="live-strip-count" class={`${phone() ? "text-[12px]" : "text-[11px]"} font-medium ${SIDE_MUTED_TEXT}`}>
                 {String(props.items.length)}
               </Text>
               <If when={!isOpen() && totalUnread() > 0}>
@@ -97,12 +99,16 @@ export function LiveStrip(props: {
               accessibilityLabel={t().sidebar.toggleSection(t().sidebar.liveSection)}
               accessibilityState={{ expanded: isOpen() }}
               onPress={() => toggle()()}
-              class={`cursor-pointer select-none flex-row items-center gap-[4px] px-[4px] py-[2px] rounded-(--radius-xs) hover:bg-row-hover ${isOpen() ? "mb-[2px]" : ""}`}
+              class={`cursor-pointer select-none flex-row items-center hover:bg-row-hover active:bg-row-hover ${
+                phone()
+                  ? "min-h-[36px] gap-[6px] px-[6px] py-[6px] rounded-(--radius-sm)"
+                  : "gap-[4px] px-[4px] py-[2px] rounded-(--radius-xs)"
+              } ${isOpen() ? "mb-[2px]" : ""}`}
             >
-              <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={12} class={SIDE_MUTED_TINT} />
+              <Icon name={isOpen() ? "chevron-down" : "chevron-right"} size={phone() ? 16 : 12} class={SIDE_MUTED_TINT} />
               <View accessible={false} class="w-[6px] h-[6px] rounded-full bg-brand shrink-0" />
-              <Text class={`text-[11px] font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
-              <Text testID="live-strip-count" class={`text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>
+              <Text class={`${phone() ? "text-[12.5px]" : "text-[11px]"} font-semibold ${SIDE_MUTED_TEXT}`}>{t().sidebar.liveSection}</Text>
+              <Text testID="live-strip-count" class={`${phone() ? "text-[12px]" : "text-[11px]"} font-medium ${SIDE_MUTED_TEXT}`}>
                 {String(props.items.length)}
               </Text>
               <If when={!isOpen() && totalUnread() > 0}>
@@ -118,7 +124,7 @@ export function LiveStrip(props: {
           )}
         </If>
         <If when={isOpen()}>
-          <Scroll testID="live-strip-scroll" style={{ maxHeight: 160 }}>
+          <Scroll testID="live-strip-scroll" style={{ maxHeight: phone() ? 200 : 160 }}>
           <Each of={props.items} key={(item) => item.session.id}>
             {(item) => {
               const session = () => item().session;
@@ -151,7 +157,9 @@ export function LiveStrip(props: {
                   onContextMenu={(e) => props.onOpenContextMenu(at(e), session())}
                   onLongPress={!platform.desktop ? (e) => props.onOpenContextMenu(at(e), session()) : undefined}
                   {...sessionPan(() => (props.onDragSession ? (phase, point) => props.onDragSession?.(phase, point, session()) : undefined))}
-                  class={`cursor-pointer select-none flex-row items-center gap-[7px] px-[6px] py-[4px] my-[1px] rounded-(--radius-sm) border active:scale-[0.985] ${rowLook(selected(), contextOpen())}`}
+                  class={`cursor-pointer select-none flex-row items-center ${
+                    phone() ? "min-h-[40px] gap-[8px] px-[8px] py-[7px] my-[2px] active:bg-row-hover" : "gap-[7px] px-[6px] py-[4px] my-[1px]"
+                  } rounded-(--radius-sm) border active:scale-[0.985] ${rowLook(selected(), contextOpen())}`}
                 >
                   <If
                     when={item().kind === "file-drop"}
@@ -176,10 +184,14 @@ export function LiveStrip(props: {
                   <View class="flex-1 min-w-0 flex-row items-center gap-[4px]">
                     <If when={item().dirLabel}>
                       {(dir) => (
-                        <Text class={`shrink-0 text-[11px] font-medium ${SIDE_MUTED_TEXT}`}>{`${dir()} /`}</Text>
+                        <Text class={`shrink-0 ${phone() ? "text-[12px]" : "text-[11px]"} font-medium ${SIDE_MUTED_TEXT}`}>{`${dir()} /`}</Text>
                       )}
                     </If>
-                    <Text class={`flex-1 min-w-0 text-[12px] leading-[17px] line-clamp-1 text-ink ${selected() || unreadOn() ? "font-semibold" : "font-medium"}`}>
+                    <Text
+                      class={`flex-1 min-w-0 ${phone() ? "text-[13.5px] leading-[18px]" : "text-[12px] leading-[17px]"} line-clamp-1 text-ink ${
+                        selected() || unreadOn() ? "font-semibold" : "font-medium"
+                      }`}
+                    >
                       {title()}
                     </Text>
                   </View>
@@ -190,7 +202,7 @@ export function LiveStrip(props: {
                         class={`w-[5px] h-[5px] rounded-full shrink-0 ${item().elsewhere ? "bg-brand" : (STATUS_DOT[item().status.kind] ?? "bg-brand")}`}
                       />
                       <Text
-                        class={`text-[11px] font-semibold line-clamp-1 ${item().elsewhere ? "text-brand" : (STATUS_TEXT[item().status.kind] ?? "text-brand")}`}
+                        class={`${phone() ? "text-[12px]" : "text-[11px]"} font-semibold line-clamp-1 ${item().elsewhere ? "text-brand" : (STATUS_TEXT[item().status.kind] ?? "text-brand")}`}
                       >
                         {statusLabel()}
                       </Text>

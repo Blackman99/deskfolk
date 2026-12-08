@@ -139,3 +139,49 @@ test("phone filter toggles show dismissible active chips under the search bar", 
   await app.press("id:focus-mode-chip");
   await app.waitFor("id:focus-mode-chip", { state: "gone" });
 });
+
+test("phone live strip folds and unfolds with touch-sized controls, preserves unread summary, and stays folded across tabs", async () => {
+  const app = await open();
+  const before = logText(app);
+  await app.press("id:make-project");
+  await app.waitUntil(() => logText(app) !== before && /made:\w+/.test(logText(app)));
+  const madeProjectId = /made:(\w+)/.exec(logText(app))![1]!;
+  let workOn = false;
+  let unreadOn = false;
+  try {
+    expect(app.shows("id:live-strip")).toBe(false);
+    await app.press("id:toggle-work");
+    workOn = true;
+    await app.press("id:toggle-unread");
+    unreadOn = true;
+    await app.waitFor(`id:live-${seeded.group}`);
+
+    // Touch-friendly dimensions on narrow screens.
+    expect(app.layout("id:live-strip-toggle")!.height).toBeGreaterThanOrEqual(36);
+    expect(app.layout(`id:live-${seeded.group}`)!.height).toBeGreaterThanOrEqual(40);
+    expect(app.shows("id:live-strip-count")).toBe(true);
+    expect(app.shows("id:live-strip-toggle >> text:2")).toBe(true);
+
+    // Folding hides rows, keeps header + count + total unread, and persists.
+    await app.press("id:live-strip-toggle");
+    await app.waitFor(`id:live-${seeded.group}`, { state: "gone" });
+    await app.waitFor("id:live-strip-unread");
+    expect(app.shows("id:live-strip-unread >> text:3")).toBe(true);
+    expect(app.storage()["real-bot-sidebar-folded-sections"]).toContain("live");
+
+    // Switching to the Projects tab keeps the live strip folded with its project unread total.
+    await app.press("id:phone-projects");
+    await app.waitFor("id:live-strip-unread >> text:2");
+    expect(app.shows(`id:live-${madeProjectId}`)).toBe(false);
+
+    // Unfolding on Projects reveals the running project row and clears the folded unread pill.
+    await app.press("id:live-strip-toggle");
+    await app.waitFor(`id:live-${madeProjectId}`);
+    expect(app.shows("id:live-strip-unread")).toBe(false);
+    expect(app.storage()["real-bot-sidebar-folded-sections"] ?? "").not.toContain("live");
+  } finally {
+    if (unreadOn) await app.press("id:toggle-unread").catch(() => {});
+    if (workOn) await app.press("id:toggle-work").catch(() => {});
+    await app.press("id:drop-made").catch(() => {});
+  }
+});
