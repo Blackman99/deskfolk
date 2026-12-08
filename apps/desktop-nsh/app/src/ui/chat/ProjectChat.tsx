@@ -40,6 +40,7 @@ import { TranscriptClip } from "./message-pill";
 import { MessageImageLightbox, type ImageOrigin } from "./MessageImageLightbox";
 import { MessageIndex } from "./MessageIndex";
 import { MessageTextSheet } from "./MessageTextSheet";
+import { SelectionContextMenu } from "./SelectionContextMenu";
 import { TranslationCard } from "./TranslationCard";
 import type { OpenTranslation } from "./stage-actions";
 import { ProjectSubagentDialog } from "./ProjectSubagentDialog";
@@ -91,6 +92,7 @@ export function ProjectChat(props: {
   const image = signal<{ sessionId: string; attachment: Attachment; origin: ImageOrigin | null; placeholder: string | null } | null>(null);
   const copiedId = signal<string | null>(null);
   const lineMenu = signal<{ message: Message; at: Point; selected: string; touch: boolean } | null>(null);
+  const selectionMenu = signal<{ text: string; selected: string; at: Point; touch: boolean } | null>(null);
   const textSheetId = signal<string | null>(null);
   /** Words the line menu's 翻译 is translating (ADR 0121), in a card where the menu was. */
   const translation = signal<OpenTranslation | null>(null);
@@ -113,7 +115,19 @@ export function ProjectChat(props: {
   }
   function openLineMenu(message: Message, at: Point): void {
     const touch = !platform.desktop;
+    selectionMenu.set(null);
     lineMenu.set({ message, at, selected: touch ? "" : selectedText.trim(), touch });
+  }
+  function openWorkingMenu(partial: string, at: Point): void {
+    const touch = !platform.desktop;
+    const picked = touch ? "" : selectedText.trim();
+    const text = picked || partial;
+    if (!text.trim()) {
+      paneMenu?.(at);
+      return;
+    }
+    lineMenu.set(null);
+    selectionMenu.set({ text, selected: picked, at, touch });
   }
 
   const hasOlder = () => Boolean(view().hasOlderMessages);
@@ -126,6 +140,8 @@ export function ProjectChat(props: {
     void state.sessionId();
     untracked(() => {
       lineMenu.set(null);
+      selectionMenu.set(null);
+      selectedText = "";
       textSheetId.set(null);
       translation.set(null);
     });
@@ -252,7 +268,19 @@ export function ProjectChat(props: {
         class="flex-1 min-h-0"
         selectable
         onSelectionChange={(e) => (selectedText = e.text)}
-        onContextMenu={paneMenu ? (e) => paneMenu(e.pagePosition) : undefined}
+        onContextMenu={
+          paneMenu || platform.desktop
+            ? (e) => {
+                const picked = platform.desktop ? selectedText.trim() : "";
+                if (picked) {
+                  lineMenu.set(null);
+                  selectionMenu.set({ text: picked, selected: picked, at: e.pagePosition, touch: false });
+                  return;
+                }
+                paneMenu?.(e.pagePosition);
+              }
+            : undefined
+        }
       >
         <If when={loadingHistory()}>
           <HistoryLoading />
@@ -311,7 +339,7 @@ export function ProjectChat(props: {
                           <ProjectTasksEnd state={state} onOpenArtifact={(path) => props.onOpenArtifact(path)} />
                         </If>
                         <If when={row().kind === "working"}>
-                          <ProjectWorking state={state} />
+                          <ProjectWorking state={state} onContextMenu={openWorkingMenu} />
                         </If>
                       </View>
                     )}
@@ -515,6 +543,31 @@ export function ProjectChat(props: {
             </If>
           );
         }}
+      </If>
+      <If when={selectionMenu()}>
+        {(open: () => NonNullable<ReturnType<typeof selectionMenu>>) => (
+          <SelectionContextMenu
+            text={open().text}
+            selected={open().selected || null}
+            x={open().at.x}
+            y={open().at.y}
+            sheet={open().touch}
+            onCopy={() => showToast(t().chat.copied, { tone: "info" })}
+            onTranslate={
+              open().selected && translationOffered(runtime.snapshot.settings)
+                ? () =>
+                    translation.set({
+                      words: open().selected,
+                      sessionId: selected().id,
+                      x: open().at.x,
+                      y: open().at.y,
+                      sheet: open().touch || narrowWindow(),
+                    })
+                : undefined
+            }
+            onClose={() => selectionMenu.set(null)}
+          />
+        )}
       </If>
       <If when={translation()}>
         {(shown: () => OpenTranslation) => (

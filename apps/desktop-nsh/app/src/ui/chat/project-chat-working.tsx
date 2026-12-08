@@ -6,7 +6,7 @@
  * the conversation's end, so what it asks is where you look, under what it said before asking. The
  * step opens what is going on now when there is more to show than it says.
  */
-import { Text, View } from "nsh";
+import { Text, View, type Point } from "nsh";
 import { focusMode } from "../../m/chat/focus-mode.svelte.ts";
 import { formatLiveDuration } from "../../m/chat/chat-view.ts";
 import { copy } from "../../runtime";
@@ -26,7 +26,7 @@ import type { ProjectState } from "./project-chat-state";
 import { StreamingCursor } from "./transcript-parts";
 import { isCommandTask } from "../../m/chat/project-tasks.ts";
 
-export function ProjectWorking(props: { state: ProjectState }) {
+export function ProjectWorking(props: { state: ProjectState; onContextMenu?: (partial: string, at: Point) => void }) {
   const t = () => copy();
   const s = () => props.state;
   const run = () => s().run();
@@ -94,7 +94,12 @@ export function ProjectWorking(props: { state: ProjectState }) {
     <If when={run() && s().live() ? run() : null}>
       {(live: () => NonNullable<ReturnType<ProjectState["run"]>>) => (
         <View class="w-full gap-[14px]">
-          <View testID="project-working" role="text" class="w-full items-start">
+          <View
+            testID="project-working"
+            role="text"
+            onContextMenu={props.onContextMenu ? (e) => props.onContextMenu!(live().partial ?? "", e.pagePosition) : undefined}
+            class="w-full items-start"
+          >
             <If when={live().partial}>
               {/* The whole line wide, as a finished line's (`ProjectLine`): fitted to its text it was cut short. */}
               <MarkdownBody

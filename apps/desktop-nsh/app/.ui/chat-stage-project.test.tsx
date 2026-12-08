@@ -497,6 +497,31 @@ test("project lines open the line menu on right click without triggering the pan
   expect(app.shows("id:project-line-menu")).toBe(false);
 });
 
+test("streaming project output opens the selection menu on right click instead of the pane menu", async () => {
+  const app = await project();
+  await app.press("id:story-run");
+  await app.waitFor("id:project-working", { timeout: 10_000 });
+
+  await app.rightClick("id:project-working");
+  await app.waitFor("id:selection-context-menu", { timeout: 5_000 });
+  expect(app.texts()).not.toContain("pane-menu");
+  expect(app.shows("id:selection-menu-copy")).toBe(true);
+
+  await app.press("id:selection-menu-copy");
+  await app.waitFor("id:selection-context-menu", { state: "gone", timeout: 5_000 });
+  await app.waitUntil(() => app.clipboard() === "我先跑一遍测试，看哪些用例挂了", { timeout: 5_000 });
+
+  // Escape also closes the menu, and right clicking blank space still opens the pane menu.
+  await app.rightClick("id:project-working");
+  await app.waitFor("id:selection-context-menu", { timeout: 5_000 });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:selection-context-menu", { state: "gone", timeout: 5_000 });
+
+  await app.rightClick("id:project-day >> nth=0");
+  await app.waitUntil(() => app.texts().includes("pane-menu"), { timeout: 5_000 });
+  expect(app.shows("id:selection-context-menu")).toBe(false);
+});
+
 test("an empty project session renders the branded empty state", async () => {
   const app = await openStory("chat-stage");
   await app.waitFor("id:story-project-empty", { timeout: 15_000 });

@@ -7,7 +7,7 @@
  * Like a finished reply it sits on the page flat, no bubble: the cues that it is working are the
  * portrait's glow (the group's), the pulse, the cursor and the last line.
  */
-import { Text, View } from "nsh";
+import { platform, Text, View } from "nsh";
 import type { Bot, Turn } from "@real-bot/protocol";
 import { formatLiveDuration } from "../../m/chat/chat-view.ts";
 import type { CommandRow } from "../../m/chat/command-activity.ts";
@@ -20,11 +20,13 @@ import { workspaceFiles } from "../file-on-disk";
 import { Tip } from "../tip";
 import { CommandActivity } from "./CommandActivity";
 import { pulseMotion } from "./labels";
-import { StreamingCursor } from "./transcript-parts";
+import { lineSelection, StreamingCursor } from "./transcript-parts";
 import { TurnStepList } from "./TurnStepList";
+import { PaneMenu } from "../workbench/pane-menu";
 
 export function StreamingReply(props: { turn: Turn; bot: Bot | undefined; stage: TranscriptStage }) {
   const t = () => copy();
+  const paneMenu = PaneMenu();
   const stage = () => props.stage;
   const turnId = () => props.turn.id;
   const pulse = pulseMotion(() => true, 1200);
@@ -67,9 +69,22 @@ export function StreamingReply(props: { turn: Turn; bot: Bot | undefined; stage:
   const plainStep = () => (said() ? t().stream.streaming : stage().statusLabels.running);
 
   return (
-    <View testID={`streaming-${turnId()}`} selectable class="w-full px-[2px]">
+    <View
+      testID={`streaming-${turnId()}`}
+      {...lineSelection((at, selected) => {
+        const picked = platform.desktop ? selected.trim() : "";
+        const fallback = props.turn.partial_text ?? "";
+        if (!picked && !fallback.trim()) {
+          paneMenu?.(at);
+          return;
+        }
+        stage().openStreamingMenu?.(fallback, at, picked);
+      })}
+      class="w-full px-[2px]"
+    >
       <If when={said()}>
         <MarkdownBody
+          selectable={false}
           source={props.turn.partial_text ?? ""}
           options={stage().markdownOpts(undefined, { streaming: true })}
           copyLabel={t().chat.copyCode}
@@ -146,6 +161,7 @@ export function StreamingReply(props: { turn: Turn; bot: Bot | undefined; stage:
             title={t().chat.activity.nowTitle(botName(), rows().length)}
             rows={rows()}
             outputOf={commandOutput}
+            selectable={false}
             onClose={() => {
               stage().openStepsTurn = null;
             }}

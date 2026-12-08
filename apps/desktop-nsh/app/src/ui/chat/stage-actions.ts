@@ -23,6 +23,7 @@ type OpenArtifact = (relpath: string, att?: Attachment, messageId?: string, forc
 export type OpenImage = { sessionId: string | null; attachment: Attachment | null; relpath: string | null; origin: ImageOrigin | null; placeholder: string | null };
 export type OpenFile = { sessionId: string | null; attachment: Attachment | null; relpath: string; messageId: string };
 export type MessageMenu = { message: Message; x: number; y: number; selectedText: string | null; touch: boolean };
+export type SelectionMenu = { sessionId: string; text: string; selected: string; x: number; y: number; touch: boolean };
 /** Words a menu's 翻译 is translating (ADR 0121), in the conversation they were selected in; the card opens where the menu was. */
 export type OpenTranslation = { words: string; sessionId: string; x: number; y: number; sheet: boolean };
 
@@ -49,12 +50,14 @@ export function createStageActions(
   const openStepsTurn = signal<string | null>(null);
   const copiedMessageId = signal<string | null>(null);
   const menu = signal<MessageMenu | null>(null);
+  const selectionMenu = signal<SelectionMenu | null>(null);
   const textSheetId = signal<string | null>(null);
   const inlineImage = signal<OpenImage | null>(null);
   const inlineFile = signal<OpenFile | null>(null);
   const translation = signal<OpenTranslation | null>(null);
   const shownImage = computed(() => (inlineImage() && inlineImage()!.sessionId === (selected()?.id ?? null) ? inlineImage() : null));
   const shownFile = computed(() => (inlineFile() && inlineFile()!.sessionId === (selected()?.id ?? null) ? inlineFile() : null));
+  const shownSelectionMenu = computed(() => (selectionMenu() && selectionMenu()!.sessionId === (selected()?.id ?? null) ? selectionMenu() : null));
   const shownTranslation = computed(() => (translation() && translation()!.sessionId === (selected()?.id ?? null) ? translation() : null));
   const selectedMessageId = () => menu()?.message.id ?? null;
   const textSheetMessage = computed(() => {
@@ -62,7 +65,11 @@ export function createStageActions(
     return id ? (ctx.snapshot().messages.find((row) => row.id === id) ?? null) : null;
   });
 
-  const closeMenu = () => menu.set(null);
+  const closeMenu = () => {
+    menu.set(null);
+    selectionMenu.set(null);
+  };
+  const closeSelectionMenu = () => selectionMenu.set(null);
 
   // --- annotations ---
   async function toggleAnnotation(messageId: string, row: Annotation, status: "open" | "resolved"): Promise<void> {
@@ -330,13 +337,31 @@ export function createStageActions(
   function openMenu(message: Message, at: Point, selected?: string): void {
     const touch = !platform.desktop;
     const text = touch ? "" : (selected ?? "").trim();
+    selectionMenu.set(null);
     menu.set({ message, x: at.x, y: at.y, selectedText: text || null, touch });
+  }
+
+  /** A secondary press on a streaming reply: Copy (selected words, or partial text) and Translate when selected. */
+  function openStreamingMenu(fallback: string, at: Point, selectedText?: string): void {
+    const sessionId = selected()?.id;
+    if (!sessionId) return;
+    const touch = !platform.desktop;
+    const picked = touch ? "" : (selectedText ?? "").trim();
+    const text = picked || fallback;
+    if (!text.trim()) return;
+    menu.set(null);
+    selectionMenu.set({ sessionId, text, selected: picked, x: at.x, y: at.y, touch });
   }
 
   /** The menu's 翻译: what was selected in the line, translated in a card where the menu was (ADR 0121). */
   function translateSelection(open: MessageMenu): void {
     if (!open.selectedText) return;
     translation.set({ words: open.selectedText, sessionId: open.message.session_id, x: open.x, y: open.y, sheet: open.touch });
+  }
+
+  function translateWords(words: string, sessionId: string, x: number, y: number, sheet: boolean): void {
+    if (!words) return;
+    translation.set({ words, sessionId, x, y, sheet });
   }
 
   function openFileTree(targetPath: string | null, message: Message): void {
@@ -367,6 +392,9 @@ export function createStageActions(
     openStepsTurn,
     copiedMessageId,
     menu,
+    selectionMenu,
+    shownSelectionMenu,
+    closeSelectionMenu,
     textSheetId,
     textSheetMessage,
     inlineImage,
@@ -403,9 +431,11 @@ export function createStageActions(
     toggleVersions,
     copyMessageBody,
     openMenu,
+    openStreamingMenu,
     translation,
     shownTranslation,
     translateSelection,
+    translateWords,
     openFileTree,
     copyId,
     showMessageTrace,

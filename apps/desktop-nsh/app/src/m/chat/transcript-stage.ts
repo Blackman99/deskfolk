@@ -87,6 +87,7 @@ export type TranscriptStage = {
   handleMessageMouseDown: (e: MouseEvent) => void;
   handleMessageTouchStart: () => void;
   handleMessageContextMenu: (e: MouseEvent, message: Message) => void;
+  openStreamingMenu?: (fallback: string, at: { x: number; y: number }, selected?: string) => void;
   pressControl: (message: Message, action: ControlOffer, taskId?: string, note?: string) => Promise<unknown>;
   replyAsk: (askId: string) => Promise<void>;
   showMessageTrace: (message: Message) => void;

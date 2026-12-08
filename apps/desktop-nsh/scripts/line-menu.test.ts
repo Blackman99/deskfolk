@@ -19,8 +19,8 @@ import ts from "typescript";
 
 const chat = resolve(import.meta.dir, "../app/src/ui/chat");
 
-/** The rows whose line opens the message's menu. */
-const ROWS = ["TranscriptBotGroup.tsx", "TranscriptUserGroup.tsx", "TranscriptSystem.tsx", "TranscriptAsk.tsx"];
+/** The rows whose line opens the message's menu (or the streaming selection menu). */
+const ROWS = ["TranscriptBotGroup.tsx", "TranscriptUserGroup.tsx", "TranscriptSystem.tsx", "TranscriptAsk.tsx", "transcript-stream.tsx"];
 /** What those rows draw inside their selectable view. */
 const INSIDE = [
   "QuoteRef.tsx",

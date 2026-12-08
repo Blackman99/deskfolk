@@ -15,10 +15,12 @@ import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { MarkdownBody } from "../lazy-views";
 import { workspaceFiles } from "../file-on-disk";
+import { narrowWindow } from "../Modal";
 import { MessageContextMenu } from "./MessageContextMenu";
 import { MessageFileOverlay } from "./MessageFileOverlay";
 import { MessageImageLightbox } from "./MessageImageLightbox";
 import { MessageTextSheet } from "./MessageTextSheet";
+import { SelectionContextMenu } from "./SelectionContextMenu";
 import { TranslationCard } from "./TranslationCard";
 import type { StageActions } from "./stage-actions";
 import type { StageContext } from "./stage-context";
@@ -75,6 +77,24 @@ export function StageOverlays(props: {
             onTranslate={open().selectedText && translationOffered(runtime.snapshot.settings) ? () => a().translateSelection(open()) : undefined}
             onEdit={a().editable(open().message) ? () => a().startEdit(open().message) : undefined}
             sheet={open().touch}
+          />
+        )}
+      </If>
+      <If when={a().shownSelectionMenu()}>
+        {(open: () => NonNullable<ReturnType<StageActions["shownSelectionMenu"]>>) => (
+          <SelectionContextMenu
+            text={open().text}
+            selected={open().selected || null}
+            x={open().x}
+            y={open().y}
+            sheet={open().touch}
+            onCopy={() => showToast(t().chat.copied)}
+            onTranslate={
+              open().selected && translationOffered(runtime.snapshot.settings)
+                ? () => a().translateWords(open().selected, open().sessionId, open().x, open().y, open().touch || narrowWindow())
+                : undefined
+            }
+            onClose={a().closeSelectionMenu}
           />
         )}
       </If>

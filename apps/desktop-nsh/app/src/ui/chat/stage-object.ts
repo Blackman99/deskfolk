@@ -154,6 +154,7 @@ export function buildStage(
     handleMessageMouseDown: none,
     handleMessageTouchStart: none,
     handleMessageContextMenu: none,
+    openStreamingMenu: actions.openStreamingMenu,
     pressControl: actions.pressControl,
     replyAsk: actions.replyAsk,
     showMessageTrace: actions.showMessageTrace,
