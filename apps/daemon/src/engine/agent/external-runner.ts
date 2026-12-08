@@ -33,6 +33,7 @@ import { ENGINE_LEVELS } from "../../store/schema-gate";
 import { heardNote } from "../../turn-inbox";
 import { emptyReplyNote } from "../../turn-pace";
 import { classifyPath } from "../../workspace-paths";
+import { BOT_PARTIAL_MAX, PartialCoalescer } from "../../stream-coalesce";
 import { producedPaths, snapshotWorkDir } from "../../workspace-tools";
 import { AGENT_MCP_PREFIX, AGENT_MCP_TOKEN_ENV, AGENT_MCP_URL_ENV, mintAgentMcp, revokeAgentMcp } from "../../agent-mcp/bridge";
 import { agentMcpShim } from "../../agent-mcp/launch";
@@ -586,6 +587,28 @@ export async function runExternalSession(input: {
     signal: live.abort.signal,
   };
 
+  // Coalesce high-frequency streaming partials (ADR 0122) and throttle `touchTurn` during bursts.
+  const TOUCH_THROTTLE_MS = 15_000;
+  let lastTouchedAt = Date.now();
+  const touchThrottled = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastTouchedAt < TOUCH_THROTTLE_MS) return;
+    lastTouchedAt = now;
+    try {
+      store.touchTurn(turnId);
+    } catch {
+      // turn may have already closed
+    }
+  };
+  const partialCoalescer = new PartialCoalescer<string, string>((_id, text) => {
+    if (state.ended || live.abort.signal.aborted) return;
+    try {
+      publishTurn(store.getTurn(turnId), text);
+    } catch {
+      // turn may have already closed
+    }
+  });
+
   async function onEvent(event: AgentEvent): Promise<void> {
     // Once the segment is over, what the agent still reports while it winds down changes nothing.
     if (state.ended && event.type !== "usage") return;
@@ -597,12 +620,21 @@ export async function runExternalSession(input: {
   }
 
   async function handleEvent(event: AgentEvent): Promise<void> {
-    store.touchTurn(turnId);
+    if (event.type === "partial") {
+      touchThrottled(false);
+      if (event.text.trim() && !state.ended) {
+        live.partial = event.text;
+        partialCoalescer.push(turnId, clip(event.text, BOT_PARTIAL_MAX));
+      }
+      return;
+    }
+    touchThrottled(true);
     switch (event.type) {
       case "model":
         state.model = event.model;
         return;
       case "hop": {
+        partialCoalescer.cancel(turnId);
         if (!state.hopIds.has(event.id)) {
           state.hopIds.add(event.id);
           live.hops += 1;
@@ -614,20 +646,16 @@ export async function runExternalSession(input: {
         if (event.calls.length > 0) live.loop.push({ role: "assistant", content: event.text || null, tool_calls: event.calls });
         if (event.text.trim() && !state.ended) {
           live.partial = event.text;
-          publishTurn(store.getTurn(turnId), event.text);
+          publishTurn(store.getTurn(turnId), clip(event.text, BOT_PARTIAL_MAX));
         }
         return;
       }
-      case "partial":
-        if (event.text.trim() && !state.ended) {
-          live.partial = event.text;
-          publishTurn(store.getTurn(turnId), event.text);
-        }
-        return;
       case "tool_started":
+        partialCoalescer.flush(turnId);
         if (!event.gated) audit(event.callId, event.action);
         return;
       case "tool_finished":
+        partialCoalescer.flush(turnId);
         if (!pending.has(event.callId) && !event.gated && !audit(event.callId, event.action)) return;
         finished(event.callId, event.action, event.ok, event.output, event.exitCode);
         if (driver.caps.midTurn === "steer" && session?.steer && !state.ended) {
@@ -643,10 +671,12 @@ export async function runExternalSession(input: {
         recordSpend(event);
         return;
       case "limit":
+        partialCoalescer.cancel(turnId);
         state.failure ??= { kind: "agent_limit", detail: event.reset };
         state.resetsAt ??= event.resetsAt ?? null;
         return;
       case "result":
+        partialCoalescer.cancel(turnId);
         await onResult(event.result);
         return;
     }
@@ -760,6 +790,7 @@ export async function runExternalSession(input: {
     await Promise.race([endedPromise, new Promise<void>((resolve) => live.abort.signal.addEventListener("abort", () => resolve(), { once: true }))]);
   }
   live.sendNow = undefined;
+  partialCoalescer.cancelAll();
   // However it ended (a Stop included), what the agent still reports from here changes nothing.
   const stoppedHere = live.abort.signal.aborted;
   if (!state.ended) {

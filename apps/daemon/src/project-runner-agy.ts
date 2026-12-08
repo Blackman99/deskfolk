@@ -32,6 +32,7 @@ import { absoluteFrom, decideAction, type AppAction, type AppActionName } from "
 import { RESUME_MARGIN_MS } from "./engine/agent/account-switch";
 import { agentTrace } from "./engine/agent/trace";
 import { HttpError } from "./errors";
+import { PartialCoalescer } from "./stream-coalesce";
 import { acpCommandsOf, createCommandMemory, frameOf, lineBlocks, spawnRecorded, takeNext, updateQueuedAcpEdit, type Block, type CommandMemory, type Queued } from "./project-acp";
 import { nodePathHost } from "./workspace-paths";
 import { questionDesk, type AgentAnswer, type AgentQuestion, type QuestionDesk } from "./project-asks";
@@ -294,7 +295,26 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
   const settling = new Set<Promise<void>>();
   const commands = deps.commands ?? createCommandMemory();
   const resolve = deps.resolve ?? projectAgyOf(store);
-  const update = (runId: string, patch: Parameters<Store["updateAgentRun"]>[1]) => store.updateAgentRun(runId, patch);
+  const partialCoalescer = new PartialCoalescer<string, string>((runId, partial) => {
+    try {
+      store.updateAgentRun(runId, { partial });
+    } catch {
+      // run may have closed before timer fired
+    }
+  });
+  const update = (runId: string, patch: Parameters<Store["updateAgentRun"]>[1]) => {
+    const keys = Object.keys(patch);
+    if (keys.length === 1 && typeof patch.partial === "string") {
+      partialCoalescer.push(runId, patch.partial);
+      return undefined as unknown as ReturnType<Store["updateAgentRun"]>;
+    }
+    if (patch.partial !== undefined) {
+      partialCoalescer.cancel(runId);
+      return store.updateAgentRun(runId, patch);
+    }
+    const pending = partialCoalescer.takePending(runId);
+    return store.updateAgentRun(runId, pending.found ? { ...patch, partial: pending.value } : patch);
+  };
   const postLine = (sessionId: string, kind: "bot" | "system", body: string) => {
     store.insertAgentLine(sessionId, { kind, body });
   };
@@ -363,6 +383,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       if (!fresh.stopped) fail(fresh, firstLine(String(error)) ?? "error");
     }).finally(() => {
       fresh.closing = true;
+      partialCoalescer.cancel(fresh.runId);
       fresh.questions.close();
       fresh.abort.abort();
       if (lives.get(sessionId) === fresh) lives.delete(sessionId);

@@ -33,6 +33,7 @@ import type { ResolvedAgent } from "./agents/runtime";
 import { classifyAcpError, offers } from "./engine/agent/drivers/acp";
 import { rpcPeer, RpcError, type RpcPeer } from "./engine/agent/jsonrpc";
 import { agentRecordDirs } from "./engine/agent/credentials";
+import { PartialCoalescer } from "./stream-coalesce";
 import { decideAction, type AppAction } from "./engine/agent/policy";
 import { agyContentOf, agyQuestionsOf } from "./project-runner-agy";
 import { LIMIT_GUESS_MS, RESUME_MARGIN_MS } from "./engine/agent/account-switch";
@@ -177,7 +178,26 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
   const commands = deps.commands ?? createCommandMemory();
   const resolve = deps.resolve ?? projectGrokOf(store);
   const holdMs = deps.holdMs ?? HOLD_MS;
-  const update = (runId: string, patch: Parameters<Store["updateAgentRun"]>[1]) => store.updateAgentRun(runId, patch);
+  const partialCoalescer = new PartialCoalescer<string, string>((runId, partial) => {
+    try {
+      store.updateAgentRun(runId, { partial });
+    } catch {
+      // run may have closed before timer fired
+    }
+  });
+  const update = (runId: string, patch: Parameters<Store["updateAgentRun"]>[1]) => {
+    const keys = Object.keys(patch);
+    if (keys.length === 1 && typeof patch.partial === "string") {
+      partialCoalescer.push(runId, patch.partial);
+      return undefined as unknown as ReturnType<Store["updateAgentRun"]>;
+    }
+    if (patch.partial !== undefined) {
+      partialCoalescer.cancel(runId);
+      return store.updateAgentRun(runId, patch);
+    }
+    const pending = partialCoalescer.takePending(runId);
+    return store.updateAgentRun(runId, pending.found ? { ...patch, partial: pending.value } : patch);
+  };
   const postLine = (sessionId: string, kind: "bot" | "system", body: string) => {
     store.insertAgentLine(sessionId, { kind, body });
   };
@@ -270,6 +290,7 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
       if (!fresh.stopped) fail(fresh, firstLine(String(error)) ?? "error");
     }).finally(() => {
       fresh.closing = true;
+      partialCoalescer.cancel(fresh.runId);
       fresh.questions.close();
       for (const asking of fresh.waiting.splice(0)) asking.resolve("deny");
       fresh.abort.abort();
