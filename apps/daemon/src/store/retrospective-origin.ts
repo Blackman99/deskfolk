@@ -13,3 +13,19 @@ export function retrospectiveOrigin(ctx: StoreContext, retrospectiveId: string |
     "SELECT r.task_id, t.title FROM retrospectives r LEFT JOIN tasks t ON t.id = r.task_id WHERE r.id = ?").get(retrospectiveId);
   return row ? { id: retrospectiveId, task_id: row.task_id, plan_title: row.title } : null;
 }
+
+export function retrospectiveOrigins(ctx: StoreContext, ids: readonly string[]): Map<string, RetrospectiveOrigin> {
+  const unique = [...new Set(ids)];
+  const out = new Map<string, RetrospectiveOrigin>();
+  if (unique.length === 0) return out;
+  const marks = unique.map(() => "?").join(", ");
+  const rows = ctx.db
+    .query<{ id: string; task_id: string; title: string | null }, string[]>(
+      `SELECT r.id, r.task_id, t.title FROM retrospectives r LEFT JOIN tasks t ON t.id = r.task_id WHERE r.id IN (${marks})`,
+    )
+    .all(...unique);
+  for (const row of rows) {
+    out.set(row.id, { id: row.id, task_id: row.task_id, plan_title: row.title });
+  }
+  return out;
+}

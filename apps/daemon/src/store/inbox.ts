@@ -388,6 +388,31 @@ export function messageDelivery(ctx: StoreContext, messageId: string, sessionId:
   return { bot_id: row.bot_id, state: row.state, hop: row.delivered_hop, note: row.disposition_note };
 }
 
+export function messageDeliveries(
+  ctx: StoreContext,
+  messages: ReadonlyArray<{ id: string; session_id: string }>,
+): Map<string, MessageDelivery> {
+  const out = new Map<string, MessageDelivery>();
+  if (messages.length === 0) return out;
+  const sessionByMsg = new Map(messages.map((m) => [m.id, m.session_id]));
+  const ids = [...sessionByMsg.keys()];
+  const marks = ids.map(() => "?").join(", ");
+  const rows = ctx.db
+    .query<Pick<InboxItem, "message_id" | "session_id" | "bot_id" | "state" | "delivered_hop" | "disposition_note">, string[]>(
+      `SELECT message_id, session_id, bot_id, state, delivered_hop, disposition_note
+       FROM inbox_items
+       WHERE message_id IN (${marks}) AND edit_id IS NULL
+       ORDER BY seq ASC`,
+    )
+    .all(...ids);
+  for (const row of rows) {
+    if (!row.message_id || out.has(row.message_id)) continue;
+    if (sessionByMsg.get(row.message_id) !== row.session_id) continue;
+    out.set(row.message_id, { bot_id: row.bot_id, state: row.state, hop: row.delivered_hop, note: row.disposition_note });
+  }
+  return out;
+}
+
 /**
  * A conversation's history is cleared, or the conversation deleted: the items keep their words and
  * forget the lines and turns that go with it. Deleted, what still waits to be heard there never

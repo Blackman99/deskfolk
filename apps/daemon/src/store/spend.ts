@@ -752,6 +752,8 @@ function combine(rows: readonly SpendTotals[]): SpendTotals {
  * keeps the estimates it had.
  */
 export function repriceSpend(ctx: StoreContext, models: readonly Pick<CatalogEntry, "providerId" | "name" | "pricing">[]): void {
+  if (models.length === 0) return;
+  if (!ctx.db.query("SELECT 1 FROM spend WHERE cost_usd_ticks IS NULL LIMIT 1").get()) return;
   const rows = ctx.db.query<
     Pick<Spend, "id" | "input_tokens" | "output_tokens" | "cached_tokens" | "estimated_cost_usd_ticks">,
     [string, string]

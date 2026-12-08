@@ -18,6 +18,7 @@ import { migrateLargeJobs } from "./large-job-migration";
 import { migrateLessons } from "./lessons";
 import { migrateMessageEdits } from "./message-edits";
 import { migrateFileDropOrigin } from "./filedrop-migration";
+import { migratePerfIndexes } from "./perf-migration";
 import { migrateMessageWithdraw } from "./message-withdraw";
 import { backfillQuotes, migrateAnnotations, migrateAskChoices, migrateMessageControl, migrateNullableAnnotationBot } from "./message-migration";
 import { migrateModelDefaults } from "./model-defaults";
@@ -382,6 +383,8 @@ export function migrateSchema(db: Database): void {
   migrateProjectSessions(db);
   // File-drop message origin columns.
   migrateFileDropOrigin(db);
+  // Query performance indexes & FTS5 trigram index for message search.
+  migratePerfIndexes(db);
   // Made again on every open rather than if missing, so the triggers are always this build's own.
   // Last, after every column they read (tasks.dormant_since comes in migratePlans).
   for (const trigger of [...HELD_TURN_TRIGGERS, ...QUOTE_TRIGGERS, ...REQUIREMENT_TRIGGERS, ...DORMANT_PLAN_TRIGGERS, ...SUBMISSION_TRIGGERS, ...WORK_QUESTION_TRIGGERS, ...REQUIREMENT_CARD_TRIGGERS]) {

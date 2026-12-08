@@ -378,7 +378,7 @@ function cutRecordIsOf(ctx: StoreContext, record: CutRecord, run: string | null)
  */
 export function noteTurnsCutByShutdown(ctx: StoreContext, run: string | null): void {
   const live = ctx.db
-    .query<{ id: string }, []>(`SELECT id FROM turns WHERE status IN ${LIVE_TURN_STATUSES}`)
+    .query<{ id: string }, []>(`SELECT id FROM turns WHERE status IN ${LIVE_TURN_STATUSES} ORDER BY rowid`)
     .all();
   if (live.length === 0) return;
   const kept = readCutRecord(ctx);

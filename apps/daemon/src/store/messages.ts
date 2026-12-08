@@ -23,7 +23,7 @@ import { classifyPath } from "../workspace-paths";
 import { prepareFile, commitPreparedFile, discardFile, type FileCommit } from "./files";
 import { getBot, listBots } from "./bots";
 import { notBotOnlyLine } from "./check-backs";
-import { messageDelivery } from "./inbox";
+import { messageDeliveries, messageDelivery } from "./inbox";
 import { seedFileDropCursorsOnPost } from "./filedrop-cursors";
 import { createNotification } from "./notifications";
 import { recordQuote } from "./quotes";
@@ -43,7 +43,7 @@ import {
   type StoreContext,
 } from "./shared";
 import { taskOfTurn } from "./tasks";
-import { filingsOfMessage } from "./filing";
+import { filingsOfMessage, filingsOfMessages } from "./filing";
 
 export type AttachmentInput = {
   originalFilename: string;
@@ -97,7 +97,7 @@ export function listMessages(
   const last = window[window.length - 1];
   const more = rows.length > limit || kept < page.length;
   const next = more && last ? `${last.created_at}|${last.id}` : null;
-  const items = window.map((row) => hydrateMessage(ctx, row));
+  const items = hydrateMessages(ctx, window);
   return { items, next };
 }
 
@@ -384,7 +384,7 @@ export function listMainMessages(ctx: StoreContext, sessionId: string, limit: nu
        LIMIT ?`,
     )
     .all(sessionId, limit);
-  return rows.map((row) => hydrateMessage(ctx, row));
+  return hydrateMessages(ctx, rows);
 }
 
 export function requireMainParent(ctx: StoreContext, sessionId: string, parentId: string): MessageRow {
@@ -423,13 +423,14 @@ export function withReplyMention(
 
 export function listThreadMessages(ctx: StoreContext, parentId: string): Message[] {
   const parent = getMessage(ctx, parentId);
-  const replies = ctx.db
-    .query<MessageRow, [string]>(
-      `SELECT * FROM messages WHERE parent_id = ? ORDER BY created_at ASC, id ASC`,
-    )
-    .all(parentId)
-    .map((row) => hydrateMessage(ctx, row))
-    .filter((m) => !isHiddenTranscriptKind(m.kind));
+  const replies = hydrateMessages(
+    ctx,
+    ctx.db
+      .query<MessageRow, [string]>(
+        `SELECT * FROM messages WHERE parent_id = ? ORDER BY created_at ASC, id ASC`,
+      )
+      .all(parentId),
+  ).filter((m) => !isHiddenTranscriptKind(m.kind));
   return isHiddenTranscriptKind(parent.kind) ? replies : [parent, ...replies];
 }
 
@@ -522,25 +523,53 @@ export function citedPathExists(ctx: StoreContext, relpath: string): boolean {
   return stagedCommit(ctx, relpath) !== null;
 }
 
-export function hydrateAttachment(ctx: StoreContext, row: AttachmentRow): Attachment {
-  const located = resolveAttachmentLocation(ctx, row.workspace_relpath);
-  let exists = false;
-  let is_dir = false;
-  let size: number | null = null;
-  if (located) {
+type ResolvedAttachmentStat = { exists: boolean; is_dir: boolean; size: number | null };
+
+function statAttachmentPath(
+  wsRoot: string | null,
+  inboxRoot: string,
+  relpath: string,
+  cache?: Map<string, ResolvedAttachmentStat>,
+): ResolvedAttachmentStat {
+  const hit = cache?.get(relpath);
+  if (hit) return hit;
+  let abs: string | null = null;
+  if (wsRoot) {
     try {
-      const st = statSync(located.abs);
-      exists = true;
-      is_dir = st.isDirectory();
-      size = st.size;
+      const classified = classifyPath(wsRoot, relpath);
+      if (classified.zone === "inside") abs = classified.abs;
+    } catch { /* unreadable */ }
+  } else {
+    try {
+      const inbox = classifyPath(inboxRoot, "inbox");
+      const classified = classifyPath(inboxRoot, relpath);
+      if (inbox.zone === "inside" && classified.zone === "inside" && inbox.rel !== "." && (classified.rel === inbox.rel || classified.rel.startsWith(`${inbox.rel}/`))) {
+        abs = classified.abs;
+      }
+    } catch { /* unreadable */ }
+  }
+  let res: ResolvedAttachmentStat = { exists: false, is_dir: false, size: null };
+  if (abs) {
+    try {
+      const st = statSync(abs);
+      res = { exists: true, is_dir: st.isDirectory(), size: st.size };
     } catch {
-      exists = false;
+      res = { exists: false, is_dir: false, size: null };
     }
   }
-  const staged = stagedCommit(ctx, row.workspace_relpath);
-  if (staged && !exists) {
-    size = statSync(join(staged.root, staged.temp_rel)).size;
-    exists = true;
+  cache?.set(relpath, res);
+  return res;
+}
+
+export function hydrateAttachment(ctx: StoreContext, row: AttachmentRow): Attachment {
+  const wsRoot = workspacePath(ctx);
+  let { exists, is_dir, size } = statAttachmentPath(wsRoot, ctx.inboxRoot, row.workspace_relpath);
+  if (!exists) {
+    const staged = stagedCommit(ctx, row.workspace_relpath);
+    if (staged) {
+      size = statSync(join(staged.root, staged.temp_rel)).size;
+      exists = true;
+    }
   }
   return {
     ...row,
@@ -549,6 +578,111 @@ export function hydrateAttachment(ctx: StoreContext, row: AttachmentRow): Attach
     size,
     mime: attachmentMime(row.original_filename, row.workspace_relpath),
   };
+}
+
+function hydrateAttachmentsBatch(ctx: StoreContext, rows: AttachmentRow[]): Map<string, Attachment[]> {
+  const out = new Map<string, Attachment[]>();
+  if (rows.length === 0) return out;
+  const wsRoot = workspacePath(ctx);
+  const statCache = new Map<string, ResolvedAttachmentStat>();
+  const missingRelpaths = new Set<string>();
+  const prelim = rows.map((row) => {
+    const st = statAttachmentPath(wsRoot, ctx.inboxRoot, row.workspace_relpath, statCache);
+    if (!st.exists) missingRelpaths.add(row.workspace_relpath);
+    return { row, st };
+  });
+  const stagedMap = new Map<string, { temp_rel: string; root: string }>();
+  if (missingRelpaths.size > 0) {
+    const root = wsRoot || ctx.inboxRoot;
+    const rels = [...missingRelpaths];
+    const marks = rels.map(() => "?").join(", ");
+    const stagedRows = ctx.db
+      .query<{ final_rel: string; temp_rel: string; root: string }, string[]>(
+        `SELECT final_rel, temp_rel, root FROM file_commits WHERE root = ? AND final_rel IN (${marks})`,
+      )
+      .all(root, ...rels);
+    for (const sr of stagedRows) stagedMap.set(sr.final_rel, { temp_rel: sr.temp_rel, root: sr.root });
+  }
+  for (const { row, st } of prelim) {
+    let { exists, is_dir, size } = st;
+    if (!exists) {
+      const staged = stagedMap.get(row.workspace_relpath);
+      if (staged) {
+        size = statSync(join(staged.root, staged.temp_rel)).size;
+        exists = true;
+      }
+    }
+    const list = out.get(row.message_id) ?? [];
+    list.push({
+      ...row,
+      exists,
+      is_dir,
+      size,
+      mime: attachmentMime(row.original_filename, row.workspace_relpath),
+    });
+    out.set(row.message_id, list);
+  }
+  return out;
+}
+
+/**
+ * Batch-hydrates a list of message rows in O(1) SQL queries instead of N+1 per-row queries
+ * (attachments, reactions, filings, user delivery, and staged file commits).
+ */
+export function hydrateMessages(ctx: StoreContext, rows: MessageRow[]): Message[] {
+  if (rows.length === 0) return [];
+  if (rows.length === 1) return [hydrateMessage(ctx, rows[0]!)];
+  const ids = rows.map((r) => r.id);
+  const marks = ids.map(() => "?").join(", ");
+  const attRows = ctx.db
+    .query<AttachmentRow, string[]>(`SELECT * FROM attachments WHERE message_id IN (${marks})`)
+    .all(...ids);
+  const attachmentsByMsg = hydrateAttachmentsBatch(ctx, attRows);
+  const reactionRows = ctx.db
+    .query<Reaction, string[]>(`SELECT * FROM reactions WHERE message_id IN (${marks})`)
+    .all(...ids);
+  const reactionsByMsg = new Map<string, Reaction[]>();
+  for (const r of reactionRows) {
+    const list = reactionsByMsg.get(r.message_id) ?? [];
+    list.push(r);
+    reactionsByMsg.set(r.message_id, list);
+  }
+  const filedIds = rows.filter((r) => r.filing_state).map((r) => r.id);
+  const filingsByMsg = filedIds.length > 0 ? filingsOfMessages(ctx, filedIds) : new Map();
+  const userRows = rows.filter((r) => r.kind === "user");
+  const deliveriesByMsg = userRows.length > 0 ? messageDeliveries(ctx, userRows) : new Map();
+
+  return rows.map((row) => {
+    const attachments = attachmentsByMsg.get(row.id) ?? [];
+    const reactions = reactionsByMsg.get(row.id) ?? [];
+    const {
+      ask_spec, ask_answer, hidden_from_bots: _hiddenFromBots, bot_only: _botOnly, control,
+      filing_state, filing_candidates: _candidates, filing_reading: _reading, edited_at, taken_as, withdrawn_at,
+      origin_device, origin_name, ...base
+    } = row;
+    const filings = filing_state
+      ? (filingsByMsg.get(row.id) ?? []).map((filing: { taskId: string; ticketId: string | null; partKey: string | null; filedBy: string; strength: string; isPrimary: boolean }) => ({
+          task_id: filing.taskId, ticket_id: filing.ticketId, part_key: filing.partKey,
+          filed_by: filing.filedBy, strength: filing.strength, is_primary: filing.isPrimary,
+        }))
+      : undefined;
+    const rest = {
+      ...base,
+      ...(edited_at ? { edited_at } : {}),
+      ...(taken_as ? { taken_as } : {}),
+      ...(withdrawn_at ? { withdrawn_at } : {}),
+      ...(origin_device ? { origin_device } : {}),
+      ...(origin_name ? { origin_name } : {}),
+      ...(filing_state ? { filing_state, filings } : {}),
+    };
+    const withControl = control ? { control: JSON.parse(control) as MessageControl } : {};
+    if (row.kind === "user") {
+      const delivery = deliveriesByMsg.get(row.id);
+      return { ...rest, ...withControl, ...(delivery ? { delivery } : {}), attachments, reactions };
+    }
+    if (row.kind !== "ask") return { ...rest, ...withControl, attachments, reactions };
+    return { ...rest, ...withControl, ask: readAskSpec(ask_spec), ask_answer: readAskAnswer(ask_answer), attachments, reactions };
+  });
 }
 
 export function hydrateMessage(ctx: StoreContext, row: MessageRow): Message {

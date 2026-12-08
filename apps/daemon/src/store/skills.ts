@@ -1,6 +1,6 @@
 import { type Skill } from "@real-bot/protocol";
 import { learningOutcome } from "./routing";
-import { retrospectiveOrigin } from "./retrospective-origin";
+import { retrospectiveOrigin, retrospectiveOrigins } from "./retrospective-origin";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { codePointCount } from "../text";
@@ -79,13 +79,34 @@ export function parseSkillUsesJson(raw: string | null | undefined): string[] {
  */
 export function withLearning(ctx: StoreContext, skill: Skill): Skill {
   const row = ctx.db
-    .query<{ learned_chain_id: string | null; retrospective_id?: string | null }, [string]>(`SELECT * FROM skills WHERE id = ?`)
+    .query<{ learned_chain_id: string | null; retrospective_id?: string | null }, [string]>(
+      `SELECT learned_chain_id, retrospective_id FROM skills WHERE id = ?`,
+    )
     .get(skill.id);
   const retrospective = retrospectiveOrigin(ctx, row?.retrospective_id);
   const withOrigin = retrospective ? { ...skill, retrospective } : skill;
   if (!row?.learned_chain_id) return withOrigin;
   const outcome = learningOutcome(ctx, { botId: skill.bot_id, chainId: row.learned_chain_id });
   return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
+}
+
+/** Single-pass version for `readSnapshot()`: avoids re-reading each skill's full 32 KB `body` row-by-row. */
+export function listSkillsWithLearning(ctx: StoreContext): Skill[] {
+  const rows = ctx.db
+    .query<SkillRow & { learned_chain_id?: string | null; retrospective_id?: string | null }, []>(
+      `SELECT * FROM skills ORDER BY bot_id ASC, name COLLATE NOCASE ASC, id ASC`,
+    )
+    .all();
+  const retroIds = rows.map((r) => r.retrospective_id).filter((id): id is string => Boolean(id));
+  const retros = retrospectiveOrigins(ctx, retroIds);
+  return rows.map((row) => {
+    const skill = toSkill(row);
+    const retrospective = row.retrospective_id ? retros.get(row.retrospective_id) : undefined;
+    const withOrigin = retrospective ? { ...skill, retrospective } : skill;
+    if (!row.learned_chain_id) return withOrigin;
+    const outcome = learningOutcome(ctx, { botId: skill.bot_id, chainId: row.learned_chain_id });
+    return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
+  });
 }
 
 export function toSkill(row: SkillRow): Skill {
@@ -125,6 +146,11 @@ export function getSkill(ctx: StoreContext, id: string): Skill {
   const row = ctx.db.query<SkillRow, [string]>(`SELECT * FROM skills WHERE id = ?`).get(id);
   if (!row) throw new HttpError(404, "not_found", "skill not found");
   return toSkill(row);
+}
+
+export function findSkill(ctx: StoreContext, id: string): Skill | null {
+  const row = ctx.db.query<SkillRow, [string]>(`SELECT * FROM skills WHERE id = ?`).get(id);
+  return row ? toSkill(row) : null;
 }
 
 export function findSkillByName(ctx: StoreContext, botId: string, name: string): Skill | null {

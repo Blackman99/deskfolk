@@ -9,8 +9,11 @@ export const EVENT_RING_BYTES = 16 * 1024 * 1024;
 export class EventStream {
   private instance = randomBytes(16).toString("hex");
   private seq = 0;
+  /** Highest seq evicted from the sliding window; 0 while no frames have been evicted. */
+  private floorSeq = 0;
   private bytes = 0;
   private ring: { frame: SequencedEvent; bytes: number }[] = [];
+  private head = 0;
   private readonly listeners = new Set<(frame: SyncFrame, serialized: string) => void>();
 
   constructor(private readonly limits = { count: EVENT_RING_COUNT, bytes: EVENT_RING_BYTES }) {}
@@ -33,18 +36,30 @@ export class EventStream {
     // Every sequenced portrait passes here — live, replayed from the journal, caught up — so this
     // is the one place it becomes the small marked copy clients are sent.
     if (payload.event === "bot.upsert") payload = { ...payload, avatar: displayAvatar(payload.avatar) };
-    let frame: SequencedEvent = {
+    if (this.seq === Number.MAX_SAFE_INTEGER) this.resnapshot();
+    const frame: SequencedEvent = {
       type: "event", event_instance_id: this.instance, seq: this.seq + 1, payload,
     };
-    let serialized = JSON.stringify(frame);
-    let bytes = Buffer.byteLength(serialized);
-    if (this.ring.length >= this.limits.count || this.bytes + bytes > this.limits.bytes || this.seq === Number.MAX_SAFE_INTEGER) {
+    const serialized = JSON.stringify(frame);
+    const bytes = Buffer.byteLength(serialized);
+    // A single frame larger than the entire ring cannot be retained for catch-up; rotate the
+    // instance so subscribers reload a consistent snapshot rather than skipping it silently.
+    if (bytes > this.limits.bytes) {
       this.resnapshot();
-      frame = { ...frame, event_instance_id: this.instance, seq: 1 };
-      serialized = JSON.stringify(frame);
-      bytes = Buffer.byteLength(serialized);
+      return;
     }
-    if (bytes > this.limits.bytes) return;
+    // Sliding window: evict oldest frames past count/byte limits instead of forcing every live
+    // subscriber to disconnect and re-fetch a full snapshot. Only catch-up cursors behind
+    // `floorSeq` need a resnapshot.
+    while (this.head < this.ring.length && (this.ring.length - this.head >= this.limits.count || this.bytes + bytes > this.limits.bytes)) {
+      const oldest = this.ring[this.head++]!;
+      this.bytes -= oldest.bytes;
+      this.floorSeq = oldest.frame.seq;
+    }
+    if (this.head >= 256 && this.head * 2 >= this.ring.length) {
+      this.ring = this.ring.slice(this.head);
+      this.head = 0;
+    }
     this.seq = frame.seq;
     this.bytes += bytes;
     this.ring.push({ frame, bytes });
@@ -52,25 +67,32 @@ export class EventStream {
   }
 
   /**
-   * Starts the stream over, so every client takes a fresh snapshot: the ring ran out, or the
-   * snapshot changed in a way no event carries (the engine level went up, and `holds` is in it now).
+   * Starts the stream over, so every client takes a fresh snapshot: an oversize frame arrived, or
+   * the snapshot changed in a way no event carries (the engine level went up, and `holds` is in it now).
    */
   resnapshot(): void {
     this.instance = randomBytes(16).toString("hex");
     this.seq = 0;
+    this.floorSeq = 0;
     this.bytes = 0;
     this.ring = [];
+    this.head = 0;
     const frame: SyncFrame = { type: "resnapshot", ...this.cursor() };
     this.send(frame, JSON.stringify(frame));
   }
 
   catchup(cursor: EventCursor): CatchupResponse {
     const resnapshot = cursor.event_instance_id !== this.instance ||
-      !Number.isSafeInteger(cursor.watermark_seq) || cursor.watermark_seq < 0 || cursor.watermark_seq > this.seq;
-    return {
-      ...this.cursor(), resnapshot,
-      events: resnapshot ? [] : this.ring.filter(({ frame }) => frame.seq > cursor.watermark_seq).map(({ frame }) => frame),
-    };
+      !Number.isSafeInteger(cursor.watermark_seq) ||
+      cursor.watermark_seq < this.floorSeq ||
+      cursor.watermark_seq > this.seq;
+    if (resnapshot) return { ...this.cursor(), resnapshot: true, events: [] };
+    const start = this.head + (cursor.watermark_seq - this.floorSeq);
+    const events: SequencedEvent[] = [];
+    for (let i = start; i < this.ring.length; i++) {
+      events.push(this.ring[i]!.frame);
+    }
+    return { ...this.cursor(), resnapshot: false, events };
   }
 }
 

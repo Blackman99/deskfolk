@@ -215,10 +215,13 @@ export class Store {
     this.db.run("PRAGMA foreign_keys = ON");
     if (options.filename && options.filename !== ":memory:") {
       this.db.run("PRAGMA journal_mode = WAL");
-      this.db.run("PRAGMA cache_size = -4000");
+      this.db.run("PRAGMA cache_size = -6000");
+      this.db.run("PRAGMA temp_store = MEMORY");
       this.db.run("PRAGMA journal_size_limit = 16777216");
+      this.db.run("PRAGMA synchronous = NORMAL");
+    } else {
+      this.db.run("PRAGMA temp_store = MEMORY");
     }
-    this.db.run("PRAGMA synchronous = FULL");
     // The version gate has to run before `SCHEMA_SQL`, not after: that statement creates indexes
     // and seeds rows, not just tables and columns, and a database whose floor this build cannot
     // meet may have dropped something one of those statements assumes is still there — running it
@@ -299,7 +302,7 @@ export class Store {
   readonly resolveCredentialOperation = this.bind(credentials.resolveCredentialOperation);
   readonly applyMcpInspection = this.bind(mcp.applyMcpInspection);
 
-  readonly settingsCached = this.bind(settings.settingsCached);
+  readonly settingsCached = this.bindRead(settings.settingsCached);
   readonly patchSettingsSync = this.bind(settings.patchSettingsSync);
   readonly patchSpeechSync = this.bind(speech.patchSpeechSync);
   /** `GET /v1/capabilities`: what this build's engine understands, so a phone page (or a messenger
@@ -338,7 +341,7 @@ export class Store {
   readonly createMcpServerSync = this.bind(mcp.createMcpServerSync);
   readonly patchMcpServerSync = this.bind(mcp.patchMcpServerSync);
   readonly deleteMcpServerSync = this.bind(mcp.deleteMcpServerSync);
-  readonly providersCached = this.bind(providers.providersCached);
+  readonly providersCached = this.bindRead(providers.providersCached);
   readonly lightestThinkingLevelFor = this.bind(providers.lightestThinkingLevelFor);
   readonly strongThinkingLevelFor = this.bind(providers.strongThinkingLevelFor);
   readonly scribeThinkingLevelFor = this.bind(providers.scribeThinkingLevelFor);
@@ -383,6 +386,11 @@ export class Store {
     }) as Bound<F>;
   }
 
+  /** Pure-read store methods skip opening a write transaction and querying `event_changes`. */
+  private bindRead<F extends (ctx: StoreContext, ...args: never[]) => unknown>(fn: F): Bound<F> {
+    return ((...args: unknown[]) => (fn as unknown as (...all: unknown[]) => unknown)(this.ctx, ...args)) as Bound<F>;
+  }
+
   async hydrateSnapshot(): Promise<void> {
     await this.settings();
     await this.listMcpServersHydrated();
@@ -397,8 +405,8 @@ export class Store {
       livePageList: livePages.listListedLivePages(this.ctx),
       approvals: this.listApprovals(), mcpServers: this.listMcpServers(),
       providers: providers.providersCached(this.ctx),
-      skills: skills.listSkills(this.ctx).map((skill) => skills.withLearning(this.ctx, skill)),
-      memories: memories.listMemories(this.ctx).map((memory) => memories.withLearning(this.ctx, memory)),
+      skills: skills.listSkillsWithLearning(this.ctx),
+      memories: memories.listMemoriesWithLearning(this.ctx),
       routines: this.listRoutines(),
       // Only once holds are on: a client reads the field's presence as "stops can be made here".
       ...(readEngineLevel(this.db) >= ENGINE_LEVELS.holds ? { holds: holds.listHolds(this.ctx, { inForce: true }) } : {}),
@@ -423,8 +431,8 @@ export class Store {
   readonly patchSettings = this.bind(settings.patchSettings, true);
   readonly endpointKey = this.bind(settings.endpointKey, true);
   readonly speechKey = this.bind(speech.speechKey, true);
-  readonly workspacePath = this.bind(workspacePath);
-  readonly defaultProviderId = this.bind(defaultProviderId);
+  readonly workspacePath = this.bindRead(workspacePath);
+  readonly defaultProviderId = this.bindRead(defaultProviderId);
   readonly listProviders = this.bind(providers.listProviders, true);
   readonly getProvider = this.bind(providers.getProvider, true);
   readonly createProvider = this.bind(providers.createProvider, true);
@@ -436,14 +444,14 @@ export class Store {
   readonly contextWindowOf = this.bind(providers.contextWindowOf);
 
   // Roster ---------------------------------------------------------------------------------
-  readonly listBots = this.bind(bots.listBots);
-  readonly getBot = this.bind(bots.getBot);
+  readonly listBots = this.bindRead(bots.listBots);
+  readonly getBot = this.bindRead(bots.getBot);
   readonly createBot = this.bind(bots.createBot);
 
   // Project sessions (ADR 0095) -----------------------------------------------------------
   readonly createProjectSession = this.bind(projectSessions.createProjectSession);
-  readonly projectOf = this.bind(projectSessions.projectOf);
-  readonly projectDirs = this.bind(projectSessions.projectDirs);
+  readonly projectOf = this.bindRead(projectSessions.projectOf);
+  readonly projectDirs = this.bindRead(projectSessions.projectDirs);
   readonly recordProjectAgentSession = this.bind(projectSessions.recordProjectAgentSession);
   readonly recordProjectContext = this.bind(projectSessions.recordProjectContext);
   readonly knownAgentSessions = this.bind(projectSessions.knownAgentSessions);
@@ -456,9 +464,9 @@ export class Store {
   readonly insertAgentAsk = this.bind(projectSessions.insertAgentAsk);
   readonly recordAgentAskAnswer = this.bind(projectSessions.recordAgentAskAnswer);
   readonly createAgentRun = this.bind(projectSessions.createAgentRun);
-  readonly getAgentRun = this.bind(projectSessions.getAgentRun);
-  readonly latestAgentRun = this.bind(projectSessions.latestAgentRun);
-  readonly listLiveAgentRuns = this.bind(projectSessions.listLiveAgentRuns);
+  readonly getAgentRun = this.bindRead(projectSessions.getAgentRun);
+  readonly latestAgentRun = this.bindRead(projectSessions.latestAgentRun);
+  readonly listLiveAgentRuns = this.bindRead(projectSessions.listLiveAgentRuns);
   readonly agentTasksOfSession = this.bind(projectSessions.agentTasksOfSession);
   readonly updateAgentRun = this.bind(projectSessions.updateAgentRun);
   readonly interruptLiveAgentRuns = this.bind(projectSessions.interruptLiveAgentRuns);
@@ -472,22 +480,22 @@ export class Store {
   readonly requireBotByName = this.bind(bots.requireBotByName);
 
   // Per-Bot memory, procedures and calendar -------------------------------------------------
-  readonly listMemories = this.bind(memories.listMemories);
-  readonly listEnabledMemories = this.bind(memories.listEnabledMemories);
-  readonly getMemory = this.bind(memories.getMemory);
+  readonly listMemories = this.bindRead(memories.listMemories);
+  readonly listEnabledMemories = this.bindRead(memories.listEnabledMemories);
+  readonly getMemory = this.bindRead(memories.getMemory);
   readonly findMemoryBySubject = this.bind(memories.findMemoryBySubject);
   readonly sessionMemoriesSince = this.bind(memories.sessionMemoriesSince);
   readonly rememberMemory = this.bind(memories.rememberMemory);
   readonly patchMemory = this.bind(memories.patchMemory);
   readonly deleteMemory = this.bind(memories.deleteMemory);
-  readonly listSkills = this.bind(skills.listSkills);
-  readonly listEnabledSkills = this.bind(skills.listEnabledSkills);
-  readonly getSkill = this.bind(skills.getSkill);
+  readonly listSkills = this.bindRead(skills.listSkills);
+  readonly listEnabledSkills = this.bindRead(skills.listEnabledSkills);
+  readonly getSkill = this.bindRead(skills.getSkill);
   readonly findSkillByName = this.bind(skills.findSkillByName);
   readonly createSkill = this.bind(skills.createSkill);
   readonly patchSkill = this.bind(skills.patchSkill);
   readonly deleteSkill = this.bind(skills.deleteSkill);
-  readonly listRoutines = this.bind(routines.listRoutines);
+  readonly listRoutines = this.bindRead(routines.listRoutines);
   readonly createRoutine = this.bind(routines.createRoutine);
   readonly patchRoutine = this.bind(routines.patchRoutine);
   readonly deleteRoutine = this.bind(routines.deleteRoutine);
@@ -920,8 +928,8 @@ export class Store {
 
   // Sessions -------------------------------------------------------------------------------
   readonly ensureFileDropSession = this.bind(sessions.ensureFileDropSession);
-  readonly listSessions = this.bind(sessions.listSessions);
-  readonly getSession = this.bind(sessions.getSession);
+  readonly listSessions = this.bindRead(sessions.listSessions);
+  readonly getSession = this.bindRead(sessions.getSession);
   readonly markSessionRead = this.bind(sessions.markSessionRead);
   readonly createGroup = this.bind(sessions.createGroup);
   readonly renameSession = this.bind(sessions.renameSession);
@@ -964,17 +972,17 @@ export class Store {
   readonly liveProcsFromOtherBoots = this.bind(liveProcs.liveProcsFromOtherBoots);
 
   // Transcript -----------------------------------------------------------------------------
-  readonly listMessages = this.bind(messages.listMessages);
-  readonly listFileDropMessages = this.bind(filedropQuery.listFileDropMessages);
+  readonly listMessages = this.bindRead(messages.listMessages);
+  readonly listFileDropMessages = this.bindRead(filedropQuery.listFileDropMessages);
   readonly postMessage = (...args: Parameters<Bound<typeof messages.postMessage>>) => messages.postMessage(this.ctx, ...args);
   readonly assertUserMayPost = this.bind(messages.assertUserMayPost);
   readonly insertMessage = this.bind(messages.insertMessage);
   readonly repeatsLastLine = this.bind(messages.repeatsLastLine);
-  readonly getMessage = this.bind(messages.getMessage);
+  readonly getMessage = this.bindRead(messages.getMessage);
   readonly setMessageControl = this.bind(messages.setMessageControl);
   readonly recordAskAnswer = this.bind(messages.recordAskAnswer);
-  readonly listMainMessages = this.bind(messages.listMainMessages);
-  readonly listThreadMessages = this.bind(messages.listThreadMessages);
+  readonly listMainMessages = this.bindRead(messages.listMainMessages);
+  readonly listThreadMessages = this.bindRead(messages.listThreadMessages);
   readonly putReaction = this.bind(messages.putReaction);
   readonly deleteReaction = this.bind(messages.deleteReaction);
   readonly getAttachment = this.bind(messages.getAttachment);
@@ -986,9 +994,9 @@ export class Store {
   readonly createTurn = this.bind(turns.createTurn);
   readonly lineTicketFor = this.bind(turns.lineTicketFor);
   readonly turnLanding = this.bind(turns.turnLanding);
-  readonly getTurn = this.bind(turns.getTurn);
-  readonly listLiveTurns = this.bind(turns.listLiveTurns);
-  readonly workUnderWay = this.bind(turns.workUnderWay);
+  readonly getTurn = this.bindRead(turns.getTurn);
+  readonly listLiveTurns = this.bindRead(turns.listLiveTurns);
+  readonly workUnderWay = this.bindRead(turns.workUnderWay);
   readonly setTurnStatus = this.bind(turns.setTurnStatus);
   readonly touchTurn = this.bind(turns.touchTurn);
   readonly setTurnPartial = this.bind(turns.setTurnPartial);
@@ -1010,8 +1018,8 @@ export class Store {
   /** At boot: what the end of the run before this one cut off (a record left by any other run is stale). */
   readonly takeTurnsCutByRestart = () => turns.takeTurnsCutByRestart(this.ctx, this.previousBootId);
   readonly insertApproval = this.bind(approvals.insertApproval);
-  readonly getApproval = this.bind(approvals.getApproval);
-  readonly listApprovals = this.bind(approvals.listApprovals);
+  readonly getApproval = this.bindRead(approvals.getApproval);
+  readonly listApprovals = this.bindRead(approvals.listApprovals);
   readonly resolveApproval = this.bind(approvals.resolveApproval);
   /** The mode a Bot's calls are decided by (ADR 0092): its own, else the app's. */
   readonly permissionModeFor = this.bind(permissions.permissionModeFor);
@@ -1058,7 +1066,7 @@ export class Store {
   readonly routeCandidates = this.bind(routing.routeCandidates);
 
   // MCP ------------------------------------------------------------------------------------
-  readonly listMcpServers = this.bind(mcp.listMcpServers);
+  readonly listMcpServers = this.bindRead(mcp.listMcpServers);
   readonly listMcpServersHydrated = this.bind(mcp.listMcpServersHydrated, true);
   readonly mcpAuth = this.bind(mcp.mcpAuth, true);
   readonly createMcpServer = this.bind(mcp.createMcpServer, true);
@@ -1066,20 +1074,20 @@ export class Store {
   readonly deleteMcpServer = this.bind(mcp.deleteMcpServer, true);
 
   // Search ---------------------------------------------------------------------------------
-  readonly search = this.bind(search.search);
+  readonly search = this.bindRead(search.search);
 
   // Notifications -------------------------------------------------------------------------
   readonly createNotification = this.bind(notifications.createNotification);
-  readonly getNotification = this.bind(notifications.getNotification);
-  readonly getNotificationRow = this.bind(notifications.getNotificationRow);
-  readonly getNotificationBySemanticKey = this.bind(notifications.getNotificationBySemanticKey);
+  readonly getNotification = this.bindRead(notifications.getNotification);
+  readonly getNotificationRow = this.bindRead(notifications.getNotificationRow);
+  readonly getNotificationBySemanticKey = this.bindRead(notifications.getNotificationBySemanticKey);
   readonly updateNotificationActionState = this.bind(notifications.updateNotificationActionState);
   readonly markNotificationRead = this.bind(notifications.markNotificationRead);
   readonly markNotificationsReadBatch = this.bind(notifications.markNotificationsReadBatch);
   readonly markNotificationsReadThroughMessage = this.bind(notifications.markNotificationsReadThroughMessage);
   readonly acknowledgeNotification = this.bind(notifications.acknowledgeNotification);
-  readonly listNotifications = this.bind(notifications.listNotifications);
-  readonly getNotificationSummary = this.bind(notifications.getNotificationSummary);
+  readonly listNotifications = this.bindRead(notifications.listNotifications);
+  readonly getNotificationSummary = this.bindRead(notifications.getNotificationSummary);
   readonly isSessionReachable = this.bind(notifications.isSessionReachable);
   readonly pruneNotificationsRetention = this.bind(notifications.pruneNotificationsRetention);
   readonly pruneNotificationDeliveriesRetention = this.bind(notifications.pruneNotificationDeliveriesRetention);

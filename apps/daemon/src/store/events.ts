@@ -3,21 +3,20 @@ import { getLivePage } from "./live-pages";
 import type { ClientEvent, Judgement, Locale, Spend } from "@real-bot/protocol";
 import { defaultPlaybookId } from "./playbooks";
 import { interfaceState } from "./interface";
-import { listApprovals } from "./approvals";
 import { isBotOnlyLine } from "./check-backs";
 import { taskDetail } from "./plan-spec";
 import { listCredentialOperations } from "./credentials";
-import { listMcpServers } from "./mcp";
-import { listMemories, withLearning as memoryWithLearning } from "./memories";
+import { findMcpServer } from "./mcp";
+import { findMemory, withLearning as memoryWithLearning } from "./memories";
 import { citedPathExists, getMessage } from "./messages";
 import { FileProbe, getAnnotation, hasAnnotation } from "./annotations";
 import { getNotification, getNotificationPolicy, getNotificationSummary } from "./notifications";
 import { providersCached } from "./providers";
-import { listRoutines } from "./routines";
-import { listSessions } from "./sessions";
+import { toRoutine } from "./routines";
+import { listSessionsByIds } from "./sessions";
 import { settingsCached } from "./settings";
-import { listSkills, withLearning as skillWithLearning } from "./skills";
-import { toBot, type BotRow, type StoreContext } from "./shared";
+import { findSkill, withLearning as skillWithLearning } from "./skills";
+import { toApproval, toBot, type ApprovalRow, type BotRow, type RoutineRow, type StoreContext } from "./shared";
 import { getTurn } from "./turns";
 import { getHold } from "./holds";
 import { getCallRun } from "./call-runs";
@@ -208,12 +207,44 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
   }
   const cleared = new Set(changes.filter((c) => c.entity === "messages" && c.op === "DELETE").map((c) => c.session_id!));
   for (const id of cleared) out.push({ event: "session.cleared", occurred_at, id });
-  const sessions = listSessions(ctx);
+  // Only compute session summaries for conversations actually touched by this commit.
+  const neededSessionIds = new Set<string>();
+  const msgSessionIds = new Set<string>();
+  const notifSessionIds = new Set<string>();
+  const changedBotsSet = new Set<string>();
+  for (const change of changes) {
+    if (change.entity === "sessions" || change.entity === "group_lead") neededSessionIds.add(change.id);
+    else if (change.entity === "notifications" && change.session_id) {
+      neededSessionIds.add(change.session_id);
+      notifSessionIds.add(change.session_id);
+    } else if (change.entity === "messages" && change.session_id) {
+      neededSessionIds.add(change.session_id);
+      msgSessionIds.add(change.session_id);
+    } else if (change.entity === "bots") {
+      changedBotsSet.add(change.id);
+    }
+  }
+  const deletedBotSessionIds: string[] = [];
+  if (changedBotsSet.size > 0) {
+    const changedBots = [...changedBotsSet];
+    const marks = changedBots.map(() => "?").join(", ");
+    const rows = ctx.db
+      .query<{ session_id: string }, string[]>(
+        `SELECT DISTINCT p.session_id FROM session_participants p JOIN bots b ON b.id = p.member
+         WHERE b.deleted_at IS NOT NULL AND b.id IN (${marks})`,
+      )
+      .all(...changedBots);
+    for (const row of rows) {
+      deletedBotSessionIds.push(row.session_id);
+      neededSessionIds.add(row.session_id);
+    }
+  }
+  const sessions = neededSessionIds.size > 0 ? listSessionsByIds(ctx, neededSessionIds) : [];
+  const sessionById = new Map(sessions.map((session) => [session.id, session]));
   // What waits on you in a conversation is on its row (`waiting_on_you`): a card put up, answered
   // or let go of changes the row too.
-  for (const change of changes) {
-    const id = change.entity === "notifications" ? change.session_id : null;
-    if (id && !unique.has(`sessions:${id}`) && sessions.some((session) => session.id === id)) {
+  for (const id of notifSessionIds) {
+    if (!unique.has(`sessions:${id}`) && sessionById.has(id)) {
       unique.set(`sessions:${id}`, { entity: "sessions", id, op: "UPDATE", session_id: null });
     }
   }
@@ -239,7 +270,7 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
         break;
       }
       case "sessions": {
-        const row = sessions.find((s) => s.id === id);
+        const row = sessionById.get(id);
         out.push(row ? { event: "session.upsert", occurred_at, ...row } : { event: "session.removed", occurred_at, id });
         break;
       }
@@ -249,7 +280,8 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
         break;
       }
       case "group_lead": {
-        if (sessions.some((session) => session.id === id && session.kind === "group")) {
+        const session = sessionById.get(id);
+        if (session && session.kind === "group") {
           out.push({ event: "group_lead.changed", occurred_at, ...groupLeadState(ctx, id) });
         }
         break;
@@ -284,8 +316,8 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
         break;
       }
       case "approvals": {
-        const row = listApprovals(ctx).find((r) => r.id === id);
-        out.push(row ? { event: "approval.upsert", occurred_at, ...row } : { event: "approval.removed", occurred_at, id });
+        const raw = ctx.db.query<ApprovalRow, [string]>("SELECT * FROM approvals WHERE id = ?").get(id);
+        out.push(raw ? { event: "approval.upsert", occurred_at, ...toApproval(raw) } : { event: "approval.removed", occurred_at, id });
         break;
       }
       case "providers": {
@@ -294,23 +326,23 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
         break;
       }
       case "mcp_servers": {
-        const row = listMcpServers(ctx).find((r) => r.id === id);
+        const row = findMcpServer(ctx, id);
         out.push(row ? { event: "mcp.upsert", occurred_at, ...row } : { event: "mcp.removed", occurred_at, id });
         break;
       }
       case "skills": {
-        const row = listSkills(ctx).find((r) => r.id === id);
+        const row = findSkill(ctx, id);
         out.push(row ? { event: "skill.upsert", occurred_at, ...skillWithLearning(ctx, row) } : { event: "skill.removed", occurred_at, id });
         break;
       }
       case "memories": {
-        const row = listMemories(ctx).find((r) => r.id === id);
+        const row = findMemory(ctx, id);
         out.push(row ? { event: "memory.upsert", occurred_at, ...memoryWithLearning(ctx, row) } : { event: "memory.removed", occurred_at, id });
         break;
       }
       case "routines": {
-        const row = listRoutines(ctx).find((r) => r.id === id);
-        out.push(row ? { event: "routine.upsert", occurred_at, ...row } : { event: "routine.removed", occurred_at, id });
+        const raw = ctx.db.query<RoutineRow, [string]>("SELECT * FROM routines WHERE id = ?").get(id);
+        out.push(raw ? { event: "routine.upsert", occurred_at, ...toRoutine(raw) } : { event: "routine.removed", occurred_at, id });
         break;
       }
       case "spend": {
@@ -388,21 +420,12 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
   // (`listSessions`). Nothing else a Bot's row says hides a session, so only the sessions of a Bot
   // deleted in this change go: naming every hidden one sent the directs of each Bot ever deleted,
   // 151 on a long-used Mac, with every pick of a model.
-  const changedBots = [...new Set(changes.filter((c) => c.entity === "bots").map((c) => c.id))];
-  if (changedBots.length) {
-    const marks = changedBots.map(() => "?").join(", ");
-    const rows = ctx.db
-      .query<{ session_id: string }, string[]>(
-        `SELECT DISTINCT p.session_id FROM session_participants p JOIN bots b ON b.id = p.member
-         WHERE b.deleted_at IS NOT NULL AND b.id IN (${marks})`,
-      )
-      .all(...changedBots);
-    const visible = new Set(sessions.map((s) => s.id));
-    for (const { session_id: id } of rows) if (!visible.has(id)) out.push({ event: "session.removed", occurred_at, id });
+  for (const id of deletedBotSessionIds) {
+    if (!sessionById.has(id)) out.push({ event: "session.removed", occurred_at, id });
   }
   // A message insert may share its timestamp with the previous write, so touchSession can be a no-op.
   for (const session of sessions) {
-    if (changes.some((c) => c.entity === "messages" && c.session_id === session.id) && !unique.has(`sessions:${session.id}`)) {
+    if (msgSessionIds.has(session.id) && !unique.has(`sessions:${session.id}`)) {
       out.push({ event: "session.upsert", occurred_at, ...session });
     }
   }

@@ -9,7 +9,7 @@
  */
 import { type Memory } from "@real-bot/protocol";
 import { learningOutcome } from "./routing";
-import { retrospectiveOrigin } from "./retrospective-origin";
+import { retrospectiveOrigin, retrospectiveOrigins } from "./retrospective-origin";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { codePointCount } from "../text";
@@ -44,13 +44,34 @@ export function parseMemoryBody(value: unknown): string {
  */
 export function withLearning(ctx: StoreContext, memory: Memory): Memory {
   const row = ctx.db
-    .query<{ learned_chain_id: string | null; retrospective_id?: string | null }, [string]>(`SELECT * FROM memories WHERE id = ?`)
+    .query<{ learned_chain_id: string | null; retrospective_id?: string | null }, [string]>(
+      `SELECT learned_chain_id, retrospective_id FROM memories WHERE id = ?`,
+    )
     .get(memory.id);
   const retrospective = retrospectiveOrigin(ctx, row?.retrospective_id);
   const withOrigin = retrospective ? { ...memory, retrospective } : memory;
   if (!row?.learned_chain_id) return withOrigin;
   const outcome = learningOutcome(ctx, { botId: memory.bot_id, chainId: row.learned_chain_id });
   return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
+}
+
+/** Single-pass version for `readSnapshot()`: avoids N+1 `SELECT * FROM memories WHERE id = ?` queries. */
+export function listMemoriesWithLearning(ctx: StoreContext): Memory[] {
+  const rows = ctx.db
+    .query<MemoryRow & { learned_chain_id?: string | null; retrospective_id?: string | null }, []>(
+      `SELECT * FROM memories ORDER BY bot_id ASC, subject COLLATE NOCASE ASC, id ASC`,
+    )
+    .all();
+  const retroIds = rows.map((r) => r.retrospective_id).filter((id): id is string => Boolean(id));
+  const retros = retrospectiveOrigins(ctx, retroIds);
+  return rows.map((row) => {
+    const memory = toMemory(row);
+    const retrospective = row.retrospective_id ? retros.get(row.retrospective_id) : undefined;
+    const withOrigin = retrospective ? { ...memory, retrospective } : memory;
+    if (!row.learned_chain_id) return withOrigin;
+    const outcome = learningOutcome(ctx, { botId: memory.bot_id, chainId: row.learned_chain_id });
+    return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
+  });
 }
 
 function toMemory(row: MemoryRow): Memory {
@@ -101,6 +122,11 @@ export function getMemory(ctx: StoreContext, id: string): Memory {
   const row = ctx.db.query<MemoryRow, [string]>(`SELECT * FROM memories WHERE id = ?`).get(id);
   if (!row) throw new HttpError(404, "not_found", "memory not found");
   return toMemory(row);
+}
+
+export function findMemory(ctx: StoreContext, id: string): Memory | null {
+  const row = ctx.db.query<MemoryRow, [string]>(`SELECT * FROM memories WHERE id = ?`).get(id);
+  return row ? toMemory(row) : null;
 }
 
 export function findMemoryBySubject(ctx: StoreContext, botId: string, subject: string): Memory | null {

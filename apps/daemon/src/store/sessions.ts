@@ -24,12 +24,12 @@ import { fileDropUnreadByReceiver, markFileDropRead } from "./filedrop-cursors";
 import { cancelDelegationsForSession } from "./delegations";
 import { forgetHoldLines, holdPlansLeavingSession } from "./holds";
 import { forgetInboxSources } from "./inbox";
-import { hydrateMessage, insertMessage, listMessages } from "./messages";
+import { hydrateMessages, insertMessage, listMessages } from "./messages";
 import { eraseQuotes, forgetQuoteSources, quoteIdsOfSession } from "./quotes";
 import { forgetRequirementsSession } from "./requirements";
 import { settingsCached } from "./settings";
 import { dropUnreferencedTasks, setPlansDormant } from "./tasks";
-import { getSessionNotificationPreference, markNotificationsReadThroughMessage } from "./notifications";
+import { getSessionNotificationPreference, listSessionNotificationPreferences, markNotificationsReadThroughMessage } from "./notifications";
 
 export { isPresent } from "./shared";
 import {
@@ -79,7 +79,9 @@ export function ensureFileDropSession(ctx: StoreContext): SessionDetail {
  * back to the last shown line at or before the opener, in the transcript's own order;
  * `origin_message_id` stays the real opener, which check-backs read.
  */
-function entryMessageIds(ctx: StoreContext, sessionId?: string): Map<string, string | null> {
+function entryMessageIds(ctx: StoreContext, sessionIds?: readonly string[]): Map<string, string | null> {
+  if (sessionIds && sessionIds.length === 0) return new Map();
+  const filter = sessionIds ? ` AND s.id IN (${sessionIds.map(() => "?").join(", ")})` : "";
   const rows = ctx.db
     .query<{ id: string; entry_message_id: string | null }, string[]>(
       `SELECT s.id AS id,
@@ -89,13 +91,29 @@ function entryMessageIds(ctx: StoreContext, sessionId?: string): Map<string, str
             AND (m.created_at < o.created_at OR (m.created_at = o.created_at AND m.id <= o.id))
           ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS entry_message_id
        FROM sessions s JOIN messages o ON o.id = s.origin_message_id
-       WHERE s.origin_session_id IS NOT NULL${sessionId ? " AND s.id = ?" : ""}`,
+       WHERE s.origin_session_id IS NOT NULL${filter}`,
     )
-    .all(...(sessionId ? [sessionId] : []));
+    .all(...(sessionIds ?? []));
   return new Map(rows.map((row) => [row.id, row.entry_message_id]));
 }
 
 export function listSessions(ctx: StoreContext): SessionSummary[] {
+  return buildSessions(ctx);
+}
+
+/**
+ * Same summary shape as {@link listSessions}, scoped to `ids` so commit-time event derivation only
+ * reads the conversations that actually changed instead of scanning the entire message table.
+ */
+export function listSessionsByIds(ctx: StoreContext, ids: Iterable<string>): SessionSummary[] {
+  const list = [...new Set(ids)];
+  if (list.length === 0) return [];
+  return buildSessions(ctx, list);
+}
+
+function buildSessions(ctx: StoreContext, filterIds?: readonly string[]): SessionSummary[] {
+  const marks = filterIds ? filterIds.map(() => "?").join(", ") : "";
+  const args = filterIds ? [...filterIds] : [];
   const deletedBotIds = new Set(
     ctx.db
       .query<{ id: string }, []>(`SELECT id FROM bots WHERE deleted_at IS NOT NULL`)
@@ -103,75 +121,105 @@ export function listSessions(ctx: StoreContext): SessionSummary[] {
       .map((r) => r.id),
   );
   // A consultant (ADR 0116) is no conversation of its own: no window, phone or Bot lists it.
-  const sessions = ctx.db
-    .query<SessionRow, []>(`SELECT * FROM sessions WHERE project_parent_id IS NULL ORDER BY updated_at DESC, id DESC`)
-    .all();
-  const participants = ctx.db
-    .query<ParticipantRow, []>(`SELECT * FROM session_participants`)
-    .all();
+  const sessions = filterIds
+    ? ctx.db
+        .query<SessionRow, string[]>(
+          `SELECT * FROM sessions WHERE project_parent_id IS NULL AND id IN (${marks}) ORDER BY updated_at DESC, id DESC`,
+        )
+        .all(...args)
+    : ctx.db
+        .query<SessionRow, []>(`SELECT * FROM sessions WHERE project_parent_id IS NULL ORDER BY updated_at DESC, id DESC`)
+        .all();
+  if (sessions.length === 0) return [];
+  const matchedIds = filterIds ? sessions.map((s) => s.id) : undefined;
+  const matchedMarks = matchedIds ? matchedIds.map(() => "?").join(", ") : "";
+  const matchedArgs = matchedIds ?? [];
+  const participants = matchedIds
+    ? ctx.db
+        .query<ParticipantRow, string[]>(`SELECT * FROM session_participants WHERE session_id IN (${matchedMarks})`)
+        .all(...matchedArgs)
+    : ctx.db
+        .query<ParticipantRow, []>(`SELECT * FROM session_participants`)
+        .all();
   const bySession = new Map<string, SessionParticipant[]>();
   for (const p of participants) {
     const list = bySession.get(p.session_id) ?? [];
     list.push({ member: p.member, joined_at: p.joined_at, left_at: p.left_at });
     bySession.set(p.session_id, list);
   }
-  const lastMsgRows = ctx.db
-    .query<MessageRow, []>(
-      `SELECT * FROM (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) as rn
-         FROM messages
-         WHERE kind != 'profile_change' AND ${notBotOnlyLine()}
-       ) WHERE rn = 1`,
-    )
-    .all();
-  const lastMessagesBySession = new Map<string, Message>();
-  for (const row of lastMsgRows) {
-    lastMessagesBySession.set(row.session_id, hydrateMessage(ctx, row));
+  const visible = sessions.filter((s) => {
+    const parts = bySession.get(s.id) ?? [];
+    const active = parts.filter((p) => p.left_at === null).map((p) => p.member);
+    if (s.kind === "direct") {
+      const peer = active.find((m) => m !== USER_MEMBER);
+      if (peer && deletedBotIds.has(peer)) return false;
+      // For bot-bot direct, if any bot is deleted, hide
+      if (active.some((m) => deletedBotIds.has(m))) return false;
+    }
+    return true;
+  });
+  if (visible.length === 0) return [];
+  const visibleIds = matchedIds ? visible.map((s) => s.id) : undefined;
+  const visibleMarks = visibleIds ? visibleIds.map(() => "?").join(", ") : "";
+  const visibleArgs = visibleIds ?? [];
+  // Per-session index seeks on `messages_session_created (session_id, created_at DESC, id DESC)`:
+  // O(sessions * log N) instead of scanning & window-sorting the entire `messages` table.
+  const lastMsgStmt = ctx.db.query<MessageRow, [string]>(
+    `SELECT * FROM messages
+     WHERE session_id = ? AND kind != 'profile_change' AND ${notBotOnlyLine()}
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+  );
+  const lastMsgRows: MessageRow[] = [];
+  for (const s of visible) {
+    const row = lastMsgStmt.get(s.id);
+    if (row) lastMsgRows.push(row);
   }
-  const liveTurnRows = ctx.db
-    .query<TurnRow, []>(
-      `SELECT * FROM turns
-       WHERE status IN ${LIVE_TURN_STATUSES}
-       ORDER BY last_activity_at DESC, id DESC`,
-    )
-    .all();
+  const lastMessagesBySession = new Map<string, Message>();
+  for (const msg of hydrateMessages(ctx, lastMsgRows)) {
+    lastMessagesBySession.set(msg.session_id, msg);
+  }
+  const liveTurnRows = visibleIds
+    ? ctx.db
+        .query<TurnRow, string[]>(
+          `SELECT * FROM turns
+           WHERE session_id IN (${visibleMarks}) AND status IN ${LIVE_TURN_STATUSES}
+           ORDER BY last_activity_at DESC, id DESC`,
+        )
+        .all(...visibleArgs)
+    : ctx.db
+        .query<TurnRow, []>(
+          `SELECT * FROM turns
+           WHERE status IN ${LIVE_TURN_STATUSES}
+           ORDER BY last_activity_at DESC, id DESC`,
+        )
+        .all();
   const liveTurnsBySession = new Map<string, Turn[]>();
   for (const row of liveTurnRows) {
     const list = liveTurnsBySession.get(row.session_id) ?? [];
     list.push(toTurn(row));
     liveTurnsBySession.set(row.session_id, list);
   }
-  const unreadBySession = unreadCountsBySession(ctx);
-  const waitingBySession = waitingOnYouBySession(ctx);
-  const entries = entryMessageIds(ctx);
-  return sessions
-    .filter((s) => {
-      const parts = bySession.get(s.id) ?? [];
-      const active = parts.filter((p) => p.left_at === null).map((p) => p.member);
-      if (s.kind === "direct") {
-        const peer = active.find((m) => m !== USER_MEMBER);
-        if (peer && deletedBotIds.has(peer)) return false;
-        // For bot-bot direct, if any bot is deleted, hide
-        if (active.some((m) => deletedBotIds.has(m))) return false;
-      }
-      return true;
-    })
-    .map((s) => ({
-      ...s,
-      project_effort: storedProjectEffort(s),
-      project_consult: parseConsultSetting(s.project_consult),
-      project_context: parseProjectContext(s.project_context),
-      last_read_at: s.last_read_at ?? null,
-      archived_at: s.archived_at ?? null,
-      entry_message_id: entries.get(s.id) ?? null,
-      participants: bySession.get(s.id) ?? [],
-      last_message: lastMessagesBySession.get(s.id) ?? null,
-      live_turns: liveTurnsBySession.get(s.id) ?? [],
-      unread_count: unreadBySession.get(s.id) ?? 0,
-      ...(s.id === FILE_DROP_SESSION_ID ? { unread_by_receiver: fileDropUnreadByReceiver(ctx) } : {}),
-      waiting_on_you: waitingBySession.get(s.id) ?? null,
-      notification_preference: getSessionNotificationPreference(ctx, s.id),
-    }));
+  const unreadBySession = unreadCountsBySession(ctx, visible);
+  const waitingBySession = waitingOnYouBySession(ctx, visibleIds);
+  const entries = entryMessageIds(ctx, visibleIds);
+  const prefs = listSessionNotificationPreferences(ctx, visibleIds);
+  const defaultPref = { muted: false, revision: 0 };
+  return visible.map((s) => ({
+    ...s,
+    project_effort: storedProjectEffort(s),
+    project_consult: parseConsultSetting(s.project_consult),
+    project_context: parseProjectContext(s.project_context),
+    last_read_at: s.last_read_at ?? null,
+    archived_at: s.archived_at ?? null,
+    entry_message_id: entries.get(s.id) ?? null,
+    participants: bySession.get(s.id) ?? [],
+    last_message: lastMessagesBySession.get(s.id) ?? null,
+    live_turns: liveTurnsBySession.get(s.id) ?? [],
+    unread_count: unreadBySession.get(s.id) ?? 0,
+    ...(s.id === FILE_DROP_SESSION_ID ? { unread_by_receiver: fileDropUnreadByReceiver(ctx) } : {}),
+    waiting_on_you: waitingBySession.get(s.id) ?? null,
+    notification_preference: prefs.get(s.id) ?? defaultPref,
+  }));
 }
 
 /**
@@ -180,15 +228,17 @@ export function listSessions(ctx: StoreContext): SessionSummary[] {
  * Read or not, the badge counts it; a sample's card read the moment it landed held the Dock badge
  * at 1 with nothing on its row to say where (2026-10-05).
  */
-function waitingOnYouBySession(ctx: StoreContext): Map<string, SessionWaitingOnYou> {
+function waitingOnYouBySession(ctx: StoreContext, sessionIds?: readonly string[]): Map<string, SessionWaitingOnYou> {
+  if (sessionIds && sessionIds.length === 0) return new Map();
+  const filter = sessionIds ? ` AND session_id IN (${sessionIds.map(() => "?").join(", ")})` : "";
   const rows = ctx.db
-    .query<{ session_id: string; approval: number }, []>(
+    .query<{ session_id: string; approval: number }, string[]>(
       `SELECT session_id, MAX(kind = 'approval' OR semantic_key LIKE 'review_item:%') AS approval
        FROM notifications
-       WHERE action_state = 'open' AND kind IN ('approval', 'ask') AND session_id IS NOT NULL
+       WHERE action_state = 'open' AND kind IN ('approval', 'ask') AND session_id IS NOT NULL${filter}
        GROUP BY session_id`,
     )
-    .all();
+    .all(...(sessionIds ?? []));
   return new Map(rows.map((row) => [row.session_id, row.approval ? "approval" : "ask"]));
 }
 
@@ -218,7 +268,7 @@ export function getSession(ctx: StoreContext, id: string, opts: { messageLimit?:
     project_context: parseProjectContext(session.project_context),
     last_read_at: session.last_read_at ?? null,
     archived_at: session.archived_at ?? null,
-    entry_message_id: entryMessageIds(ctx, id).get(id) ?? null,
+    entry_message_id: entryMessageIds(ctx, [id]).get(id) ?? null,
     participants,
     messages,
     turns,
@@ -779,21 +829,33 @@ export function unreadCount(ctx: StoreContext, sessionId: string): number {
   return row?.n ?? 0;
 }
 
-export function unreadCountsBySession(ctx: StoreContext): Map<string, number> {
-  const rows = ctx.db
-    .query<{ session_id: string; n: number }, [string]>(
-      `SELECT m.session_id AS session_id, COUNT(*) AS n
-       FROM messages m
-       JOIN sessions s ON s.id = m.session_id
-       WHERE m.kind != 'profile_change'
-         AND ${notBotOnlyLine("m")}
-         AND m.author != ?
-         AND (
-           (s.read_through_seq > 0 AND m.message_seq > s.read_through_seq)
-           OR (s.read_through_seq = 0 AND (s.last_read_at IS NULL OR m.created_at > s.last_read_at))
-         )
-       GROUP BY m.session_id`,
-    )
-    .all(USER_MEMBER);
-  return new Map(rows.map((row) => [row.session_id, row.n]));
+function unreadCountsBySession(ctx: StoreContext, visible: readonly SessionRow[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (visible.length === 0) return out;
+  // Separate range-seek queries avoid SQLite OR-disjunction full-table scans:
+  // `read_through_seq > 0` seeks `messages_session_seq`, `last_read_at` seeks `messages_session_created`.
+  const bySeq = ctx.db.query<{ n: number }, [string, number, string]>(
+    `SELECT COUNT(*) AS n FROM messages
+     WHERE session_id = ? AND message_seq > ?
+       AND kind != 'profile_change' AND ${notBotOnlyLine()} AND author != ?`,
+  );
+  const byTime = ctx.db.query<{ n: number }, [string, string, string]>(
+    `SELECT COUNT(*) AS n FROM messages
+     WHERE session_id = ? AND created_at > ?
+       AND kind != 'profile_change' AND ${notBotOnlyLine()} AND author != ?`,
+  );
+  const byAll = ctx.db.query<{ n: number }, [string, string]>(
+    `SELECT COUNT(*) AS n FROM messages
+     WHERE session_id = ? AND kind != 'profile_change' AND ${notBotOnlyLine()} AND author != ?`,
+  );
+  for (const s of visible) {
+    const readThrough = s.read_through_seq ?? 0;
+    const row = readThrough > 0
+      ? bySeq.get(s.id, readThrough, USER_MEMBER)
+      : s.last_read_at !== null
+        ? byTime.get(s.id, s.last_read_at, USER_MEMBER)
+        : byAll.get(s.id, USER_MEMBER);
+    if (row && row.n > 0) out.set(s.id, row.n);
+  }
+  return out;
 }

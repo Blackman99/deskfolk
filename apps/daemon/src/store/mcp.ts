@@ -15,6 +15,11 @@ export function listMcpServers(ctx: StoreContext) {
     .map((row) => toMcp(ctx, row, ctx.keys.peek(mcpAuthKeychainName(row.id)) !== undefined));
 }
 
+export function findMcpServer(ctx: StoreContext, id: string) {
+  const row = ctx.db.query<McpRow, [string]>(`SELECT * FROM mcp_servers WHERE id = ?`).get(id);
+  return row ? toMcp(ctx, row, ctx.keys.peek(mcpAuthKeychainName(row.id)) !== undefined) : null;
+}
+
 export async function listMcpServersHydrated(ctx: StoreContext) {
   const rows = ctx.db
     .query<McpRow, []>(`SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE`)

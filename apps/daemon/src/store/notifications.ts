@@ -856,6 +856,25 @@ export function getSessionNotificationPreference(
   };
 }
 
+export function listSessionNotificationPreferences(
+  ctx: StoreContext,
+  sessionIds?: readonly string[],
+): Map<string, SessionNotificationPreference> {
+  if (sessionIds && sessionIds.length === 0) return new Map();
+  const rows = sessionIds
+    ? ctx.db
+        .query<{ session_id: string; muted: number; revision: number }, string[]>(
+          `SELECT session_id, muted, revision FROM session_notification_preferences WHERE session_id IN (${sessionIds.map(() => "?").join(", ")})`,
+        )
+        .all(...sessionIds)
+    : ctx.db
+        .query<{ session_id: string; muted: number; revision: number }, []>(
+          "SELECT session_id, muted, revision FROM session_notification_preferences",
+        )
+        .all();
+  return new Map(rows.map((row) => [row.session_id, { muted: Boolean(row.muted), revision: row.revision }]));
+}
+
 export function setSessionNotificationPreference(
   ctx: StoreContext,
   sessionId: string,

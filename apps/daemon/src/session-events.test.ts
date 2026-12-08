@@ -76,16 +76,24 @@ describe("event ring", () => {
     expect(new EventStream().catchup(start).resnapshot).toBe(true);
   });
 
-  test("2000 events or 16 MiB reset the instance and require a snapshot, including oversize rows", () => {
+  test("sliding window evicts old frames without resnapshotting live clients; lagged cursors and oversize rows still resnapshot", () => {
     const stream = new EventStream();
     const before = stream.cursor();
     const frames: SyncFrame[] = [];
     stream.subscribe((frame) => frames.push(frame));
     for (let i = 0; i < EVENT_RING_COUNT; i++) stream.publish(removed(String(i)));
+    const mid = { event_instance_id: before.event_instance_id, watermark_seq: EVENT_RING_COUNT - 5 };
     expect(stream.catchup(before).events).toHaveLength(EVENT_RING_COUNT);
     stream.publish(removed("overflow"));
+    // Cursor from before the evicted frame must resnapshot, while a recent cursor catches up cleanly
+    // and live subscribers receive seq 2001 with no resnapshot disruption.
     expect(stream.catchup(before).resnapshot).toBe(true);
-    expect(frames.at(-2)?.type).toBe("resnapshot");
+    const caught = stream.catchup(mid);
+    expect(caught.resnapshot).toBe(false);
+    expect(caught.events).toHaveLength(6);
+    expect(caught.events.at(-1)?.seq).toBe(EVENT_RING_COUNT + 1);
+    expect(frames.some((f) => f.type === "resnapshot")).toBe(false);
+    expect(stream.cursor().event_instance_id).toBe(before.event_instance_id);
     const cursor = stream.cursor();
     stream.publish(removed("x".repeat(EVENT_RING_BYTES)));
     expect(stream.cursor().event_instance_id).not.toBe(cursor.event_instance_id);

@@ -50,6 +50,25 @@ export function filingsOfMessage(ctx: StoreContext, messageId: string): MessageF
     .map((row) => ({ ...row, isPrimary: Boolean(row.isPrimary) }));
 }
 
+export function filingsOfMessages(ctx: StoreContext, messageIds: readonly string[]): Map<string, MessageFiling[]> {
+  const out = new Map<string, MessageFiling[]>();
+  if (messageIds.length === 0) return out;
+  const marks = messageIds.map(() => "?").join(", ");
+  const rows = ctx.db
+    .query<MessageFiling & { messageId: string }, string[]>(
+      `SELECT message_id AS messageId, task_id AS taskId, ticket_id AS ticketId,
+        part_key AS partKey, filed_by AS filedBy, strength, is_primary AS isPrimary, created_at AS createdAt
+       FROM message_filings WHERE message_id IN (${marks}) ORDER BY is_primary DESC, rowid ASC`,
+    )
+    .all(...messageIds);
+  for (const { messageId, ...row } of rows) {
+    const list = out.get(messageId) ?? [];
+    list.push({ ...row, isPrimary: Boolean(row.isPrimary) });
+    out.set(messageId, list);
+  }
+  return out;
+}
+
 /** Validate before any writes: a ticket of a different plan cannot become a locked filing. */
 function validTarget(ctx: StoreContext, target: FilingTarget): void {
   if (!target.taskId || !ctx.db.query("SELECT 1 FROM tasks WHERE id = ?").get(target.taskId)) throw new HttpError(422, 'invalid_args', 'no such plan');

@@ -29,8 +29,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "live_pages",
 ]);
 
-/** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own. */
-const DENIED_PREFIXES = ["remote_", "sqlite_"];
+/** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own; `messages_fts*` is internal search index state. */
+const DENIED_PREFIXES = ["remote_", "sqlite_", "messages_fts"];
 
 export function deniedTable(name: string): boolean {
   const lower = name.toLowerCase();

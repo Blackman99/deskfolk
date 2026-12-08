@@ -29,6 +29,7 @@ export type StreamSink = (read: StreamRead) => void;
 type Stream = {
   limit: number;
   chunks: Array<{ offset: number; bytes: Uint8Array }>;
+  head: number;
   /** Offset of the oldest byte still retained. */
   first: number;
   /** Offset just past the newest byte ever written. */
@@ -43,7 +44,7 @@ export class StreamHub {
 
   open(id: string, limit = TERMINAL_STREAM_BYTES): void {
     if (this.streams.has(id)) return;
-    this.streams.set(id, { limit, chunks: [], first: 0, end: 0, retained: 0, closed: false, sinks: new Set() });
+    this.streams.set(id, { limit, chunks: [], head: 0, first: 0, end: 0, retained: 0, closed: false, sinks: new Set() });
   }
 
   has(id: string): boolean {
@@ -92,7 +93,8 @@ export class StreamHub {
     const size = stream.end - start;
     const bytes = new Uint8Array(Math.max(0, size));
     let filled = 0;
-    for (const chunk of stream.chunks) {
+    for (let i = stream.head; i < stream.chunks.length; i++) {
+      const chunk = stream.chunks[i]!;
       const chunkEnd = chunk.offset + chunk.bytes.length;
       if (chunkEnd <= start) continue;
       const skip = Math.max(0, start - chunk.offset);
@@ -134,19 +136,24 @@ export class StreamHub {
   }
 
   private trim(stream: Stream): void {
-    while (stream.retained > stream.limit && stream.chunks.length) {
-      const head = stream.chunks[0]!;
+    while (stream.retained > stream.limit && stream.head < stream.chunks.length) {
+      const head = stream.chunks[stream.head]!;
       const excess = stream.retained - stream.limit;
       if (head.bytes.length <= excess) {
-        stream.chunks.shift();
+        stream.head++;
         stream.retained -= head.bytes.length;
         stream.first = head.offset + head.bytes.length;
         continue;
       }
-      // Trim inside the chunk rather than dropping it whole: the limit is a byte budget.
-      stream.chunks[0] = { offset: head.offset + excess, bytes: head.bytes.subarray(excess) };
+      // Copy the surviving suffix instead of `subarray` so a trimmed prefix's backing ArrayBuffer
+      // is released rather than pinned for the lifetime of the remaining bytes.
+      stream.chunks[stream.head] = { offset: head.offset + excess, bytes: head.bytes.slice(excess) };
       stream.retained -= excess;
       stream.first = head.offset + excess;
+    }
+    if (stream.head >= 64 && stream.head * 2 >= stream.chunks.length) {
+      stream.chunks = stream.chunks.slice(stream.head);
+      stream.head = 0;
     }
   }
 }
