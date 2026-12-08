@@ -120,6 +120,11 @@ export function Callout(props: { node: Of<"callout">; ctx: LivePageBlockCtx; pat
           copyLabel={copy().chat.copyCode}
           copiedLabel={copy().chat.copied}
           onOpenArtifact={(rel) => props.ctx.openFile(resolveLivePageRelativePath(props.ctx.pagePath, rel) ?? rel)}
+          onOpenImage={(rel, from) => props.ctx.openImage(resolveLivePageRelativePath(props.ctx.pagePath, rel) ?? rel, from)}
+          loadArtifactImage={(rel, signal) => {
+            if (!props.ctx.api) return Promise.reject(new Error("API unavailable"));
+            return props.ctx.api.getWorkspaceFileBlob(resolveLivePageRelativePath(props.ctx.pagePath, rel) ?? rel, undefined, { size: "thumb", signal });
+          }}
         />
       </View>
     </View>

@@ -69,3 +69,26 @@ test("html escape hatch: gates on setting at render time, degrades without local
   await app.waitFor("id:livepage-html-degraded", { timeout: 10_000 });
   expect(app.shows("id:livepage-html-webview")).toBe(false);
 });
+
+test("pictures: clicking an image or gallery item enlarges it in the lightbox without opening the artifact preview", async () => {
+  const app = await openStory("livepage", { width: 1000, height: 760 });
+  await app.waitFor("id:livepage-view", { timeout: 15_000 });
+
+  await app.press("id:story-lp-mode-pictures");
+  await app.waitFor("id:livepage-image-box-root.0-open", { timeout: 10_000 });
+
+  // Clicking the image block opens the lightbox directly and never triggers onOpenFile.
+  await app.press("id:livepage-image-box-root.0-open");
+  await app.waitFor("id:msg-image-lightbox", { timeout: 10_000 });
+  await app.waitFor("id:msg-image-full", { timeout: 10_000 });
+  expect(app.texts()).toContain("file:");
+
+  // Close the lightbox, then verify gallery picture click also maximizes directly.
+  await app.press("id:msg-image-full");
+  await app.waitUntil(() => !app.shows("id:msg-image-lightbox"), { timeout: 10_000 });
+
+  await app.waitFor("id:livepage-gallery-picture-root.1-open", { timeout: 10_000 });
+  await app.press("id:livepage-gallery-picture-root.1-open");
+  await app.waitFor("id:msg-image-lightbox", { timeout: 10_000 });
+  expect(app.texts()).toContain("file:");
+});

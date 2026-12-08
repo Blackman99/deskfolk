@@ -5,12 +5,13 @@
  * has one), and the blob is shown from a `data:` URL, as `ArtifactBody` does. Leaving a picture
  * (or the page) aborts a read still going.
  */
-import { cleanup, effect, Image, signal, Text, View } from "nsh";
+import { cleanup, effect, Image, signal, Text, View, type ViewRef } from "nsh";
 import { resolveLivePageRelativePath } from "@real-bot/protocol";
 import type { MessengerApi } from "../../../m/messenger-api.ts";
 import { svgDisplayBlob } from "../../../m/overlays/artifacts.ts";
 import { blockValueOf, setBlockValue } from "../../../m/pages/livepage-state.svelte.ts";
 import { runtime } from "../../../runtime";
+import type { PressedPicture } from "../../chat/image-origin";
 import { blobDataUrl } from "../../data-url";
 import { Icon } from "../../Icon";
 import type { LivePageBlockProps } from "./block-ctx";
@@ -76,10 +77,11 @@ function PictureBox(props: {
   fit: "contain" | "cover";
   width: () => number;
   testID: string;
-  onPress?: () => void;
+  onPress?: (from: PressedPicture) => void;
 }) {
   const state = pictureOf(props.api, () => props.path);
   const natural = signal<{ width: number; height: number } | null>(null);
+  let boxRef: ViewRef | null = null;
   effect(() => {
     void props.path;
     natural.set(null);
@@ -104,11 +106,13 @@ function PictureBox(props: {
         if (s.kind === "error") return note(`${words().broken} · ${props.shownPath}`, true);
         return (
           <View
+            ref={(node: ViewRef) => (boxRef = node)}
+            testID={`${props.testID}-open`}
             role="button"
             accessibilityLabel={props.alt ?? props.shownPath}
-            class="overflow-hidden rounded-(--radius-card-sm) bg-muted cursor-pointer"
+            class="overflow-hidden rounded-(--radius-card-sm) bg-muted cursor-zoom-in select-none"
             style={{ width: props.width(), height: height() }}
-            onPress={() => props.onPress?.()}
+            onPress={() => props.onPress?.({ view: boxRef, shown: s.picture.url })}
           >
             <Image
               src={s.picture.url}
@@ -137,9 +141,9 @@ export function LivePageImage(props: LivePageBlockProps<ImageNode>) {
         fit={props.node.fit ?? "contain"}
         width={props.width}
         testID={`livepage-image-box-${props.pathKey}`}
-        onPress={() => {
+        onPress={(from) => {
           const path = resolved();
-          if (path) props.ctx.openFile(path);
+          if (path) props.ctx.openImage(path, from);
         }}
       />
       <If when={!!props.node.caption}>
@@ -193,9 +197,9 @@ export function LivePageGallery(props: LivePageBlockProps<GalleryNode>) {
             fit="contain"
             width={props.width}
             testID={`livepage-gallery-picture-${props.pathKey}`}
-            onPress={() => {
+            onPress={(from) => {
               const path = resolved();
-              if (path) props.ctx.openFile(path);
+              if (path) props.ctx.openImage(path, from);
             }}
           />
         );

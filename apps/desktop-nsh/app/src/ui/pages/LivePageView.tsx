@@ -42,6 +42,7 @@ import {
 } from "../../m/pages/livepage-layout.ts";
 import { formatLivePageCell, rowKeyOf } from "../../m/pages/livepage-query.ts";
 import { holdLevels } from "../../platform/page-levels";
+import { stepIn } from "../../platform/page-route";
 import {
   activeTabIndexOf,
   blockValueOf,
@@ -56,6 +57,8 @@ import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
+import { imageOrigin, type PressedPicture } from "../chat/image-origin";
+import { MessageImageLightbox, type ImageOrigin } from "../chat/MessageImageLightbox";
 import { LivePageForm, MarkdownBody } from "../lazy-views";
 import { openWebLink } from "../open-web-link";
 import { settled } from "../workbench/drag-settle";
@@ -196,6 +199,7 @@ export function LivePageView(props: {
   sessionId?: string | null;
   api: MessengerApi | null;
   onOpenFile?: (relpath: string) => void;
+  onOpenImage?: (relpath: string, from?: PressedPicture) => void;
   onTitle?: (title: string | null) => void;
   /** After something was quoted into the composer on a phone's page: put the page away so the composer shows. */
   onAfterQuote?: () => void;
@@ -332,6 +336,28 @@ export function LivePageView(props: {
 
   const datasetOf = (name: string): ResolvedDatasetState | undefined => dsLoader.datasets[name];
 
+  const enlarged = signal<{ from: string; relpath: string; origin: ImageOrigin | null; placeholder: string | null } | null>(null);
+  const shownEnlarged = computed(() => {
+    const e = enlarged();
+    return e && e.from === props.pagePath ? e : null;
+  });
+  const openImage = (relpath: string, from?: PressedPicture) => {
+    if (props.onOpenImage) {
+      props.onOpenImage(relpath, from);
+      return;
+    }
+    void imageOrigin(from?.view).then((origin) => {
+      const open = () => enlarged.set({ from: props.pagePath, relpath, origin, placeholder: from?.shown ?? null });
+      if (runtime.hosted) stepIn(open);
+      else open();
+    });
+  };
+  const loadMarkdownImage = (rel: string, signal: AbortSignal) => {
+    if (!props.api) return Promise.reject(new Error("API unavailable"));
+    const resolved = resolveLivePageRelativePath(props.pagePath, rel);
+    return props.api.getWorkspaceFileBlob(resolved ?? rel, undefined, { size: "thumb", signal });
+  };
+
   /** What every block renderer reads through (`blocks/block-ctx.ts`). */
   const ctx: LivePageBlockCtx = {
     pageKey,
@@ -345,6 +371,7 @@ export function LivePageView(props: {
     runAction,
     actionLabel,
     openFile: (relpath) => props.onOpenFile?.(relpath),
+    openImage,
   };
 
   /** The block or row a right click (a long press on a phone) asked about. */
@@ -639,6 +666,11 @@ export function LivePageView(props: {
                 const resolved = resolveLivePageRelativePath(props.pagePath, rel);
                 props.onOpenFile?.(resolved ?? rel);
               }}
+              onOpenImage={(rel, from) => {
+                const resolved = resolveLivePageRelativePath(props.pagePath, rel);
+                openImage(resolved ?? rel, from);
+              }}
+              loadArtifactImage={loadMarkdownImage}
             />
           </View>
         );
@@ -877,6 +909,17 @@ export function LivePageView(props: {
         const menu = quoteMenu();
         return menu ? <LivePageQuoteMenu x={menu.x} y={menu.y} title={menu.title} entries={menu.entries} onClose={() => quoteMenu.set(null)} /> : null;
       }}
+      <If when={shownEnlarged()}>
+        {(shown) => (
+          <MessageImageLightbox
+            relpath={shown().relpath}
+            origin={shown().origin}
+            placeholder={shown().placeholder}
+            api={props.api}
+            onClose={() => enlarged.set(null)}
+          />
+        )}
+      </If>
       <If when={!lastValid() ? parseError() : null}>
         {(err) => (
           <Scroll class="flex-1 min-h-0" contentClass="p-5 gap-3 max-w-[720px]">

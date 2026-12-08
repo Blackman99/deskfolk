@@ -456,6 +456,7 @@ export function ArtifactBody(props: {
           sessionId={props.livePageSessionId ?? null}
           api={props.api}
           onOpenFile={props.openMarkdownPath}
+          onOpenImage={(path, from) => void imageOrigin(from?.view).then((origin) => props.enlarge(path, false, origin, from?.shown ?? null))}
           onTitle={props.onLivePageTitle}
           onAfterQuote={props.onLivePageQuoted}
         />

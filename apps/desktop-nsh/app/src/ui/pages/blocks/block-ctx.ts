@@ -6,6 +6,7 @@
 import type { LivePageAction, LivePageRow } from "@real-bot/protocol";
 import type { MessengerApi } from "../../../m/messenger-api.ts";
 import type { ResolvedDatasetState } from "../../../m/pages/livepage-datasets.svelte.ts";
+import type { PressedPicture } from "../../chat/image-origin";
 
 export type LivePageBlockCtx = {
   /** The page's state key (its tab id, or its path): where `livepage-state` keeps this page's view state. */
@@ -26,6 +27,8 @@ export type LivePageBlockCtx = {
   actionLabel: (action: LivePageAction) => string;
   /** Open a file named relative to the page (already resolved and checked). */
   openFile: (relpath: string) => void;
+  /** Enlarge an image named relative to the page in the lightbox (already resolved and checked). */
+  openImage: (relpath: string, from?: PressedPicture) => void;
 };
 
 /** Every block renderer's props: the block, its own width and the page's context. */

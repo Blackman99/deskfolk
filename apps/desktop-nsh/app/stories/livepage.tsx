@@ -1,8 +1,39 @@
 /** Story for LivePageView (ADR 0120): staging-vs-prod feature audit, filters, split detail, actions, and stale-reload resilience. */
 import { setColorScheme, signal, Text, View } from "nsh";
+import type { MessengerApi } from "../src/m/messenger-api.ts";
 import { LivePageView } from "../src/ui/pages/LivePageView";
 import { LivePageHtmlView } from "../src/ui/pages/LivePageHtmlView";
 import { runtime } from "../src/runtime";
+
+/** Valid 1×1 PNG bytes so Image decodes cleanly in headless UI tests. */
+const TINY_PNG = new Uint8Array([
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222,
+  0, 0, 0, 12, 73, 68, 65, 84, 8, 215, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0, 24, 221, 141, 176, 0, 0, 0, 0, 73, 69, 78, 68,
+  174, 66, 96, 130,
+]);
+
+const PICTURES_PAGE = JSON.stringify({
+  deskfolk_page: 1,
+  title: "架构图预览",
+  layout: {
+    type: "stack",
+    children: [
+      { type: "image", path: "shots/arch.png", alt: "系统架构图", caption: "点击放大" },
+      {
+        type: "gallery",
+        images: [
+          { path: "shots/one.png", caption: "第一张" },
+          { path: "shots/two.png", caption: "第二张" },
+        ],
+      },
+    ],
+  },
+});
+
+const PICTURE_API = {
+  kind: "local",
+  getWorkspaceFileBlob: async () => new Blob([TINY_PNG], { type: "image/png" }),
+} as unknown as MessengerApi;
 
 const SAMPLE_PAGE = JSON.stringify(
   {
@@ -147,7 +178,7 @@ const STORY_SESSION = "story-livepage-session";
 
 export default function LivePageStory() {
   const source = signal(SAMPLE_PAGE);
-  const mode = signal<"native" | "html">("native");
+  const mode = signal<"native" | "html" | "pictures">("native");
   const htmlEnabled = signal(false);
   const dark = signal(false);
   const openedFile = signal<string | null>(null);
@@ -169,6 +200,14 @@ export default function LivePageStory() {
           class="cursor-pointer select-none px-2 py-1 rounded-(--radius-control-xs) border border-line bg-pane"
         >
           <Text class="text-[11px] text-ink">{mode() === "native" ? "HTML Escape" : "Native"}</Text>
+        </View>
+        <View
+          role="button"
+          testID="story-lp-mode-pictures"
+          onPress={() => mode.set(mode() === "pictures" ? "native" : "pictures")}
+          class="cursor-pointer select-none px-2 py-1 rounded-(--radius-control-xs) border border-line bg-pane"
+        >
+          <Text class="text-[11px] text-ink">Pictures</Text>
         </View>
         <View
           role="button"
@@ -207,25 +246,25 @@ export default function LivePageStory() {
         <Text testID="story-lp-file" class="text-[11px] text-ink-muted">{`file:${openedFile() ?? ""}`}</Text>
       </View>
       <If
-        when={mode() === "native"}
+        when={mode() === "html"}
         else={
-          <LivePageHtmlView
-            path="reports/pricing-calc.html"
+          <LivePageView
+            source={mode() === "pictures" ? PICTURES_PAGE : source()}
+            pagePath={mode() === "pictures" ? "reports/arch.page.json" : "reports/staging-audit.page.json"}
+            tabId={mode() === "pictures" ? "story-lp-pics" : "story-lp-tab"}
             sessionId={STORY_SESSION}
-            sessionName="Release Review"
-            api={null}
-            enabled={htmlEnabled()}
+            api={mode() === "pictures" ? PICTURE_API : null}
+            onOpenFile={(rel) => openedFile.set(rel)}
+            onTitle={(next) => title.set(next)}
           />
         }
       >
-        <LivePageView
-          source={source()}
-          pagePath="reports/staging-audit.page.json"
-          tabId="story-lp-tab"
+        <LivePageHtmlView
+          path="reports/pricing-calc.html"
           sessionId={STORY_SESSION}
+          sessionName="Release Review"
           api={null}
-          onOpenFile={(rel) => openedFile.set(rel)}
-          onTitle={(next) => title.set(next)}
+          enabled={htmlEnabled()}
         />
       </If>
     </View>
