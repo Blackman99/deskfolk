@@ -50,3 +50,41 @@ test("a runtime that cannot be reached is said so, with a Retry, and the onboard
   expect(app.shows("id:retry-connection")).toBe(true);
   expect(app.shows(`id:session-${seeded.writerDirect}`)).toBe(false);
 });
+
+test("removing the only remaining model endpoint stays in Settings instead of jumping to onboarding", async () => {
+  const app = await openApp();
+  await app.waitFor("id:foot-settings", { timeout: 15_000 });
+  await app.press("id:foot-settings");
+  await app.waitFor("id:settings-tab-models", { timeout: 10_000 });
+  await app.press("id:settings-tab-models");
+  await app.waitFor("id:providers-tab", { timeout: 10_000 });
+  try {
+    await app.press("label:删除: Default");
+    await app.waitFor("id:danger-confirm");
+    await app.press("id:danger-confirm");
+    const seen = await onboardingSeenUntil(app, () => app.shows("id:providers-empty"), 15_000);
+    expect(seen).toBe(false);
+    expect(app.shows("id:onboarding-screen")).toBe(false);
+    expect(app.shows("id:settings-wizard-banner")).toBe(true);
+
+    // Reopening the app with zero model endpoints left also enters the shell, not onboarding.
+    const reopened = await openApp();
+    const seenOnReopen = await onboardingSeenUntil(reopened, () => reopened.shows(`id:session-${seeded.writerDirect}`), 15_000);
+    expect(seenOnReopen).toBe(false);
+    expect(reopened.shows("id:onboarding-screen")).toBe(false);
+  } finally {
+    // Restore the seeded endpoint so later tests in the same run find the fixture as seeded.
+    if (app.shows("id:providers-empty")) {
+      await app.press("id:provider-add");
+      await app.waitFor("id:connector-pick-custom");
+      await app.press("id:connector-pick-custom");
+      await app.waitFor("id:provider-add-name");
+      await app.type("id:provider-add-name", "Default");
+      await app.type("id:provider-add-url", "http://127.0.0.1:9/v1");
+      await app.type("id:provider-add-key", "fixture-key");
+      await app.waitFor("id:provider-add-key", { state: "gone", timeout: 15_000 });
+      await app.press("id:modal-close");
+      await app.waitFor("id:provider-editor", { state: "gone" });
+    }
+  }
+});

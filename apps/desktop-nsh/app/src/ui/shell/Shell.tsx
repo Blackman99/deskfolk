@@ -753,18 +753,6 @@ function ShellLayers(props: { s: ShellState }) {
         </WorkspaceExplorer>
       </If>
       <SessionSettings s={s} beside={null} />
-      <If when={s.dangerConfirmCopy()}>
-        {(dangerCopy) => (
-          <DangerDialog
-            copy={dangerCopy()}
-            onDismiss={() => s.danger.dismissDangerConfirm()}
-            busy={Boolean(s.danger.dangerConfirm?.running)}
-            optionChecked={s.danger.dangerConfirm?.eraseQuotes ?? false}
-            onOptionChange={(checked) => s.danger.setDangerOption(checked)}
-            onConfirm={() => void s.danger.confirmDanger()}
-          />
-        )}
-      </If>
       <If when={s.settingsEverOpened()}>
         <SettingsModal
           mobileSettingsDetail={s.mobileSettingsDetail()}
@@ -789,6 +777,18 @@ function ShellLayers(props: { s: ShellState }) {
               : null
           }
         />
+      </If>
+      <If when={s.dangerConfirmCopy()}>
+        {(dangerCopy) => (
+          <DangerDialog
+            copy={dangerCopy()}
+            onDismiss={() => s.danger.dismissDangerConfirm()}
+            busy={Boolean(s.danger.dangerConfirm?.running)}
+            optionChecked={s.danger.dangerConfirm?.eraseQuotes ?? false}
+            onOptionChange={(checked) => s.danger.setDangerOption(checked)}
+            onConfirm={() => void s.danger.confirmDanger()}
+          />
+        )}
       </If>
       <If when={runtime.createBotOpen}>
         <CreateBotSheet onClose={() => (runtime.createBotOpen = false)} />

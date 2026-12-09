@@ -50,6 +50,7 @@ import { wireInterfaceHere } from "../interface/look";
 import { reduceMotion } from "../interface/motion";
 import { createFoldMotion } from "../sidebar/fold-motion";
 import { foldOpenness, sidebarFoldAt, sidebarFoldMs } from "./sidebar-fold";
+import { hasPassedInitialOnboarding } from "./onboarding-gate";
 
 /** What a pane hosting a file answers the shell (the preview column, the workspace page). */
 export type PaneHandle = {
@@ -428,8 +429,14 @@ export function createShellState() {
   });
 
   // --- onboarding ---
-  const dismissedOnboarding = signal(false);
+  // Once the user is in the app (either started past initial setup, finished onboarding, or
+  // dismissed it), removing the last model configuration stays in the app instead of jumping back
+  // to the onboarding page. The user can still open onboarding explicitly via `onShowOnboarding`.
+  const dismissedOnboarding = signal(untracked(() => hasPassedInitialOnboarding(snapshot())));
   const onboardingHeld = signal(false);
+  effect(() => {
+    if (snapshot().settings.wizard_complete && !onboardingHeld()) dismissedOnboarding.set(true);
+  });
   const showOnboarding = () => (!snapshot().settings.wizard_complete || onboardingHeld()) && !dismissedOnboarding();
 
   // --- search ---
