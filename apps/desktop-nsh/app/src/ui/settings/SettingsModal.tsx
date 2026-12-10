@@ -283,6 +283,7 @@ export function SettingsModal(props: {
     if (mobileDetail()) backWithinSettings();
   }
   props.onHandle?.({ backFromProviderEditor, backWithinSettings, stepOutOfSettings });
+  cleanup(() => props.onHandle?.(null));
 
   /**
    * What ✕ closes: the screen it sits on, not everything under it. Deep in a section or an editor it

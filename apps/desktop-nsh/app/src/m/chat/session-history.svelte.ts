@@ -553,11 +553,11 @@ export class SessionHistory {
     const shown = new Set<string>(this.host.shownSessionIds?.() ?? []);
     if (this.host.selectedId) shown.add(this.host.selectedId);
     if (this.botDmSessionId) shown.add(this.botDmSessionId);
-    // Keep a highlighted session untrimmed so search jumps into deep history stay visible.
+    // Keep highlighted or scrolled-up sessions untrimmed so search jumps and back-reading never jump.
     const protectedShown = new Set<string>();
     for (const sid of shown) {
       const view = this.host.views.get(sid);
-      if (view?.highlightedMessageId) protectedShown.add(sid);
+      if (view?.highlightedMessageId || view?.atBottom === false) protectedShown.add(sid);
     }
     const snap = this.host.snapshot;
     let nextMessages = snap.messages;

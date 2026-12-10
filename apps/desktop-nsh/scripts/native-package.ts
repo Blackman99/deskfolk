@@ -15,9 +15,9 @@ export const minimumMacOS = "14.0";
  * the WebRTC helper. `package.ts` checks the same lists when it packages.
  */
 export function nativeFilesFor(platform: string): string[] {
-  if (platform === "win32") return ["real-bot-daemon.exe", "real-bot-pty.exe", "real-bot-rtc.exe"];
-  if (platform === "linux") return ["real-bot-daemon", "real-bot-pty", "real-bot-rtc"];
-  return ["real-bot-daemon", "real-bot-runtime-helper", "real-bot-pty", "real-bot-screen", "libRemoteCredentials.dylib", "real-bot-rtc"];
+  if (platform === "win32") return ["real-bot-daemon.exe", "real-bot-pty.exe", "real-bot-rtc.exe", "deskfolk_vt_shm.dll"];
+  if (platform === "linux") return ["real-bot-daemon", "real-bot-pty", "real-bot-rtc", "libdeskfolk_vt_shm.so"];
+  return ["real-bot-daemon", "real-bot-runtime-helper", "real-bot-pty", "real-bot-screen", "libRemoteCredentials.dylib", "real-bot-rtc", "libdeskfolk_vt_shm.dylib"];
 }
 
 const nativeFiles = nativeFilesFor("darwin");

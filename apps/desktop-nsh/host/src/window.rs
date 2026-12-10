@@ -830,6 +830,8 @@ fn retire(replaced: Replaced) {
     replaced.host_window.close();
     crate::image_cache::clear_unused();
     crate::collect_heap();
+    // A second pass after the retired engine thread exits lets mimalloc purge its abandoned segments.
+    later(Duration::from_millis(120), |_| crate::collect_heap());
 }
 
 /// The newest window that is there (not one still being made).

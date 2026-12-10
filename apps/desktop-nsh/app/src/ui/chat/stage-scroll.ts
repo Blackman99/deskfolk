@@ -25,6 +25,8 @@ export type StageScrollDeps = {
   hasOlder: () => boolean;
   olderLoading: () => boolean;
   loadOlder: () => void;
+  /** Reports when the reader leaves or returns to the newest line, so history trimming spares scrolled-up sessions. */
+  onNearBottom?: (near: boolean) => void;
 };
 
 /** More than any inset under the newest row (`paddingTop` of the inverted list, 14 or 20): a `viewOffset` this big is clamped to the foot. */
@@ -46,6 +48,7 @@ export function createStageScroll(deps: StageScrollDeps) {
   function setNear(near: boolean): void {
     stick.set(near);
     showBottom.set(!near);
+    deps.onNearBottom?.(near);
   }
 
   /**

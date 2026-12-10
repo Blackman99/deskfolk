@@ -44,6 +44,7 @@ test("Windows packaging modes separate staging, installer packing and smoke test
     "native/real-bot-daemon.exe",
     "native/real-bot-pty.exe",
     "native/real-bot-rtc.exe",
+    "native/deskfolk_vt_shm.dll",
   ]);
   expect(windowsPackageMode(["bun", "package.ts", "--release"])).toEqual({ kind: "full" });
   expect(windowsPackageMode(["bun", "package.ts", "--release", "--stage-only"])).toEqual({ kind: "stage-only" });

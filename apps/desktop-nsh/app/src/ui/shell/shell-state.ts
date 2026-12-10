@@ -276,9 +276,19 @@ export function createShellState() {
       if (settingsUnmountTimer) clearTimeout(settingsUnmountTimer);
       settingsUnmountTimer = setTimeout(() => {
         settingsUnmountTimer = null;
-        if (!runtime.settingsOpen) settingsEverOpened.set(false);
+        if (!runtime.settingsOpen) {
+          settingsHandle = null;
+          settingsEverOpened.set(false);
+        }
       }, 300);
     }
+  });
+  cleanup(() => {
+    if (settingsUnmountTimer) {
+      clearTimeout(settingsUnmountTimer);
+      settingsUnmountTimer = null;
+    }
+    settingsHandle = null;
   });
   const groupDetail = signal<GroupDetailDraft>({ sessionId: null, name: "", nameError: undefined, failed: false, pullPick: "" });
 

@@ -210,6 +210,9 @@ export function ProjectChat(props: {
     hasOlder,
     olderLoading: () => Boolean(view().olderLoading),
     loadOlder: () => void runtime.loadOlderMessages(selected().id),
+    onNearBottom: (near) => {
+      view().atBottom = near;
+    },
   });
   trackReading({ sessionId: state.sessionId, lastMessageId: lastLineId, atLatest: scroll.stick });
   /** A line of words you send flies from the box into the transcript (`send-flight`). */

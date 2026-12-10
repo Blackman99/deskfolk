@@ -73,6 +73,7 @@ export const WINDOWS_SIGNABLE_BINARIES = [
   "native/real-bot-daemon.exe",
   "native/real-bot-pty.exe",
   "native/real-bot-rtc.exe",
+  "native/deskfolk_vt_shm.dll",
 ] as const;
 
 export type WindowsPackageMode =
@@ -132,7 +133,7 @@ export function debianVersion(version: string): string {
 export const LINUX_MAIN = "real-bot-desktop";
 /** Where the package keeps the program: the shell, `app/` and `native/` side by side (`config.rs`, `runtime.rs`). */
 export const LINUX_LIB = "usr/lib/Deskfolk";
-export const LINUX_NATIVE = ["real-bot-daemon", "real-bot-pty", "real-bot-rtc"];
+export const LINUX_NATIVE = ["real-bot-daemon", "real-bot-pty", "real-bot-rtc", "libdeskfolk_vt_shm.so"];
 /** The desktop entry's name is the app id: NSH's notifications name it as their desktop entry. */
 export const LINUX_DESKTOP_ENTRY = `${RELEASE_BUNDLE_ID}.desktop`;
 export const LINUX_POLICY = `${RELEASE_BUNDLE_ID}.policy`;

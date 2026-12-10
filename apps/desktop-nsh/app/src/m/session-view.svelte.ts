@@ -122,6 +122,8 @@ export class SessionView {
   #suggestionsEmpty$s = state(false);
 	get suggestionsEmpty() { return this.#suggestionsEmpty$s.get(); }
 	set suggestionsEmpty(value) { this.#suggestionsEmpty$s.set(value); }
+  /** Whether the transcript viewport is currently pinned near the newest line (non-reactive). */
+  atBottom = true;
   /** Stops the drafts on the way when you put them away or the conversation moves on. */
   suggestAbort: AbortController | null = null;
   /** Files waiting to go out with the next message here. */

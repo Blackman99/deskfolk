@@ -97,6 +97,10 @@ export function ChatStage(props: {
     hasOlder,
     olderLoading: () => Boolean(view()?.olderLoading),
     loadOlder: () => void runtime.loadOlderMessages(selected()?.id),
+    onNearBottom: (near) => {
+      const v = view();
+      if (v) v.atBottom = near;
+    },
   });
   /** A line of words you send flies from the box into the transcript (`send-flight`). */
   let stageNode: ViewRef | null = null;
