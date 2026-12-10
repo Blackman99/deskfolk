@@ -185,4 +185,46 @@ export class ThreadState {
     }
     if (changed) this.attributionPlans = next;
   }
+
+  /** Drops per-session thread metadata when sessions are evicted from memory. */
+  forgetSessions(ids: ReadonlySet<string>): void {
+    if (ids.size === 0) return;
+    const omit = <T>(record: Record<string, T>): Record<string, T> | null => {
+      let changed = false;
+      const next: Record<string, T> = {};
+      for (const [key, value] of Object.entries(record)) {
+        if (ids.has(key)) changed = true;
+        else next[key] = value;
+      }
+      return changed ? next : null;
+    };
+    const nextDelegationLoading = omit(this.delegationLoading);
+    if (nextDelegationLoading) this.delegationLoading = nextDelegationLoading;
+    const nextDelegationLoadError = omit(this.delegationLoadError);
+    if (nextDelegationLoadError) this.delegationLoadError = nextDelegationLoadError;
+    const nextDelegationUnsupported = omit(this.delegationUnsupported);
+    if (nextDelegationUnsupported) this.delegationUnsupported = nextDelegationUnsupported;
+    const nextGroupLeads = omit(this.groupLeads);
+    if (nextGroupLeads) this.groupLeads = nextGroupLeads;
+    const nextGroupLeadLoading = omit(this.groupLeadLoading);
+    if (nextGroupLeadLoading) this.groupLeadLoading = nextGroupLeadLoading;
+    const nextGroupLeadLoadError = omit(this.groupLeadLoadError);
+    if (nextGroupLeadLoadError) this.groupLeadLoadError = nextGroupLeadLoadError;
+    const nextGroupLeadUnsupported = omit(this.groupLeadUnsupported);
+    if (nextGroupLeadUnsupported) this.groupLeadUnsupported = nextGroupLeadUnsupported;
+    const nextAttributionPlans = omit(this.attributionPlans);
+    if (nextAttributionPlans) this.attributionPlans = nextAttributionPlans;
+    const nextAttributionLoading = omit(this.attributionLoading);
+    if (nextAttributionLoading) this.attributionLoading = nextAttributionLoading;
+    const nextAttributionLoadError = omit(this.attributionLoadError);
+    if (nextAttributionLoadError) this.attributionLoadError = nextAttributionLoadError;
+    for (const id of ids) {
+      this.delegationReadSeq.delete(id);
+      this.groupLeadSeq.delete(id);
+      this.groupLeadWrites.delete(id);
+      this.groupLeadPending.delete(id);
+      this.groupLeadRevision.delete(id);
+      this.attributionLoadSeq.delete(id);
+    }
+  }
 }

@@ -36,6 +36,7 @@ import {
   LEAN_FLAG,
   originOf,
   placeAppIcon,
+  publishDevBuild,
   publishLeanBuild,
   registerAppIcon,
   RESTART_RUNTIME_FLAG,
@@ -113,7 +114,7 @@ async function startRuntime(): Promise<void> {
     const pid = await stopRuntime(instance);
     console.log(`stopped the ${runtimeName} (pid ${pid}) on ${origin}; starting it again from source`);
   }
-  const args = [join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2).filter((arg) => arg !== RESTART_RUNTIME_FLAG && arg !== LEAN_FLAG)];
+  const args = ["--smol", join(root, "scripts", "dev-runtime.ts"), ...process.argv.slice(2).filter((arg) => arg !== RESTART_RUNTIME_FLAG && arg !== LEAN_FLAG)];
   const env: Record<string, string | undefined> = { ...process.env, FORCE_COLOR: "" };
   const helper = ptyHelper();
   if (helper) env.REAL_BOT_PTY_HELPER = helper;
@@ -131,7 +132,9 @@ function buildShell(): void {
   const ghostty = ghosttyEnv();
   if ("missing" in ghostty) console.log(`the terminal runs on NSH's own emulator: ${ghostty.missing}`);
   const features = "env" in ghostty ? ["--features", "ghostty"] : [];
-  run(cargo, ["build", "-p", "deskfolk-nsh", ...features], root, "env" in ghostty ? ghostty.env : undefined);
+  // Build `deskfolk-vt-shm` beside `deskfolk-nsh` so the daemon loads the shared-memory VT
+  // backend instead of silently falling back to `@xterm/headless` + `GhosttyEmulator`.
+  run(cargo, ["build", "-p", "deskfolk-nsh", "-p", "deskfolk-vt-shm", ...features], root, "env" in ghostty ? ghostty.env : undefined);
   if (!mac) return;
   mkdirSync(dirname(executable), { recursive: true });
   copyFileSync(join(root, "target", "debug", "deskfolk-nsh"), executable);
@@ -167,7 +170,8 @@ function infoPlist(): string {
 function buildApp(): boolean {
   const result = spawnSync(nsh, appPlan.args, { cwd: join(root, "app"), stdio: "inherit" });
   if (result.status !== 0) return false;
-  if (appPlan.stage) publishLeanBuild(appPlan.stage, appBuild);
+  if (appPlan.mapDir) publishDevBuild(appPlan.stage, appBuild, appPlan.mapDir);
+  else publishLeanBuild(appPlan.stage, appBuild);
   return true;
 }
 
@@ -194,8 +198,8 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
   });
 }
 
-await startRuntime();
 buildShell();
+await startRuntime();
 if (!buildApp()) throw new Error("nsh build failed");
 watchApp();
 const shellArgs = ["--bundle", appPlan.bundle, "--data-dir", instance.dataDir, "--watch"];

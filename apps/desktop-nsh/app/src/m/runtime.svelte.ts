@@ -262,6 +262,7 @@ export class MessengerRuntime {
       get shownSessionIds() { return runtime.shownSessionIds; },
       forgetTurnCommands: (turnIds) => runtime.chatActivity.forgetTurns(turnIds),
       forgetAgentCalls: (sessionId) => runtime.chatActivity.agentCalls.forget(sessionId),
+      forgetThreadSessions: (sessionIds) => runtime.threadState.forgetSessions(sessionIds),
       get durablePending() { return runtime.durablePending; },
       set durablePending(value) { runtime.durablePending = value; },
       get uvReady() { return runtime.uvReady; },

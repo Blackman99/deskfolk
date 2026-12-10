@@ -10,7 +10,13 @@
 import type { Message } from "@real-bot/protocol";
 
 /** At most this many lines of a conversation stay in memory while no pane shows it. */
-export const MAX_HELD_LINES = 100;
+export const MAX_HELD_LINES = 50;
+
+/**
+ * At most this many lines stay resident for a conversation shown on screen when it is not being
+ * held at a scrolled-back / highlighted line. Older lines remain reachable via `messageNext`.
+ */
+export const MAX_SHOWN_LINES = 200;
 
 /** The daemon's cursor for the lines older than `message` (`store/shared.ts`: `created_at|id`). */
 export function cursorBefore(message: Pick<Message, "created_at" | "id">): string {
@@ -23,22 +29,27 @@ function byTime(a: Message, b: Message): number {
 }
 
 /**
- * The lines to keep: all of a conversation in `shown`, the newest `max` of any other; with, for each
- * conversation cut, the cursor its next older page starts from. `null` when nothing is cut.
+ * The lines to keep: the newest `shownMax` (unbounded by default) of conversations in `shown`,
+ * and the newest `max` of any other; with, for each conversation cut, the cursor its next older
+ * page starts from. `null` when nothing is cut.
  */
 export function trimHeldLines(
   messages: readonly Message[],
   shown: ReadonlySet<string>,
   max: number = MAX_HELD_LINES,
+  shownMax: number = Number.POSITIVE_INFINITY,
 ): { messages: Message[]; cut: Map<string, string> } | null {
   const counts = new Map<string, number>();
   for (const message of messages) counts.set(message.session_id, (counts.get(message.session_id) ?? 0) + 1);
-  const over = new Set<string>();
-  for (const [sessionId, count] of counts) if (count > max && !shown.has(sessionId)) over.add(sessionId);
-  if (over.size === 0) return null;
+  const limits = new Map<string, number>();
+  for (const [sessionId, count] of counts) {
+    const limit = shown.has(sessionId) ? shownMax : max;
+    if (count > limit) limits.set(sessionId, limit);
+  }
+  if (limits.size === 0) return null;
   const lines = new Map<string, Message[]>();
   for (const message of messages) {
-    if (!over.has(message.session_id)) continue;
+    if (!limits.has(message.session_id)) continue;
     const list = lines.get(message.session_id);
     if (list) list.push(message);
     else lines.set(message.session_id, [message]);
@@ -47,7 +58,8 @@ export function trimHeldLines(
   const cut = new Map<string, string>();
   for (const [sessionId, list] of lines) {
     list.sort(byTime);
-    const from = list.length - max;
+    const keep = limits.get(sessionId)!;
+    const from = list.length - keep;
     for (let i = 0; i < from; i++) dropped.add(list[i]!.id);
     cut.set(sessionId, cursorBefore(list[from]!));
   }

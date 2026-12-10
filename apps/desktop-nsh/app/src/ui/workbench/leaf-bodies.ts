@@ -22,7 +22,7 @@ export function activeBodyKey(leaf: LeafNode): string | null {
 }
 
 /** Maximum mounted (active + hidden) WebView tabs retained per workbench leaf to bound WebKit RSS. */
-export const MAX_KEPT_WEB_TABS = 4;
+export const MAX_KEPT_WEB_TABS = 1;
 
 /**
  * Updates the ordered list of kept-alive web tab ids for `leaf`:

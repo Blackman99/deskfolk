@@ -3,7 +3,9 @@ import type { AgentToolPlace, ToolFrame } from "@real-bot/protocol";
 import type { LiveCall } from "./map-data.ts";
 
 /** How many calls a session keeps between replays; an open map refetches the replay long before. */
-const KEEP = 3000;
+const KEEP = 200;
+/** Maximum distinct sessions kept in the live call log (LRU) so background activity stays bounded. */
+const MAX_SESSIONS = 6;
 
 const ZONES = new Set<AgentToolPlace["zone"]>(["project", "outside", "claude_home", "check", "git", "service", "none"]);
 
@@ -37,7 +39,19 @@ export class AgentCallLog {
     const actor = frame.agent_run ? frame.agent_run.agent_id : frame.bot_call!.bot_id;
     const taskId = frame.bot_call?.task_id ?? null;
     let calls = this.#bySession.get(info.session_id);
-    if (!calls) this.#bySession.set(info.session_id, (calls = new Map()));
+    if (calls) {
+      // Touch LRU order.
+      this.#bySession.delete(info.session_id);
+      this.#bySession.set(info.session_id, calls);
+    } else {
+      calls = new Map();
+      this.#bySession.set(info.session_id, calls);
+      while (this.#bySession.size > MAX_SESSIONS) {
+        const oldest = this.#bySession.keys().next().value;
+        if (oldest === undefined) break;
+        this.#bySession.delete(oldest);
+      }
+    }
     const at = Date.parse(info.at);
     const seen = calls.get(frame.id);
     if (frame.phase === "started") {

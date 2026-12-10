@@ -20,7 +20,7 @@ import { isLiveStatus } from "./transcript.ts";
 import { selectionGate } from "./selection-gate.ts";
 import type { Snapshot } from "../snapshot.ts";
 import type { PaneContent } from "../workbench/pane-content.ts";
-import { MAX_HELD_LINES, trimHeldLines } from "./held-lines.ts";
+import { MAX_HELD_LINES, MAX_SHOWN_LINES, trimHeldLines } from "./held-lines.ts";
 
 /**
  * What this sub-store reaches back into the runtime for, read at call time: the client and the
@@ -66,6 +66,7 @@ export interface SessionHistoryHost {
   readonly shownSessionIds: (() => ReadonlySet<string>) | null;
   forgetTurnCommands(turnIds: Iterable<string>): void;
   forgetAgentCalls(sessionId: string): void;
+  forgetThreadSessions?(sessionIds: ReadonlySet<string>): void;
   closeSessionSettings(): void;
   openSpend(): void;
   openTerminal(): void;
@@ -544,20 +545,68 @@ export class SessionHistory {
   }
 
   /**
-   * Keeps every line of the conversations on screen and the newest {@link MAX_HELD_LINES} of every
-   * other (`held-lines.ts`); a conversation read before pages back from the oldest line it kept.
+   * Trims conversations not shown on screen to {@link MAX_HELD_LINES}, caps shown conversations
+   * without a search highlight at {@link MAX_SHOWN_LINES} (preserving their older-page cursor),
+   * and sweeps finished turns/judgements/live pages of unopened background sessions.
    */
   trimHeld(): void {
     const shown = new Set<string>(this.host.shownSessionIds?.() ?? []);
     if (this.host.selectedId) shown.add(this.host.selectedId);
     if (this.botDmSessionId) shown.add(this.botDmSessionId);
-    const result = trimHeldLines(this.host.snapshot.messages, shown);
-    if (!result) return;
-    for (const [sessionId, cursor] of result.cut) {
-      const view = this.host.views.get(sessionId);
-      if (view?.detailLoaded) view.messageNext = cursor;
+    // Keep a highlighted session untrimmed so search jumps into deep history stay visible.
+    const protectedShown = new Set<string>();
+    for (const sid of shown) {
+      const view = this.host.views.get(sid);
+      if (view?.highlightedMessageId) protectedShown.add(sid);
     }
-    this.host.snapshot = { ...this.host.snapshot, messages: result.messages };
+    const snap = this.host.snapshot;
+    let nextMessages = snap.messages;
+    const trimmedBg = trimHeldLines(nextMessages, shown, MAX_HELD_LINES);
+    if (trimmedBg) {
+      for (const [sessionId, cursor] of trimmedBg.cut) {
+        const view = this.host.views.get(sessionId);
+        if (view?.detailLoaded) view.messageNext = cursor;
+      }
+      nextMessages = trimmedBg.messages;
+    }
+    const trimmedShown = trimHeldLines(nextMessages, protectedShown, MAX_SHOWN_LINES);
+    if (trimmedShown) {
+      for (const [sessionId, cursor] of trimmedShown.cut) {
+        if (!shown.has(sessionId)) continue;
+        const view = this.host.views.get(sessionId);
+        if (view?.detailLoaded) view.messageNext = cursor;
+      }
+      nextMessages = trimmedShown.messages;
+    }
+
+    // Sweep finished turns, judgements, and live pages accumulated via WebSocket events for
+    // background sessions that were never opened (and thus never entered `recentLoaded`).
+    const resident = new Set<string>(shown);
+    for (const sid of this.recentLoaded) resident.add(sid);
+    const droppedTurnIds: string[] = [];
+    const nextTurns = snap.turns.filter((t) => {
+      if (resident.has(t.session_id) || isLiveStatus(t.status)) return true;
+      droppedTurnIds.push(t.id);
+      return false;
+    });
+    const nextJudgements = snap.judgements.filter((j) => resident.has(j.session_id));
+    const nextLivePages = snap.livePages.filter((lp) => resident.has(lp.session_id));
+    if (droppedTurnIds.length > 0) this.host.forgetTurnCommands(droppedTurnIds);
+
+    if (
+      nextMessages !== snap.messages
+      || nextTurns.length !== snap.turns.length
+      || nextJudgements.length !== snap.judgements.length
+      || nextLivePages.length !== snap.livePages.length
+    ) {
+      this.host.snapshot = {
+        ...snap,
+        ...(nextMessages !== snap.messages ? { messages: nextMessages } : {}),
+        ...(nextTurns.length !== snap.turns.length ? { turns: nextTurns } : {}),
+        ...(nextJudgements.length !== snap.judgements.length ? { judgements: nextJudgements } : {}),
+        ...(nextLivePages.length !== snap.livePages.length ? { livePages: nextLivePages } : {}),
+      };
+    }
   }
 
   private touchRecent(id: string): void {
@@ -568,12 +617,12 @@ export class SessionHistory {
 
   /**
    * Evicts oldest loaded session histories beyond {@link MAX_CACHED_SESSIONS}, sparing the active
-   * session, any open workbench tab, any Bot↔Bot popup, and any session with a live turn.
+   * session, currently visible workbench panes, any Bot↔Bot popup, and any session with a live turn.
    */
   private evictStaleSessions(keepId: string): void {
     if (this.recentLoaded.length <= MAX_CACHED_SESSIONS) return;
     const snap = this.host.snapshot;
-    const pinned = this.host.openSessionIds?.();
+    const visible = this.host.shownSessionIds?.();
     const liveSessions = new Set<string>();
     for (const turn of snap.turns) {
       if (isLiveStatus(turn.status)) liveSessions.add(turn.session_id);
@@ -586,7 +635,7 @@ export class SessionHistory {
         sid === keepId
         || sid === this.host.selectedId
         || sid === this.botDmSessionId
-        || (pinned?.has(sid) ?? false)
+        || (visible?.has(sid) ?? false)
         || liveSessions.has(sid);
       if (excess > 0 && !protectedSession) {
         evict.add(sid);
@@ -612,6 +661,8 @@ export class SessionHistory {
     });
     const nextJudgements = snap.judgements.filter((j) => !evict.has(j.session_id));
     const nextLivePages = snap.livePages.filter((lp) => !evict.has(lp.session_id));
+    const nextAnnotations = snap.annotations.filter((a) => !evict.has(a.session_id) && !(a.target_session_id && evict.has(a.target_session_id)));
+    const nextDelegations = snap.delegations.filter((d) => !evict.has(d.thread_session_id));
 
     for (const sid of evict) {
       this.readIn.delete(sid);
@@ -621,8 +672,20 @@ export class SessionHistory {
         view.detailLoaded = false;
         view.messageNext = null;
         view.kept = undefined;
+        // Release idle SessionView instances (each owns ~19 reactive signals) when no unsent
+        // edit/attachment/reply state would be lost; persisted drafts reload from draftStore.
+        if (
+          !view.sending
+          && !view.editingMessageId
+          && !view.replyingToId
+          && view.stagedAttachments.length === 0
+          && view.stagedPaths.length === 0
+        ) {
+          this.host.views.delete(sid);
+        }
       }
     }
+    this.host.forgetThreadSessions?.(evict);
     if (droppedTurnIds.length > 0) this.host.forgetTurnCommands(droppedTurnIds);
     this.host.snapshot = {
       ...snap,
@@ -630,12 +693,14 @@ export class SessionHistory {
       ...(nextTurns.length !== snap.turns.length ? { turns: nextTurns } : {}),
       ...(nextJudgements.length !== snap.judgements.length ? { judgements: nextJudgements } : {}),
       ...(nextLivePages.length !== snap.livePages.length ? { livePages: nextLivePages } : {}),
+      ...(nextAnnotations.length !== snap.annotations.length ? { annotations: nextAnnotations } : {}),
+      ...(nextDelegations.length !== snap.delegations.length ? { delegations: nextDelegations } : {}),
     };
   }
 }
 
 /** Maximum closed/inactive conversations whose full message history stays resident in QuickJS memory. */
-export const MAX_CACHED_SESSIONS = 10;
+export const MAX_CACHED_SESSIONS = 5;
 
 /** How long after a new line the conversations no pane shows are trimmed: one pass for a burst. */
 export const TRIM_AFTER_MS = 5_000;

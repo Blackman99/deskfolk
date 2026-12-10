@@ -10,9 +10,6 @@
  * comes in after that is told the segment is over. The route sits before the daemon's own bearer
  * check, takes no browser origin and no host but the loopback, and is not on the phone's relay.
  */
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { AgentToolBridge } from "../engine/agent-runner";
 
 export const AGENT_MCP_PREFIX = "/v1/agent-mcp/";
@@ -20,7 +17,12 @@ export const AGENT_MCP_PREFIX = "/v1/agent-mcp/";
 export const AGENT_MCP_TOKEN_ENV = "DESKFOLK_AGENT_MCP_TOKEN";
 export const AGENT_MCP_URL_ENV = "DESKFOLK_AGENT_MCP_URL";
 
+const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"]);
+
 type Entry = { turnId: string; bridge: AgentToolBridge };
+type RpcRequest = { jsonrpc?: unknown; id?: string | number | null; method?: unknown; params?: unknown };
+type RpcResponse = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
 
 /** The port the daemon listens on, once it does: agents reach the app's tools there. */
 let listening: number | null = null;
@@ -56,10 +58,83 @@ export function isAgentMcpPath(path: string): boolean {
 
 const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 
+function rpcError(id: string | number | null, code: number, message: string): RpcResponse {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+async function handleRpcMessage(entry: Entry, raw: unknown): Promise<RpcResponse | null> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return rpcError(null, -32600, "Invalid Request");
+  }
+  const msg = raw as RpcRequest;
+  const hasId = msg.id !== undefined;
+  const id = (typeof msg.id === "string" || typeof msg.id === "number" || msg.id === null) ? msg.id : null;
+  if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return hasId ? rpcError(id, -32600, "Invalid Request") : null;
+  }
+  // Notifications carry no `id` and expect no JSON-RPC response body.
+  if (!hasId) return null;
+
+  const params = (msg.params && typeof msg.params === "object" && !Array.isArray(msg.params))
+    ? (msg.params as Record<string, unknown>)
+    : {};
+
+  switch (msg.method) {
+    case "initialize": {
+      const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : DEFAULT_PROTOCOL_VERSION;
+      const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(asked) ? asked : DEFAULT_PROTOCOL_VERSION;
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "deskfolk", version: "1" },
+          ...(entry.bridge.instructions ? { instructions: entry.bridge.instructions } : {}),
+        },
+      };
+    }
+    case "ping":
+      return { jsonrpc: "2.0", id, result: {} };
+    case "tools/list":
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          tools: entry.bridge.tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: { type: "object" as const, ...tool.inputSchema },
+            ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
+          })),
+        },
+      };
+    case "tools/call": {
+      const name = typeof params.name === "string" ? params.name : "";
+      if (!name) return rpcError(id, -32602, "Invalid params: missing tool name");
+      const args = (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments))
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+      try {
+        const out = await entry.bridge.call(name, args);
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: { content: [{ type: "text" as const, text: out.text }], ...(out.isError ? { isError: true } : {}) },
+        };
+      } catch (error) {
+        return rpcError(id, -32603, error instanceof Error ? error.message : String(error));
+      }
+    }
+    default:
+      return rpcError(id, -32601, `Method not found: ${msg.method}`);
+  }
+}
+
 /**
- * Answers one MCP request: a fresh server over the segment's tools, stateless (no session id), the
- * answer as JSON once the call is done — an answer that waits on your approval card holds the
- * request open for as long as that takes (`server.timeout(request, 0)` lifts Bun's idle cut).
+ * Answers one MCP request: stateless JSON-RPC 2.0 over HTTP without loading `@modelcontextprotocol/sdk`
+ * or `zod` into the daemon at startup. An answer that waits on an approval card holds the request
+ * open for as long as that takes (`server.timeout(request, 0)` lifts Bun's idle cut).
  */
 export async function handleAgentMcp(request: Request, keepOpen?: (request: Request) => void): Promise<Response> {
   const url = new URL(request.url);
@@ -68,25 +143,23 @@ export async function handleAgentMcp(request: Request, keepOpen?: (request: Requ
   const token = url.pathname.slice(AGENT_MCP_PREFIX.length);
   const entry = /^[A-Za-z0-9_-]{43}$/.test(token) ? entries.get(token) : undefined;
   if (!entry) return Response.json({ error: { code: "not_found", message: "this segment has ended" } }, { status: 404 });
-  keepOpen?.(request);
-  const server = new Server({ name: "deskfolk", version: "1" }, { capabilities: { tools: {} }, ...(entry.bridge.instructions ? { instructions: entry.bridge.instructions } : {}) });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: entry.bridge.tools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: { type: "object" as const, ...tool.inputSchema },
-      ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
-    })),
-  }));
-  server.setRequestHandler(CallToolRequestSchema, async (call) => {
-    const out = await entry.bridge.call(call.params.name, (call.params.arguments ?? {}) as Record<string, unknown>);
-    return { content: [{ type: "text" as const, text: out.text }], isError: out.isError };
-  });
-  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server.connect(transport);
-  try {
-    return await transport.handleRequest(request);
-  } finally {
-    void server.close().catch(() => {});
+  if (request.method !== "POST") {
+    return Response.json(rpcError(null, -32000, "Method not allowed."), { status: 405, headers: { Allow: "POST" } });
   }
+  keepOpen?.(request);
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return Response.json(rpcError(null, -32700, "Parse error: Invalid JSON"), { status: 400 });
+  }
+  if (Array.isArray(payload)) {
+    if (payload.length === 0) return Response.json(rpcError(null, -32600, "Invalid Request"), { status: 400 });
+    const responses = (await Promise.all(payload.map((item) => handleRpcMessage(entry, item)))).filter((r): r is RpcResponse => r !== null);
+    if (responses.length === 0) return new Response(null, { status: 202 });
+    return Response.json(responses, { status: 200 });
+  }
+  const response = await handleRpcMessage(entry, payload);
+  if (!response) return new Response(null, { status: 202 });
+  return Response.json(response, { status: 200 });
 }

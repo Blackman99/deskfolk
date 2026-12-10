@@ -27,8 +27,44 @@ mod text;
 pub(crate) mod tests;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+
+/// Maximum pages of extracted text/link JSON retained per open PDF (LRU).
+const MAX_CACHED_PDF_PAGES: usize = 12;
+
+struct PageJsonCache {
+    map: HashMap<usize, Rc<String>>,
+    order: VecDeque<usize>,
+}
+
+impl PageJsonCache {
+    fn new() -> Self {
+        Self { map: HashMap::new(), order: VecDeque::new() }
+    }
+
+    fn get(&mut self, page: usize) -> Option<Rc<String>> {
+        let hit = self.map.get(&page).cloned()?;
+        if let Some(pos) = self.order.iter().position(|&p| p == page) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(page);
+        Some(hit)
+    }
+
+    fn insert(&mut self, page: usize, value: Rc<String>) {
+        if let Some(pos) = self.order.iter().position(|&p| p == page) {
+            self.order.remove(pos);
+        }
+        self.map.insert(page, value);
+        self.order.push_back(page);
+        while self.order.len() > MAX_CACHED_PDF_PAGES {
+            if let Some(evicted) = self.order.pop_front() {
+                self.map.remove(&evicted);
+            }
+        }
+    }
+}
 use std::sync::Arc;
 
 use base64::Engine;
@@ -47,8 +83,8 @@ use crate::blocking;
 pub(crate) struct Doc {
     /// Shared with the blocking threads a page is drawn on (`render_pdf_page_async`).
     pub(crate) pdf: Arc<Pdf>,
-    texts: RefCell<HashMap<usize, Rc<String>>>,
-    links: RefCell<HashMap<usize, Rc<String>>>,
+    texts: RefCell<PageJsonCache>,
+    links: RefCell<PageJsonCache>,
 }
 
 use mmap_file::PdfBytes;
@@ -106,7 +142,7 @@ fn keep(id: String, parsed: Parsed, retry: bool) -> Result<Vec<f64>, String> {
     match parsed {
         Parsed::Ready(pdf, sizes) => {
             LOCKED.with_borrow_mut(|locked| locked.remove(&id));
-            let doc = Doc { pdf, texts: RefCell::new(HashMap::new()), links: RefCell::new(HashMap::new()) };
+            let doc = Doc { pdf, texts: RefCell::new(PageJsonCache::new()), links: RefCell::new(PageJsonCache::new()) };
             PDFS.with_borrow_mut(|pdfs| pdfs.insert(id, Rc::new(doc)));
             Ok(sizes)
         }
@@ -228,7 +264,7 @@ impl Documents {
     pub fn pdf_page_text(id: String, index: f64) -> Result<String, String> {
         let doc = doc(&id)?;
         let index = index as usize;
-        if let Some(found) = doc.texts.borrow().get(&index) {
+        if let Some(found) = doc.texts.borrow_mut().get(index) {
             return Ok(found.as_str().to_string());
         }
         let json = Rc::new(text::page_text_json(&doc, index)?);
@@ -241,7 +277,7 @@ impl Documents {
     pub fn pdf_page_links(id: String, index: f64) -> Result<String, String> {
         let doc = doc(&id)?;
         let index = index as usize;
-        if let Some(found) = doc.links.borrow().get(&index) {
+        if let Some(found) = doc.links.borrow_mut().get(index) {
             return Ok(found.as_str().to_string());
         }
         let json = Rc::new(links::page_links_json(&doc, index)?);

@@ -497,7 +497,8 @@ impl AppView {
             .native
             .set_asset_base(options.asset_base.clone());
         self.surface.native.set_app(&config.app);
-        crate::native::warm_web_later(&self.surface);
+        // Deskfolk manages WebKit lazily through `deskfolk-native-web`; do not eagerly dlopen
+        // WebKit and allocate a `SpareWeb` at startup when no web view is shown.
         self.surface.start(config);
     }
 

@@ -62,6 +62,7 @@ function bunArch(triple: string): "arm64" | "x64" {
 }
 
 const BUN_COMPILE_FLAGS = [
+  "--compile-exec-argv=--smol",
   "--no-compile-autoload-dotenv",
   "--no-compile-autoload-bunfig",
   "--no-compile-autoload-tsconfig",
@@ -142,6 +143,33 @@ export function rtcBuildPlan(triple: string, nativeDir: string, minimum?: string
   };
 }
 
+export interface VtShmBuildPlan {
+  /** argv for `Bun.spawn`, run with `cwd` at the repo root. */
+  args: string[];
+  builtPath: string;
+  destPath: string;
+  env: Record<string, string>;
+}
+
+/**
+ * Builds the shared-memory VT library (`deskfolk-vt-shm`) for `triple` and places it beside the
+ * compiled daemon so `terminal-screen-native.ts` loads it instead of falling back to `@xterm/headless`.
+ */
+export function vtShmBuildPlan(triple: string, nativeDir: string, minimum?: string): VtShmBuildPlan {
+  const family = familyFor(triple);
+  const name = family === "darwin"
+    ? "libdeskfolk_vt_shm.dylib"
+    : family === "windows"
+      ? "deskfolk_vt_shm.dll"
+      : "libdeskfolk_vt_shm.so";
+  return {
+    args: ["cargo", "build", "--release", "--locked", "--manifest-path", "apps/desktop-nsh/Cargo.toml", "-p", "deskfolk-vt-shm", "--target", triple],
+    builtPath: `apps/desktop-nsh/target/${triple}/release/${name}`,
+    destPath: resolve(nativeDir, name),
+    env: minimum ? { MACOSX_DEPLOYMENT_TARGET: minimum } : {},
+  };
+}
+
 /**
  * Builds the terminal helper (`apps/conpty-helper`: ConPTY on Windows, forkpty on Linux) for
  * `triple` and places it beside the daemon.
@@ -187,6 +215,10 @@ async function buildDarwin(root: string, triple: string, output: string): Promis
   await run(root, rtc.args, rtc.env);
   await copyFile(resolve(root, rtc.builtPath), rtc.destPath);
 
+  const vt = vtShmBuildPlan(triple, output, minimumMacOS);
+  await run(root, vt.args, vt.env);
+  await copyFile(resolve(root, vt.builtPath), vt.destPath);
+
   const { args } = daemonBuildPlan(triple, output);
   await run(root, args);
 
@@ -203,6 +235,7 @@ async function buildDarwin(root: string, triple: string, output: string): Promis
     // The remote screen's direct path: no entitlements, and it only ever dials Screen Sharing.
     ["real-bot-rtc", "com.real-bot.rtc"],
     ["libRemoteCredentials.dylib", "com.real-bot.remote-credentials"],
+    ["libdeskfolk_vt_shm.dylib", "com.real-bot.vt-shm"],
     ["real-bot-daemon", "com.real-bot.daemon"],
   ]) {
     const args = ["codesign", "--force", "--sign", identity, "--identifier", id!, "--options", "runtime"];
@@ -241,10 +274,14 @@ async function buildWindows(root: string, triple: string, output: string): Promi
   await run(root, rtc.args);
   await copyFile(resolve(root, rtc.builtPath), rtc.destPath);
 
+  const vt = vtShmBuildPlan(triple, output);
+  await run(root, vt.args);
+  await copyFile(resolve(root, vt.builtPath), vt.destPath);
+
   // The release workflow sets this only when signing is configured; see release.yml.
   const sign = process.env.REAL_BOT_WINDOWS_SIGN_COMMAND?.trim();
   if (sign) {
-    for (const file of [daemon, conpty.destPath, rtc.destPath]) await run(root, windowsSignArgv(sign, file));
+    for (const file of [daemon, conpty.destPath, rtc.destPath, vt.destPath]) await run(root, windowsSignArgv(sign, file));
     console.log(`Native resources built and signed in ${output}.`);
   } else {
     console.log(`Native resources built in ${output} (unsigned: no REAL_BOT_WINDOWS_SIGN_COMMAND).`);
@@ -262,6 +299,10 @@ async function buildLinux(root: string, triple: string, output: string): Promise
   const rtc = rtcBuildPlan(triple, output);
   await run(root, rtc.args);
   await copyFile(resolve(root, rtc.builtPath), rtc.destPath);
+
+  const vt = vtShmBuildPlan(triple, output);
+  await run(root, vt.args);
+  await copyFile(resolve(root, vt.builtPath), vt.destPath);
   console.log(`Native resources built in ${output}.`);
 }
 

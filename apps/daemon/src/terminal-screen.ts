@@ -13,10 +13,33 @@
  * Widths follow Unicode 11, the same table the panes use; a different one would put the cursor,
  * the snapshot and every cursor-position answer a cell off after the first emoji.
  */
-import { Terminal } from "@xterm/headless";
-import { SerializeAddon } from "@xterm/addon-serialize";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
+import type { Terminal as XtermTerminal } from "@xterm/headless";
+import type { SerializeAddon as XtermSerializeAddon } from "@xterm/addon-serialize";
+import type { Unicode11Addon as XtermUnicode11Addon } from "@xterm/addon-unicode11";
 import { createNativeVtScreen, type NativeVtScreen } from "./terminal-screen-native";
+
+type XtermModules = {
+  Terminal: typeof XtermTerminal;
+  SerializeAddon: typeof XtermSerializeAddon;
+  Unicode11Addon: typeof XtermUnicode11Addon;
+};
+
+let cachedXterm: XtermModules | null = null;
+
+/** Lazy-loads `@xterm/*` only when the native Rust `deskfolk-vt-shm` library is unavailable. */
+function loadXterm(): XtermModules {
+  if (!cachedXterm) {
+    const headless = require("@xterm/headless") as { Terminal: typeof XtermTerminal };
+    const serialize = require("@xterm/addon-serialize") as { SerializeAddon: typeof XtermSerializeAddon };
+    const unicode = require("@xterm/addon-unicode11") as { Unicode11Addon: typeof XtermUnicode11Addon };
+    cachedXterm = {
+      Terminal: headless.Terminal,
+      SerializeAddon: serialize.SerializeAddon,
+      Unicode11Addon: unicode.Unicode11Addon,
+    };
+  }
+  return cachedXterm;
+}
 
 /** As much history as a pane gets back on attach and a restart keeps. */
 export const SCREEN_SCROLLBACK = 1000;
@@ -81,8 +104,8 @@ function plainPenIntoAlternate(serialized: string): string {
 
 export class TerminalScreen {
   private native: NativeVtScreen | null = null;
-  private term: Terminal | null = null;
-  private serializer: SerializeAddon | null = null;
+  private term: XtermTerminal | null = null;
+  private serializer: XtermSerializeAddon | null = null;
   /** Stream offset of everything handed to the emulator, and of everything it has parsed. */
   private written: number;
   private parsed: number;
@@ -208,6 +231,7 @@ export class TerminalScreen {
       if (this.colors) native.setColors(this.colors);
       return;
     }
+    const { Terminal, SerializeAddon, Unicode11Addon } = loadXterm();
     this.term = new Terminal({ rows, cols, scrollback: SCREEN_SCROLLBACK, allowProposedApi: true });
     this.serializer = new SerializeAddon();
     this.term.loadAddon(this.serializer as never);

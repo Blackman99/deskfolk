@@ -25,3 +25,10 @@ test("a conversation on screen keeps every line, and nothing over the limit give
 test("the cursor is the daemon's: the line's time, a bar, its id", () => {
   expect(cursorBefore({ created_at: "2026-12-06T10:00:00Z", id: "m1" })).toBe("2026-12-06T10:00:00Z|m1");
 });
+
+test("an active conversation trims to shownMax when a ceiling is supplied", () => {
+  const lines = Array.from({ length: 8 }, (_, i) => line("a", i));
+  const result = trimHeldLines(lines, new Set(["a"]), 3, 5)!;
+  expect(result.messages.map((m) => m.id)).toEqual(["a-0003", "a-0004", "a-0005", "a-0006", "a-0007"]);
+  expect(result.cut.get("a")).toBe(cursorBefore(line("a", 3)));
+});

@@ -30,7 +30,7 @@ import type { FileOnDisk } from "./file-on-disk";
 import type { PressedPicture } from "./chat/image-origin";
 import { Icon } from "./Icon";
 import { linkTarget, prepareMarkdown, unresolvedToken, type RenderMarkdownOptions } from "./markdown";
-import { openWebLink, preconnectWebUrl } from "./open-web-link";
+import { openWebLink } from "./open-web-link";
 import { FileIcon } from "./overlays/FileIcon";
 import { cssColor } from "./styles";
 import { tip } from "./tip";
@@ -213,31 +213,13 @@ export function MarkdownBody(props: {
     />
   );
 
-  const preconnectMessageLinks = () => {
-    const src = props.source;
-    if (!src.includes("http://") && !src.includes("https://")) return;
-    const seen = new Set<string>();
-    const matches = src.match(/https?:\/\/[^\s)>\]"'`]+/gi);
-    if (!matches) return;
-    for (const m of matches) {
-      try {
-        const origin = new URL(m).origin;
-        if (seen.has(origin)) continue;
-        seen.add(origin);
-        preconnectWebUrl(origin);
-        if (seen.size >= 3) break;
-      } catch {}
-    }
-  };
-
   return (
-    <View testID={props.testID} onMouseEnter={preconnectMessageLinks} class={`min-w-0 ${props.class ?? ""}`}>
+    <View testID={props.testID} class={`min-w-0 ${props.class ?? ""}`}>
       <WebLinks
         class="min-w-0"
         linkClass={linkClass()}
         codeClass={inlineCodeClass()}
         onLinkPress={(e) => onLink(e.value.url)}
-        onLinkHover={(e) => preconnectWebUrl(e.value.url)}
         onLinkMenu={(e) => openLinkMenu(e.value.url, { x: e.value.x, y: e.value.y })}
       >
         <If when={withCodeColors()} else={view()}>

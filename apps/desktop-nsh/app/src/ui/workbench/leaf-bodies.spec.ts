@@ -19,7 +19,7 @@ describe("workbench leaf body keep-alive", () => {
     expect(leafBodyKeys(node, kept)).toEqual([CHAT_BODY]);
   });
 
-  test("activating a web tab keeps it mounted when switching away to chat or another web tab", () => {
+  test("activating a web tab keeps it mounted when switching away to chat, and evicts oldest inactive past maxKept", () => {
     const tChat = tab("c1", "chat");
     const tWeb1 = tab("w1", "web");
     const tWeb2 = tab("w2", "web");
@@ -38,16 +38,19 @@ describe("workbench leaf body keep-alive", () => {
     expect(keptAtChat).toBe(kept);
     expect(leafBodyKeys(atChat, keptAtChat)).toEqual(["w1", CHAT_BODY]);
 
-    // Switch to w2: w1 stays in place, w2 appends after it
+    // With default MAX_KEPT_WEB_TABS = 1, activating w2 drops w1 immediately.
     const atW2 = leaf([tChat, tWeb1, tWeb2], "w2");
     kept = syncKeptWebTabs(keptAtChat, atW2);
-    expect(kept).toEqual(["w1", "w2"]);
-    expect(leafBodyKeys(atW2, kept)).toEqual(["w1", "w2"]);
+    expect(kept).toEqual(["w2"]);
+    expect(leafBodyKeys(atW2, kept)).toEqual(["w2"]);
 
-    // Switch back to w1: key order stays identical so native WebViews are not reparented
+    // With explicit maxKept = 2, w1 and w2 stay in stable insertion order without reparenting.
+    let keptTwo: readonly string[] = syncKeptWebTabs([], atW1, 2);
+    keptTwo = syncKeptWebTabs(keptTwo, atW2, 2);
+    expect(keptTwo).toEqual(["w1", "w2"]);
     const backToW1 = leaf([tChat, tWeb1, tWeb2], "w1");
-    const keptBack = syncKeptWebTabs(kept, backToW1);
-    expect(keptBack).toBe(kept);
+    const keptBack = syncKeptWebTabs(keptTwo, backToW1, 2);
+    expect(keptBack).toBe(keptTwo);
     expect(leafBodyKeys(backToW1, keptBack)).toEqual(["w1", "w2"]);
   });
 
@@ -77,11 +80,11 @@ describe("workbench leaf body keep-alive", () => {
     const tabs = [tab("w1", "web"), tab("w2", "web"), tab("w3", "web"), tab("w4", "web"), tab("w5", "web")];
     let kept: readonly string[] = [];
     for (const id of ["w1", "w2", "w3", "w4"]) {
-      kept = syncKeptWebTabs(kept, leaf(tabs, id));
+      kept = syncKeptWebTabs(kept, leaf(tabs, id), 4);
     }
     expect(kept).toEqual(["w1", "w2", "w3", "w4"]);
     // Activating a 5th web tab drops w1 (oldest inactive) and preserves [w2, w3, w4, w5] order.
-    kept = syncKeptWebTabs(kept, leaf(tabs, "w5"));
+    kept = syncKeptWebTabs(kept, leaf(tabs, "w5"), 4);
     expect(kept).toEqual(["w2", "w3", "w4", "w5"]);
     expect(leafBodyKeys(leaf(tabs, "w5"), kept)).toEqual(["w2", "w3", "w4", "w5"]);
   });

@@ -6,7 +6,7 @@ patches in `patches/` (applied, and kept here to say what changed and to apply a
 
 | Crate | Version | Licence | Patches | Why |
 |---|---|---|---|---|
-| `nsh-platform-macos` | 0.8.0 (the `=0.8.0` pin of every `nsh-*`) | Apache-2.0 | `0001-raster-pool.patch` | The pool of text surfaces kept 48–64 MiB of IOSurfaces whatever was on screen; capped at 8 MiB (ADR 0107 addendum 84). |
+| `nsh-platform-macos` | 0.8.0 (the `=0.8.0` pin of every `nsh-*`) | Apache-2.0 | `0001-raster-pool.patch`, `0003-skip-eager-warm-web.patch` | Caps text IOSurface reuse pool to 2 MiB (4 per size) and avoids eagerly dlopening WebKit (`warm_web_later`) at startup since Deskfolk manages WebKit lazily in `deskfolk-native-web`. |
 | `nsh-platform-windows` | 0.8.0 (the `=0.8.0` pin of every `nsh-*`) | Apache-2.0 | `0002-windows-image-layout-animation.patch` | `transition::frame_changed` restores the old frame until the first tick, so `image::resized` read the thumbnail size and left layout-animated full-screen images permanently blurry. |
 
 When NSH moves to a newer release: copy each patched crate from the cargo registry over

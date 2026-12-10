@@ -5,6 +5,19 @@
 // `main.rs`). Its log still reaches a parent that hands it pipes (`scripts/package.ts --smoke`).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Forces mimalloc to purge abandoned/free segments back to the OS immediately (e.g. after an
+/// engine retires or under macOS memory pressure).
+pub(crate) fn collect_heap() {
+    unsafe extern "C" {
+        fn mi_collect(force: bool);
+    }
+    // SAFETY: `mi_collect` is provided by the linked `mimalloc` runtime and is thread-safe.
+    unsafe { mi_collect(true) };
+}
+
 #[cfg(target_os = "macos")]
 mod app;
 mod config;

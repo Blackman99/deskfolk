@@ -272,7 +272,7 @@ export function NshTerminal(props: {
         ref={(r) => (term = r)}
         testID="terminal"
         accessibilityLabel="Terminal"
-        scrollback={4000}
+        scrollback={1000}
         fontSize={13}
         lineHeight={17}
         cursorClass="bg-brand/55"

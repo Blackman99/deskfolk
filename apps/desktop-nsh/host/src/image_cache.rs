@@ -13,10 +13,10 @@
 
 /// Maximum bytes of decoded images (`CGImage` + Core Animation backing store on macOS) kept in
 /// memory once no view leases them.
-pub const DECODED_IMAGE_BUDGET_BYTES: usize = 32 << 20;
+pub const DECODED_IMAGE_BUDGET_BYTES: usize = 8 << 20;
 
 /// Maximum bytes of encoded image payloads kept in NSH's L3 memory cache.
-pub const ENCODED_IMAGE_CACHE_BYTES: usize = 8 << 20;
+pub const ENCODED_IMAGE_CACHE_BYTES: usize = 2 << 20;
 
 /// Applies Deskfolk's image cache budgets once at startup.
 pub fn configure() {
@@ -47,6 +47,7 @@ pub fn watch_memory_pressure() {
     extern "C" fn on_pressure(_context: *mut c_void) {
         let before = nsh_core::image::budget().used();
         clear_unused();
+        crate::collect_heap();
         let after = nsh_core::image::budget().used();
         if before > after {
             log::info!("memory pressure: cleared unused image cache ({} -> {} bytes)", before, after);
@@ -85,15 +86,15 @@ mod tests {
         let budget = Budget::new(DECODED_IMAGE_BUDGET_BYTES);
         let cache = MemoryCache::new(&budget);
 
-        // Unleased entries past the 32 MiB cap evict oldest-first.
-        drop(cache.insert("old", 1u8, 20 << 20));
-        drop(cache.insert("recent", 2u8, 20 << 20));
+        // Unleased entries past the 8 MiB cap evict oldest-first.
+        drop(cache.insert("old", 1u8, 6 << 20));
+        drop(cache.insert("recent", 2u8, 6 << 20));
         assert!(!cache.contains(&"old"));
         assert!(cache.contains(&"recent"));
-        assert_eq!(budget.used(), 20 << 20);
+        assert_eq!(budget.used(), 6 << 20);
 
         // An entry larger than the whole budget stays while leased, then evicts immediately on drop.
-        let lease = cache.insert("lightbox", 3u8, 40 << 20);
+        let lease = cache.insert("lightbox", 3u8, 12 << 20);
         assert!(cache.contains(&"lightbox"));
         assert!(!cache.contains(&"recent"));
         drop(lease);

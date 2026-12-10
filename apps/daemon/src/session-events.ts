@@ -2,21 +2,42 @@ import { randomBytes } from "node:crypto";
 import type { CatchupResponse, ClientEvent, EventCursor, ProjectAgent, ProjectAgentMode, ProjectConsultSetting, ProjectContextUsage, SequencedEvent, SessionKind, SyncFrame } from "@real-bot/protocol";
 import { displayAvatar } from "./avatar-display";
 
-export const EVENT_RING_COUNT = 2000;
-export const EVENT_RING_BYTES = 16 * 1024 * 1024;
+export const EVENT_RING_COUNT = 512;
+export const EVENT_RING_BYTES = 2 * 1024 * 1024;
 
-/** All methods are synchronous: no commit, publish or snapshot can yield inside this barrier. */
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/**
+ * All methods are synchronous: no commit, publish or snapshot can yield inside this barrier.
+ *
+ * Retained frames live as UTF-8 bytes inside a single bounded circular `Uint8Array` instead of
+ * deep JS object graphs, keeping JSC heap usage strictly capped at `limits.bytes` with zero
+ * retained GC-traced event objects.
+ */
 export class EventStream {
   private instance = randomBytes(16).toString("hex");
   private seq = 0;
   /** Highest seq evicted from the sliding window; 0 while no frames have been evicted. */
   private floorSeq = 0;
   private bytes = 0;
-  private ring: { frame: SequencedEvent; bytes: number }[] = [];
-  private head = 0;
+  private count = 0;
+  private headSlot = 0;
+  private tailSlot = 0;
+  private writePos = 0;
+  private buf: Uint8Array | null = null;
+  private readonly maxSlots: number;
+  private readonly seqs: Float64Array;
+  private readonly offsets: Uint32Array;
+  private readonly lengths: Uint32Array;
   private readonly listeners = new Set<(frame: SyncFrame, serialized: string) => void>();
 
-  constructor(private readonly limits = { count: EVENT_RING_COUNT, bytes: EVENT_RING_BYTES }) {}
+  constructor(private readonly limits = { count: EVENT_RING_COUNT, bytes: EVENT_RING_BYTES }) {
+    this.maxSlots = Math.max(1, limits.count);
+    this.seqs = new Float64Array(this.maxSlots);
+    this.offsets = new Uint32Array(this.maxSlots);
+    this.lengths = new Uint32Array(this.maxSlots);
+  }
 
   cursor(): EventCursor {
     return { event_instance_id: this.instance, watermark_seq: this.seq };
@@ -31,6 +52,38 @@ export class EventStream {
     for (const listener of this.listeners) listener(frame, serialized);
   }
 
+  private readSlot(slot: number): string {
+    const buf = this.buf!;
+    const offset = this.offsets[slot]!;
+    const len = this.lengths[slot]!;
+    const cap = buf.byteLength;
+    if (offset + len <= cap) {
+      return textDecoder.decode(buf.subarray(offset, offset + len));
+    }
+    const first = cap - offset;
+    const joined = new Uint8Array(len);
+    joined.set(buf.subarray(offset, cap), 0);
+    joined.set(buf.subarray(0, len - first), first);
+    return textDecoder.decode(joined);
+  }
+
+  private writeBytes(encoded: Uint8Array): number {
+    const cap = this.limits.bytes;
+    if (!this.buf) this.buf = new Uint8Array(cap);
+    const start = this.writePos;
+    const len = encoded.byteLength;
+    if (start + len <= cap) {
+      this.buf.set(encoded, start);
+      this.writePos = start + len === cap ? 0 : start + len;
+    } else {
+      const first = cap - start;
+      this.buf.set(encoded.subarray(0, first), start);
+      this.buf.set(encoded.subarray(first), 0);
+      this.writePos = len - first;
+    }
+    return start;
+  }
+
   publish(payload: ClientEvent): void {
     if (payload.event === "turn.token" || payload.event === "turn.tool") return;
     // Every sequenced portrait passes here — live, replayed from the journal, caught up — so this
@@ -41,7 +94,8 @@ export class EventStream {
       type: "event", event_instance_id: this.instance, seq: this.seq + 1, payload,
     };
     const serialized = JSON.stringify(frame);
-    const bytes = Buffer.byteLength(serialized);
+    const encoded = textEncoder.encode(serialized);
+    const bytes = encoded.byteLength;
     // A single frame larger than the entire ring cannot be retained for catch-up; rotate the
     // instance so subscribers reload a consistent snapshot rather than skipping it silently.
     if (bytes > this.limits.bytes) {
@@ -51,18 +105,20 @@ export class EventStream {
     // Sliding window: evict oldest frames past count/byte limits instead of forcing every live
     // subscriber to disconnect and re-fetch a full snapshot. Only catch-up cursors behind
     // `floorSeq` need a resnapshot.
-    while (this.head < this.ring.length && (this.ring.length - this.head >= this.limits.count || this.bytes + bytes > this.limits.bytes)) {
-      const oldest = this.ring[this.head++]!;
-      this.bytes -= oldest.bytes;
-      this.floorSeq = oldest.frame.seq;
+    while (this.count > 0 && (this.count >= this.maxSlots || this.bytes + bytes > this.limits.bytes)) {
+      this.bytes -= this.lengths[this.headSlot]!;
+      this.floorSeq = this.seqs[this.headSlot]!;
+      this.headSlot = (this.headSlot + 1) % this.maxSlots;
+      this.count--;
     }
-    if (this.head >= 256 && this.head * 2 >= this.ring.length) {
-      this.ring = this.ring.slice(this.head);
-      this.head = 0;
-    }
+    const offset = this.writeBytes(encoded);
+    this.seqs[this.tailSlot] = frame.seq;
+    this.offsets[this.tailSlot] = offset;
+    this.lengths[this.tailSlot] = bytes;
+    this.tailSlot = (this.tailSlot + 1) % this.maxSlots;
+    this.count++;
     this.seq = frame.seq;
     this.bytes += bytes;
-    this.ring.push({ frame, bytes });
     this.send(frame, serialized);
   }
 
@@ -75,8 +131,11 @@ export class EventStream {
     this.seq = 0;
     this.floorSeq = 0;
     this.bytes = 0;
-    this.ring = [];
-    this.head = 0;
+    this.count = 0;
+    this.headSlot = 0;
+    this.tailSlot = 0;
+    this.writePos = 0;
+    this.buf = null;
     const frame: SyncFrame = { type: "resnapshot", ...this.cursor() };
     this.send(frame, JSON.stringify(frame));
   }
@@ -87,12 +146,31 @@ export class EventStream {
       cursor.watermark_seq < this.floorSeq ||
       cursor.watermark_seq > this.seq;
     if (resnapshot) return { ...this.cursor(), resnapshot: true, events: [] };
-    const start = this.head + (cursor.watermark_seq - this.floorSeq);
+    const skip = cursor.watermark_seq - this.floorSeq;
     const events: SequencedEvent[] = [];
-    for (let i = start; i < this.ring.length; i++) {
-      events.push(this.ring[i]!.frame);
+    for (let i = skip; i < this.count; i++) {
+      const slot = (this.headSlot + i) % this.maxSlots;
+      events.push(JSON.parse(this.readSlot(slot)) as SequencedEvent);
     }
     return { ...this.cursor(), resnapshot: false, events };
+  }
+
+  /** Pre-serialized JSON response for HTTP `/v1/events/catchup`, avoiding parse+stringify round trips. */
+  catchupJson(cursor: EventCursor): string {
+    const resnapshot = cursor.event_instance_id !== this.instance ||
+      !Number.isSafeInteger(cursor.watermark_seq) ||
+      cursor.watermark_seq < this.floorSeq ||
+      cursor.watermark_seq > this.seq;
+    if (resnapshot) {
+      return JSON.stringify({ ...this.cursor(), resnapshot: true, events: [] });
+    }
+    const skip = cursor.watermark_seq - this.floorSeq;
+    const items: string[] = [];
+    for (let i = skip; i < this.count; i++) {
+      const slot = (this.headSlot + i) % this.maxSlots;
+      items.push(this.readSlot(slot));
+    }
+    return `{"event_instance_id":${JSON.stringify(this.instance)},"watermark_seq":${this.seq},"resnapshot":false,"events":[${items.join(",")}]}`;
   }
 }
 

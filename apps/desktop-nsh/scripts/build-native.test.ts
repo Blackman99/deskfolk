@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   conptyBuildPlan,
   rtcBuildPlan,
+  vtShmBuildPlan,
   daemonBuildPlan,
   familyFor,
   resolveTriple,
@@ -74,6 +75,7 @@ test("the macOS daemon compile is unchanged: no Windows metadata flags, no .exe 
     "build",
     "--compile",
     "--target=bun-darwin-x64",
+    "--compile-exec-argv=--smol",
     "--no-compile-autoload-dotenv",
     "--no-compile-autoload-bunfig",
     "--no-compile-autoload-tsconfig",

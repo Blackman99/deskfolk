@@ -145,10 +145,55 @@ export const LEAN_FLAG = "--lean";
  * {@link publishLeanBuild} moves it into `out`: built straight into `out`, the map `nsh build`
  * writes there could be read by a reload before it was removed.
  */
-export function appBuildPlan(entry: string, out: string, lean: boolean): { args: string[]; bundle: string; stage: string | null } {
-  if (!lean) return { args: ["build", entry, "--out", out], bundle: join(out, "bundle.js"), stage: null };
+export function appBuildPlan(
+  entry: string,
+  out: string,
+  lean: boolean,
+): { args: string[]; bundle: string; stage: string; mapDir: string | null } {
   const stage = `${out}-stage`;
-  return { args: ["build", entry, "--out", stage, "--release"], bundle: join(out, "bundle.nshc"), stage };
+  if (!lean) {
+    return {
+      args: ["build", entry, "--out", stage, "--split"],
+      bundle: join(out, "bundle.js"),
+      stage,
+      mapDir: `${out}-map`,
+    };
+  }
+  return { args: ["build", entry, "--out", stage, "--release"], bundle: join(out, "bundle.nshc"), stage, mapDir: null };
+}
+
+/**
+ * Publishes a plain (non-lean) split dev build from `stage` into `out`:
+ * - moves `*.map` files into `mapDir` so `deskfolk-nsh` never reads multi-MB source maps into RAM
+ *   while keeping full maps on disk for on-demand stack symbolication;
+ * - copies all split JS chunks and assets into `out` before atomically renaming `bundle.js` last
+ *   so `--watch` never reloads against half-written chunks;
+ * - drops stale `*.nshc`, `*.map`, and removed chunk `*.js` files from `out`.
+ */
+export function publishDevBuild(stage: string, out: string, mapDir: string): void {
+  mkdirSync(out, { recursive: true });
+  mkdirSync(mapDir, { recursive: true });
+  const stageEntries = readdirSync(stage);
+  const keepJs = new Set(stageEntries.filter((name) => name.endsWith(".js")));
+  for (const existing of readdirSync(out)) {
+    if (existing.endsWith(".map") || existing.endsWith(".nshc") || (existing.endsWith(".js") && !keepJs.has(existing))) {
+      rmSync(join(out, existing), { force: true });
+    }
+  }
+  for (const existing of readdirSync(mapDir)) {
+    if (existing.endsWith(".map")) rmSync(join(mapDir, existing), { force: true });
+  }
+  for (const name of stageEntries) {
+    if (name.endsWith(".map")) {
+      copyFileSync(join(stage, name), join(mapDir, name));
+      continue;
+    }
+    if (name.endsWith(".nshc") || name === "bundle.js") continue;
+    cpSync(join(stage, name), join(out, name), { recursive: true });
+  }
+  const next = join(out, "bundle.js.next");
+  copyFileSync(join(stage, "bundle.js"), next);
+  renameSync(next, join(out, "bundle.js"));
 }
 
 /**
@@ -159,8 +204,10 @@ export function appBuildPlan(entry: string, out: string, lean: boolean): { args:
  */
 export function publishLeanBuild(stage: string, out: string): void {
   mkdirSync(out, { recursive: true });
-  for (const stale of ["bundle.js", "bundle.js.map"]) rmSync(join(out, stale), { force: true });
-  const files = readdirSync(stage).filter((name) => !name.endsWith(".map") && name !== "bundle.js" && name !== "bundle.nshc");
+  for (const existing of readdirSync(out)) {
+    if (existing.endsWith(".js") || existing.endsWith(".map")) rmSync(join(out, existing), { force: true });
+  }
+  const files = readdirSync(stage).filter((name) => !name.endsWith(".map") && !name.endsWith(".js") && name !== "bundle.nshc");
   for (const name of files) cpSync(join(stage, name), join(out, name), { recursive: true });
   const next = join(out, "bundle.nshc.next");
   copyFileSync(join(stage, "bundle.nshc"), next);

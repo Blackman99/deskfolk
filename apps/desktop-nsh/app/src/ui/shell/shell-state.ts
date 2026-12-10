@@ -262,8 +262,23 @@ export function createShellState() {
   let settingsHandle: SettingsHandle | null = null;
   let profilePane: { backFromEditor(): boolean } | null = null;
   const settingsEverOpened = signal(false);
+  let settingsUnmountTimer: ReturnType<typeof setTimeout> | null = null;
   effect(() => {
-    if (runtime.settingsOpen) untracked(() => settingsEverOpened.set(true));
+    if (runtime.settingsOpen) {
+      if (settingsUnmountTimer) {
+        clearTimeout(settingsUnmountTimer);
+        settingsUnmountTimer = null;
+      }
+      untracked(() => settingsEverOpened.set(true));
+    } else if (untracked(() => settingsEverOpened())) {
+      // Unmount SettingsModal after its close transition finishes so its form trees, reactive
+      // computations, and CoreText layers do not stay resident for the lifetime of the window.
+      if (settingsUnmountTimer) clearTimeout(settingsUnmountTimer);
+      settingsUnmountTimer = setTimeout(() => {
+        settingsUnmountTimer = null;
+        if (!runtime.settingsOpen) settingsEverOpened.set(false);
+      }, 300);
+    }
   });
   const groupDetail = signal<GroupDetailDraft>({ sessionId: null, name: "", nameError: undefined, failed: false, pullPick: "" });
 

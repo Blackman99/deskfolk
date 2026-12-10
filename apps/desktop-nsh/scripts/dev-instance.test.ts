@@ -17,6 +17,7 @@ import {
   isInstalledCommand,
   originOf,
   placeAppIcon,
+  publishDevBuild,
   publishLeanBuild,
   sharedRemoteHost,
   STABLE_INSTANCE_FLAG,
@@ -247,11 +248,12 @@ describe("the dev app wears the app's icon", () => {
 });
 
 describe("the app build dev.ts runs", () => {
-  test("plain: source with its map, so stacks name source lines", () => {
+  test("plain: split source chunks with externalized maps kept on disk outside the shell folder", () => {
     expect(appBuildPlan("App.tsx", "/b/app", false)).toEqual({
-      args: ["build", "App.tsx", "--out", "/b/app"],
+      args: ["build", "App.tsx", "--out", "/b/app-stage", "--split"],
       bundle: join("/b/app", "bundle.js"),
-      stage: null,
+      stage: "/b/app-stage",
+      mapDir: "/b/app-map",
     });
   });
 
@@ -260,7 +262,39 @@ describe("the app build dev.ts runs", () => {
       args: ["build", "App.tsx", "--out", "/b/app-stage", "--release"],
       bundle: join("/b/app", "bundle.nshc"),
       stage: "/b/app-stage",
+      mapDir: null,
     });
+  });
+
+  test("a published plain build keeps split JS chunks in out and moves source maps to mapDir", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dev-publish-"));
+    try {
+      const stage = join(dir, "app-stage");
+      const out = join(dir, "app");
+      const mapDir = join(dir, "app-map");
+      mkdirSync(stage);
+      mkdirSync(out);
+      for (const [name, body] of [
+        ["bundle.js", "entry"],
+        ["bundle.js.map", "{\"v\":3}"],
+        ["bundle.nshc", "bytecode"],
+        ["GitPane.js", "chunk"],
+        ["GitPane.js.map", "{\"chunk\":1}"],
+        ["app.json", "{}"],
+        ["capabilities.json", "{}"],
+      ]) {
+        writeFileSync(join(stage, name), body);
+      }
+      writeFileSync(join(out, "stale.js"), "old");
+      writeFileSync(join(out, "bundle.nshc"), "old");
+      writeFileSync(join(out, "bundle.js.map"), "old");
+      publishDevBuild(stage, out, mapDir);
+      expect(readdirSync(out).sort()).toEqual(["GitPane.js", "app.json", "bundle.js", "capabilities.json"]);
+      expect(readdirSync(mapDir).sort()).toEqual(["GitPane.js.map", "bundle.js.map"]);
+      expect(readFileSync(join(out, "bundle.js"), "utf8")).toBe("entry");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("a published lean build has no map or source beside the bytecode, a plain build's leftovers included", () => {
@@ -274,6 +308,7 @@ describe("the app build dev.ts runs", () => {
         writeFileSync(join(stage, name), body);
       }
       writeFileSync(join(out, "bundle.js"), "old source");
+      writeFileSync(join(out, "GitPane.js"), "old chunk");
       writeFileSync(join(out, "bundle.js.map"), "old map");
       publishLeanBuild(stage, out);
       expect(readdirSync(out).sort()).toEqual(["app.json", "bundle.nshc", "capabilities.json"]);

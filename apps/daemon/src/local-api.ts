@@ -691,7 +691,10 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       if (!/^[0-9a-f]{32}$/.test(instance) || !/^(0|[1-9][0-9]*)$/.test(rawSeq) || !Number.isSafeInteger(Number(rawSeq))) {
         throw new HttpError(422, "invalid_args", "invalid event cursor");
       }
-      return jsonResponse(events.catchup({ event_instance_id: instance, watermark_seq: Number(rawSeq) }), 200, null);
+      return new Response(events.catchupJson({ event_instance_id: instance, watermark_seq: Number(rawSeq) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
     }
     if (path === "/v1/terminals" || path.startsWith("/v1/terminals/") || path.startsWith("/v1/streams/")) {
       return terminalRoute(request, url, scope);

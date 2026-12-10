@@ -54,7 +54,13 @@ function candidatePaths(): string[] {
 }
 
 export function loadNativeVt(): VtSymbols | null {
-  if (cachedSymbols !== undefined) return cachedSymbols;
+  if (cachedSymbols) return cachedSymbols;
+  const override = process.env.REAL_BOT_VT_LIB?.trim();
+  if (override === "none" || override === "0" || override === "false") {
+    cachedSymbols = null;
+    return null;
+  }
+  if (cachedSymbols === null) return null;
   for (const candidate of candidatePaths()) {
     if (!existsSync(candidate)) continue;
     try {
@@ -86,7 +92,6 @@ export function loadNativeVt(): VtSymbols | null {
       // Try next candidate or fall back cleanly to @xterm/headless.
     }
   }
-  cachedSymbols = null;
   return null;
 }
 

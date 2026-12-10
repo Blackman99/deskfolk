@@ -215,8 +215,8 @@ export class Store {
     this.db.run("PRAGMA foreign_keys = ON");
     if (options.filename && options.filename !== ":memory:") {
       this.db.run("PRAGMA journal_mode = WAL");
-      this.db.run("PRAGMA cache_size = -6000");
-      this.db.run("PRAGMA temp_store = MEMORY");
+      this.db.run("PRAGMA cache_size = -2000");
+      this.db.run("PRAGMA temp_store = FILE");
       this.db.run("PRAGMA journal_size_limit = 16777216");
       this.db.run("PRAGMA synchronous = NORMAL");
     } else {

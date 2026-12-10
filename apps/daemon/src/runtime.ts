@@ -156,6 +156,8 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
   let screen: ScreenService | undefined;
   let closeSetup: (() => void) | undefined;
   let closeDevSetup: (() => void) | undefined;
+  let idleGcTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubIdleGc: (() => void) | undefined;
   let windowAlive = false;
   let busy: MaintenanceControl["busy"] = null;
   const maint: MaintenanceControl = {
@@ -190,6 +192,10 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
       try {
         closeSetup?.();
         closeDevSetup?.();
+        if (idleGcTimer) clearTimeout(idleGcTimer);
+        idleGcTimer = undefined;
+        unsubIdleGc?.();
+        unsubIdleGc = undefined;
         remote?.stop();
         api?.gotify.close();
         screen?.close();
@@ -395,6 +401,23 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
     api.engine.sweepStaleChains();
     // The spill of jobs that ended a week ago is dead weight; a boot is the natural time to drop it.
     api.engine.sweepToolResults();
+    // Reclaim JSC old-gen pages shortly after bursts settle so long-running daemons do not stay
+    // pinned at peak heap size; unref'd so tests and short scripts exit cleanly.
+    const scheduleIdleGc = () => {
+      if (idleGcTimer) clearTimeout(idleGcTimer);
+      idleGcTimer = setTimeout(() => {
+        idleGcTimer = undefined;
+        if (!store || stopping) return;
+        try {
+          if (store.listLiveTurns().length > 0 || store.listLiveAgentRuns().length > 0) return;
+        } catch {
+          return;
+        }
+        Bun.gc(true);
+      }, 15_000);
+      idleGcTimer.unref?.();
+    };
+    unsubIdleGc = store.onCommit(() => scheduleIdleGc());
     writeDescriptor(options.dataDir, {
       pid: process.pid,
       port,

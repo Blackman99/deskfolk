@@ -359,6 +359,7 @@ fn make_view(mtm: MainThreadMarker, config: &Config, id: u32, size: &crate::wind
             limits: Limits::standalone(),
             data_dir: Some(crate::config::nsh_data_dir(&config.data_dir)),
             asset_base: config.bundle.parent().map(|dir| AssetBase::Directory(dir.join("assets"))),
+            chunks: config.bundle.parent().map(Path::to_path_buf),
             host,
             fps: config.fps,
             ..AppOptions::default()
@@ -696,6 +697,19 @@ fn reload(mtm: MainThreadMarker, config: &Config, id: u32) -> bool {
         }
     });
     let frame = old.host_window.frame();
+    let look = old.look.clone();
+    let replaced = Replaced { view: old.view, host_window: old.host_window, window: old.window, host: old.host };
+    crate::image_cache::clear_unused();
+    // When the window is hidden or minimized there is no visible transition, so retire the old
+    // engine BEFORE spawning the new one to avoid a 2x peak completely. Visible windows keep the
+    // 0 ms seamless `hand_over` and rely on per-thread mimalloc heaps to prevent fragmentation.
+    let invisible = kept.as_ref().is_none_or(|k| !k.visible || k.miniaturized);
+    let replacing = if invisible {
+        retire(replaced);
+        None
+    } else {
+        Some(replaced)
+    };
     let host_window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
@@ -715,14 +729,12 @@ fn reload(mtm: MainThreadMarker, config: &Config, id: u32) -> bool {
     let content = made.view.view();
     content.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
     host_window.setContentView(Some(&content));
-    let look = old.look.clone();
-    let replaced = Replaced { view: old.view, host_window: old.host_window, window: old.window, host: old.host };
     WINDOWS.with_borrow_mut(|entries| {
         entries.push(Entry {
             id,
             host_window,
             window: None,
-            replacing: Some(replaced),
+            replacing,
             kept,
             look,
             unseen: false,
@@ -748,8 +760,9 @@ fn reload(mtm: MainThreadMarker, config: &Config, id: u32) -> bool {
 fn hand_over(mtm: MainThreadMarker, id: u32, kept: Kept) {
     let Some((window, replaced)) = WINDOWS.with_borrow_mut(|entries| {
         let entry = entries.iter_mut().find(|e| e.id == id)?;
-        Some((entry.window.clone()?, entry.replacing.take()?))
+        Some((entry.window.clone()?, entry.replacing.take()))
     }) else {
+        reload_next(mtm);
         return;
     };
     if kept.zoomed && !window.isZoomed() {
@@ -758,7 +771,7 @@ fn hand_over(mtm: MainThreadMarker, id: u32, kept: Kept) {
     if kept.miniaturized {
         window.miniaturize(None);
     } else if kept.visible {
-        match &replaced.window {
+        match replaced.as_ref().and_then(|r| r.window.as_ref()) {
             Some(old) => window.orderWindow_relativeTo(NSWindowOrderingMode::Above, old.windowNumber()),
             None => window.orderFront(None),
         }
@@ -769,7 +782,9 @@ fn hand_over(mtm: MainThreadMarker, id: u32, kept: Kept) {
             keep_frame(&window, kept.frame);
         }
     }
-    retire(replaced);
+    if let Some(replaced) = replaced {
+        retire(replaced);
+    }
     log::info!("window {id}: the reload's window took the old one's place");
     reload_next(mtm);
 }
@@ -814,6 +829,7 @@ fn retire(replaced: Replaced) {
     replaced.view.stop();
     replaced.host_window.close();
     crate::image_cache::clear_unused();
+    crate::collect_heap();
 }
 
 /// The newest window that is there (not one still being made).

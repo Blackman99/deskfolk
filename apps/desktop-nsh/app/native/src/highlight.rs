@@ -61,10 +61,10 @@ mod engine {
         /// The cut dump (`scripts/giallo-subset.ts`).
         const SUBSET: &[u8] = include_bytes!("../assets/giallo-subset.zst");
 
-        /// How long after the last code coloured the whole dump goes and the compiled expressions are let go.
-        const IDLE: Duration = Duration::from_secs(60);
+        /// How long after the last code coloured the grammars and compiled expressions are unloaded.
+        const IDLE: Duration = Duration::from_secs(10);
         /// How often that is looked at.
-        const SWEEP: Duration = Duration::from_secs(30);
+        const SWEEP: Duration = Duration::from_secs(5);
 
         pub(super) struct Held {
             pub(super) registry: Registry,
@@ -124,19 +124,11 @@ mod engine {
             sweep_now();
         }
 
-        /// What [`sweep`] does once idle, now.
+        /// Unloads the grammar registry and compiled regular expressions so memory returns to the OS.
         pub(super) fn sweep_now() {
             let Ok(mut held) = HELD.write() else { return };
             USED.store(false, Ordering::Relaxed);
-            match held.as_mut() {
-                Some(current) if current.whole => {
-                    if let Some(cut) = load(false) {
-                        *held = Some(cut);
-                    }
-                }
-                Some(current) => current.registry.clear_caches(),
-                None => {}
-            }
+            *held = None;
         }
     }
 
