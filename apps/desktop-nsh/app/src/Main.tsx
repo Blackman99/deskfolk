@@ -20,6 +20,7 @@ import { effect, platform, signal, View } from "nsh";
 import { initialPane, initialSession, windowId } from "./launch";
 import { appBanners } from "./platform/app-banners";
 import { installLinuxTray } from "./platform/linux-tray";
+import { installMemoryPressure } from "./platform/memory-pressure";
 import { installNotificationClick } from "./platform/notification-click";
 import { pageBuildUpdates, reloadPage } from "./platform/page-build";
 import { pageRoute } from "./platform/page-route-install";
@@ -48,6 +49,7 @@ export function Main() {
   const route = runtime.hosted ? pageRoute() : null;
   route?.seed();
   runtime.start();
+  installMemoryPressure((level) => runtime.trimUnderPressure(level));
   route?.install();
   // Windows and Linux: the app shows the banners (`platform/app-banners.ts`), in the first window
   // only, as the macOS shell runs one loop for the process; a press opens its conversation now.

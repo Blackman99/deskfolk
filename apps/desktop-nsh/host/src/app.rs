@@ -221,6 +221,9 @@ pub fn run(config: Config) -> std::process::ExitCode {
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.setMainMenu(Some(&main_menu(mtm, &delegate)));
     let data_dir = CONFIG.with(|c| c.get().map(|config| config.data_dir.clone()));
+    if let Some(dir) = data_dir.clone() {
+        crate::memory_governor::start(dir);
+    }
     crate::stop_all::watch();
     TRAY.with(|t| {
         let _ = t.set(tray(mtm, &delegate, data_dir));

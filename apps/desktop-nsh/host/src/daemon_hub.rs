@@ -169,6 +169,17 @@ pub fn unsubscribe(window_id: u32) {
     }
 }
 
+/// Sends a host-originated event (such as `shell.memory.pressure`) to every subscribed window.
+pub fn broadcast(event: &str, payload: Value) {
+    let channels: Vec<HostChannel> = {
+        let st = hub().state.lock().unwrap_or_else(|e| e.into_inner());
+        st.subscribers.values().cloned().collect()
+    };
+    for ch in channels {
+        let _ = ch.send(event, payload.clone());
+    }
+}
+
 /// Tears down all subscribers and the upstream WebSocket (app quit).
 pub fn shutdown_all() {
     let h = hub();

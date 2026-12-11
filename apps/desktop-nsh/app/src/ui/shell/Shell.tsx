@@ -52,7 +52,7 @@ import { WorkspaceExplorer } from "../overlays/WorkspaceExplorer";
 import { SessionSettingsDrawer } from "../panels/SessionSettingsDrawer";
 import { GlobalSearch } from "../search/GlobalSearch";
 import { CallEditor } from "../settings/CallEditor";
-import { SettingsModal } from "../settings/SettingsModal";
+import { SettingsModal } from "../lazy-views";
 import { CreateBotSheet } from "../sidebar/CreateBotSheet";
 import { CreateGroupSheet } from "../sidebar/CreateGroupSheet";
 import { ProjectSessionSheet } from "../sidebar/ProjectSessionSheet";

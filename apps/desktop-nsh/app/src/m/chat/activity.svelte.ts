@@ -92,13 +92,20 @@ export class ChatActivity {
     if (changed) this.keptCommandsRevision += 1;
   }
 
-  private trimKeptCommands(): void {
-    while (this.keptCommands.size > MAX_KEPT_COMMAND_TURNS) {
+  private trimKeptCommands(limit: number = MAX_KEPT_COMMAND_TURNS): void {
+    while (this.keptCommands.size > limit) {
       const oldest = this.keptCommands.keys().next().value;
       if (oldest === undefined) break;
       this.keptCommands.delete(oldest);
       this.keptCommandsRead.delete(oldest);
     }
+  }
+
+  /** Drops older cached command outputs under memory pressure. */
+  trimUnderPressure(level: "tight" | "critical"): void {
+    const before = this.keptCommands.size;
+    this.trimKeptCommands(level === "critical" ? 10 : 30);
+    if (this.keptCommands.size !== before) this.keptCommandsRevision += 1;
   }
 
   /**

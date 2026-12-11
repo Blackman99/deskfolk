@@ -639,6 +639,17 @@ fn closed(window: &NSWindow) {
     }
 }
 
+/// Whether at least one window exists and every open window is currently hidden or minimized.
+pub fn all_hidden_or_minimized() -> bool {
+    WINDOWS.with_borrow(|entries| {
+        !entries.is_empty()
+            && entries.iter().all(|e| {
+                e.replacing.is_none()
+                    && e.window.as_ref().is_some_and(|w| !w.isVisible() || w.isMiniaturized())
+            })
+    })
+}
+
 /// Loads the bundle again in every window (the dev loop's rebuild), one window at a time.
 ///
 /// A new engine runs the bundle beside the old one, its window unseen (`host.params.reloaded`: the

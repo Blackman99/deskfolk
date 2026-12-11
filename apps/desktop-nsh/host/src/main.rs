@@ -43,6 +43,8 @@ mod local_confirm;
 #[cfg(target_os = "macos")]
 mod login_item;
 #[cfg(target_os = "macos")]
+mod memory_governor;
+#[cfg(target_os = "macos")]
 mod host_calls;
 #[cfg(target_os = "macos")]
 mod notification_loop;

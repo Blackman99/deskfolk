@@ -45,6 +45,7 @@ import {
 } from "./dev-instance";
 import { ghosttyEnv } from "./ghostty";
 import { nshCli } from "./nsh-cli";
+import { createSymbolizer } from "./sourcemap-symbolize";
 import { trimTargets } from "./trim-target";
 
 const root = resolve(import.meta.dir, "..");
@@ -213,10 +214,28 @@ if (process.env.DESKFOLK_FPS === "1") shellArgs.push("--fps");
 if (process.env.DESKFOLK_SCROLL_PROBE === "1") shellArgs.push("--scroll-probe");
 if (process.env.DESKFOLK_TERMINAL) shellArgs.push("--terminal", process.env.DESKFOLK_TERMINAL);
 if (story) shellArgs.push("--story", story);
+const symbolizer = appPlan.mapDir ? createSymbolizer(appPlan.mapDir) : null;
 const shell = spawn(process.env.DESKFOLK_SHELL ?? executable, shellArgs, {
   cwd: root,
-  stdio: "inherit",
+  stdio: symbolizer ? ["inherit", "inherit", "pipe"] : "inherit",
 });
+if (symbolizer && shell.stderr) {
+  let pending = "";
+  shell.stderr.setEncoding("utf8");
+  shell.stderr.on("data", (chunk: string) => {
+    pending += chunk;
+    let nl: number;
+    while ((nl = pending.indexOf("\n")) >= 0) {
+      const line = pending.slice(0, nl);
+      pending = pending.slice(nl + 1);
+      process.stderr.write(`${symbolizer.symbolizeLine(line)}\n`);
+    }
+  });
+  shell.stderr.on("end", () => {
+    if (pending) process.stderr.write(symbolizer.symbolizeLine(pending));
+    symbolizer.clear();
+  });
+}
 children.push(shell);
 shell.on("exit", (code) => {
   stopAll();

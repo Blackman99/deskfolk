@@ -545,11 +545,11 @@ export class SessionHistory {
   }
 
   /**
-   * Trims conversations not shown on screen to {@link MAX_HELD_LINES}, caps shown conversations
-   * without a search highlight at {@link MAX_SHOWN_LINES} (preserving their older-page cursor),
-   * and sweeps finished turns/judgements/live pages of unopened background sessions.
+   * Trims conversations not shown on screen to `bgMax` (default {@link MAX_HELD_LINES}), caps
+   * shown conversations without a search highlight or scrolled-up reader at `shownMax` (default
+   * {@link MAX_SHOWN_LINES}), and sweeps finished turns/judgements/live pages of unopened sessions.
    */
-  trimHeld(): void {
+  trimHeld(bgMax: number = MAX_HELD_LINES, shownMax: number = MAX_SHOWN_LINES): void {
     const shown = new Set<string>(this.host.shownSessionIds?.() ?? []);
     if (this.host.selectedId) shown.add(this.host.selectedId);
     if (this.botDmSessionId) shown.add(this.botDmSessionId);
@@ -561,7 +561,7 @@ export class SessionHistory {
     }
     const snap = this.host.snapshot;
     let nextMessages = snap.messages;
-    const trimmedBg = trimHeldLines(nextMessages, shown, MAX_HELD_LINES);
+    const trimmedBg = trimHeldLines(nextMessages, shown, bgMax);
     if (trimmedBg) {
       for (const [sessionId, cursor] of trimmedBg.cut) {
         const view = this.host.views.get(sessionId);
@@ -569,7 +569,7 @@ export class SessionHistory {
       }
       nextMessages = trimmedBg.messages;
     }
-    const trimmedShown = trimHeldLines(nextMessages, protectedShown, MAX_SHOWN_LINES);
+    const trimmedShown = trimHeldLines(nextMessages, protectedShown, shownMax);
     if (trimmedShown) {
       for (const [sessionId, cursor] of trimmedShown.cut) {
         if (!shown.has(sessionId)) continue;
@@ -609,6 +609,13 @@ export class SessionHistory {
     }
   }
 
+  /** Aggressive shrink invoked by the desktop host's dual-process memory governor. */
+  trimUnderPressure(level: "tight" | "critical"): void {
+    const keepSessions = level === "critical" ? 1 : 2;
+    this.evictStaleSessions(this.host.selectedId ?? "", keepSessions);
+    this.trimHeld(level === "critical" ? 10 : 20, level === "critical" ? 60 : 80);
+  }
+
   private touchRecent(id: string): void {
     const at = this.recentLoaded.indexOf(id);
     if (at >= 0) this.recentLoaded.splice(at, 1);
@@ -616,11 +623,11 @@ export class SessionHistory {
   }
 
   /**
-   * Evicts oldest loaded session histories beyond {@link MAX_CACHED_SESSIONS}, sparing the active
-   * session, currently visible workbench panes, any Bot↔Bot popup, and any session with a live turn.
+   * Evicts oldest loaded session histories beyond `maxSessions` (default {@link MAX_CACHED_SESSIONS}),
+   * sparing the active session, currently visible workbench panes, any Bot↔Bot popup, and live turns.
    */
-  private evictStaleSessions(keepId: string): void {
-    if (this.recentLoaded.length <= MAX_CACHED_SESSIONS) return;
+  private evictStaleSessions(keepId: string, maxSessions: number = MAX_CACHED_SESSIONS): void {
+    if (this.recentLoaded.length <= maxSessions) return;
     const snap = this.host.snapshot;
     const visible = this.host.shownSessionIds?.();
     const liveSessions = new Set<string>();
@@ -629,7 +636,7 @@ export class SessionHistory {
     }
     const evict = new Set<string>();
     const keptRecent: string[] = [];
-    let excess = this.recentLoaded.length - MAX_CACHED_SESSIONS;
+    let excess = this.recentLoaded.length - maxSessions;
     for (const sid of this.recentLoaded) {
       const protectedSession =
         sid === keepId

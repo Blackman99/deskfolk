@@ -32,6 +32,9 @@ use std::rc::Rc;
 
 /// Maximum pages of extracted text/link JSON retained per open PDF (LRU).
 const MAX_CACHED_PDF_PAGES: usize = 12;
+/// Maximum rendered page PNG files kept on disk per open PDF (FIFO).
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_RENDERED_PDF_FILES: usize = 16;
 
 struct PageJsonCache {
     map: HashMap<usize, Rc<String>>,
@@ -85,6 +88,19 @@ pub(crate) struct Doc {
     pub(crate) pdf: Arc<Pdf>,
     texts: RefCell<PageJsonCache>,
     links: RefCell<PageJsonCache>,
+    #[cfg(not(target_arch = "wasm32"))]
+    rendered_files: std::sync::Arc<std::sync::Mutex<VecDeque<std::path::PathBuf>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Doc {
+    fn drop(&mut self) {
+        if let Ok(mut files) = self.rendered_files.lock() {
+            while let Some(path) = files.pop_front() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 use mmap_file::PdfBytes;
@@ -142,7 +158,13 @@ fn keep(id: String, parsed: Parsed, retry: bool) -> Result<Vec<f64>, String> {
     match parsed {
         Parsed::Ready(pdf, sizes) => {
             LOCKED.with_borrow_mut(|locked| locked.remove(&id));
-            let doc = Doc { pdf, texts: RefCell::new(PageJsonCache::new()), links: RefCell::new(PageJsonCache::new()) };
+            let doc = Doc {
+                pdf,
+                texts: RefCell::new(PageJsonCache::new()),
+                links: RefCell::new(PageJsonCache::new()),
+                #[cfg(not(target_arch = "wasm32"))]
+                rendered_files: std::sync::Arc::new(std::sync::Mutex::new(VecDeque::new())),
+            };
             PDFS.with_borrow_mut(|pdfs| pdfs.insert(id, Rc::new(doc)));
             Ok(sizes)
         }
@@ -163,8 +185,17 @@ fn open_arc(id: String, data: Arc<PdfBytes>, password: &str, retry: bool) -> Res
     keep(id, parse(data, password), retry)
 }
 
-/// Page `index` (from 0) of `pdf`, `width` pixels wide, as a PNG data URL.
-fn render_page(pdf: &Pdf, index: f64, width: f64) -> Result<String, String> {
+/// Page `index` (from 0) of `pdf`, `width` pixels wide.
+///
+/// On desktop targets the PNG is written to a process-scoped temp cache and returned as a tiny
+/// `file://` URI (preventing multi-megabyte base64 strings from entering QuickJS or doubling inside
+/// NSH's image cache keys). On `wasm32` it falls back to a `data:image/png;base64,...` URI.
+fn render_page(
+    pdf: &Pdf,
+    index: f64,
+    width: f64,
+    #[cfg(not(target_arch = "wasm32"))] rendered_files: &std::sync::Mutex<VecDeque<std::path::PathBuf>>,
+) -> Result<String, String> {
     let pages = pdf.pages();
     let page = pages.get(index as usize).ok_or("no such page")?;
     let (page_width, _) = page.render_dimensions();
@@ -177,6 +208,29 @@ fn render_page(pdf: &Pdf, index: f64, width: f64) -> Result<String, String> {
         &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
     );
     let png = pixmap.into_png().map_err(|e| format!("cannot encode the page: {e:?}"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!("deskfolk-pdf-{}", std::process::id()));
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("p-{}-{seq}.png", index as usize));
+            if std::fs::write(&path, &png).is_ok() {
+                if let Ok(mut queue) = rendered_files.lock() {
+                    queue.push_back(path.clone());
+                    while queue.len() > MAX_RENDERED_PDF_FILES {
+                        if let Some(old) = queue.pop_front() {
+                            let _ = std::fs::remove_file(old);
+                        }
+                    }
+                }
+                let raw = path.to_string_lossy().replace('\\', "/");
+                let uri = if raw.starts_with('/') { format!("file://{raw}") } else { format!("file:///{raw}") };
+                return Ok(uri);
+            }
+        }
+    }
     Ok(format!("data:image/png;base64,{}", B64.encode(png)))
 }
 
@@ -246,16 +300,38 @@ impl Documents {
         open_arc(id, data, &password, true)
     }
 
-    /// Page `index` (from 0) of PDF `id`, `width` pixels wide, as a PNG data URL.
+    /// Page `index` (from 0) of PDF `id`, `width` pixels wide, as a `file://` URI on desktop (or PNG data URL on web).
     pub fn render_pdf_page(id: String, index: f64, width: f64) -> Result<String, String> {
-        render_page(&doc(&id)?.pdf, index, width)
+        let d = doc(&id)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            render_page(&d.pdf, index, width, &d.rendered_files)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            render_page(&d.pdf, index, width)
+        }
     }
 
     /// The same, drawn on a blocking thread: a page of a scanned file takes 100 ms or more, which
     /// held the engine on every page scrolled into view.
     pub async fn render_pdf_page_async(id: String, index: f64, width: f64) -> Result<String, String> {
-        let pdf = doc(&id)?.pdf.clone();
-        blocking(move || render_page(&pdf, index, width)).await.map_err(|e| e.to_string())?
+        let d = doc(&id)?;
+        let pdf = d.pdf.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let rendered_files = d.rendered_files.clone();
+        blocking(move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                render_page(&pdf, index, width, &rendered_files)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                render_page(&pdf, index, width)
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     /// The text of page `index` (from 0) as JSON: `[{"s": text, "x", "y", "w", "h": box normalised

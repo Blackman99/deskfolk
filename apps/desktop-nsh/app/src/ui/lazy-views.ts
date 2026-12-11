@@ -39,6 +39,8 @@ import type { RemoteScreenView as RemoteScreenViewView } from "./overlays/Remote
 import type { GitPane as GitPaneView } from "./git/GitPane";
 import type { LivePageForm as LivePageFormView } from "./pages/blocks/LivePageForm";
 import type { LivePageFilterControl as LivePageFilterControlView } from "./pages/blocks/LivePageFilterControls";
+import type { SettingsModal as SettingsModalView } from "./settings/SettingsModal";
+import type { TaskMap as TaskMapView } from "./taskmap/TaskMap";
 import { GitPanePending } from "./git/GitPanePending";
 
 type PropsOf<V> = V extends (props: infer P) => unknown ? P : never;
@@ -62,4 +64,10 @@ export const GitPane = lazyView<PropsOf<typeof GitPaneView>>(() => import("./git
 export const LivePageForm = lazyView<PropsOf<typeof LivePageFormView>>(() => import("./pages/blocks/LivePageForm").then((m) => m.LivePageForm));
 export const LivePageFilterControl = lazyView<PropsOf<typeof LivePageFilterControlView>>(() =>
   import("./pages/blocks/LivePageFilterControls").then((m) => m.LivePageFilterControl),
+);
+export const SettingsModal = lazyView<PropsOf<typeof SettingsModalView>>(() =>
+  import("./settings/SettingsModal").then((m) => m.SettingsModal),
+);
+export const TaskMap = lazyView<PropsOf<typeof TaskMapView>>(() =>
+  import("./taskmap/TaskMap").then((m) => m.TaskMap),
 );

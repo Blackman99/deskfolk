@@ -864,6 +864,10 @@ export class MessengerRuntime {
   stepsOf(turnId: string): readonly ToolStep[] { return this.chatActivity.stepsOf(turnId); }
   onStream(id: string, sink: (frame: StreamFrame) => void): () => void { return this.chatActivity.onStream(id, sink); }
   get agentCalls(): AgentCallLog { return this.chatActivity.agentCalls; }
+  trimUnderPressure(level: "tight" | "critical"): void {
+    this.sessionHistory.trimUnderPressure(level);
+    this.chatActivity.trimUnderPressure(level);
+  }
 
   // --- Forwarded to `annotationStore` (annotations). ---
   get annotationFocusId(): string | null { return this.annotationStore.annotationFocusId; }

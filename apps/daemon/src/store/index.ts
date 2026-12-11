@@ -17,6 +17,7 @@ import * as files from "./files";
 import { Database } from "bun:sqlite";
 import { SCHEMA_SQL } from "../schema";
 import { ulid } from "../ids";
+import { takeCodePoints } from "../text";
 import * as annotations from "./annotations";
 import * as livePages from "./live-pages";
 import * as approvals from "./approvals";
@@ -397,10 +398,20 @@ export class Store {
   }
 
   readSnapshot(): Omit<RuntimeSnapshot, "event_instance_id" | "watermark_seq"> {
+    // Cap sidebar preview bodies in the global runtime snapshot so hundreds of historical sessions
+    // with multi-KB LLM replies do not inflate both daemon serialization and QuickJS heap; opening
+    // any session fetches its full untruncated messages via `GET /v1/sessions/:id/snapshot`.
+    const MAX_SNAPSHOT_PREVIEW_CHARS = 512;
+    const sessions = this.listSessions().map((s) => {
+      const lm = s.last_message;
+      if (!lm || lm.body.length <= MAX_SNAPSHOT_PREVIEW_CHARS) return s;
+      const cut = takeCodePoints(lm.body, MAX_SNAPSHOT_PREVIEW_CHARS);
+      return cut.truncated ? { ...s, last_message: { ...lm, body: `${cut.text}…` } } : s;
+    });
     return {
       credentialOperations: credentials.listCredentialOperations(this.ctx),
       settings: settings.settingsCached(this.ctx), interface: interfaceProfile.interfaceState(this.ctx),
-      bots: this.listBots(), sessions: this.listSessions(),
+      bots: this.listBots(), sessions,
       liveAgentRuns: projectSessions.listLiveAgentRuns(this.ctx),
       livePageList: livePages.listListedLivePages(this.ctx),
       approvals: this.listApprovals(), mcpServers: this.listMcpServers(),

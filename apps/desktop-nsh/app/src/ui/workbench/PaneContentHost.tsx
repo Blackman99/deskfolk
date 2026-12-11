@@ -33,7 +33,7 @@ import { CallEditor } from "../settings/CallEditor";
 import { RolesPage } from "../settings/RolesPage";
 import { SpendView } from "../spend/SpendView";
 import { SCRIM_BLUR, shadow } from "../styles";
-import { TaskMap } from "../taskmap/TaskMap";
+import { TaskMap } from "../lazy-views";
 import { GitPane } from "../lazy-views";
 import { UsageTab } from "../usage/UsageTab";
 import { PaneTerminal } from "./PaneTerminal";
