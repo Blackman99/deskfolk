@@ -18,6 +18,7 @@ import type { ClaudeCodeProbe } from "./probe";
 import { withSystemProxy } from "./proxy";
 import { claudeLaunch, killsTree } from "./spawn";
 import { accountOf, claudeChildEnv } from "./status";
+import { withWireProbe } from "./wire-session";
 
 /** How long an answer is kept before the next ask starts `claude` again. */
 export const CLAUDE_USAGE_MAX_AGE_MS = 5 * 60_000;
@@ -222,47 +223,22 @@ export function readUsage(answer: UsageAnswer, checkedAt: string): ClaudeUsage {
   return { available: true, reason: null, plan, windows, checked_at: checkedAt, error: null };
 }
 
-/** The real ask: the Agent SDK's session, loaded only when one is asked for, as a turn loads it. */
+/** The real ask: zero-dep Claude Code wire session without loading `@anthropic-ai/claude-agent-sdk`. */
 async function askWithSdk(launch: { executable: string; env: Record<string, string>; cwd: string }): Promise<UsageAnswer> {
-  const sdk = await import("@anthropic-ai/claude-agent-sdk");
-  let release = () => {};
-  const idle = new Promise<void>((resolve) => (release = resolve));
-  // The prompt never comes: the session only answers control requests until it is closed.
-  async function* noPrompt(): AsyncGenerator<never> {
-    await idle;
-  }
-  const abort = new AbortController();
-  const session = sdk.query({
-    prompt: noPrompt(),
-    options: {
-      pathToClaudeCodeExecutable: launch.executable,
-      spawnClaudeCodeProcess: spawnClaude,
+  return withWireProbe(
+    {
+      executable: launch.executable,
       cwd: launch.cwd,
-      env: { ...launch.env, CLAUDE_AGENT_SDK_CLIENT_APP: "deskfolk" },
+      env: launch.env,
       settingSources: [],
       strictMcpConfig: true,
       persistSession: false,
       tools: [],
-      abortController: abort,
     },
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const answer = session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`claude gave no usage within ${ASK_TIMEOUT_MS / 1000} s`)), ASK_TIMEOUT_MS);
-    });
-    return (await Promise.race([answer, late])) as UsageAnswer;
-  } finally {
-    clearTimeout(timer);
-    release();
-    try {
-      session.close();
-    } catch {
-      // already over
-    }
-    abort.abort();
-  }
+    ASK_TIMEOUT_MS,
+    `claude gave no usage within ${ASK_TIMEOUT_MS / 1000} s`,
+    (session) => session.getUsage({ skipBehaviors: true }) as Promise<UsageAnswer>,
+  );
 }
 
 /** `claude`, through cmd.exe when it is npm's batch file; a stop takes what it started too. */

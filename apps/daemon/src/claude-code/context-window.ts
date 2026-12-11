@@ -10,7 +10,7 @@ import { CLAUDE_MODELS_MAX_AGE_MS, signedInAs } from "./models";
 import type { ClaudeCodeProbe } from "./probe";
 import { withSystemProxy } from "./proxy";
 import { claudeChildEnv } from "./status";
-import { spawnClaude } from "./usage";
+import { withWireProbe } from "./wire-session";
 
 const ASK_TIMEOUT_MS = 15_000;
 /** Failed probes wait this long before trying `claude` again so clicking sessions never spams spawns. */
@@ -85,46 +85,22 @@ export function createClaudeContextWindowProbe(deps: {
   };
 }
 
-/** Asks Claude Code's local `getContextUsage({ detail: "summary" })` with no prompt and no session persistence. */
+/** Asks Claude Code's local `getContextUsage({ detail: "summary" })` over wire-session with no SDK import. */
 async function askWithSdk(launch: { executable: string; env: Record<string, string>; cwd: string; model: string }): Promise<number | null> {
-  const sdk = await import("@anthropic-ai/claude-agent-sdk");
-  let release = () => {};
-  const idle = new Promise<void>((resolve) => (release = resolve));
-  async function* noPrompt(): AsyncGenerator<never> {
-    await idle;
-  }
-  const abort = new AbortController();
-  const session = sdk.query({
-    prompt: noPrompt(),
-    options: {
-      pathToClaudeCodeExecutable: launch.executable,
-      spawnClaudeCodeProcess: spawnClaude,
+  const res = await withWireProbe(
+    {
+      executable: launch.executable,
       cwd: launch.cwd,
-      env: { ...launch.env, CLAUDE_AGENT_SDK_CLIENT_APP: "deskfolk" },
+      env: launch.env,
       settingSources: [],
       strictMcpConfig: true,
       persistSession: false,
       tools: [],
       model: launch.model,
-      abortController: abort,
     },
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`claude gave no context window within ${ASK_TIMEOUT_MS / 1000} s`)), ASK_TIMEOUT_MS);
-      timer.unref?.();
-    });
-    const res = await Promise.race([session.getContextUsage({ detail: "summary" }), late]);
-    return claudeControlContextWindow(res).limit;
-  } finally {
-    clearTimeout(timer);
-    release();
-    try {
-      session.close();
-    } catch {
-      // already over
-    }
-    abort.abort();
-  }
+    ASK_TIMEOUT_MS,
+    `claude gave no context window within ${ASK_TIMEOUT_MS / 1000} s`,
+    (session) => session.getContextUsage({ detail: "summary" }),
+  );
+  return claudeControlContextWindow(res).limit;
 }

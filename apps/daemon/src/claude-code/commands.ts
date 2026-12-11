@@ -10,7 +10,7 @@ import type { ClaudeCodeCommand, ClaudeCodeCommandList } from "@real-bot/protoco
 import type { ClaudeCodeProbe } from "./probe";
 import { withSystemProxy } from "./proxy";
 import { claudeChildEnv } from "./status";
-import { spawnClaude } from "./usage";
+import { withWireProbe } from "./wire-session";
 
 /** How long a pair's list is kept before the next ask starts `claude` again. */
 export const CLAUDE_COMMANDS_MAX_AGE_MS = 10 * 60_000;
@@ -94,45 +94,21 @@ export function createClaudeCommandList(deps: {
   };
 }
 
-/** The real ask: the Agent SDK's session, loaded only when one is asked for, as a run loads it. */
+/** The real ask: zero-dep Claude Code wire session without loading `@anthropic-ai/claude-agent-sdk`. */
 async function askWithSdk(launch: { executable: string; env: Record<string, string>; cwd: string }): Promise<CommandAnswer> {
-  const sdk = await import("@anthropic-ai/claude-agent-sdk");
-  let release = () => {};
-  const idle = new Promise<void>((resolve) => (release = resolve));
-  // The prompt never comes: the session only answers control requests until it is closed.
-  async function* noPrompt(): AsyncGenerator<never> {
-    await idle;
-  }
-  const abort = new AbortController();
-  const session = sdk.query({
-    prompt: noPrompt(),
-    options: {
-      pathToClaudeCodeExecutable: launch.executable,
-      spawnClaudeCodeProcess: spawnClaude,
+  return withWireProbe(
+    {
+      executable: launch.executable,
       cwd: launch.cwd,
-      env: { ...launch.env, CLAUDE_AGENT_SDK_CLIENT_APP: "deskfolk" },
+      env: launch.env,
       // Your settings, as a run reads them: they bring the skills, plugins and the project's commands.
       settingSources: ["user", "project", "local"],
       strictMcpConfig: true,
       persistSession: false,
       tools: [],
-      abortController: abort,
     },
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`claude gave no commands within ${ASK_TIMEOUT_MS / 1000} s`)), ASK_TIMEOUT_MS);
-    });
-    return (await Promise.race([session.supportedCommands(), late])) as CommandAnswer;
-  } finally {
-    clearTimeout(timer);
-    release();
-    try {
-      session.close();
-    } catch {
-      // already over
-    }
-    abort.abort();
-  }
+    ASK_TIMEOUT_MS,
+    `claude gave no commands within ${ASK_TIMEOUT_MS / 1000} s`,
+    (session) => session.supportedCommands() as Promise<CommandAnswer>,
+  );
 }

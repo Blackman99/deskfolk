@@ -11,7 +11,7 @@ import { isClaudeEffort, type ClaudeCodeModel, type ClaudeCodeModelList, type Cl
 import type { ClaudeCodeProbe } from "./probe";
 import { withSystemProxy } from "./proxy";
 import { accountOf, claudeChildEnv } from "./status";
-import { spawnClaude } from "./usage";
+import { withWireProbe } from "./wire-session";
 
 /** How long an account's list is kept before the next ask starts `claude` again. */
 export const CLAUDE_MODELS_MAX_AGE_MS = 10 * 60_000;
@@ -108,44 +108,20 @@ export function createClaudeModelList(deps: {
   };
 }
 
-/** The real ask: the Agent SDK's session, loaded only when one is asked for, as a turn loads it. */
+/** The real ask: zero-dep Claude Code wire session without loading `@anthropic-ai/claude-agent-sdk`. */
 async function askWithSdk(launch: { executable: string; env: Record<string, string>; cwd: string }): Promise<ModelAnswer> {
-  const sdk = await import("@anthropic-ai/claude-agent-sdk");
-  let release = () => {};
-  const idle = new Promise<void>((resolve) => (release = resolve));
-  // The prompt never comes: the session only answers control requests until it is closed.
-  async function* noPrompt(): AsyncGenerator<never> {
-    await idle;
-  }
-  const abort = new AbortController();
-  const session = sdk.query({
-    prompt: noPrompt(),
-    options: {
-      pathToClaudeCodeExecutable: launch.executable,
-      spawnClaudeCodeProcess: spawnClaude,
+  return withWireProbe(
+    {
+      executable: launch.executable,
       cwd: launch.cwd,
-      env: { ...launch.env, CLAUDE_AGENT_SDK_CLIENT_APP: "deskfolk" },
+      env: launch.env,
       settingSources: [],
       strictMcpConfig: true,
       persistSession: false,
       tools: [],
-      abortController: abort,
     },
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`claude gave no models within ${ASK_TIMEOUT_MS / 1000} s`)), ASK_TIMEOUT_MS);
-    });
-    return (await Promise.race([session.supportedModels(), late])) as ModelAnswer;
-  } finally {
-    clearTimeout(timer);
-    release();
-    try {
-      session.close();
-    } catch {
-      // already over
-    }
-    abort.abort();
-  }
+    ASK_TIMEOUT_MS,
+    `claude gave no models within ${ASK_TIMEOUT_MS / 1000} s`,
+    (session) => session.supportedModels() as Promise<ModelAnswer>,
+  );
 }
