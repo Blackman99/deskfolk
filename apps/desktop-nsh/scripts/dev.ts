@@ -168,11 +168,14 @@ function infoPlist(): string {
 `;
 }
 
+const symbolizer = appPlan.mapDir ? createSymbolizer(appPlan.mapDir) : null;
+
 function buildApp(): boolean {
   const result = spawnSync(nsh, appPlan.args, { cwd: join(root, "app"), stdio: "inherit" });
   if (result.status !== 0) return false;
   if (appPlan.mapDir) publishDevBuild(appPlan.stage, appBuild, appPlan.mapDir);
   else publishLeanBuild(appPlan.stage, appBuild);
+  symbolizer?.clear();
   return true;
 }
 
@@ -214,7 +217,6 @@ if (process.env.DESKFOLK_FPS === "1") shellArgs.push("--fps");
 if (process.env.DESKFOLK_SCROLL_PROBE === "1") shellArgs.push("--scroll-probe");
 if (process.env.DESKFOLK_TERMINAL) shellArgs.push("--terminal", process.env.DESKFOLK_TERMINAL);
 if (story) shellArgs.push("--story", story);
-const symbolizer = appPlan.mapDir ? createSymbolizer(appPlan.mapDir) : null;
 const shell = spawn(process.env.DESKFOLK_SHELL ?? executable, shellArgs, {
   cwd: root,
   stdio: symbolizer ? ["inherit", "inherit", "pipe"] : "inherit",

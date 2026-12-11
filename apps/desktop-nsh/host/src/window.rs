@@ -639,14 +639,18 @@ fn closed(window: &NSWindow) {
     }
 }
 
-/// Whether at least one window exists and every open window is currently hidden or minimized.
-pub fn all_hidden_or_minimized() -> bool {
+/// Returns `Some(count)` when at least one window exists and every open window is currently
+/// hidden or minimized (not mid-reload), else `None`.
+pub fn hidden_window_count() -> Option<usize> {
     WINDOWS.with_borrow(|entries| {
-        !entries.is_empty()
-            && entries.iter().all(|e| {
-                e.replacing.is_none()
-                    && e.window.as_ref().is_some_and(|w| !w.isVisible() || w.isMiniaturized())
-            })
+        if entries.is_empty() {
+            return None;
+        }
+        let all_hidden = entries.iter().all(|e| {
+            e.replacing.is_none()
+                && e.window.as_ref().is_some_and(|w| !w.isVisible() || w.isMiniaturized())
+        });
+        all_hidden.then_some(entries.len())
     })
 }
 

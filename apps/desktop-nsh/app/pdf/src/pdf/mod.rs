@@ -32,9 +32,82 @@ use std::rc::Rc;
 
 /// Maximum pages of extracted text/link JSON retained per open PDF (LRU).
 const MAX_CACHED_PDF_PAGES: usize = 12;
-/// Maximum rendered page PNG files kept on disk per open PDF (FIFO).
+/// Maximum rendered page PNG files kept on disk per open PDF (LRU). Disk files add 0 bytes to
+/// process `phys_footprint`; keeping 48 ensures pages still referenced by the JS viewer's cache
+/// remain readable after `image_cache::clear_unused()` evicts decoded CGImages.
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_RENDERED_PDF_FILES: usize = 16;
+const MAX_RENDERED_PDF_FILES: usize = 48;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pdf_cache_root() -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return std::path::PathBuf::from(home).join("Library/Caches/com.real-bot.desktop");
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return std::path::PathBuf::from(local).join("Deskfolk").join("cache");
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    if let Some(home) = std::env::var_os("HOME") {
+        return std::path::PathBuf::from(home).join(".cache/deskfolk");
+    }
+    std::env::temp_dir()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pdf_process_cache_dir() -> &'static std::path::PathBuf {
+    use std::sync::OnceLock;
+    static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = pdf_cache_root();
+        // Best-effort cleanup of stale `pdf-<dead_pid>` dirs from previous crashed runs.
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            let own_pid = std::process::id();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(s) = name.to_str() else { continue };
+                let Some(pid_str) = s.strip_prefix("pdf-") else { continue };
+                let Ok(pid) = pid_str.parse::<u32>() else { continue };
+                if pid == own_pid {
+                    continue;
+                }
+                #[cfg(unix)]
+                let alive = unsafe { libc_kill(pid as i32, 0) == 0 };
+                #[cfg(not(unix))]
+                let alive = false;
+                if !alive {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        let dir = root.join(format!("pdf-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    })
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+unsafe extern "C" {
+    #[link_name = "kill"]
+    fn libc_kill(pid: i32, sig: i32) -> i32;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn file_uri_from_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(raw.len() + 16);
+    for (i, b) in raw.bytes().enumerate() {
+        let is_drive_colon = i == 1 && b == b':' && raw.as_bytes()[0].is_ascii_alphabetic();
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') || is_drive_colon {
+            encoded.push(b as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut encoded, "%{b:02X}");
+        }
+    }
+    if encoded.starts_with('/') { format!("file://{encoded}") } else { format!("file:///{encoded}") }
+}
 
 struct PageJsonCache {
     map: HashMap<usize, Rc<String>>,
@@ -88,6 +161,8 @@ pub(crate) struct Doc {
     pub(crate) pdf: Arc<Pdf>,
     texts: RefCell<PageJsonCache>,
     links: RefCell<PageJsonCache>,
+    #[cfg(not(target_arch = "wasm32"))]
+    doc_uid: u64,
     #[cfg(not(target_arch = "wasm32"))]
     rendered_files: std::sync::Arc<std::sync::Mutex<VecDeque<std::path::PathBuf>>>,
 }
@@ -158,10 +233,18 @@ fn keep(id: String, parsed: Parsed, retry: bool) -> Result<Vec<f64>, String> {
     match parsed {
         Parsed::Ready(pdf, sizes) => {
             LOCKED.with_borrow_mut(|locked| locked.remove(&id));
+            #[cfg(not(target_arch = "wasm32"))]
+            let doc_uid = {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT_DOC: AtomicU64 = AtomicU64::new(1);
+                NEXT_DOC.fetch_add(1, Ordering::Relaxed)
+            };
             let doc = Doc {
                 pdf,
                 texts: RefCell::new(PageJsonCache::new()),
                 links: RefCell::new(PageJsonCache::new()),
+                #[cfg(not(target_arch = "wasm32"))]
+                doc_uid,
                 #[cfg(not(target_arch = "wasm32"))]
                 rendered_files: std::sync::Arc::new(std::sync::Mutex::new(VecDeque::new())),
             };
@@ -194,10 +277,27 @@ fn render_page(
     pdf: &Pdf,
     index: f64,
     width: f64,
+    #[cfg(not(target_arch = "wasm32"))] doc_uid: u64,
     #[cfg(not(target_arch = "wasm32"))] rendered_files: &std::sync::Mutex<VecDeque<std::path::PathBuf>>,
 ) -> Result<String, String> {
+    let page_idx = index as usize;
+    let width_px = width.max(1.0).round() as u32;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = pdf_process_cache_dir();
+        let path = dir.join(format!("d{doc_uid}-p{page_idx}-w{width_px}.png"));
+        if path.exists() {
+            if let Ok(mut queue) = rendered_files.lock() {
+                if let Some(pos) = queue.iter().position(|p| p == &path) {
+                    queue.remove(pos);
+                }
+                queue.push_back(path.clone());
+            }
+            return Ok(file_uri_from_path(&path));
+        }
+    }
     let pages = pdf.pages();
-    let page = pages.get(index as usize).ok_or("no such page")?;
+    let page = pages.get(page_idx).ok_or("no such page")?;
     let (page_width, _) = page.render_dimensions();
     let scale = (width as f32 / page_width).clamp(0.1, 8.0);
     let pixmap = render(
@@ -210,25 +310,21 @@ fn render_page(
     let png = pixmap.into_png().map_err(|e| format!("cannot encode the page: {e:?}"))?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQ: AtomicU64 = AtomicU64::new(1);
-        let dir = std::env::temp_dir().join(format!("deskfolk-pdf-{}", std::process::id()));
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-            let path = dir.join(format!("p-{}-{seq}.png", index as usize));
-            if std::fs::write(&path, &png).is_ok() {
-                if let Ok(mut queue) = rendered_files.lock() {
-                    queue.push_back(path.clone());
-                    while queue.len() > MAX_RENDERED_PDF_FILES {
-                        if let Some(old) = queue.pop_front() {
-                            let _ = std::fs::remove_file(old);
-                        }
+        let dir = pdf_process_cache_dir();
+        let path = dir.join(format!("d{doc_uid}-p{page_idx}-w{width_px}.png"));
+        if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&path, &png).is_ok() {
+            if let Ok(mut queue) = rendered_files.lock() {
+                if let Some(pos) = queue.iter().position(|p| p == &path) {
+                    queue.remove(pos);
+                }
+                queue.push_back(path.clone());
+                while queue.len() > MAX_RENDERED_PDF_FILES {
+                    if let Some(old) = queue.pop_front() {
+                        let _ = std::fs::remove_file(old);
                     }
                 }
-                let raw = path.to_string_lossy().replace('\\', "/");
-                let uri = if raw.starts_with('/') { format!("file://{raw}") } else { format!("file:///{raw}") };
-                return Ok(uri);
             }
+            return Ok(file_uri_from_path(&path));
         }
     }
     Ok(format!("data:image/png;base64,{}", B64.encode(png)))
@@ -305,7 +401,7 @@ impl Documents {
         let d = doc(&id)?;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            render_page(&d.pdf, index, width, &d.rendered_files)
+            render_page(&d.pdf, index, width, d.doc_uid, &d.rendered_files)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -319,11 +415,13 @@ impl Documents {
         let d = doc(&id)?;
         let pdf = d.pdf.clone();
         #[cfg(not(target_arch = "wasm32"))]
+        let doc_uid = d.doc_uid;
+        #[cfg(not(target_arch = "wasm32"))]
         let rendered_files = d.rendered_files.clone();
         blocking(move || {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                render_page(&pdf, index, width, &rendered_files)
+                render_page(&pdf, index, width, doc_uid, &rendered_files)
             }
             #[cfg(target_arch = "wasm32")]
             {
