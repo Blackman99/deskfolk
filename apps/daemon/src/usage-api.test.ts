@@ -259,6 +259,59 @@ test("Grok's billing reads as one window over its billing period, its tier as th
   expect(() => readGrokBilling({ something: "else" })).toThrow();
 });
 
+test("a Grok period with nothing used yet comes without creditUsagePercent and reads as 0% of that period", () => {
+  // grok 1.0.106's answer for an account two days into a fresh week (2026-12-12), as it came.
+  expect(readGrokBilling({
+    config: {
+      currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-12-10T00:00:00+00:00", end: "2026-12-17T00:00:00+00:00" },
+      onDemandCap: { val: 0 }, onDemandUsed: { val: 0 }, prepaidBalance: { val: 0 }, isUnifiedBillingUser: true,
+      billingPeriodStart: "2026-12-10T00:00:00+00:00", billingPeriodEnd: "2026-12-17T00:00:00+00:00",
+    },
+    subscription_tier: "SuperGrok Heavy",
+  })).toEqual({ plan: "SuperGrok Heavy", windows: [{ minutes: 10_080, percent: 0, resets_at: "2026-12-17T00:00:00.000Z" }], credits: null });
+  // Neither the share nor a period: not a billing answer.
+  expect(() => readGrokBilling({ config: { prepaidBalance: { val: 0 } }, subscription_tier: "SuperGrok" })).toThrow();
+});
+
+test("an ask that fails keeps the last answer's windows still running, not one whose period has ended", async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "grok-usage-"));
+  const grok = join(root, "grok");
+  writeFileSync(grok, "#!/bin/sh\nexit 0\n");
+  chmodSync(grok, 0o755);
+  const store = new Store({ endpointKey: memoryKeyStore() });
+  try {
+    store.setAgentPath("grok", grok);
+    store.createBot({ name: "Grok Bot", duties: "x", boundaries: "y", runner: "grok" });
+    const hour = 3_600_000;
+    let answer = () => ({
+      plan: "SuperGrok Heavy", credits: null,
+      windows: [
+        { minutes: 10_080, percent: 6, resets_at: new Date(Date.now() + 50).toISOString() },
+        { minutes: 43_200, percent: 30, resets_at: new Date(Date.now() + hour).toISOString() },
+      ],
+    });
+    const probe = createAgentUsageProbe({ store, askGrok: async () => answer() });
+    expect((await probe.current()).items[0]).toMatchObject({ available: true, reason: null, windows: [{ percent: 6 }, { percent: 30 }] });
+    answer = () => { throw new Error("grok gave no billing"); };
+    await Bun.sleep(80);
+    // The weekly window's period is over: only the month's, still running, stands in for the failed ask.
+    expect((await probe.current(0)).items[0]).toMatchObject({ available: true, reason: "failed", plan: "SuperGrok Heavy", windows: [{ percent: 30 }] });
+    // Once none is left running, the account says it could not be read instead of showing old numbers.
+    const ended = createAgentUsageProbe({ store, askGrok: async () => answer() });
+    answer = () => ({ plan: "SuperGrok Heavy", credits: null, windows: [{ minutes: 10_080, percent: 6, resets_at: new Date(Date.now() + 50).toISOString() }] });
+    await ended.current();
+    answer = () => { throw new Error("grok gave no billing"); };
+    await Bun.sleep(80);
+    expect((await ended.current(0)).items[0]).toMatchObject({ available: false, reason: "failed", windows: [], error: "grok gave no billing" });
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Antigravity's /quota lines read as one window per model group and length; only an agy from 1.1.11 is asked", () => {
   const out = [
     "Gemini Models\tWeekly Limit Remaining\t98%\t2026-10-14T02:50:38Z",

@@ -178,7 +178,18 @@ export function createAgentUsageProbe(deps: {
           Object.assign(usage, asked, { available: asked.windows.length > 0, reason: asked.windows.length > 0 ? null : "no_plan" });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          Object.assign(usage, cached?.usage ?? {}, { reason: /signed out|not (logged|signed) in|log ?in|auth/i.test(message) ? "signed_out" : "failed", error: message, checked_at: cached?.usage.checked_at ?? usage.checked_at, today: usage.today });
+          // The last answer stands in for one that failed, but not a window whose period has ended: its
+          // share is of a period that is over (and maybe of an account signed out of since), so with
+          // none left the account says it could not be read instead of showing old numbers as today's.
+          const kept = cached?.usage;
+          const windows = (kept?.windows ?? []).filter((window) => {
+            const resets = window.resets_at ? Date.parse(window.resets_at) : Number.NaN;
+            return Number.isNaN(resets) || resets > Date.now();
+          });
+          Object.assign(usage, kept ?? {}, {
+            windows, available: windows.length > 0,
+            reason: /signed out|not (logged|signed) in|log ?in|auth/i.test(message) ? "signed_out" : "failed", error: message, checked_at: kept?.checked_at ?? usage.checked_at, today: usage.today,
+          });
         }
       }
     }
@@ -246,16 +257,22 @@ function periodMinutes(period: { type?: string; start?: string; end?: string } |
  * Grok's own account of its plan: `_x.ai/billing`, an ACP extension `grok agent stdio` answers right
  * after `initialize`, with no session opened (what its TUI's `/usage` shows). Not in Grok's public
  * documentation; an answer in another shape makes the account say it could not be read.
+ *
+ * A period with nothing used yet comes without `creditUsagePercent` at all: the answer leaves out a
+ * share that is 0 (measured 2026-12-12 on grok 1.0.106, an account two days into a fresh week:
+ * `currentPeriod`, `prepaidBalance {val: 0}` and the tier there, the share missing). So a billing
+ * period without the share reads as 0% used; with neither, it is not a billing answer.
  */
 export function readGrokBilling(answer: unknown): Asked {
   const billing = (answer ?? {}) as { config?: { creditUsagePercent?: number; currentPeriod?: { type?: string; start?: string; end?: string }; prepaidBalance?: { val?: number } }; subscription_tier?: string };
   const config = billing.config;
-  if (!config || typeof config.creditUsagePercent !== "number") throw new Error("grok gave no billing");
-  const end = config.currentPeriod?.end && !Number.isNaN(Date.parse(config.currentPeriod.end)) ? new Date(config.currentPeriod.end).toISOString() : null;
+  const end = config?.currentPeriod?.end && !Number.isNaN(Date.parse(config.currentPeriod.end)) ? new Date(config.currentPeriod.end).toISOString() : null;
+  const used = typeof config?.creditUsagePercent === "number" ? config.creditUsagePercent : end !== null ? 0 : null;
+  if (!config || used === null) throw new Error("grok gave no billing");
   const balance = config.prepaidBalance?.val;
   return {
     plan: typeof billing.subscription_tier === "string" && billing.subscription_tier.trim() ? billing.subscription_tier.trim() : null,
-    windows: [{ minutes: periodMinutes(config.currentPeriod), percent: Math.max(0, Math.min(100, config.creditUsagePercent)), resets_at: end }],
+    windows: [{ minutes: periodMinutes(config.currentPeriod), percent: Math.max(0, Math.min(100, used)), resets_at: end }],
     credits: typeof balance === "number" && balance > 0 ? String(balance) : null,
   };
 }
