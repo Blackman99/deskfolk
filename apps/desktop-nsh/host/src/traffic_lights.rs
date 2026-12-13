@@ -8,11 +8,22 @@
 //! `y` + a button's height tall, each button moved along at AppKit's own pitch. AppKit lays the
 //! title bar out again on its own (a resize, leaving full screen), so every move of a button or of
 //! the strip puts them back (`NSViewFrameDidChangeNotification`, posted inside that layout, before
-//! the frame is drawn). Full screen keeps AppKit's own title bar.
+//! the frame is drawn). Full screen keeps AppKit's own title bar: from going in
+//! (`windowWillEnterFullScreen:`, [`release`]) until it is left (`windowDidExitFullScreen:`,
+//! [`keep`], where AppKit has made the bar anew) nothing is heard or placed.
+//!
+//! Not even on the way out: on macOS 27.0 the FullScreen bit is gone about 6 ms after
+//! `windowWillExitFullScreen:`, while AppKit is still laying the bar out, and 0.9.0 placed seven
+//! times there, setting the strip from AppKit's 32 points back to 42 three times. A user's crash on
+//! macOS 27.2 has this file's placing inside AppKit's full-screen layout of the bar
+//! (`_updateTitlebarContainerViewFrameIfNecessary` ↔ `_syncToolbarPosition`, until the main
+//! thread's stack ran out); at which moment of full screen, it does not say. Nothing heard or
+//! placed from going in until it is left covers any. A move is placed for the window its view was
+//! kept for, not `view.window()`: on the way out a view can be in none.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSButton, NSView, NSViewFrameDidChangeNotification, NSWindow, NSWindowButton, NSWindowStyleMask};
@@ -32,7 +43,9 @@ thread_local! {
     static PITCH: Cell<Option<f64>> = const { Cell::new(None) };
     /// Set while they are being placed: each move posts the notification that places them.
     static PLACING: Cell<bool> = const { Cell::new(false) };
-    static OBSERVER: std::cell::RefCell<Option<Retained<Observer>>> = const { std::cell::RefCell::new(None) };
+    static OBSERVER: RefCell<Option<Retained<Observer>>> = const { RefCell::new(None) };
+    /// The windows whose lights are kept, each with the addresses of the views heard for it.
+    static KEPT: RefCell<Vec<(Weak<NSWindow>, Vec<usize>)>> = const { RefCell::new(Vec::new()) };
 }
 
 define_class!(
@@ -48,8 +61,9 @@ define_class!(
         #[unsafe(method(moved:))]
         fn moved(&self, notification: &NSNotification) {
             let Some(object) = notification.object() else { return };
-            let Some(window) = object.downcast_ref::<NSView>().and_then(|view| view.window()) else { return };
-            place(&window);
+            // The window the view was kept for, not the one it is in now (if any).
+            let Some(window) = owner(address(&*object)) else { return };
+            put(&window);
         }
     }
 );
@@ -62,6 +76,32 @@ fn observer(mtm: MainThreadMarker) -> Retained<Observer> {
         })
         .clone()
     })
+}
+
+/// An object's address, how [`KEPT`] knows a view without holding it (and finds it again from a
+/// notification's object).
+fn address<T: objc2::Message>(object: &T) -> usize {
+    std::ptr::from_ref(object) as usize
+}
+
+/// The kept window view `view` (an address) was heard for. Read out before placing: placing moves
+/// views, which posts the notification again.
+fn owner(view: usize) -> Option<Retained<NSWindow>> {
+    KEPT.with_borrow(|kept| kept.iter().find(|(_, views)| views.contains(&view)).and_then(|(window, _)| window.load()))
+}
+
+/// Whether window `window`'s lights are kept (not from going into full screen until it is left).
+fn kept(window: &NSWindow) -> bool {
+    KEPT.with_borrow(|kept| kept.iter().any(|(w, _)| w.load().is_some_and(|w| std::ptr::eq(&*w, window))))
+}
+
+/// Forgets window `window` (and any window gone) in [`KEPT`].
+fn forget(window: &NSWindow) {
+    KEPT.with_borrow_mut(|kept| kept.retain(|(w, _)| w.load().is_some_and(|w| !std::ptr::eq(&*w, window))));
+}
+
+fn full_screen(window: &NSWindow) -> bool {
+    window.styleMask().contains(NSWindowStyleMask::FullScreen)
 }
 
 fn buttons(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
@@ -88,9 +128,17 @@ fn watched(window: &NSWindow) -> Vec<Retained<NSView>> {
     views
 }
 
-/// Puts window `window`'s lights where the 0.4.0 window had them; nothing in full screen.
+/// Places window `window`'s lights again (its resize) while they are kept: nothing from going into
+/// full screen until it is left, the way out included.
 pub fn place(window: &NSWindow) {
-    if PLACING.get() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+    if kept(window) {
+        put(window);
+    }
+}
+
+/// Puts window `window`'s lights where the 0.4.0 window had them; nothing in full screen.
+fn put(window: &NSWindow) {
+    if PLACING.get() || full_screen(window) {
         return;
     }
     let Some([close, mini, zoom]) = buttons(window) else { return };
@@ -130,12 +178,18 @@ pub fn place(window: &NSWindow) {
 }
 
 /// Places window `window`'s lights and keeps them there; again after full screen, where AppKit may
-/// have made the buttons anew.
+/// have made the buttons anew. Nothing in full screen (a window made there): leaving it keeps them.
 pub fn keep(mtm: MainThreadMarker, window: &NSWindow) {
-    place(window);
+    if full_screen(window) {
+        return;
+    }
+    put(window);
     let observer = observer(mtm);
     let center = NSNotificationCenter::defaultCenter();
-    for view in watched(window) {
+    let views = watched(window);
+    forget(window);
+    KEPT.with_borrow_mut(|kept| kept.push((Weak::new(window), views.iter().map(|view| address(&**view)).collect())));
+    for view in views {
         view.setPostsFrameChangedNotifications(true);
         let object: &AnyObject = &view;
         // SAFETY: the observer is ours and lives as long as the app; its `moved:` takes the
@@ -154,13 +208,37 @@ pub fn keep(mtm: MainThreadMarker, window: &NSWindow) {
     }
 }
 
-/// Stops listening to window `window`'s buttons (it is closing).
+/// Stops listening to window `window`'s buttons (it is closing, or going full screen).
 pub fn release(mtm: MainThreadMarker, window: &NSWindow) {
+    forget(window);
     let observer = observer(mtm);
     let center = NSNotificationCenter::defaultCenter();
     for view in watched(window) {
         let object: &AnyObject = &view;
         // SAFETY: as in `keep`.
         unsafe { center.removeObserver_name_object(&observer, Some(NSViewFrameDidChangeNotification), Some(object)) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2_foundation::{NSNotification, NSString};
+
+    use super::address;
+
+    /// A view is kept by the address of its `&NSView` and found again by that of the notification's
+    /// object (`moved:`): for the same object the two are one number, or no move is ever placed.
+    #[test]
+    fn a_notification_object_has_the_address_it_was_kept_by() {
+        let object = NSObject::new();
+        let any: &AnyObject = &object;
+        let name = NSString::from_str("DeskfolkTrafficLightsTest");
+        // SAFETY: any object will do; nobody observes this notification.
+        let notification = unsafe { NSNotification::notificationWithName_object(&name, Some(any)) };
+        let heard = notification.object().expect("the notification's object");
+        assert_eq!(address(&*object), address(&*heard));
+        let other = NSObject::new();
+        assert_ne!(address(&*other), address(&*heard));
     }
 }
