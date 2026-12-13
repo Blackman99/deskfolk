@@ -29,7 +29,7 @@ use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSScreen, NSVisualEffectState, NSVisualEffectView, NSWindow,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDidChangeScreenNotification, NSWindowDidEndLiveResizeNotification,
     NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification, NSWindowDidResizeNotification,
-    NSWindowOrderingMode, NSWindowStyleMask, NSWindowWillCloseNotification,
+    NSWindowOrderingMode, NSWindowStyleMask, NSWindowWillCloseNotification, NSWindowWillEnterFullScreenNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize, NSString};
 
@@ -143,6 +143,15 @@ define_class!(
             }
         }
 
+        // Full screen keeps AppKit's own title bar: the lights are let go before AppKit lays it out
+        // for full screen, and kept again once it is left, the way out included (`traffic_lights.rs`).
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn window_will_enter_full_screen(&self, notification: &NSNotification) {
+            if let Some(window) = notification.object().and_then(|o| o.downcast::<NSWindow>().ok()) {
+                crate::traffic_lights::release(MainThreadMarker::from(self), &window);
+            }
+        }
+
         #[unsafe(method(windowDidEnterFullScreen:))]
         fn window_did_enter_full_screen(&self, notification: &NSNotification) {
             if let Some(window) = notification.object().and_then(|o| o.downcast::<NSWindow>().ok()) {
@@ -179,13 +188,14 @@ fn observer(mtm: MainThreadMarker) -> Retained<Observer> {
 }
 
 /// What the observer hears of a window, by selector.
-fn notifications() -> [(objc2::runtime::Sel, &'static NSNotificationName); 6] {
+fn notifications() -> [(objc2::runtime::Sel, &'static NSNotificationName); 7] {
     // SAFETY: immutable AppKit constants.
     unsafe {
         [
             (sel!(windowWillClose:), NSWindowWillCloseNotification),
             (sel!(windowDidResize:), NSWindowDidResizeNotification),
             (sel!(windowDidEndLiveResize:), NSWindowDidEndLiveResizeNotification),
+            (sel!(windowWillEnterFullScreen:), NSWindowWillEnterFullScreenNotification),
             (sel!(windowDidEnterFullScreen:), NSWindowDidEnterFullScreenNotification),
             (sel!(windowDidExitFullScreen:), NSWindowDidExitFullScreenNotification),
             (sel!(windowDidChangeScreen:), NSWindowDidChangeScreenNotification),
