@@ -8,6 +8,14 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 (none)
 
+## 0.9.1 — 2026-12-14
+
+On the Mac, Deskfolk no longer quits unexpectedly in full screen. Nothing else changes; Windows and Linux are as in 0.9.0.
+
+### On the Mac, full screen no longer crashes
+
+- macOS: Deskfolk no longer quits unexpectedly while a window is in full screen (reported on macOS 27.2). The code that keeps the traffic lights beside the sidebar's mark re-placed the title bar while AppKit was laying it out for full screen, until the app crashed. From entering full screen until it is fully left (the way out included), the title bar is now AppKit's alone, and the lights go back beside the mark when you leave it.
+
 ## 0.9.0 — 2026-12-08
 
 Deskfolk introduces agent-driven **Live pages** (`*.page.json` via `show_page` and `describe_page`, plus an opt-in offline isolated HTML escape hatch on macOS): native workbench tabs with page heads, 20+ structured blocks and charts, interactive form controls, responsive block-width layouts and column folding, mobile Sort & filter sheets, right-click/long-press **Quote to composer** on any block or row, draggable split seams, and full terminal-style Reattach / End / Reopen lifecycle. Conversations add right-click **Translate** on any selected text with a movable, resizable, full-screenable translation card and configurable model & prompt; project sessions gain editing of sent user messages; the sidebar adds a collapsible live strip, split-scroll Bots & Projects sections with a draggable divider, and unread badges on in-progress rows and folded headers; remaining model pickers unify onto the cascading `TunePicker`; ACP Bot spend records the actual active session model; Antigravity automatically cleans up app-opened `agy` sessions; and a deep desktop memory overhaul cuts long-session and background memory growth dramatically (coalesced event batching, fixed conversation-switch view retention, per-line Bot rows, 100-line off-screen cap, 8 MB text raster pool, trimmed syntax grammars, and `pnpm dev --lean`). Signed and notarized for macOS; the Windows and Linux packages are unsigned.
