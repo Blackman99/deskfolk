@@ -16,15 +16,15 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.4",
+    "@dagrejs/dagre": "^3.1.5",
     "@real-bot/protocol": "workspace:*",
     "@real-bot/remote": "workspace:*",
-    "fflate": "^0.8.3",
-    "marked": "^18.4.0"
+    "fflate": "^0.8.4",
+    "marked": "^18.4.1"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.14.6",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@types/bun": "1.4.2",
     "happy-dom": "^20.14.6",
     "typescript": "^6.0.3"
