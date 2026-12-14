@@ -38,7 +38,7 @@ use ext_links::{ext_link_tag, has_image_marker, is_external_http_url, linkify_ex
 use js::{is_line_terminator, replace_placeholders, trim};
 use links::{Label, Link, link_at, next_link};
 use mentions::{Mentionable, linkify_roster_mentions, parse_mention_href};
-use paths::{Kept, looks_like_workspace_href, parse_artifact_href};
+use paths::{Kept, parse_workspace_href};
 
 /// Where a link goes: a Bot, a file of the workspace, or anywhere else.
 enum Target {
@@ -54,11 +54,8 @@ fn link_target(href: &str) -> Target {
     if let Some(bot) = parse_mention_href(raw) {
         return Target::Mention(bot);
     }
-    if let Some(artifact) = parse_artifact_href(raw) {
+    if let Some(artifact) = parse_workspace_href(raw) {
         return Target::Artifact(artifact);
-    }
-    if looks_like_workspace_href(raw) {
-        return Target::Artifact(raw.to_string());
     }
     Target::Url(raw.to_string())
 }

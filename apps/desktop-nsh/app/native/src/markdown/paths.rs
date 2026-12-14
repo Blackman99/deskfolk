@@ -67,8 +67,175 @@ fn cited_as_written(raw: &str) -> &str {
     if path.len() >= 2 && path.starts_with('<') && path.ends_with('>') { trim(&path[1..path.len() - 1]) } else { path }
 }
 
+fn has_control_char(s: &str) -> bool {
+    s.bytes().any(|b| b <= 0x1f || b == 0x7f)
+}
+
+fn decode_uri_safe(s: &str) -> String {
+    if !js::has_percent_escape(s) {
+        return s.to_string();
+    }
+    js::decode_uri_component(s).unwrap_or_else(|| s.to_string())
+}
+
+fn take_digits(b: &[u8], i: usize) -> Option<usize> {
+    let mut j = i;
+    while j < b.len() && b[j].is_ascii_digit() {
+        j += 1;
+    }
+    (j > i).then_some(j)
+}
+
+fn matches_colon_line_suffix(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.first() != Some(&b':') {
+        return false;
+    }
+    let Some(mut i) = take_digits(b, 1) else { return false };
+    if b.get(i) == Some(&b':') {
+        let Some(next) = take_digits(b, i + 1) else { return false };
+        i = next;
+    }
+    if b.get(i) == Some(&b'-') {
+        let Some(next) = take_digits(b, i + 1) else { return false };
+        i = next;
+        if b.get(i) == Some(&b':') {
+            let Some(next) = take_digits(b, i + 1) else { return false };
+            i = next;
+        }
+    }
+    i == b.len()
+}
+
+fn strip_colon_line_suffix(path: &str) -> &str {
+    let b = path.as_bytes();
+    let mut leftmost: Option<usize> = None;
+    let mut i = b.len();
+    while i > 0 {
+        i -= 1;
+        let ch = b[i];
+        if ch == b':' {
+            if matches_colon_line_suffix(&path[i..]) {
+                leftmost = Some(i);
+            }
+        } else if !ch.is_ascii_digit() && ch != b'-' {
+            break;
+        }
+    }
+    let Some(pos) = leftmost else { return path };
+    let base = &path[..pos];
+    if base.is_empty() || base.ends_with('/') || base.ends_with('\\') {
+        return path;
+    }
+    base
+}
+
+fn matches_hash_line_suffix(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 3 || b[0] != b'#' || !matches!(b[1], b'L' | b'l') {
+        return false;
+    }
+    let Some(mut i) = take_digits(b, 2) else { return false };
+    if matches!(b.get(i), Some(b'C' | b'c')) {
+        let Some(next) = take_digits(b, i + 1) else { return false };
+        i = next;
+    }
+    if b.get(i) == Some(&b'-') {
+        i += 1;
+        if matches!(b.get(i), Some(b'L' | b'l')) {
+            i += 1;
+        }
+        let Some(next) = take_digits(b, i) else { return false };
+        i = next;
+        if matches!(b.get(i), Some(b'C' | b'c')) {
+            let Some(next) = take_digits(b, i + 1) else { return false };
+            i = next;
+        }
+    }
+    i == b.len()
+}
+
+fn strip_path_line_suffix(path: &str) -> &str {
+    if let Some(pos) = path.rfind('#')
+        && matches_hash_line_suffix(&path[pos..])
+    {
+        let base = &path[..pos];
+        if !base.is_empty() && !base.ends_with('/') && !base.ends_with('\\') {
+            return base;
+        }
+    }
+    strip_colon_line_suffix(path)
+}
+
+fn strip_workspace_href_fragment(path: &str) -> &str {
+    if has_scheme(path) {
+        return path;
+    }
+    let stripped = strip_path_line_suffix(path);
+    if stripped.len() != path.len() {
+        return stripped;
+    }
+    if let Some(hash) = path.find('#')
+        && hash > 0
+    {
+        let base = &path[..hash];
+        let frag = &path[hash + 1..];
+        if !frag.is_empty() && !frag.contains('/') && !frag.contains('\\') {
+            let ext = extension_of(base);
+            if !ext.is_empty() && EXTENSIONS.contains(&ext.as_str()) {
+                return base;
+            }
+        }
+    }
+    path
+}
+
+/// `file://` URL to host absolute path, matching `parseFileHref` in `cited-path.ts`.
+pub(crate) fn parse_file_href(raw: &str) -> Option<String> {
+    let s = cited_as_written(raw);
+    let b = s.as_bytes();
+    if b.len() < 8 || !b[..7].eq_ignore_ascii_case(b"file://") {
+        return None;
+    }
+    let mut rest = &s[7..];
+    if let Some(at) = rest.find(['#', '?']) {
+        rest = &rest[..at];
+    }
+    let slash = rest.find('/')?;
+    let host = &rest[..slash];
+    let decoded_full = decode_uri_safe(&rest[slash..]);
+    let decoded = strip_colon_line_suffix(&decoded_full);
+    if has_control_char(host) || has_control_char(decoded) {
+        return None;
+    }
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        let db = decoded.as_bytes();
+        if db.len() >= 4 && db[0] == b'/' && db[1].is_ascii_alphabetic() && db[2] == b':' && (db[3] == b'/' || db[3] == b'\\') {
+            return Some(decoded[1..].replace('/', "\\"));
+        }
+        if (db.len() == 3 && db[0] == b'/' && db[1].is_ascii_alphabetic() && db[2] == b':') || decoded.starts_with("//") {
+            return None;
+        }
+        if !decoded.split('/').any(|seg| !seg.is_empty()) {
+            return None;
+        }
+        return Some(decoded.to_string());
+    }
+    if host.chars().any(|c| is_space(c) || matches!(c, ':' | '\\' | '/' | '?' | '#')) {
+        return None;
+    }
+    if !decoded.split('/').any(|seg| !seg.is_empty()) {
+        return None;
+    }
+    Some(format!("\\\\{host}{}", decoded.replace('/', "\\")))
+}
+
 fn normalize_cited_path(raw: &str) -> Option<String> {
-    let mut path = cited_as_written(raw).to_string();
+    if let Some(file) = parse_file_href(raw) {
+        return Some(file);
+    }
+    let written = cited_as_written(raw);
+    let mut path = if !has_scheme(written) { strip_path_line_suffix(written).to_string() } else { written.to_string() };
     if !host_absolute(&path) && is_backslash_relative(&path) {
         path = path.replace('\\', "/");
     }
@@ -96,6 +263,9 @@ fn looks_like_posix_absolute(path: &str) -> bool {
 
 /// Whether `raw` is a relative workspace path (a slash, or a known suffix) or a host absolute one.
 pub(crate) fn looks_like_workspace_path(raw: &str) -> bool {
+    if parse_file_href(raw).is_some() {
+        return true;
+    }
     let Some(path) = normalize_cited_path(raw) else { return false };
     if has_scheme(&path) || path.starts_with('@') {
         return false;
@@ -122,6 +292,25 @@ pub(crate) fn looks_like_workspace_href(href: &str) -> bool {
         return false;
     }
     looks_like_workspace_path(path)
+}
+
+/// Resolves a Markdown link target to the file path it opens, matching `parseWorkspaceHref`.
+pub(crate) fn parse_workspace_href(href: &str) -> Option<String> {
+    let raw = trim(href);
+    if raw.is_empty() || raw.starts_with('#') || raw.starts_with('?') {
+        return None;
+    }
+    if let Some(artifact) = parse_artifact_href(raw) {
+        return Some(artifact);
+    }
+    if let Some(file) = parse_file_href(raw) {
+        return Some(file);
+    }
+    let stripped = strip_workspace_href_fragment(raw);
+    if looks_like_workspace_href(stripped) {
+        return Some(stripped.to_string());
+    }
+    looks_like_workspace_href(raw).then(|| raw.to_string())
 }
 
 /// `decodePercentPath`: marked encoded CJK hrefs, then `encodeURIComponent` encoded them again;

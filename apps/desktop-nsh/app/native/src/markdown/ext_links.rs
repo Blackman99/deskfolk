@@ -4,10 +4,17 @@
 //! Mirrors `apps/desktop-nsh/app/src/ui/markdown.ts` byte for byte.
 
 use super::js::is_space;
+use super::paths::parse_file_href;
 
 pub(crate) fn ext_link_tag(url: &str) -> String {
     let escaped = url.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
     format!("<extlink url=\"{escaped}\"></extlink>")
+}
+
+fn artifact_tag(path: &str) -> String {
+    let escaped_attr = path.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+    let escaped_text = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<artifact path=\"{escaped_attr}\">{escaped_text}</artifact>")
 }
 
 pub(crate) fn is_external_http_url(url: &str) -> bool {
@@ -31,6 +38,11 @@ fn scheme_len(s: &str, at: usize) -> Option<usize> {
     } else {
         None
     }
+}
+
+fn file_scheme_len(s: &str, at: usize) -> Option<usize> {
+    let rest = &s.as_bytes()[at..];
+    (rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"file://")).then_some(7)
 }
 
 fn is_cjk_punctuation(c: char) -> bool {
@@ -152,6 +164,30 @@ pub(crate) fn linkify_external_urls(segment: &str, out: &mut String) {
                     continue;
                 }
             }
+            // Angle-bracket `file://` autolink: `<file:///...>`.
+            if let Some(flen) = file_scheme_len(segment, i + 1) {
+                let url_start = i + 1;
+                let mut j = url_start + flen;
+                let mut closed = false;
+                for (off, c) in segment[j..].char_indices() {
+                    if c == '>' {
+                        j += off;
+                        closed = true;
+                        break;
+                    }
+                    if is_space(c) || c == '<' || c == '\0' {
+                        break;
+                    }
+                }
+                if closed && j > url_start + flen {
+                    let url = &segment[url_start..j];
+                    if let Some(path) = parse_file_href(url) {
+                        out.push_str(&artifact_tag(&path));
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
             // HTML tag (`<a href="...">`, `<img ...>`, `</tag>`): copy verbatim so attributes are untouched.
             if let Some(&next) = b.get(i + 1)
                 && (next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?'))
@@ -205,6 +241,37 @@ pub(crate) fn linkify_external_urls(segment: &str, out: &mut String) {
                 out.push_str(&ext_link_tag(url));
                 i = end;
                 continue;
+            }
+        }
+
+        if matches!(b[i], b'f' | b'F')
+            && let Some(flen) = file_scheme_len(segment, i)
+            && can_start_bare_url(segment, i)
+        {
+            let body_start = i + flen;
+            let mut end = segment.len();
+            let mut in_path = false;
+            for (off, c) in segment[body_start..].char_indices() {
+                if is_space(c)
+                    || matches!(c, '<' | '>' | '"' | '\'' | '`' | '\\' | '\0')
+                    || is_cjk_punctuation(c)
+                    || (!in_path && is_cjk_char(c))
+                {
+                    end = body_start + off;
+                    break;
+                }
+                if c == '/' {
+                    in_path = true;
+                }
+            }
+            end = trim_url_end(segment, i, end, body_start);
+            if end > body_start {
+                let url = &segment[i..end];
+                if let Some(path) = parse_file_href(url) {
+                    out.push_str(&artifact_tag(&path));
+                    i = end;
+                    continue;
+                }
             }
         }
 

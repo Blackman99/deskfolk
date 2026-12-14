@@ -1,6 +1,6 @@
 /** Workspace-relative paths a Bot may cite as artifacts. Path detection lives in the protocol. */
 
-import { looksLikeWorkspacePath, normalizeCitedPath } from "@real-bot/protocol";
+import { looksLikeWorkspacePath, normalizeCitedPath, parseFileHref } from "@real-bot/protocol";
 
 export { looksLikeWorkspacePath };
 
@@ -12,7 +12,7 @@ export function extractWorkspacePathsFromBody(body: string): string[] {
   const seen = new Set<string>();
   const consider = (raw: string) => {
     const path = normalizeCitedPath(raw);
-    if (!path || !looksLikeWorkspacePath(path) || seen.has(path)) return;
+    if (!path || (parseFileHref(raw) === null && !looksLikeWorkspacePath(path)) || seen.has(path)) return;
     seen.add(path);
     found.push(path);
   };

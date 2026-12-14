@@ -5,6 +5,9 @@ import {
   looksLikeHostAbsolutePath,
   looksLikeWorkspacePath,
   normalizeCitedPath,
+  parseFileHref,
+  stripPathLineSuffix,
+  stripWorkspaceHrefFragment,
   withoutAttachmentDeclarations,
 } from "./cited-path.ts";
 
@@ -127,5 +130,77 @@ describe("extensionOf", () => {
     expect(extensionOf("out/mock.png")).toBe("png");
     expect(extensionOf("Makefile")).toBe("");
     expect(extensionOf(".gitignore")).toBe("");
+  });
+});
+
+describe("parseFileHref and line suffixes", () => {
+  test("parses POSIX, localhost, Windows, UNC, percent-encoded, and anchored file:// URLs", () => {
+    expect(parseFileHref("file:///Users/me/project/notes.md")).toBe("/Users/me/project/notes.md");
+    expect(parseFileHref("file:///Users/me/project/notes.md#L10-L20")).toBe("/Users/me/project/notes.md");
+    expect(parseFileHref("file:///Users/me/project/notes.md#L10")).toBe("/Users/me/project/notes.md");
+    expect(parseFileHref("file:///Users/me/project/notes.md:42:5")).toBe("/Users/me/project/notes.md");
+    expect(parseFileHref("file:///Users/me/project/notes.md?raw=1#L10")).toBe("/Users/me/project/notes.md");
+    expect(parseFileHref("FILE://localhost/Users/me/Desktop/%E5%91%A8%E6%8A%A5%20draft.md#L1-L5")).toBe(
+      "/Users/me/Desktop/周报 draft.md",
+    );
+    expect(parseFileHref("<file:///Users/me/My Project/notes.md#L10>")).toBe("/Users/me/My Project/notes.md");
+    expect(parseFileHref("file:///Users/me/C%23/notes.md#L10-L20")).toBe("/Users/me/C#/notes.md");
+    expect(parseFileHref("file:///C:/Users/me/project/notes.md#L10-L20")).toBe("C:\\Users\\me\\project\\notes.md");
+    expect(parseFileHref("file:///C%3A/Users/me/notes.md:12")).toBe("C:\\Users\\me\\notes.md");
+    expect(parseFileHref("file://server/share/a%20b.txt")).toBe("\\\\server\\share\\a b.txt");
+    expect(parseFileHref("file:///Users/me/100%_done.md")).toBe("/Users/me/100%_done.md");
+  });
+
+  test("rejects malformed, root-only, control-char, and non-file URLs", () => {
+    for (const bad of [
+      "file://",
+      "file:///",
+      "file://localhost",
+      "file://localhost/",
+      "file://server/",
+      "file:////Users/me/a.md",
+      "file:///C:",
+      "file:///tmp/%00a.md",
+      "https://example.com/a.md",
+      "/Users/me/a.md",
+    ]) {
+      expect([bad, parseFileHref(bad)]).toEqual([bad, null]);
+    }
+  });
+
+  test("strips line and column suffixes without touching bare locators or directories", () => {
+    expect(stripPathLineSuffix("src/app.ts:42")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts:42:5")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts:42-50")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts:42:5-50:10")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts#L10")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts#L10-L20")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("src/app.ts#l10c5-l20c10")).toBe("src/app.ts");
+    expect(stripPathLineSuffix("C:\\Users\\me\\notes.md:42")).toBe("C:\\Users\\me\\notes.md");
+    expect(stripPathLineSuffix(":42")).toBe(":42");
+    expect(stripPathLineSuffix("#L10")).toBe("#L10");
+    expect(stripPathLineSuffix("/tmp/:42")).toBe("/tmp/:42");
+  });
+
+  test("strips heading fragments on known-extension files without corrupting C# or issue#1.md", () => {
+    expect(stripWorkspaceHrefFragment("docs/behavior.md#spend-cap")).toBe("docs/behavior.md");
+    expect(stripWorkspaceHrefFragment("behavior.en.md#spend-cap")).toBe("behavior.en.md");
+    expect(stripWorkspaceHrefFragment("docs/C#/guide.md")).toBe("docs/C#/guide.md");
+    expect(stripWorkspaceHrefFragment("dir/issue#1.md")).toBe("dir/issue#1.md");
+    expect(stripWorkspaceHrefFragment("https://example.com/a.md#L10")).toBe("https://example.com/a.md#L10");
+  });
+
+  test("looksLikeWorkspacePath and normalizeCitedPath accept file:// URLs and line-suffixed paths", () => {
+    expect(looksLikeWorkspacePath("file:///Users/me/My%20Project/notes.md#L10-L20")).toBe(true);
+    expect(normalizeCitedPath("file:///Users/me/My%20Project/notes.md#L10-L20")).toBe("/Users/me/My Project/notes.md");
+    expect(looksLikeWorkspacePath("notes.md:42")).toBe(true);
+    expect(normalizeCitedPath("notes.md:42")).toBe("notes.md");
+    expect(looksLikeWorkspacePath("notes.md#L10-L20")).toBe(true);
+    expect(normalizeCitedPath("src\\foo.ts:42")).toBe("src/foo.ts");
+    expect(looksLikeWorkspacePath("src\\foo.ts:42")).toBe(true);
+    expect(looksLikeWorkspacePath("localhost:3000")).toBe(false);
+    expect(looksLikeWorkspacePath("12:30")).toBe(false);
+    expect(looksLikeWorkspacePath("v1.2:3")).toBe(false);
+    expect(looksLikeWorkspacePath("file:///")).toBe(false);
   });
 });

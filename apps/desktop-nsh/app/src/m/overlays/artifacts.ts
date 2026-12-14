@@ -3,11 +3,13 @@ import {
   extensionOf,
   isLivePageFilename,
   looksLikeWorkspacePath,
+  parseFileHref,
+  stripWorkspaceHrefFragment,
   withoutAttachmentDeclarations,
 } from "@real-bot/protocol";
 import { hostSeparator, isAbsoluteHostPath, joinHostPath } from "../paths.ts";
 
-export { extensionOf };
+export { extensionOf, parseFileHref };
 
 export type ArtifactKind =
   | "image"
@@ -268,6 +270,23 @@ export function looksLikeWorkspaceHref(href: string): boolean {
   const path = href.trim();
   if (path.startsWith("#") || path.startsWith("?")) return false;
   return looksLikeWorkspacePath(path);
+}
+
+/**
+ * Resolves a Markdown link target to the file path it opens, or null when it is not a file link.
+ * Accepts `artifact:` links, `file://` URLs, and workspace or host paths (stripping `#L…`, `:line`
+ * locators, and `#section` anchors on known-extension files).
+ */
+export function parseWorkspaceHref(href: string): string | null {
+  const raw = href.trim();
+  if (!raw || raw.startsWith("#") || raw.startsWith("?")) return null;
+  const artifact = parseArtifactHref(raw);
+  if (artifact) return artifact;
+  const file = parseFileHref(raw);
+  if (file) return file;
+  const stripped = stripWorkspaceHrefFragment(raw);
+  if (looksLikeWorkspaceHref(stripped)) return stripped;
+  return looksLikeWorkspaceHref(raw) ? raw : null;
 }
 
 export function artifactHref(path: string): string {

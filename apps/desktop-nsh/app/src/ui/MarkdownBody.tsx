@@ -18,7 +18,8 @@
 import { cleanup, computed, effect, Image, openUrl, signal, Text, View, type JSX, type Point, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { CodeColors, WebLinks } from "deskfolk/native";
-import { artifactKind, svgDisplayBlob } from "../m/overlays/artifacts.ts";
+import { artifactKind, parseFileHref, svgDisplayBlob } from "../m/overlays/artifacts.ts";
+import { baseName } from "../m/paths.ts";
 import { fileIconFor } from "../m/overlays/file-icon.ts";
 import { botAvatarColor } from "../m/avatar.ts";
 import { rosterLetter } from "../m/sidebar/roster-letter.ts";
@@ -48,7 +49,6 @@ const EXTENSIONS = [
 const FENCE = /(^|\n) {0,3}(```|~~~)/;
 
 const isPicture = (path: string) => ["image", "svg"].includes(artifactKind(path));
-const baseName = (path: string) => path.split("/").pop() || path;
 
 export function MarkdownBody(props: {
   source: string;
@@ -281,8 +281,17 @@ function ArtifactChip(props: {
   /** The thumbnail's view (its grey box while it loads): the enlargement grows out of it, as the Svelte's grows out of the `img`. */
   let picView: ViewRef | null = null;
   const pressed = (): PressedPicture => ({ view: picView, shown: typeof thumb() === "string" ? (thumb() as string) : null });
-  // The label is the path itself when the text wrote the path: the chip shows the file's name.
-  const name = () => (props.label.trim() === props.path ? baseName(props.path) : props.label);
+  // The label is the path itself (or its `file://` URL) when the text wrote the path: the chip
+  // shows the file's name. Wrapping single backticks from `[`file.ts`](file:///...)` are stripped.
+  const name = () => {
+    const raw = props.label.trim();
+    const unquoted =
+      raw.length >= 2 && raw.startsWith("`") && raw.endsWith("`") && !raw.slice(1, -1).includes("`")
+        ? raw.slice(1, -1).trim()
+        : raw;
+    if (unquoted === props.path || parseFileHref(unquoted) === props.path) return baseName(props.path);
+    return unquoted || props.label;
+  };
   if (picture()) {
     void props.load!(props.path, props.signal)
       .then((blob) => (artifactKind(props.path) === "svg" ? svgDisplayBlob(blob) : blob))

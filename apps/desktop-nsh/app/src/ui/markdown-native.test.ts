@@ -65,6 +65,8 @@ const TRICKY: Case[] = [
   ["a code span with a newline is not one", "`a\nb/c.md`", ex([]), []],
   ["extra paths: blanks, repeats, padded", "a.md b.md", ex(["", " a.md ", "a.md", "  ", "b.md"]), []],
   ["external inline, bare, angle, CJK, balanced parens, images, HTML and streaming links", "See [Docs](https://x.dev/a) and https://a.dev/docs，然后 <https://b.dev/c> (https://w.dev/Rust_(lang)) [Wiki (Rust)](https://w.dev/Rust_(lang)) [broken](https://w.dev/a(b). ![i](https://x.dev/i.png) [![b](https://x.dev/b.png)](https://x.dev) `https://x.dev` [1]: https://x.dev <a href=\"https://x.dev\">x</a> [open](https://x.dev", ex([]), []],
+  ["antigravity file:// links, anchors, spaces, windows, bare and angle urls", "See [notes.md](file:///Users/me/project/notes.md#L10-L20), [`markdown.ts`](file:///Users/me/My%20Project/markdown.ts:42:5), [win](file:///C:/Users/me/a.md#L1), [unc](file://server/share/a%20b.txt), [local](FILE://localhost/tmp/x.md?q=1#L2), [bad](file:///), `file:///Users/me/a.md#L5`, `curl file:///etc/passwd`, <file:///Users/me/b.md#L3>, file:///Users/me/周报.md，(file:///Users/me/c.md) ![i](file:///Users/me/i.png) <a href=\"file:///Users/me/d.md\">d</a>", ex([]), []],
+  ["line suffixes and heading anchors on workspace and host paths", "[a](src/app.ts#L10-L20) [b](docs/behavior.md#spend-cap) [c](behavior.en.md#spend-cap) [d](docs/C#/guide.md) [e](dir/issue#1.md) `src/app.ts:42:5` `notes.md:42` `notes.md#L10-L20` `localhost:3000` `12:30`", ex([]), []],
 ];
 
 const NAMES = ["Bob", "分镜师", "分镜", "3D师", "Alice Smith", "审稿员", "a", "İstanbul", "ß", "Bo", "every", "everyone2", "x[y]", "Z\\z", "😀bot", "Éclair"];
@@ -88,6 +90,7 @@ const FRAGMENTS = [
   "`", "``", "```", "~~~", "\n", "\r\n", " ", "  ", "[", "]", "(", ")", "<", ">", "!", "\\", "@", "@Bob", "@分镜师", "@everyone", "@分镜",
   "@3D", "@x", "@Bo", "Bob", "src/a.ts", "a/b.md", "report.md", "./x.md", "C:\\x\\y.txt", "/tmp/out/a.html", "a b.md",
   "artifact:a%2Fb.md", "bot:id1", "bot:%E4%BD%A0", "bot:%zz", "[a](b)", "[a](<b c.md>)", "![i](p.png)", "](", "](<", ">)",
+  "file:///Users/me/a.md#L10-L20", "file:///C:/a/b.md", "file:///", "<file:///tmp/x.md>", "src/a.ts:42:5", "notes.md#L10", "docs/a.md#top",
   "中文", "😀", "\u0000", "\u0000L0\u0000", "\u0000C1\u0000", "\u0000M0\u0000", "\u00a0", "\ufeff", "\u2028", "&", "\"", "-", "_", ".",
   ",", "/", ":", "，", "。", "%", "%41", "x", "y.md", "a", "L0", "id0", "~",
 ];

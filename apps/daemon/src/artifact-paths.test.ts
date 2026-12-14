@@ -46,6 +46,18 @@ describe("extractWorkspacePathsFromBody", () => {
       "out/b.pdf",
     ]);
   });
+
+  test("extracts file:// URLs (including spaces and #L ranges) and line-suffixed paths", () => {
+    const body = [
+      "见 [notes.md](file:///Users/me/My%20Project/notes.md#L10-L20)",
+      "以及 `src/app.ts:42:5` 和 `README.md:10`",
+    ].join("\n");
+    expect(extractWorkspacePathsFromBody(body)).toEqual([
+      "/Users/me/My Project/notes.md",
+      "src/app.ts",
+      "README.md",
+    ]);
+  });
 });
 
 describe("linkifyWorkspacePaths", () => {

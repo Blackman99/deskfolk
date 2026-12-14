@@ -101,6 +101,15 @@ describe("extractAssociatedFiles", () => {
     const files = extractAssociatedFiles({ body });
     expect(files).toEqual(["src/app.ts"]);
   });
+
+  test("extracts Antigravity file:// links and line-suffixed paths", () => {
+    const body = "详见 [实现](file:///Users/me/real-bot/apps/desktop-nsh/app/src/ui/markdown.ts#L324-L331) 和 `src/app.ts:42`";
+    const files = extractAssociatedFiles({ body });
+    expect(files).toEqual([
+      "/Users/me/real-bot/apps/desktop-nsh/app/src/ui/markdown.ts",
+      "src/app.ts",
+    ]);
+  });
 });
 
 describe("deriveMessageContextMenu", () => {

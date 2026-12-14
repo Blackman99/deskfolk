@@ -20,6 +20,7 @@ import {
   linkifyWorkspacePaths,
   looksLikeWorkspaceHref,
   parseArtifactHref,
+  parseWorkspaceHref,
   RENDER_TEXT_LIMIT,
   stripSvgActiveContent,
   terminalDirFor,
@@ -63,9 +64,27 @@ test("looksLikeWorkspaceHref accepts relative files and rejects urls", () => {
   // Elsewhere on the Mac is a file too; a route is not.
   expect(looksLikeWorkspaceHref("/Users/me/curio/index.html")).toBe(true);
   expect(looksLikeWorkspaceHref("~/my-projects/curio")).toBe(true);
+  expect(looksLikeWorkspaceHref("file:///Users/me/curio/index.html#L10-L20")).toBe(true);
+  expect(looksLikeWorkspaceHref("report.md:42")).toBe(true);
   expect(looksLikeWorkspaceHref("/sidebar")).toBe(false);
   expect(looksLikeWorkspaceHref("#heading")).toBe(false);
   expect(looksLikeWorkspaceHref("v1.2")).toBe(false);
+});
+
+test("parseWorkspaceHref resolves file:// URLs, line locators, and markdown heading anchors", () => {
+  expect(parseWorkspaceHref("file:///Users/me/project/notes.md")).toBe("/Users/me/project/notes.md");
+  expect(parseWorkspaceHref("file:///Users/me/project/notes.md#L10-L20")).toBe("/Users/me/project/notes.md");
+  expect(parseWorkspaceHref("file:///Users/me/My%20Project/notes.md:42:5")).toBe("/Users/me/My Project/notes.md");
+  expect(parseWorkspaceHref("file:///C:/Users/me/notes.md#L1")).toBe("C:\\Users\\me\\notes.md");
+  expect(parseWorkspaceHref("src/app.ts:42:5")).toBe("src/app.ts");
+  expect(parseWorkspaceHref("notes.md#L10-L20")).toBe("notes.md");
+  expect(parseWorkspaceHref("docs/behavior.md#spend-cap")).toBe("docs/behavior.md");
+  expect(parseWorkspaceHref("behavior.en.md#spend-cap")).toBe("behavior.en.md");
+  expect(parseWorkspaceHref("docs/C#/guide.md")).toBe("docs/C#/guide.md");
+  expect(parseWorkspaceHref("dir/issue#1.md")).toBe("dir/issue#1.md");
+  expect(parseWorkspaceHref("#top")).toBeNull();
+  expect(parseWorkspaceHref("https://example.com/a.md#L10")).toBeNull();
+  expect(parseWorkspaceHref("file:///")).toBeNull();
 });
 
 test("artifact href round-trips a relative path", () => {

@@ -12,7 +12,7 @@
  * native module is missing.
  */
 import { Markdown } from "deskfolk/native";
-import { linkifyWorkspacePaths, looksLikeWorkspaceHref, parseArtifactHref } from "../m/overlays/artifacts.ts";
+import { linkifyWorkspacePaths, parseFileHref, parseWorkspaceHref } from "../m/overlays/artifacts.ts";
 import { linkifyRosterMentions, parseMentionHref, type MentionableBot } from "../m/chat/mention-chips.ts";
 
 export type RenderMarkdownOptions = {
@@ -121,6 +121,10 @@ function schemeLenAt(s: string, at: number): number {
   if (rest === "https://") return 8;
   if (rest.startsWith("http://")) return 7;
   return 0;
+}
+
+function fileSchemeLenAt(s: string, at: number): number {
+  return s.slice(at, at + 7).toLowerCase() === "file://" ? 7 : 0;
 }
 
 function isCjkPunctuation(code: number): boolean {
@@ -232,6 +236,30 @@ function linkifyExternalUrls(segment: string): string {
           continue;
         }
       }
+      const flen = fileSchemeLenAt(segment, i + 1);
+      if (flen > 0) {
+        const urlStart = i + 1;
+        let j = urlStart + flen;
+        let closed = false;
+        while (j < segment.length) {
+          const ch = segment[j]!;
+          if (ch === ">") {
+            closed = true;
+            break;
+          }
+          if (JS_SPACE.test(ch) || ch === "<" || ch === "\u0000") break;
+          j++;
+        }
+        if (closed && j > urlStart + flen) {
+          const url = segment.slice(urlStart, j);
+          const path = parseFileHref(url);
+          if (path) {
+            out += `<artifact path="${attr(path)}">${text(path)}</artifact>`;
+            i = j + 1;
+            continue;
+          }
+        }
+      }
       if (i + 1 < segment.length) {
         const next = segment.charCodeAt(i + 1);
         if (isAsciiAlpha(next) || next === 47 || next === 33 || next === 63) {
@@ -281,6 +309,38 @@ function linkifyExternalUrls(segment: string): string {
         }
       }
     }
+    if (code === 102 || code === 70) {
+      const flen = fileSchemeLenAt(segment, i);
+      if (flen > 0 && canStartBareUrl(segment, i)) {
+        const bodyStart = i + flen;
+        let end = segment.length;
+        let inPath = false;
+        for (let k = bodyStart; k < segment.length; k++) {
+          const ch = segment[k]!;
+          const c = segment.charCodeAt(k);
+          if (
+            JS_SPACE.test(ch)
+            || c === 60 || c === 62 || c === 34 || c === 39 || c === 96 || c === 92 || c === 0
+            || isCjkPunctuation(c)
+            || (!inPath && isCjkChar(c))
+          ) {
+            end = k;
+            break;
+          }
+          if (c === 47) inPath = true;
+        }
+        end = trimUrlEnd(segment, i, end, bodyStart);
+        if (end > bodyStart) {
+          const url = segment.slice(i, end);
+          const path = parseFileHref(url);
+          if (path) {
+            out += `<artifact path="${attr(path)}">${text(path)}</artifact>`;
+            i = end;
+            continue;
+          }
+        }
+      }
+    }
     out += segment[i]!;
     i++;
   }
@@ -325,7 +385,7 @@ export function linkTarget(href: string): { kind: "mention"; id: string } | { ki
   const raw = href.trim().replace(/^<|>$/g, "");
   const bot = parseMentionHref(raw);
   if (bot) return { kind: "mention", id: bot };
-  const artifact = parseArtifactHref(raw) ?? (looksLikeWorkspaceHref(raw) ? raw : null);
+  const artifact = parseWorkspaceHref(raw);
   if (artifact) return { kind: "artifact", path: artifact };
   return { kind: "url", url: raw };
 }
