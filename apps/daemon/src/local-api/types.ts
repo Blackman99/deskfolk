@@ -121,6 +121,12 @@ export type LocalApiOptions = {
   projectGrok?: (configDir: string | null) => Promise<import("../agents/runtime").ResolvedAgent>;
   projectGrokHoldMs?: number;
   projectGrokBilling?: (rpc: import("../engine/agent/jsonrpc").RpcPeer) => Promise<{ percent: number | null; end: number | null }>;
+  /** The commands OpenCode and ZCode offered in each directory, and test stand-ins for their project runners. */
+  opencodeCommands?: import("../project-acp").CommandMemory;
+  projectOpenCode?: () => Promise<import("../agents/runtime").ResolvedAgent>;
+  projectOpenCodeDiscard?: (agent: import("../agents/opencode-acp").AcpLaunch, sessionId: string) => Promise<void>;
+  zcodeCommands?: import("../project-acp").CommandMemory;
+  projectZCode?: () => Promise<import("../agents/runtime").ResolvedAgent>;
   /** Stands in for the Agent SDK's `query` in tests, so no Claude Code is started. */
   agentQuery?: AgentQuery;
   /** Project sessions' Claude Code (ADR 0095); a test's stand-in for the SDK's query. */

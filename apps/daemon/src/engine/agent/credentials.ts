@@ -33,7 +33,7 @@ const AGENT_HOME_ENTRIES = [
   ".grok",
   ".gemini",
   ".dsh",
-  ".zcode",
+  ".zcode", ".config/zcode-acp",
   ".config/opencode", ".local/share/opencode", ".local/state/opencode",
 ] as const;
 

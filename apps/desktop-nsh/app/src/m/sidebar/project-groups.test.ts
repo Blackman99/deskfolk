@@ -156,6 +156,8 @@ test("projectAgentInstalled and installedProjectAgents filter strictly by local 
       { runner: "codex", custom_id: null, path: "/usr/local/bin/codex", logged_in: false },
       { runner: "antigravity", custom_id: null, path: null, logged_in: null },
       { runner: "grok", custom_id: null, path: "/usr/local/bin/grok", logged_in: true },
+      { runner: "opencode", custom_id: null, path: "/Users/me/.opencode/bin/opencode", logged_in: true, error: null },
+      { runner: "zcode", custom_id: null, path: "/usr/local/bin/zcode-acp", logged_in: null, error: "initialize failed" },
     ],
     custom_agents: [],
   } as unknown as AgentsStatusResponse;
@@ -164,7 +166,20 @@ test("projectAgentInstalled and installedProjectAgents filter strictly by local 
   expect(projectAgentInstalled("codex", claudeMissing, agents)).toBe(true);
   expect(projectAgentInstalled("antigravity", claudeMissing, agents)).toBe(false);
   expect(projectAgentInstalled("grok", claudeMissing, agents)).toBe(true);
-  expect(installedProjectAgents(claudeMissing, agents)).toEqual(["codex", "grok"]);
-  expect(installedProjectAgents(claudeSignedOut, agents)).toEqual(["claude_code", "codex", "grok"]);
+  expect(projectAgentInstalled("opencode", claudeMissing, agents)).toBe(true);
+  // ZCode with an initialize error is not considered usable even when its binary exists.
+  expect(projectAgentInstalled("zcode", claudeMissing, agents)).toBe(false);
+  expect(installedProjectAgents(claudeMissing, agents)).toEqual(["codex", "grok", "opencode"]);
+  expect(installedProjectAgents(claudeSignedOut, agents)).toEqual(["claude_code", "codex", "grok", "opencode"]);
+
+  // Once ZCode initializes without error, it is included.
+  const zcodeHealthy = {
+    items: [
+      { runner: "zcode", custom_id: null, path: "/usr/local/bin/zcode-acp", logged_in: null, error: null },
+    ],
+    custom_agents: [],
+  } as unknown as AgentsStatusResponse;
+  expect(projectAgentInstalled("zcode", claudeMissing, zcodeHealthy)).toBe(true);
+  expect(installedProjectAgents(claudeMissing, zcodeHealthy)).toEqual(["zcode"]);
   expect(installedProjectAgents(claudeMissing, { items: [], custom_agents: [] })).toEqual([]);
 });

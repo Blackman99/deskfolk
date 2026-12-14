@@ -244,7 +244,8 @@ function waitingOnYouBySession(ctx: StoreContext, sessionIds?: readonly string[]
 
 function storedProjectEffort(row: Pick<SessionRow, "kind" | "project_agent" | "project_effort">): string | null {
   if (row.kind !== "project") return row.project_effort ?? null;
-  const agent = isProjectAgent(row.project_agent) ? row.project_agent : "claude_code";
+  if (row.project_agent !== null && !isProjectAgent(row.project_agent)) return null;
+  const agent = row.project_agent ?? "claude_code";
   return isAgentEffort(agent, row.project_effort) ? row.project_effort : null;
 }
 

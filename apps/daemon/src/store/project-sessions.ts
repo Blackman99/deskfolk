@@ -8,6 +8,7 @@ import { createNotification, updateNotificationActionState } from "./notificatio
 import { appPermissionMode } from "./permissions";
 import { getSession } from "./sessions";
 import { jsonColumnOr, sessionRow, setSetting, type StoreContext } from "./shared";
+import { insertSpend, type SpendInput } from "./spend";
 
 /** Who a project session's agent lines are by: no Bot, so no Bot id (ADR 0095). */
 export const AGENT_AUTHOR = PROJECT_AGENT_AUTHOR;
@@ -54,7 +55,7 @@ export function migrateProjectSessions(db: Database): void {
     }
   }
   const names = db.query<{ name: string }, []>(`PRAGMA table_info(sessions)`).all().map((row) => row.name);
-  for (const name of ["project_dir", "project_agent", "project_config_dir", "project_agent_session", "project_source", "project_model", "project_effort", "project_mode", "project_parent_id", "project_consult", "project_context"]) {
+  for (const name of ["project_dir", "project_agent", "project_config_dir", "project_agent_session", "project_source", "project_model", "project_effort", "project_mode", "project_parent_id", "project_consult", "project_context", "project_cost_baseline"]) {
     if (!names.includes(name)) db.run(`ALTER TABLE sessions ADD COLUMN ${name} TEXT`);
   }
   // One-time reset of any context usage saved before hardcoded model window guesses were removed.
@@ -109,7 +110,10 @@ export function projectOf(ctx: StoreContext, sessionId: string): ProjectOf | nul
     )
     .get(sessionId);
   if (!row || row.kind !== "project" || !row.project_dir) return null;
-  const agent = isProjectAgent(row.project_agent) ? row.project_agent : "claude_code";
+  // Rows created before `project_agent` existed have NULL (Claude Code); an unknown value belongs
+  // to another build and must never silently run under Claude Code.
+  if (row.project_agent !== null && !isProjectAgent(row.project_agent)) return null;
+  const agent: ProjectAgent = row.project_agent ?? "claude_code";
   return { dir: row.project_dir, agent, configDir: row.project_config_dir,
     agentSession: row.project_agent_session, source: row.project_source, model: row.project_model,
     effort: isAgentEffort(agent, row.project_effort) ? row.project_effort : null,
@@ -233,8 +237,72 @@ export function knownAgentSessions(ctx: StoreContext, agent: ProjectAgent): Set<
   return new Set([...rows.flatMap((row) => [row.project_agent_session, row.project_source].filter((id): id is string => typeof id === "string" && id.length > 0)), ...consulted]);
 }
 
+/**
+ * Records a project-session spend row for an agent whose reported `cost` is cumulative across
+ * resumes of the same agent session (OpenCode): computes `max(0, totalCostTicks - baseline)` and
+ * advances the baseline atomically in one transaction. A different `agentSession` (new, forked,
+ * cleared) resets the baseline to 0 automatically.
+ */
+export function recordProjectCumulativeSpend(
+  ctx: StoreContext,
+  sessionId: string,
+  input: Omit<SpendInput, "sessionId" | "costUsdTicks"> & { agentSession: string | null; totalCostTicks: number | null },
+): void {
+  ctx.db.transaction(() => {
+    const raw = ctx.db
+      .query<{ project_cost_baseline: string | null }, [string]>(`SELECT project_cost_baseline FROM sessions WHERE id = ? AND kind = 'project'`)
+      .get(sessionId)?.project_cost_baseline ?? null;
+    let baseline = 0;
+    if (raw && input.agentSession) {
+      try {
+        const parsed = JSON.parse(raw) as { session?: unknown; ticks?: unknown };
+        if (parsed.session === input.agentSession && typeof parsed.ticks === "number" && Number.isFinite(parsed.ticks) && parsed.ticks >= 0) {
+          baseline = Math.round(parsed.ticks);
+        }
+      } catch {
+        baseline = 0;
+      }
+    }
+    const total = input.totalCostTicks !== null && Number.isFinite(input.totalCostTicks) && input.totalCostTicks >= 0 ? Math.round(input.totalCostTicks) : null;
+    const delta = total !== null ? Math.max(0, total - baseline) : null;
+    insertSpend(ctx, {
+      kind: input.kind,
+      purpose: input.purpose,
+      sessionId,
+      botId: input.botId,
+      turnId: input.turnId,
+      providerId: input.providerId,
+      providerName: input.providerName,
+      model: input.model,
+      thinkingLevel: input.thinkingLevel,
+      inputTokens: input.inputTokens,
+      outputTokens: input.outputTokens,
+      totalTokens: input.totalTokens,
+      cachedTokens: input.cachedTokens,
+      reasoningTokens: input.reasoningTokens,
+      costUsdTicks: delta !== null && delta > 0 ? delta : null,
+      estimatedCostUsdTicks: input.estimatedCostUsdTicks,
+      missingReason: input.missingReason,
+    });
+    if (total !== null && input.agentSession) {
+      const next = Math.max(baseline, total);
+      ctx.db.run(`UPDATE sessions SET project_cost_baseline = ? WHERE id = ? AND kind = 'project'`, [
+        JSON.stringify({ session: input.agentSession, ticks: next }),
+        sessionId,
+      ]);
+    }
+  })();
+}
+
 /** Each agent's name in the app's own lines about it. */
-export const AGENT_NAMES: Record<ProjectAgent, string> = { claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", grok: "Grok" };
+export const AGENT_NAMES: Record<ProjectAgent, string> = {
+  claude_code: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  grok: "Grok",
+  opencode: "OpenCode",
+  zcode: "ZCode",
+};
 
 /**
  * The line under a carried-in conversation: where it came from, what is not shown, and what

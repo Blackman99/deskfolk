@@ -5,6 +5,7 @@
  * a version check.
  */
 import type { BotRunner } from "@real-bot/protocol";
+import { discardOpenCodeSession } from "../../../agents/opencode-acp";
 import type { AgentDriver } from "../driver";
 import { acpDriver } from "./acp";
 import { codexDriver } from "./codex";
@@ -41,6 +42,9 @@ export function driverFor(runner: Exclude<BotRunner, "claude_code">): AgentDrive
     case "opencode":
       return acpDriver({
         env: () => ({ OPENCODE_CONFIG_CONTENT: OPENCODE_ASK_EVERYTHING }),
+        // Delete the temporary OpenCode session (and its children) once the turn exits so Bot turns
+        // do not accumulate in OpenCode's history or clutter the project-session import list.
+        discard: (host, sessionId) => discardOpenCodeSession({ executable: host.executable, args: host.launchArgs, env: host.env }, sessionId),
         // OpenCode 2.0 calls an MCP server's tools from code, in its execute tool (measured 2026-10-10).
         toolHint: {
           zh: "在 OpenCode 里，这些工具要在它的 execute 工具里用代码调用，比如 `await tools.deskfolk.end_turn({})`、`await tools.deskfolk.ask_user({ question: \"…\", options: [\"…\"] })`。它们都在，不要以为没有。",

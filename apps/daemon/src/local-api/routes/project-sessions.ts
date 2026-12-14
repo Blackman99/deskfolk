@@ -15,6 +15,8 @@ import { projectAgyOf } from "../../project-runner-agy";
 import { consultDetail } from "../../project-consult";
 import { grokCommandList, grokUpdates, projectGrokOf, withGrokAcp } from "../../agents/grok-acp";
 import { readGrokReplay, grokSubagentTrail } from "../../agents/grok-replay";
+import { acpCommandList, discardOpenCodeSession, opencodeCommandsOf, projectOpenCodeOf, projectZCodeOf } from "../../agents/opencode-acp";
+import { readOpenCodeReplay } from "../../agents/opencode-replay";
 import { readOutputTail, readSubagentTrail } from "../../claude-code/task-detail";
 import { carryClaudeSession, claudeSessionRoots, findClaudeSessionFile } from "../../claude-code/sessions";
 import { lastContextUsage } from "../../claude-code/model-usage";
@@ -42,9 +44,14 @@ export async function assertProjectAgentInstalled(
   const request = body as CreateProjectSessionRequest;
   const agent = request.agent ?? "claude_code";
   if (!isProjectAgent(agent)) throw new HttpError(422, "invalid_args", `agent must be one of ${PROJECT_AGENTS.join(", ")}`);
-  const installed = agent === "claude_code"
-    ? Boolean((await probes.claudeCode!.current()).path)
-    : Boolean((await probes.agents!.current(agent)).path);
+  const status = agent === "claude_code"
+    ? await probes.claudeCode!.current()
+    : await probes.agents!.current(agent);
+  // ZCode is bridged through an external ACP server (`zcode-acp`): require `initialize` to succeed
+  // (no status error) as well as finding the binary, so a broken or mismatched bridge is not offered.
+  const installed = agent === "zcode"
+    ? Boolean(status.path) && !status.error
+    : Boolean(status.path);
   if (!installed) {
     throw new HttpError(422, "agent_not_installed", `${AGENT_KINDS[agent].label} is not installed on this computer`);
   }
@@ -267,30 +274,41 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
     const empty: AgentReplay = { session_id: params.id!, agent_session: project.agentSession, source_session: null, calls: [], subagents: [], said: [] };
     // An agent with no replay (a cap off) has nothing read back: the map draws its runs live.
     if (!PROJECT_AGENT_CAPS[project.agent].replay) return jsonResponse(empty, 200, null);
-    // Codex and Antigravity are asked, never read from their files (ADR 0111 addendum): a failure to ask answers empty.
-    if (project.agent === "codex") {
-      const resolve = options.projectCodex ?? projectCodexOf(store);
-      return readCodexReplay(resolve, { configDir: project.configDir }, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir, configDirs: store.agentConfigDirs("codex") })
-        .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
+    switch (project.agent) {
+      case "codex": {
+        const resolve = options.projectCodex ?? projectCodexOf(store);
+        return readCodexReplay(resolve, { configDir: project.configDir }, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir, configDirs: store.agentConfigDirs("codex") })
+          .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
+      }
+      case "antigravity": {
+        const resolve = options.projectAgy ?? projectAgyOf(store);
+        const lines = store.db.query<{ kind: string; body: string; created_at: string }, [string]>(`SELECT kind, body, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`).all(params.id!);
+        return readAgyReplay(resolve, lines, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir })
+          .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
+      }
+      case "grok":
+        return readGrokReplay(options.projectGrok ?? projectGrokOf(store), project.configDir, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir, configDirs: store.allAgentConfigDirs() })
+          .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
+      case "opencode": {
+        const resolve = options.projectOpenCode ?? projectOpenCodeOf(store);
+        const lines = store.db.query<{ kind: string; body: string; created_at: string }, [string]>(`SELECT kind, body, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`).all(params.id!);
+        return readOpenCodeReplay(resolve, lines, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir, configDirs: store.allAgentConfigDirs() })
+          .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
+      }
+      case "zcode":
+        return jsonResponse(empty, 200, null);
+      case "claude_code": {
+        const configDirs = store.claudeCodeConfigDirs();
+        const root = claudeSessionRoots(configDirs).find((entry) => entry.configDir === project.configDir) ?? claudeSessionRoots(configDirs)[0]!;
+        const fileOf = (id: string | null) => (id ? findClaudeSessionFile(root, id) : null);
+        return jsonResponse(readAgentReplay(
+          { sessionId: params.id!, agentFile: fileOf(project.agentSession), sourceFile: fileOf(project.source), agentSession: project.agentSession, sourceSession: project.source },
+          { projectDir: project.dir, home: homedir(), configDirs },
+        ), 200, null);
+      }
+      default:
+        return unknownAgent(project.agent);
     }
-    if (project.agent === "antigravity") {
-      const resolve = options.projectAgy ?? projectAgyOf(store);
-      const lines = store.db.query<{ kind: string; body: string; created_at: string }, [string]>(`SELECT kind, body, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC`).all(params.id!);
-      return readAgyReplay(resolve, lines, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir })
-        .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
-    }
-    // Grok is asked too (ADR 0115): its records carry the times it wrote them.
-    if (project.agent === "grok") {
-      return readGrokReplay(options.projectGrok ?? projectGrokOf(store), project.configDir, { sessionId: params.id!, agentSession: project.agentSession, projectDir: project.dir, configDirs: store.allAgentConfigDirs() })
-        .catch(() => empty).then((replay) => jsonResponse(replay, 200, null));
-    }
-    const configDirs = store.claudeCodeConfigDirs();
-    const root = claudeSessionRoots(configDirs).find((entry) => entry.configDir === project.configDir) ?? claudeSessionRoots(configDirs)[0]!;
-    const fileOf = (id: string | null) => (id ? findClaudeSessionFile(root, id) : null);
-    return jsonResponse(readAgentReplay(
-      { sessionId: params.id!, agentFile: fileOf(project.agentSession), sourceFile: fileOf(project.source), agentSession: project.agentSession, sourceSession: project.source },
-      { projectDir: project.dir, home: homedir(), configDirs },
-    ), 200, null);
   }
 
   // What typing `/` offers (ADR 0098): the account's and the directory's commands and skills, asked
@@ -316,6 +334,17 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
         // What a run in this directory last heard, else asked of a Grok that opens no session (ADR 0115).
         return options.grokCommands
           ? grokCommandList(options.projectGrok ?? projectGrokOf(store), options.grokCommands, project.dir, project.configDir).then((list) => jsonResponse(list, 200, null))
+          : none();
+      case "opencode":
+        return options.opencodeCommands
+          ? acpCommandList(options.projectOpenCode ?? projectOpenCodeOf(store), options.opencodeCommands, project.dir, project.agentSession, {
+              filter: opencodeCommandsOf,
+              clean: options.projectOpenCodeDiscard ?? discardOpenCodeSession,
+            }).then((list) => jsonResponse(list, 200, null))
+          : none();
+      case "zcode":
+        return options.zcodeCommands
+          ? acpCommandList(options.projectZCode ?? projectZCodeOf(store), options.zcodeCommands, project.dir, project.agentSession).then((list) => jsonResponse(list, 200, null))
           : none();
       default:
         return unknownAgent(project.agent);
@@ -450,6 +479,10 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
           const detail: AgentTaskDetail = { task, output: null, output_bytes: null, ...grokSubagentTrail(records) };
           return jsonResponse(detail, 200, null);
         })();
+      }
+      if (project?.agent !== "claude_code") {
+        const detail: AgentTaskDetail = { task, output: null, output_bytes: null, prompt: null, model: null, steps: [] };
+        return jsonResponse(detail, 200, null);
       }
       const roots = claudeSessionRoots(store.claudeCodeConfigDirs());
       const root = roots.find((entry) => entry.configDir === project?.configDir) ?? roots[0]!;

@@ -15,6 +15,8 @@ import { createCommandMemory } from "./project-acp";
 import { projectAgyOf } from "./project-runner-agy";
 import { projectGrokOf } from "./agents/grok-acp";
 import { createGrokSessions } from "./agents/grok-sessions";
+import { projectOpenCodeOf } from "./agents/opencode-acp";
+import { createOpenCodeSessions } from "./agents/opencode-sessions";
 import { createClaudeCommandList } from "./claude-code/commands";
 import { createClaudeContextWindowProbe } from "./claude-code/context-window";
 import { createClaudeModelList } from "./claude-code/models";
@@ -89,11 +91,14 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
   options.codexCommands ??= createCodexCommandList({ resolve: projectCodexOf(options.store) });
   options.agyCommands ??= createCommandMemory();
   options.grokCommands ??= createCommandMemory();
+  options.opencodeCommands ??= createCommandMemory();
+  options.zcodeCommands ??= createCommandMemory();
   options.agentSessions ??= createAgentSessions({
     store: options.store,
     codex: createCodexSessions({ resolve: options.projectCodex ?? projectCodexOf(options.store) }),
     agy: createAgySessions({ resolve: options.projectAgy ?? projectAgyOf(options.store) }),
     grok: createGrokSessions({ resolve: options.projectGrok ?? projectGrokOf(options.store) }),
+    opencode: createOpenCodeSessions({ resolve: options.projectOpenCode ?? projectOpenCodeOf(options.store) }),
   });
   options.claudeUsage ??= createClaudeUsageProbe({
     claudeCode,
@@ -326,9 +331,13 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     ...(options.projectGrok ? { resolveGrok: options.projectGrok } : {}),
     ...(options.projectGrokHoldMs !== undefined ? { grokHoldMs: options.projectGrokHoldMs } : {}),
     ...(options.projectGrokBilling ? { grokBilling: options.projectGrokBilling } : {}),
+    ...(options.projectOpenCode ? { resolveOpenCode: options.projectOpenCode } : {}),
+    ...(options.projectOpenCodeDiscard ? { opencodeDiscard: options.projectOpenCodeDiscard } : {}),
+    ...(options.projectZCode ? { resolveZCode: options.projectZCode } : {}),
     ...(options.projectConsultPollMs !== undefined ? { consultPollMs: options.projectConsultPollMs } : {}),
     ...(options.projectConsultWaitMs !== undefined ? { consultWaitMs: options.projectConsultWaitMs } : {}),
-    agyCommands: options.agyCommands, grokCommands: options.grokCommands });
+    agyCommands: options.agyCommands, grokCommands: options.grokCommands,
+    opencodeCommands: options.opencodeCommands, zcodeCommands: options.zcodeCommands });
 
   options.beforeScheduler?.(engine);
   const scheduler =

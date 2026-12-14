@@ -23,7 +23,9 @@ export function projectAgentInstalled(
 ): boolean | null {
   if (agent === "claude_code") return claude ? Boolean(claude.path) : null;
   if (!agents) return null;
-  return Boolean(agentStatusOf(agents, agent)?.path);
+  const status = agentStatusOf(agents, agent);
+  if (agent === "zcode") return Boolean(status?.path) && !status?.error;
+  return Boolean(status?.path);
 }
 
 /** The project agents confirmed installed on this computer, in `PROJECT_AGENTS` order. */

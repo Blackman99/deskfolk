@@ -592,7 +592,8 @@ test("a terminal Codex thread is listed, carried on with its lines, and branched
   expect(h.sent(3, "thread/fork")).toEqual([]);
   // The phone reaches the list too.
   expect(() => validateBusiness({ v: 1, id: ulid(), method: "GET", path: "/v1/runtime/agents/codex/sessions", query: { limit: "40" } })).not.toThrow();
-  expect(() => validateBusiness({ v: 1, id: ulid(), method: "GET", path: "/v1/runtime/agents/opencode/sessions" })).toThrow();
+  expect(() => validateBusiness({ v: 1, id: ulid(), method: "GET", path: "/v1/runtime/agents/opencode/sessions", query: { limit: "40" } })).not.toThrow();
+  expect(() => validateBusiness({ v: 1, id: ulid(), method: "GET", path: "/v1/runtime/agents/custom/sessions" })).toThrow();
 });
 
 test("/new in a carried-on Codex session starts a thread of its own, not another branch of yours", async () => {

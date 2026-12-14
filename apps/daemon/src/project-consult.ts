@@ -57,6 +57,8 @@ export const CONSULT_WAIT_MS: Record<ProjectAgent, number> = {
   codex: 4 * 60_000,
   antigravity: 150_000,
   grok: 4 * 60_000,
+  opencode: 4 * 60_000,
+  zcode: 4 * 60_000,
 };
 /** What Codex is told it may wait on the app's MCP server, in seconds: past any wait above. */
 export const CONSULT_CODEX_TIMEOUT_S = 24 * 60 * 60;
@@ -69,7 +71,7 @@ export const CONSULT_TOOL_SPEC: AgentTool = {
   name: CONSULT_TOOL,
   readOnly: true,
   description: [
-    "Ask another local coding agent (Claude Code, Codex, Antigravity or Grok), or another model, to talk a plan or a question over with you: a consultant.",
+    "Ask another local coding agent (Claude Code, Codex, Antigravity, Grok, OpenCode or ZCode), or another model, to talk a plan or a question over with you: a consultant.",
     "Use it only when the user asks you to bring in another agent or model; never on your own.",
     "The consultant works in this same project directory and only looks: it reads and searches, and changes nothing.",
     "It sees only what you send in `message`, so give it what it needs: the plan, the files to look at, the question.",
@@ -80,7 +82,7 @@ export const CONSULT_TOOL_SPEC: AgentTool = {
   ].join(" "),
   inputSchema: {
     properties: {
-      agent: { type: "string", enum: [...PROJECT_AGENTS], description: "Which agent to ask: claude_code, codex, antigravity or grok. Leave it out when going on with `consultant`." },
+      agent: { type: "string", enum: [...PROJECT_AGENTS], description: `Which agent to ask: ${PROJECT_AGENTS.join(", ")}. Leave it out when going on with \`consultant\`.` },
       config_dir: { type: "string", description: "The account config directory to run it on, when the user asks for a specific account of that agent. Leave it out for that agent's default account." },
       model: { type: "string", description: "The model it runs on, as that agent names it (Claude Code: opus, sonnet, haiku or a full id; Codex: for example gpt-5.6-terra). Leave it out for that agent's default." },
       effort: { type: "string", description: "Its thinking level, as that agent names it (low, medium, high). Not used for Antigravity (its models name their own level). Leave it out for its default." },
@@ -261,20 +263,23 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
     return `${en() ? "Consultant" : "参谋"} ${consultant} · ${agent}${project?.model ? ` · ${project.model}` : ""}${project?.configDir ? ` · ${tildeDir(project.configDir)}` : ""}`;
   }
 
+  /** Agents where a refused call ends the whole turn (no post-refusal continuation). */
+  const cancelsOnRefusal = (agent: ProjectAgent) => agent === "antigravity" || agent === "opencode" || agent === "zcode";
+
   /** The first line a consultant reads: who asks, what it may do, then what it was asked. */
   function opener(host: ProjectAgent, hostModel: string | null, agent: ProjectAgent, message: string): string {
     const who = `${AGENT_NAMES[host]}${hostModel ? `（${hostModel}）` : ""}`;
     if (en()) {
       const may = agent === "codex"
         ? "You may read files and run commands that only look; your sandbox stops anything that writes."
-        : agent === "antigravity"
+        : cancelsOnRefusal(agent)
           ? "You may read and search files. Do not change files and do not run any command: either ends this consultation."
           : "You may read and search files. You cannot change files or run commands.";
       return `[Deskfolk consultant] ${who.replace("（", " (").replace("）", ")")} in this project asks you in to talk a plan over; it takes your answer back to the user. ${may} If something is unclear, ask: the question goes back to it.\n\n${message}`;
     }
     const may = agent === "codex"
       ? "可以读文件、跑只看不改的命令；写东西的操作会被沙盒挡下。"
-      : agent === "antigravity"
+      : cancelsOnRefusal(agent)
         ? "可以读文件、搜索；不要改文件，也不要跑任何命令，那会让这次请教停下。"
         : "可以读文件、搜索；不能改文件，也不能跑命令。";
     return `[Deskfolk 参谋] 同一个项目里的 ${who} 请你一起讨论方案，会把你的回答带回去给用户。${may}有不清楚的可以直接反问，问题会转给它。\n\n${message}`;
@@ -482,7 +487,7 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
         tools: [CONSULT_TOOL_SPEC, DESCRIBE_PAGE_MCP_SPEC, SHOW_PAGE_MCP_SPEC],
         // Grok keeps MCP tools behind its own search: this says what to search for.
         instructions:
-          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok) or another model for its view on a plan. Deskfolk's describe_page tool explains how to write a live page (read it before show_page). Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
+          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok, OpenCode, ZCode) or another model for its view on a plan. Deskfolk's describe_page tool explains how to write a live page (read it before show_page). Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
         call: (name, args) => {
           if (name === CONSULT_TOOL) return call(sessionId, runId, args);
           if (name === DESCRIBE_PAGE_TOOL) {

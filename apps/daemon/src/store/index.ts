@@ -465,6 +465,7 @@ export class Store {
   readonly projectDirs = this.bindRead(projectSessions.projectDirs);
   readonly recordProjectAgentSession = this.bind(projectSessions.recordProjectAgentSession);
   readonly recordProjectContext = this.bind(projectSessions.recordProjectContext);
+  readonly recordProjectCumulativeSpend = this.bind(projectSessions.recordProjectCumulativeSpend);
   readonly knownAgentSessions = this.bind(projectSessions.knownAgentSessions);
   readonly projectPermissionMode = this.bind(projectSessions.projectPermissionMode);
   readonly consultantsOf = this.bind(projectSessions.consultantsOf);

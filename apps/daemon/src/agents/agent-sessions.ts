@@ -10,6 +10,7 @@ import type { Store } from "../store";
 import type { AgySessions } from "./agy-sessions";
 import type { CodexSessions } from "./codex-sessions";
 import type { GrokSessions } from "./grok-sessions";
+import type { OpenCodeSessions } from "./opencode-sessions";
 
 /** A line of a conversation carried in: what you said or what the agent answered, at its own time. */
 export type ImportedLine = { role: "user" | "assistant"; text: string; at: string };
@@ -32,7 +33,7 @@ export type AgentSessions = {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function createAgentSessions(deps: { store: Store; codex: CodexSessions; agy: AgySessions; grok: GrokSessions }): AgentSessions {
+export function createAgentSessions(deps: { store: Store; codex: CodexSessions; agy: AgySessions; grok: GrokSessions; opencode: OpenCodeSessions }): AgentSessions {
   const { store } = deps;
   return {
     async list(agent, limit) {
@@ -64,6 +65,15 @@ export function createAgentSessions(deps: { store: Store; codex: CodexSessions; 
           const listed = await deps.grok.list(limit, store.knownAgentSessions(agent), store.workspacePath(), [null, ...store.agentConfigDirs("grok")]);
           return { items: listed.items, error: listed.errors[0] ?? null };
         }
+        case "opencode": {
+          try {
+            return { items: await deps.opencode.list(limit, store.knownAgentSessions(agent), store.workspacePath()), error: null };
+          } catch (error) {
+            return { items: [], error: message(error) };
+          }
+        }
+        case "zcode":
+          return { items: [], error: null };
       }
     },
     async read(agent, sessionId, configDir) {
@@ -101,6 +111,16 @@ export function createAgentSessions(deps: { store: Store; codex: CodexSessions; 
           if (!read) throw new HttpError(404, "not_found", "no such Grok session");
           return read;
         }
+        case "opencode": {
+          if (configDir !== null) throw new HttpError(422, "invalid_args", "OpenCode sessions are on no account of yours the app lists");
+          const read = await deps.opencode.read(sessionId).catch((error) => {
+            throw new HttpError(502, "agent_unavailable", `OpenCode could not be asked: ${message(error)}`);
+          });
+          if (!read) throw new HttpError(404, "not_found", "no such OpenCode session");
+          return read;
+        }
+        case "zcode":
+          throw new HttpError(422, "invalid_args", "a zcode session cannot be carried on from a terminal");
       }
     },
   };

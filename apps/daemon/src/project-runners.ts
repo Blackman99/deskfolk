@@ -11,6 +11,8 @@ import type { AgyLaunch } from "./engine/agent/drivers/agy";
 import type { CommandMemory } from "./project-acp";
 import { createAgyProjectRunner } from "./project-runner-agy";
 import { createGrokProjectRunner } from "./project-runner-grok";
+import { createAcpProjectRunner, OPENCODE_PROJECT_PROFILE, ZCODE_PROJECT_PROFILE } from "./project-runner-acp";
+import type { AcpLaunch } from "./agents/opencode-acp";
 import type { RpcPeer } from "./engine/agent/jsonrpc";
 import { createCodexProjectRunner } from "./project-runner-codex";
 import { createConsultDesk } from "./project-consult";
@@ -32,6 +34,13 @@ export type ProjectRunnersDeps = ProjectRunnerDeps & {
   grokHoldMs?: number;
   grokBilling?: (rpc: RpcPeer) => Promise<{ percent: number | null; end: number | null }>;
   grokCommands?: CommandMemory;
+  /** The OpenCode a project session's run starts, its `/` commands and session cleanup; a test brings stand-ins. */
+  resolveOpenCode?: () => Promise<ResolvedAgent>;
+  opencodeCommands?: CommandMemory;
+  opencodeDiscard?: (agent: AcpLaunch, sessionId: string) => Promise<void>;
+  /** The ZCode a project session's run starts and its `/` commands; a test brings stand-ins. */
+  resolveZCode?: () => Promise<ResolvedAgent>;
+  zcodeCommands?: CommandMemory;
   /** How often a consultant's call looks at it (ADR 0116); a test's is short. */
   consultPollMs?: number;
   /** How long a consultant's call waits before saying it is still at it, whatever the asking agent; a test's is short. */
@@ -56,6 +65,17 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
       store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}), ...(deps.resolveGrok ? { resolve: deps.resolveGrok } : {}),
       ...(deps.grokHoldMs !== undefined ? { holdMs: deps.grokHoldMs } : {}), ...(deps.grokBilling ? { billing: deps.grokBilling } : {}),
       ...(deps.grokCommands ? { commands: deps.grokCommands } : {}),
+    }),
+    opencode: createAcpProjectRunner(OPENCODE_PROJECT_PROFILE, {
+      store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}),
+      ...(deps.resolveOpenCode ? { resolve: deps.resolveOpenCode } : {}),
+      ...(deps.opencodeCommands ? { commands: deps.opencodeCommands } : {}),
+      ...(deps.opencodeDiscard ? { discard: deps.opencodeDiscard } : {}),
+    }),
+    zcode: createAcpProjectRunner(ZCODE_PROJECT_PROFILE, {
+      store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}),
+      ...(deps.resolveZCode ? { resolve: deps.resolveZCode } : {}),
+      ...(deps.zcodeCommands ? { commands: deps.zcodeCommands } : {}),
     }),
   };
   const all = Object.values(runners);
