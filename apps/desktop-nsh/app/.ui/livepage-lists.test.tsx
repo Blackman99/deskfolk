@@ -49,6 +49,9 @@ test("a removed page opens again from its chip; its tab's close lists it under �
   await app.waitFor(CHIP, { timeout: 15_000 });
   await app.press(CHIP);
   await app.waitFor("id:livepage-head", { timeout: 10_000 });
+  // Default placement opens a focused new tab in the current pane (no side split).
+  expect(app.count("id:wb-new-tab")).toBe(1);
+  expect(app.shows(CHIP)).toBe(false);
   await app.waitFor("text:Hello from the fixture page.", { timeout: 10_000 });
   await app.waitFor("text:来自「Writer」", { timeout: 10_000 });
   expect(app.shows("id:livepage-end")).toBe(true);

@@ -217,3 +217,8 @@ type Action =
 - 手机页部署（要用户说「部署」）之后：把 `maxDepth` 改为 8、`maxNodes` 改为 300。
 - 不在计划步骤里、没有做的可选项：每次 `show_page` 留一版的版本记录；窗口把渲染时的问题回报给下一次 `show_page`；「我的页面」与「照这个样式再做一份」。
 - 排除的控件及原因不变：Pagination（虚拟列表用不上）；Terminal、Editor、RichEditor（页面会成了写文件的入口）；OtpInput（页面不该收验证码）；窗口、菜单栏、托盘、全局快捷键、通知（属于应用外壳）；WebView（那是 HTML 逃生口）；Shader（纯装饰）；EmojiPicker（输入框本来就能打）。提示、浮层、底部面板、右键菜单、可拖分隔条由渲染器自己用，不交给 Agent。
+
+## 补记三 2026-12-13：默认在当前窗格新开标签页并聚焦 / Addendum 3 2026-12-13: open in a focused new tab by default
+
+- **独立窗口打开方式**：`livepage` 加入 `INTERFACE_OPEN_KINDS` 与 `OPEN_KINDS`，不再借用 `preview` 的 `side-right`，默认值为 `tab`（在当前窗格新开标签页并聚焦），可在「设置 › 行为 › 窗口打开方式」单独调整。
+- **自动打开默认聚焦**：桌面收到原生 `*.page.json` 活页的自动打开模式新增 `"tab"`（新标签页，当前窗格新开并聚焦，`keepFocus: false`）并设为默认值；`"background"`（后台标签）、`"side"`（右侧分栏）继续保留 `keepFocus: true`，`"off"` 与 HTML 活页永不自动打开的规则不变。

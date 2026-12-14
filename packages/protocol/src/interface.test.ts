@@ -92,12 +92,13 @@ describe("interface profile (ADR 0106)", () => {
     expect(patchError(() => applyInterfacePatch(profile, { behaviour: { content_glass: "glassy" } })).message).toContain("solid, frosted, clear");
   });
 
-  test("external_link_open is webview or browser, and web is an open placement kind", () => {
-    let profile = applyInterfacePatch(emptyInterfaceProfile(), { behaviour: { external_link_open: "browser", open_placement: { web: "float", filedrop: "side-right" } } });
+  test("external_link_open is webview or browser, and web, filedrop and livepage are open placement kinds", () => {
+    let profile = applyInterfacePatch(emptyInterfaceProfile(), { behaviour: { external_link_open: "browser", open_placement: { web: "float", filedrop: "side-right", livepage: "side-right" } } });
     expect(profile.behaviour.external_link_open).toBe("browser");
     expect(profile.behaviour.open_placement?.web).toBe("float");
     expect(profile.behaviour.open_placement?.filedrop).toBe("side-right");
-    profile = applyInterfacePatch(profile, { behaviour: { external_link_open: null, open_placement: { web: null, filedrop: null } } });
+    expect(profile.behaviour.open_placement?.livepage).toBe("side-right");
+    profile = applyInterfacePatch(profile, { behaviour: { external_link_open: null, open_placement: { web: null, filedrop: null, livepage: null } } });
     expect(profile.behaviour).toEqual({});
     expect(patchError(() => applyInterfacePatch(profile, { behaviour: { external_link_open: "tab" } })).message).toContain("webview, browser");
   });

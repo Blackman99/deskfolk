@@ -33,6 +33,7 @@ test("the defaults keep the conversation in view: its things beside it, terminal
     chat: "replace",
     trace: "side-right",
     preview: "side-right",
+    livepage: "tab",
     workspace: "side-right",
     terminal: "side-down",
     routines: "tab",
@@ -71,6 +72,7 @@ test("a job is one kind, whatever a saved tab asked to open on; a Bot↔Bot dire
   expect(openKindOf({ kind: "trace", sessionId: "g", taskId: null, view: "spec" })).toBe("trace");
   expect(openKindOf({ kind: "terminal", terminalId: null })).toBe("terminal");
   expect(openKindOf({ kind: "preview", sessionId: "g", relpath: "a", attachmentId: null })).toBe("preview");
+  expect(openKindOf({ kind: "livepage", sessionId: "g", path: "reports/a.page.json" })).toBe("livepage");
 });
 
 test("a Bot↔Bot direct kept from an older build falls back to nothing", () => {

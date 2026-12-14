@@ -1,6 +1,6 @@
 /**
  * Settings › Behavior: live-page preferences (ADR 0120).
- * - Auto-open behaviour when an Agent or Bot presents a native live page (`off | background | side`,
+ * - Auto-open behaviour when an Agent or Bot presents a native live page (`tab | background | side | off`,
  *   stored locally on this machine so Bots cannot alter it).
  * - Opt-in isolated HTML live pages (`settings.live_page_html_enabled`, stored in the daemon, local
  *   Mac only — disabled on remote/phone clients and surfaces an explicit error on older daemons).
@@ -56,6 +56,7 @@ export function LivePageSettingsCard() {
             value={livePageAutoOpen.mode}
             onPick={(value) => livePageAutoOpen.set(value)}
             options={[
+              { value: "tab", label: lp().settingsAutoOpenTab, testID: "livepage-auto-open-tab" },
               { value: "background", label: lp().settingsAutoOpenBackground, testID: "livepage-auto-open-background" },
               { value: "side", label: lp().settingsAutoOpenSide, testID: "livepage-auto-open-side" },
               { value: "off", label: lp().settingsAutoOpenOff, testID: "livepage-auto-open-off" },

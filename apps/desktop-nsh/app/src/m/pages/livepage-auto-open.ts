@@ -3,19 +3,20 @@
  * tab (ADR 0120). Kept in local storage rather than the synced interface profile so older daemons
  * never reject it and a Bot cannot toggle it via `edit_interface`.
  *
- * - `"background"` (default): opens a silent background tab in the current pane without stealing keyboard focus.
+ * - `"tab"` (default): opens a new tab in the current pane and focuses it.
+ * - `"background"`: opens a silent background tab in the current pane without stealing keyboard focus.
  * - `"side"`: opens beside the conversation (`side-right`) without stealing keyboard focus.
  * - `"off"`: never auto-opens; user clicks the reply chip to open.
  */
 import { livePageStateOf, type LivePageRecord } from "@real-bot/protocol";
 import { readStored, writeStored } from "../storage.ts";
 
-export type LivePageAutoOpenMode = "off" | "background" | "side";
+export type LivePageAutoOpenMode = "tab" | "background" | "side" | "off";
 
 const STORAGE_KEY = "real-bot-livepage-auto-open";
-const VALID: ReadonlySet<string> = new Set(["off", "background", "side"]);
+const VALID: ReadonlySet<string> = new Set(["tab", "background", "side", "off"]);
 
-export const DEFAULT_LIVE_PAGE_AUTO_OPEN: LivePageAutoOpenMode = "background";
+export const DEFAULT_LIVE_PAGE_AUTO_OPEN: LivePageAutoOpenMode = "tab";
 
 export function loadLivePageAutoOpen(): LivePageAutoOpenMode {
   const raw = readStored(STORAGE_KEY);

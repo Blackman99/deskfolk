@@ -21,6 +21,7 @@ export type OpenKind =
   | "chat"
   | "trace"
   | "preview"
+  | "livepage"
   | "workspace"
   | "terminal"
   | "routines"
@@ -36,6 +37,7 @@ export const OPEN_KINDS: readonly OpenKind[] = [
   "chat",
   "trace",
   "preview",
+  "livepage",
   "workspace",
   "terminal",
   "routines",
@@ -100,6 +102,8 @@ export const OPEN_PLACEMENT_DEFAULTS: Readonly<Record<OpenKind, OpenPlacement>> 
   chat: "replace",
   trace: "side-right",
   preview: "side-right",
+  // Live pages open as a new focused tab in the current pane.
+  livepage: "tab",
   workspace: "side-right",
   terminal: "side-down",
   routines: "tab",
@@ -122,8 +126,7 @@ export function isOpenPlacement(value: unknown): value is OpenPlacement {
 
 /** Which kind of window this content is, for its placement. */
 export function openKindOf(content: PaneContent): OpenKind {
-  // Stage 2: live pages borrow the preview placement default until dedicated placement ships in Stage 4.
-  return content.kind === "livepage" ? "preview" : content.kind;
+  return content.kind;
 }
 
 const STORAGE_KEY = "real-bot-open-placement";

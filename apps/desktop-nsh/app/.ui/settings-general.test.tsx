@@ -169,6 +169,15 @@ test("behavior: a kind's placement changes, is marked, and Back to defaults clea
   expect(app.shows("id:external-link-open-browser")).toBe(true);
   await app.press("id:external-link-open-browser");
   await app.press("id:external-link-open-webview");
+  expect(app.shows("id:settings-card-livepage")).toBe(true);
+  expect(app.shows("id:livepage-auto-open-tab")).toBe(true);
+  expect(app.shows("id:livepage-auto-open-background")).toBe(true);
+  expect(app.shows("id:livepage-auto-open-side")).toBe(true);
+  expect(app.shows("id:livepage-auto-open-off")).toBe(true);
+  await app.press("id:livepage-auto-open-background");
+  await app.press("id:livepage-auto-open-tab");
+  expect(app.shows("id:open-placement-livepage")).toBe(true);
+  expect(app.shows("id:open-placement-changed-livepage")).toBe(false);
   expect(app.enabled("id:open-placement-reset")).toBe(false);
   expect(app.shows("id:open-placement-changed-routines")).toBe(false);
   await app.press("id:open-placement-select-routines");

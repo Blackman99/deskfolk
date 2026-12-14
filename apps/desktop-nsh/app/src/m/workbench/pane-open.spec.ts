@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { WorkbenchLayout } from "./layout-types.ts";
-import { assertInvariants, leafById, makeBranch, makeLeaf, tiledLeaves } from "./layout-tree.ts";
+import { assertInvariants, focusLeaf, leafById, makeBranch, makeLeaf, tiledLeaves } from "./layout-tree.ts";
 import { tabFor } from "./pane-content.ts";
 import { computeGeometry, neighbourLeaf } from "./layout-geometry.ts";
 import { paneMin } from "./pane-mins.ts";
@@ -744,4 +744,33 @@ test("agent auto-open with keepFocus opens livepage without moving keyboard focu
   expect(again).toBe(side);
   expect(again.focus.leafId).toBe("a");
   assertInvariants(side);
+});
+
+test("default livepage open (tab without keepFocus) opens a new tab in the current pane and focuses it", () => {
+  const layout = layoutOf(makeBranch("r", "row", [
+    makeLeaf("a", [tabFor(chat("s1"), "t-chat")]),
+    makeLeaf("b", [tabFor(preview("s1", "a.md"), "t-prev")]),
+  ]), "a");
+
+  const opened = openContent(
+    layout,
+    { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
+    { ...placed("tab"), keepFocus: false },
+  );
+  expect(opened.focus.leafId).toBe("a");
+  const leafA = leafById(opened, "a")!;
+  expect(leafA.tabs.map((t) => t.kind)).toEqual(["chat", "livepage"]);
+  expect(leafA.activeTabId).toBe(leafA.tabs[1]!.id);
+  expect(leafById(opened, "b")!.tabs.map((t) => t.kind)).toEqual(["preview"]);
+
+  // Opening the same path again from another pane focuses the existing livepage tab.
+  const fromB = openContent(
+    focusLeaf(opened, "b"),
+    { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
+    { ...placed("tab"), keepFocus: false },
+  );
+  expect(fromB.focus.leafId).toBe("a");
+  expect(leafById(fromB, "a")!.activeTabId).toBe(leafA.tabs[1]!.id);
+  expect(leafById(fromB, "a")!.tabs).toHaveLength(2);
+  assertInvariants(fromB);
 });

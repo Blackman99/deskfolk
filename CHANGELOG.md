@@ -10,6 +10,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 - Windows: enlarging an image to full screen now decodes it at the enlarged size instead of keeping the chip thumbnail's low-resolution bitmap after the grow animation.
 - Usage: after you switch Grok accounts, the usage view now shows the new account. A billing period with nothing used yet comes from Grok without its usage share; that answer used to count as unreadable, so the view kept the previous account's plan and numbers. It now reads as 0% of the period. And when asking an agent for its usage fails, numbers from a period that has already reset are no longer shown as current: with nothing current left, the account says its usage could not be read.
 - macOS: Deskfolk no longer quits unexpectedly while a window is in full screen (reported on macOS 27.2). The code that keeps the traffic lights beside the sidebar's mark re-placed the title bar while AppKit was laying it out for full screen, until the app crashed. From entering full screen until it is fully left (the way out included), the title bar is now AppKit's alone, and the lights go back beside the mark when you leave it.
+- Live pages: on desktop, live pages now open by default as a focused new tab in the current pane (no longer borrowing Artifacts' right-side pane). Settings › Behavior › Where windows open gains a dedicated Live page entry, and Auto-open native live pages adds and defaults to New tab (keeping Background tab, Side pane and Off; HTML live pages still never auto-open).
 
 ## 0.9.0 — 2026-12-08
 

@@ -234,13 +234,14 @@ export class ShellWorkbench {
           const mode = livePageAutoOpen.mode;
           if (mode === "off" || !claimLivePageAutoOpen(record.id)) return;
           const content: PaneContent = { kind: "livepage", sessionId: record.session_id, path: record.path };
-          const placement = mode === "side" ? "side-right" : "tab-background";
+          const placement = mode === "tab" ? "tab" : mode === "side" ? "side-right" : "tab-background";
+          const keepFocus = mode !== "tab";
           this.commitLayout(
             openContent(this.layout, content, {
               id: this.freshPaneId,
               placement,
               place: this.placeContext(),
-              keepFocus: true,
+              keepFocus,
             }),
           );
         });
@@ -499,9 +500,7 @@ export class ShellWorkbench {
         return stepPastFloats(clampFrame(kept, min, viewport), layout.floating.map((pane) => pane.frame), min, viewport);
       },
       holdsEdit: (tabId) => this.previewPanes.get(tabId)?.blocksClose() ?? false,
-      // Keep livepage distinct from preview for "replace same kind" so opening a regular file preview
-      // never closes an open live page tab even while livepage borrows preview's placement setting.
-      kindOf: (content) => (content.kind === "livepage" ? "livepage" : this.openKind(content)),
+      kindOf: (content) => this.openKind(content),
     };
   }
 
