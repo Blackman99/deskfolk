@@ -10,7 +10,7 @@
  * plus `onMobileDetailChange` and `onProfileFailedChange`.
  */
 import { Scroll, Text, View, cleanup, computed, effect, signal, untracked } from "nsh";
-import type { AgentsStatusResponse, Bot, ClaudeCodeStatus, Skill } from "@real-bot/protocol";
+import type { AgentsStatusResponse, Bot, ClaudeCodeStatus, SkillSummary } from "@real-bot/protocol";
 import { Autosave } from "../../m/autosave.svelte";
 import { findPicked, type PickerData } from "../../m/model-picker";
 import { endpointSource } from "../../m/model-source";
@@ -132,7 +132,7 @@ export function ProfilePane(props: {
     return { ...listedModels(), specials: [...listedModels().specials, row] };
   });
   const modelValues = () => pickerValues(profileModelPicker());
-  const profileSkills = computed((): readonly Skill[] => snapshot().skills.filter((skill) => skill.bot_id === botId));
+  const profileSkills = computed((): readonly SkillSummary[] => snapshot().skills.filter((skill) => skill.bot_id === botId));
   const profileMemories = computed(() => snapshot().memories.filter((m) => m.bot_id === botId));
   const routineCount = computed(() => snapshot().routines.filter((row) => row.bot_id === botId).length);
 
@@ -148,6 +148,15 @@ export function ProfilePane(props: {
   const skillEditor = signal<"add" | string | null>(null);
   const skillDraft = signal<SkillDraft>(emptySkillDraft());
   const skillBaseline = signal<SkillDraft>(emptySkillDraft());
+  /**
+   * The edited skill's body with the `updated_at` it came from: the snapshot lists skills without
+   * their bodies, so the editor reads its own when it opens, and again if the skill changes under it.
+   */
+  const skillBody = signal<{ revision: string; body: string } | null>(null);
+  /** Bumped to drop a read still on its way (the editor closed, another skill opened). */
+  let skillBodySeq = 0;
+  /** `id@updated_at` of the read in flight, so the reconcile effect does not ask twice for one. */
+  let skillBodyReading: string | null = null;
   const skillErrors = signal<SkillFieldErrors>({});
   const skillFailed = signal(false);
   const skillBusy = signal(false);
@@ -225,19 +234,57 @@ export function ProfilePane(props: {
       if (!liveSkill || liveSkill.bot_id !== live.id) {
         closeSkillEditor();
       } else {
-        const incomingSkill = {
-          name: liveSkill.name,
-          description: liveSkill.description,
-          body: liveSkill.body,
-          uses: formatSkillUses(liveSkill.uses),
-          enabled: liveSkill.enabled,
-        };
-        const nextSkill = reconcileSkillDraft(skillDraft(), skillBaseline(), incomingSkill);
-        if (skillDraftDirty(skillDraft(), nextSkill.draft)) skillDraft.set(nextSkill.draft);
-        if (skillDraftDirty(skillBaseline(), nextSkill.baseline)) skillBaseline.set(nextSkill.baseline);
+        const loaded = skillBody();
+        if (loaded?.revision === liveSkill.updated_at) {
+          const incomingSkill = {
+            name: liveSkill.name,
+            description: liveSkill.description,
+            body: loaded.body,
+            uses: formatSkillUses(liveSkill.uses),
+            enabled: liveSkill.enabled,
+          };
+          const nextSkill = reconcileSkillDraft(skillDraft(), skillBaseline(), incomingSkill);
+          if (skillDraftDirty(skillDraft(), nextSkill.draft)) skillDraft.set(nextSkill.draft);
+          if (skillDraftDirty(skillBaseline(), nextSkill.baseline)) skillBaseline.set(nextSkill.baseline);
+        } else if (skillBodyReading !== `${editing}@${liveSkill.updated_at}`) {
+          // The skill moved on under the editor (a Bot revised it, or the read that opened it was
+          // for the revision before): read the body of the revision that is current now.
+          void readSkillBody(editing, liveSkill.updated_at, false);
+        }
       }
     }
   });
+
+  /** Drops the fetched body and any read still on its way. */
+  function forgetSkillBody(): void {
+    skillBodySeq++;
+    skillBodyReading = null;
+    skillBody.set(null);
+  }
+
+  /**
+   * Reads a skill with its body. Opening (`open`) installs the editor from the full row that comes
+   * back; a refresh only replaces the body the reconcile effect reads.
+   */
+  async function readSkillBody(id: string, updatedAt: string, open: boolean): Promise<void> {
+    const seq = ++skillBodySeq;
+    skillBodyReading = `${id}@${updatedAt}`;
+    const result = await runtime.loadSkill(id);
+    if (seq !== skillBodySeq) return;
+    skillBodyReading = null;
+    if ("code" in result) {
+      skillFailed.set(true);
+      return;
+    }
+    skillBody.set({ revision: result.updated_at, body: result.body });
+    if (!open) return;
+    const draft = { name: result.name, description: result.description, body: result.body, uses: formatSkillUses(result.uses), enabled: result.enabled };
+    skillEditor.set(id);
+    skillDraft.set(draft);
+    skillBaseline.set({ ...draft });
+    skillErrors.set({});
+    skillFailed.set(false);
+  }
 
   function closeSkillEditor(): void {
     skillEditor.set(null);
@@ -246,6 +293,7 @@ export function ProfilePane(props: {
     skillErrors.set({});
     skillFailed.set(false);
     skillBusy.set(false);
+    forgetSkillBody();
     props.clearDanger("skill");
   }
 
@@ -255,17 +303,15 @@ export function ProfilePane(props: {
     skillBaseline.set(emptySkillDraft());
     skillErrors.set({});
     skillFailed.set(false);
+    forgetSkillBody();
   }
 
-  function openEditSkill(id: string): void {
+  async function openEditSkill(id: string): Promise<void> {
     const skill = snapshot().skills.find((row) => row.id === id);
     if (!skill) return;
-    skillEditor.set(id);
-    const draft = { name: skill.name, description: skill.description, body: skill.body, uses: formatSkillUses(skill.uses), enabled: skill.enabled };
-    skillDraft.set(draft);
-    skillBaseline.set({ ...draft });
     skillErrors.set({});
     skillFailed.set(false);
+    await readSkillBody(id, skill.updated_at, true);
   }
 
   async function saveSkill(): Promise<void> {

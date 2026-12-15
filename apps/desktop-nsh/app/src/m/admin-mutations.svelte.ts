@@ -8,6 +8,7 @@ import type {
   CreateProviderRequest,
   CreateRoutineRequest,
   CreateSkillRequest,
+  Skill,
   ModelSpeed,
   PatchMemoryRequest,
   PatchProviderRequest,
@@ -284,6 +285,18 @@ export class AdminMutations {
       return null;
     } catch (error) {
       return this.sheetFailure(error, api);
+    }
+  }
+
+  /** One skill with its body: the snapshot and its events carry skills without it. */
+  async loadSkill(id: string): Promise<Skill | ApiError> {
+    const api = this.host.api;
+    if (!api) return new ApiError(0, "disconnected", "Not connected");
+    try {
+      const skill = await api.skill(id);
+      return this.host.api === api ? skill : new ApiError(0, "disconnected", "Connection changed");
+    } catch (error) {
+      return this.sheetFailure(error, api) ?? new ApiError(0, "disconnected", "Skill could not be read");
     }
   }
 

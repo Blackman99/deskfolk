@@ -24,7 +24,7 @@ import {
   type SearchHit,
   type SessionSummary,
   type Settings,
-  type Skill,
+  type SkillSummary,
   type Turn,
 } from "@real-bot/protocol";
 import { noBuiltinModels } from "./settings/builtin-models.ts";
@@ -39,7 +39,8 @@ export type Snapshot = {
   sessions: SessionSummary[];
   mcpServers: McpServer[];
   providers: Provider[];
-  skills: Skill[];
+  /** Skills without their bodies (fetched by id when an editor or review opens one). */
+  skills: SkillSummary[];
   memories: Memory[];
   routines: Routine[];
   messages: Message[];

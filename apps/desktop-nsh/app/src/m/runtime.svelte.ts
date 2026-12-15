@@ -28,6 +28,7 @@ import type {
   BotRunner,
   CreateSkillRequest,
   PatchSkillRequest,
+  Skill,
   CreateRoutineRequest,
   PatchRoutineRequest,
   RuntimeSnapshot,
@@ -749,6 +750,7 @@ export class MessengerRuntime {
   createSkill(body: CreateSkillRequest): Promise<ApiError | null> { return this.adminMutations.createSkill(body); }
   patchSkill(id: string, body: PatchSkillRequest): Promise<ApiError | null> { return this.adminMutations.patchSkill(id, body); }
   deleteSkill(id: string): Promise<ApiError | null> { return this.adminMutations.deleteSkill(id); }
+  loadSkill(id: string): Promise<Skill | ApiError> { return this.adminMutations.loadSkill(id); }
   createRoutine(body: CreateRoutineRequest): Promise<ApiError | null> { return this.adminMutations.createRoutine(body); }
   patchRoutine(id: string, body: PatchRoutineRequest): Promise<ApiError | null> { return this.adminMutations.patchRoutine(id, body); }
   deleteRoutine(id: string, ifRevision: string): Promise<ApiError | null> { return this.adminMutations.deleteRoutine(id, ifRevision); }

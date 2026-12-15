@@ -4,7 +4,7 @@
  * hold what the Bot learned about you (ADR 0021); an update shows the body it would share first.
  */
 import { Scroll, Text, View, effect, signal } from "nsh";
-import type { SharedSkill, Skill } from "@real-bot/protocol";
+import type { SharedSkill, Skill, SkillSummary } from "@real-bot/protocol";
 import { copy } from "../../runtime";
 import { narrowWindow } from "../Modal";
 import { Switch } from "../Switch";
@@ -14,6 +14,8 @@ import { FIELD_ERROR, PANEL_CARD, PANEL_CARD_BODY, PANEL_CARD_HEAD, PANEL_CARD_T
 /** The slice of the API this card uses (ADR 0052). */
 export type SharedSkillsApi = {
   listSharedSkills: () => Promise<{ items: SharedSkill[]; available: boolean }>;
+  /** One skill with its body: the snapshot's skills are summaries. */
+  skill: (skillId: string) => Promise<Skill>;
   shareSkill: (skillId: string) => Promise<SharedSkill>;
   setSharedSkillEnabled: (id: string, enabled: boolean) => Promise<SharedSkill>;
   unshareSkill: (id: string) => Promise<void>;
@@ -37,8 +39,8 @@ function Pill(props: { testID?: string; primary?: boolean; disabled?: boolean; o
 export function SharedSkillsCard(props: {
   api: SharedSkillsApi | null;
   botId: string;
-  /** This Bot's own skills. */
-  skills: readonly Skill[];
+  /** This Bot's own skills, without their bodies. */
+  skills: readonly SkillSummary[];
   /** Edge to edge under the skills list (ProfilePane on a wider window). */
   flush?: boolean;
 }) {
@@ -50,6 +52,33 @@ export function SharedSkillsCard(props: {
   const failed = signal(false);
   /** The update waiting on you, with the body it would share. */
   const reviewing = signal<string | null>(null);
+  /** That body, read when the review opens: the snapshot's skills carry no body. */
+  const reviewBody = signal("");
+
+  /**
+   * Opens the review of what an update would share. The skill's body is read first — the list
+   * carries summaries only — and the review appears with it.
+   */
+  async function beginReview(skillId: string): Promise<void> {
+    const api = props.api;
+    if (!api || busy()) return;
+    busy.set(`review:${skillId}`);
+    failed.set(false);
+    try {
+      const skill = await api.skill(skillId);
+      reviewBody.set(skill.body);
+      reviewing.set(skillId);
+    } catch {
+      failed.set(true);
+    } finally {
+      busy.set(null);
+    }
+  }
+
+  function endReview(): void {
+    reviewing.set(null);
+    reviewBody.set("");
+  }
 
   async function load(): Promise<void> {
     const api = props.api;
@@ -139,7 +168,7 @@ export function SharedSkillsCard(props: {
                               {row().enabled ? (row().source_changed ? t().changedSince : t().sharedState) : t().sharedOff}
                             </Text>
                             <If when={row().source_changed && reviewing() !== skill().id}>
-                              <Pill testID={`share-update-${skill().id}`} disabled={!idle()} onPress={() => reviewing.set(skill().id)}>{t().update}</Pill>
+                              <Pill testID={`share-update-${skill().id}`} disabled={!idle()} onPress={() => void beginReview(skill().id)}>{t().update}</Pill>
                             </If>
                             <Switch
                               testID={`share-toggle-${skill().id}`}
@@ -157,7 +186,7 @@ export function SharedSkillsCard(props: {
                               <View testID={`share-review-${skill().id}`} class="basis-full flex-col gap-[6px]">
                                 <Text class="text-[11px] text-ink-muted">{t().updateHint}</Text>
                                 <Scroll class="max-h-[220px] px-[10px] py-2 border border-line rounded-(--radius-sm) bg-chip">
-                                  <Text class="text-[12px] text-ink">{skill().body}</Text>
+                                  <Text class="text-[12px] text-ink">{reviewBody()}</Text>
                                 </Scroll>
                                 <View class="flex-row gap-[6px]">
                                   <Pill
@@ -165,13 +194,13 @@ export function SharedSkillsCard(props: {
                                     primary
                                     disabled={!idle()}
                                     onPress={() => {
-                                      reviewing.set(null);
+                                      endReview();
                                       void act(skill().id, () => props.api!.shareSkill(skill().id));
                                     }}
                                   >
                                     {t().confirmUpdate}
                                   </Pill>
-                                  <Pill testID={`share-update-cancel-${skill().id}`} disabled={!idle()} onPress={() => reviewing.set(null)}>{t().cancel}</Pill>
+                                  <Pill testID={`share-update-cancel-${skill().id}`} disabled={!idle()} onPress={() => endReview()}>{t().cancel}</Pill>
                                 </View>
                               </View>
                             </If>

@@ -696,6 +696,10 @@ export class RemoteApi extends ApiBase<PendingRemote> {
   async skills(): Promise<Skill[]> {
     return (await this.get<ListPage<Skill>>("/v1/skills")).items;
   }
+  /** One skill with its body: the snapshot lists summaries only. */
+  async skill(id: string): Promise<Skill> {
+    return this.get<Skill>(`/v1/skills/${encodeURIComponent(id)}`);
+  }
   async patchSkill(id: string, body: PatchSkillRequest): Promise<Skill> {
     return this.patch<Skill>(`/v1/skills/${id}`, this.withRevision("skills", id, body));
   }

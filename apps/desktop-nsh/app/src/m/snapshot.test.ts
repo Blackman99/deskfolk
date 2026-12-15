@@ -620,9 +620,9 @@ test("skill.upsert replaces by id; skill.removed drops the row", () => {
     bot_id: "b1",
     name: "commits",
     description: "when committing",
-    body: "use conventional commits",
     uses: [],
     enabled: true,
+    learning: null,
     created_at: "t",
     updated_at: "t",
   });
@@ -634,9 +634,9 @@ test("skill.upsert replaces by id; skill.removed drops the row", () => {
     bot_id: "b1",
     name: "git-commits",
     description: "when committing",
-    body: "use conventional commits",
     uses: ["github"],
     enabled: false,
+    learning: null,
     created_at: "t",
     updated_at: "t2",
   });

@@ -3,7 +3,7 @@
  * with a chevron on a phone (each row opens its section's screen).
  */
 import { Text, View } from "nsh";
-import type { Memory, Skill } from "@real-bot/protocol";
+import type { Memory, SkillSummary } from "@real-bot/protocol";
 import { copy } from "../../runtime";
 import { Icon, type IconName } from "../Icon";
 import { narrowWindow } from "../Modal";
@@ -13,7 +13,7 @@ export type BotTab = "basics" | "skills" | "routines" | "memory" | "actions";
 export function BotTabNav(props: {
   activeTab: BotTab;
   basicsHasError: boolean;
-  profileSkills: readonly Skill[];
+  profileSkills: readonly SkillSummary[];
   routineCount: number;
   profileMemories: readonly Memory[];
   switchTab: (tab: BotTab) => void;

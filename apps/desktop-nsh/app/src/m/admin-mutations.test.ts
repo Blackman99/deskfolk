@@ -85,3 +85,37 @@ test('a group that cannot be made still lands on the first direct, and says so',
   expect(result).toEqual({ failed: null, error: null, groupFailed: true });
   expect(log.at(-1)).toBe('open d-前端');
 });
+
+test('one skill is read with its body; a refused read comes back as the error, a missing client as disconnected', async () => {
+  const skill = {
+    id: 's-1', bot_id: 'b-1', name: '查证', description: '需要核实时', body: '先找一手来源',
+    uses: [], enabled: true, learning: null, created_at: 't', updated_at: 't',
+  };
+  const api = {
+    async skill(id: string) {
+      if (id !== skill.id) throw new ApiError(404, 'not_found', 'skill not found');
+      return skill;
+    },
+  } as unknown as MessengerApi;
+  const host = {
+    api,
+    pendingMutation: null,
+    durablePending: [],
+    endpointKey: '',
+    views: new Map(),
+    selectedId: null,
+    profileBotId: null,
+    reconcilePendingMutation() {},
+    closeSheets() {},
+    async selectSession() {},
+    closeProfile() {},
+    closeSessionSettings() {},
+    clearHighlight() {},
+    markDisconnected() {},
+  } satisfies AdminMutationsHost;
+  const mutations = new AdminMutations(host);
+  expect(await mutations.loadSkill('s-1')).toEqual(skill);
+  expect(await mutations.loadSkill('s-2')).toMatchObject({ status: 404, code: 'not_found' });
+  const off = new AdminMutations({ ...host, api: null } satisfies AdminMutationsHost);
+  expect(await off.loadSkill('s-1')).toMatchObject({ code: 'disconnected' });
+});

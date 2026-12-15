@@ -4,7 +4,7 @@
  * edit and delete buttons, the phone row a regular switch.
  */
 import { Text, View } from "nsh";
-import type { Skill } from "@real-bot/protocol";
+import type { SkillSummary } from "@real-bot/protocol";
 import { copy } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
@@ -14,11 +14,12 @@ import { tip } from "../tip";
 import { FIELD_ERROR, PANEL_CARD, PANEL_CARD_BODY, PANEL_CARD_HEAD, PANEL_CARD_TITLE, PANEL_COUNTER, PANEL_SECTION } from "./panel-card";
 
 export function SkillsCard(props: {
-  profileSkills: readonly Skill[];
+  profileSkills: readonly SkillSummary[];
   skillEditor: "add" | string | null;
   skillFailed: boolean;
   openAddSkill: () => void;
-  openEditSkill: (id: string) => void;
+  /** Reads the skill with its body before the editor opens: the snapshot lists summaries. */
+  openEditSkill: (id: string) => void | Promise<void>;
   toggleSkillEnabled: (id: string, enabled: boolean) => Promise<void>;
   openDeleteSkillConfirm: (id: string) => void;
   /** Edge to edge, with no gutter round it (ProfilePane on a wider window). */
@@ -79,7 +80,7 @@ export function SkillsCard(props: {
                   role="button"
                   testID={`skill-open-${skill().id}`}
                   accessibilityLabel={label(copy().sidebar.skillEdit)}
-                  onPress={() => props.openEditSkill(skill().id)}
+                  onPress={() => void props.openEditSkill(skill().id)}
                   class={`cursor-pointer select-none group flex-row items-center gap-[10px] flex-1 min-w-0 p-1 rounded-(--radius-sm) ${phone() ? "min-h-[52px] p-0" : ""}`}
                 >
                   <View
@@ -136,7 +137,7 @@ export function SkillsCard(props: {
                       testID={`skill-edit-${skill().id}`}
                       accessibilityLabel={label(copy().sidebar.skillEdit)}
                       tooltip={tip(copy().sidebar.skillEdit)}
-                      onPress={() => props.openEditSkill(skill().id)}
+                      onPress={() => void props.openEditSkill(skill().id)}
                       class="cursor-pointer select-none group w-[26px] h-[26px] items-center justify-center rounded-(--radius-sm) border border-line bg-btn-secondary-bg hover:bg-line-subtle hover:border-brand"
                     >
                       <Icon name="edit" size={16} class="tint-ink-secondary group-hover:tint-brand" />

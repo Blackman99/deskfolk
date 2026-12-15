@@ -49,6 +49,11 @@ function fakeSharedApi(skills: () => readonly Skill[]) {
   return {
     rows,
     listSharedSkills: async () => ({ items: rows(), available: true }),
+    skill: async (skillId: string) => {
+      const own = skills().find((s) => s.id === skillId);
+      if (!own) throw new Error("no such skill");
+      return own;
+    },
     shareSkill: async (skillId: string) => {
       const own = skills().find((s) => s.id === skillId)!;
       const row = { id: `sh-${skillId}`, name: own.name, description: own.description, body: own.body, uses: [], source_skill_id: skillId, source_bot_id: "bot-writer", source_bot_name: "Writer", enabled: true, source_changed: false, confirmed_at: "", created_at: "", updated_at: "" } as SharedSkill;
