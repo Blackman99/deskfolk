@@ -311,10 +311,10 @@ function ArtifactChip(props: {
           onPress={() => props.onPress(props.path)}
           onContextMenu={onContextMenu}
           style={{ verticalAlign: "middle" }}
-          class={`cursor-pointer flex-row items-center gap-1 px-[7px] py-[2px] mx-[1px] rounded-(--radius-sm) border ${props.inverted ? "bg-you-text/18 border-you-text/35 hover:bg-you-text/28" : "bg-brand/7 border-brand/17 hover:bg-accent-tint hover:border-accent-border"}`}
+          class={`cursor-pointer flex-row items-center gap-1 px-[7px] py-[1px] mx-[1px] rounded-(--radius-sm) border ${props.inverted ? "bg-you-text/18 border-you-text/35 hover:bg-you-text/28" : "bg-brand/7 border-brand/17 hover:bg-accent-tint hover:border-accent-border"}`}
         >
           <FileIcon icon={fileIconFor(props.path)} size={12} />
-          <Text onContextMenu={onContextMenu} class={`cursor-pointer text-[13px] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}>{name()}</Text>
+          <Text onContextMenu={onContextMenu} class={`cursor-pointer text-[13px] leading-[1.2] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}>{name()}</Text>
         </View>
       }
     >
