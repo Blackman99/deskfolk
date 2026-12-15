@@ -10,8 +10,9 @@ import type { InputRef } from "nsh";
 import type { Bot, ProjectAgent, SessionSummary } from "@real-bot/protocol";
 import { sessionPan, type SessionDrag } from "./session-drag";
 import type { SessionStatusResult } from "../../m/sidebar/session-status";
+import { projectSessionAgentLabel, projectSessionVendor } from "../../m/sidebar/project-groups";
 import { unreadBadge } from "../../m/sidebar/unread";
-import { copy } from "../../runtime";
+import { copy, runtime } from "../../runtime";
 import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
 import { shadow } from "../styles";
@@ -183,7 +184,8 @@ export function ProjectSessionRow(props: {
             >
               <AgentAvatar
                 agent={props.agent}
-                title={t().project.agentNames[props.agent]}
+                vendor={projectSessionVendor(props.session, runtime.snapshot.providers, runtime.snapshot.settings.default_provider_id)}
+                title={projectSessionAgentLabel(props.session, runtime.snapshot.providers, t().project.agentNames, runtime.snapshot.settings.default_provider_id)}
                 status={props.status}
                 compact
                 edge={18}

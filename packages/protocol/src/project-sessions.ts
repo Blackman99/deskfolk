@@ -3,17 +3,30 @@
  * apps, with no Bot. The app keeps permissions, the model, the thinking level and Stop; each run
  * of the agent is an `AgentRun`.
  */
-import { isAgentEffort, type ClaudeCodeSessionListing, type ClaudeEffort } from "./bots.ts";
+import { isAgentEffort, type ClaudeCodeSessionListing } from "./bots.ts";
+import { isThinkingLevel } from "./models.ts";
 
-/** The agents a project session can run, in the order a new session offers them (ADR 0095, ADR 0099, ADR 0111, ADR 0115). */
-export const PROJECT_AGENTS = ["claude_code", "codex", "antigravity", "grok", "opencode", "zcode"] as const;
+/** The agents a project session can run, in the order a new session offers them (ADR 0095, ADR 0099, ADR 0111, ADR 0115, ADR 0123, ADR 0124). */
+export const PROJECT_AGENTS = ["claude_code", "codex", "antigravity", "grok", "opencode", "zcode", "endpoint"] as const;
 export type ProjectAgent = (typeof PROJECT_AGENTS)[number];
+/** Project agents backed by a local agent CLI on this computer (a subset of `BotRunner`). */
+export type LocalProjectAgent = Exclude<ProjectAgent, "endpoint">;
 
 /** Who a project session's agent lines are by: no Bot, the session's agent. */
 export const PROJECT_AGENT_AUTHOR = "agent";
 
 export function isProjectAgent(value: unknown): value is ProjectAgent {
   return typeof value === "string" && (PROJECT_AGENTS as readonly string[]).includes(value);
+}
+
+export function isLocalProjectAgent(agent: ProjectAgent): agent is LocalProjectAgent {
+  return agent !== "endpoint";
+}
+
+/** Whether `value` is a valid effort / thinking level for a project session running `agent`. */
+export function isProjectEffort(agent: ProjectAgent, value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  return isLocalProjectAgent(agent) ? isAgentEffort(agent, value) : isThinkingLevel(value);
 }
 
 /**
@@ -39,7 +52,19 @@ export const PROJECT_AGENT_CAPS: Record<ProjectAgent, ProjectAgentCaps> = {
   grok: { plan: true, commands: true, accounts: true, importable: true, branches: true, replay: true, tasks: true, stopsTask: true, asksFirst: true },
   opencode: { plan: true, commands: true, accounts: false, importable: true, branches: true, replay: true, tasks: true, stopsTask: false, asksFirst: true },
   zcode: { plan: false, commands: true, accounts: false, importable: false, branches: false, replay: false, tasks: false, stopsTask: false, asksFirst: false },
+  endpoint: { plan: false, commands: true, accounts: false, importable: false, branches: false, replay: true, tasks: false, stopsTask: false, asksFirst: true },
 };
+
+/** Safe fallback caps for an unknown `ProjectAgent` from a newer daemon. */
+export const UNKNOWN_PROJECT_AGENT_CAPS: ProjectAgentCaps = {
+  plan: false, commands: false, accounts: false, importable: false, branches: false, replay: false,
+  tasks: false, stopsTask: false, asksFirst: false,
+};
+
+/** Capabilities for a project agent, safely falling back when a client encounters an unknown value. */
+export function projectAgentCaps(agent: string | null | undefined): ProjectAgentCaps {
+  return isProjectAgent(agent) ? PROJECT_AGENT_CAPS[agent] : UNKNOWN_PROJECT_AGENT_CAPS;
+}
 
 /**
  * One of your terminal sessions of an agent, to carry on as a project session (ADR 0095; Codex,
@@ -152,7 +177,14 @@ export type AgentTask = {
  * account directory (omitted or null: that agent's default), and the model and thinking level it
  * runs on (null: that agent's default).
  */
-export type ConsultMember = { agent: ProjectAgent; model: string | null; effort: string | null; config_dir?: string | null };
+export type ConsultMember = {
+  agent: ProjectAgent;
+  model: string | null;
+  effort: string | null;
+  config_dir?: string | null;
+  /** For `agent: "endpoint"`: the configured model endpoint id (`Provider.id`). */
+  provider_id?: string | null;
+};
 
 /**
  * The composer's consultant switch, a project session's own like plan mode: while `on`, every line
@@ -217,22 +249,39 @@ export function parseConsultSetting(value: unknown): ProjectConsultSetting | nul
   const out: ConsultMember[] = [];
   for (const member of members) {
     if (!member || typeof member !== "object") return null;
-    const { agent, model, effort, config_dir } = member as { agent?: unknown; model?: unknown; effort?: unknown; config_dir?: unknown };
+    const { agent, model, effort, config_dir, provider_id } = member as {
+      agent?: unknown; model?: unknown; effort?: unknown; config_dir?: unknown; provider_id?: unknown;
+    };
     if (!isProjectAgent(agent)) return null;
     if (model !== undefined && model !== null && (typeof model !== "string" || !model.trim())) return null;
     if (effort !== undefined && effort !== null && (typeof effort !== "string" || !effort.trim())) return null;
     if (config_dir !== undefined && config_dir !== null && (typeof config_dir !== "string" || !config_dir.trim())) return null;
+    if (provider_id !== undefined && provider_id !== null && (typeof provider_id !== "string" || !provider_id.trim())) return null;
     const cleanDir = typeof config_dir === "string" ? config_dir.trim() : null;
     if (cleanDir !== null && !PROJECT_AGENT_CAPS[agent].accounts) return null;
+    const cleanProvider = typeof provider_id === "string" ? provider_id.trim() : null;
+    if (cleanProvider !== null && agent !== "endpoint") return null;
     const rawEffort = typeof effort === "string" ? effort.trim() : null;
     const next: ConsultMember = {
       agent,
       model: typeof model === "string" ? model.trim() : null,
-      effort: rawEffort && isAgentEffort(agent, rawEffort) ? rawEffort : null,
+      effort: rawEffort && isProjectEffort(agent, rawEffort) ? rawEffort : null,
       ...(cleanDir !== null ? { config_dir: cleanDir } : {}),
+      ...(cleanProvider !== null ? { provider_id: cleanProvider } : {}),
     };
-    // The same agent, account, model and level twice is one consultant.
-    if (!out.some((one) => one.agent === next.agent && (one.config_dir ?? null) === (next.config_dir ?? null) && one.model === next.model && one.effort === next.effort)) out.push(next);
+    // The same agent, account/endpoint, model and level twice is one consultant.
+    if (
+      !out.some(
+        (one) =>
+          one.agent === next.agent &&
+          (one.config_dir ?? null) === (next.config_dir ?? null) &&
+          (one.provider_id ?? null) === (next.provider_id ?? null) &&
+          one.model === next.model &&
+          one.effort === next.effort,
+      )
+    ) {
+      out.push(next);
+    }
   }
   return { on: on && out.length > 0, members: out };
 }
@@ -301,17 +350,19 @@ export type AgentTaskDetail = {
  * left out stays as it is, null goes back to the agent's own default (your settings).
  */
 export type PatchProjectSessionRequest = {
-  /** An alias or a full id, as the agent names it. */
+  /** An alias or a full id, as the agent or endpoint names it. */
   model?: string | null;
-  /** One of the levels the session's agent takes (`AGENT_KINDS[agent].efforts`). */
-  effort?: ClaudeEffort | null;
-  /** Plan mode on (`plan`) or off (null), from the run's next step on (ADR 0098). Claude Code only. */
+  /** One of the levels the session's agent takes, or a thinking level for `endpoint`. */
+  effort?: string | null;
+  /** Plan mode on (`plan`) or off (null), from the run's next step on (ADR 0098). */
   mode?: ProjectAgentMode | null;
   /**
-   * The Claude account its next run spends: one listed in Settings, null for the daemon's own. The
-   * session is carried to that account first; refused (409) while a run is going on. Claude Code only.
+   * The account directory its next run spends: one listed in Settings, null for the daemon's own.
+   * Refused (409) while a run is going on. Local agents with `accounts` only.
    */
   config_dir?: string | null;
+  /** For `endpoint` project sessions: the model endpoint id (`Provider.id`); null uses Settings' default. */
+  provider_id?: string | null;
   /** The composer's consultant switch (ADR 0116 addendum 2026-11-23); null clears it. */
   consult?: ProjectConsultSetting | null;
 };
@@ -320,8 +371,12 @@ export type CreateProjectSessionRequest = {
   /** Claude Code when left out. */
   agent?: ProjectAgent;
   dir?: string;
-  /** The Claude account directory; omitted or null is the daemon's own environment. Claude Code only. */
+  /** The account directory; omitted or null is the daemon's own environment. Local agents with `accounts` only. */
   config_dir?: string | null;
+  /** For `endpoint` project sessions: initial model endpoint id, model and thinking level. */
+  provider_id?: string | null;
+  model?: string | null;
+  effort?: string | null;
   /**
    * A terminal session of the agent to carry on (`PROJECT_AGENT_CAPS[agent].importable`), as its
    * listing names it: the session's id and the account it was found under.

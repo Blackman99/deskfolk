@@ -190,3 +190,15 @@ test("the project sheet omits uninstalled agents, falls back to an installed one
   expect(none.shows("id:project-dirs")).toBe(false);
   expect(none.shows("id:project-agents-open-settings")).toBe(true);
 });
+
+test("model endpoint tile appears when an endpoint has models and starts an endpoint project session", async () => {
+  const { app } = await story(undefined, { installedAgents: ["endpoint"] });
+  await app.press("id:story-open-project");
+  await app.waitFor("id:project-agent-endpoint");
+  await app.press("id:project-agent-endpoint");
+  await openOther(app);
+  await app.type("id:project-dir", seeded.workspace);
+  await app.press("id:project-start");
+  await app.waitFor("id:project-session-sheet", { state: "gone" });
+  expect((await projects(app)).some((p) => p.dir === seeded.workspace && p.agent === "endpoint")).toBe(true);
+});

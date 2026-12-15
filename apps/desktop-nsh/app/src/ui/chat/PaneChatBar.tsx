@@ -8,7 +8,7 @@ import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { SessionSummary } from "@real-bot/protocol";
 import { waitingInSession } from "../../m/chat/waiting";
 import { projectGitStore } from "../../m/git/git-store.svelte";
-import { dirDisplay, isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups";
+import { dirDisplay, isLiveRun, projectAgentOf, projectSessionVendor } from "../../m/sidebar/project-groups";
 import { classifySession, isFileDropSession, youBotPeer } from "../../m/sidebar/session-groups";
 import { botWorkStatus, sidebarStatus } from "../../m/sidebar/session-status";
 import { sessionPresence, sessionTitle } from "../../m/sidebar/session-title";
@@ -139,7 +139,11 @@ export function PaneChatBar(props: {
             else={<SessionAvatar session={props.session} bots={botsById()} size="top" botStatus={botStatusOf} hideStatusDot />}
           >
             <View accessible={false} class="shrink-0 overflow-hidden" style={{ borderRadius: 10 }}>
-              <AgentLogo runner={projectAgentOf(props.session)} size={32} />
+              <AgentLogo
+                runner={projectAgentOf(props.session)}
+                vendor={projectSessionVendor(props.session, runtime.snapshot.providers, runtime.snapshot.settings.default_provider_id)}
+                size={32}
+              />
             </View>
           </If>
           <View class="min-w-0 shrink gap-[1px]">

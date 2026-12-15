@@ -36,7 +36,7 @@ export function ProjectSessionSheet(props: { mode?: "new" | "import"; agent?: Pr
   });
 
   const agents = computed(() =>
-    installedProjectAgents(claudeStatus(), agentsStatus()).filter((each) => mode() === "new" || PROJECT_AGENT_CAPS[each].importable),
+    installedProjectAgents(claudeStatus(), agentsStatus(), runtime.snapshot.providers).filter((each) => mode() === "new" || PROJECT_AGENT_CAPS[each].importable),
   );
   const picked = signal<ProjectAgent | null>(untracked(() => props.agent ?? null));
   const agent = computed<ProjectAgent | null>(() => {

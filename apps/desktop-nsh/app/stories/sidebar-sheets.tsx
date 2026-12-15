@@ -8,7 +8,7 @@
  * being made.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
-import { AGENT_KINDS, PROJECT_AGENTS, type AgentsStatusResponse, type ClaudeCodeStatus, type ProjectAgent } from "@real-bot/protocol";
+import { AGENT_KINDS, isLocalProjectAgent, PROJECT_AGENTS, type AgentsStatusResponse, type ClaudeCodeStatus, type LocalProjectAgent, type ProjectAgent } from "@real-bot/protocol";
 import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { runtime } from "../src/runtime";
 import { CreateBotSheet } from "../src/ui/sidebar/CreateBotSheet";
@@ -33,7 +33,7 @@ function applyInstalledAgents() {
   const has = (agent: ProjectAgent) => installedParam.includes(agent);
   rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
   rememberAgentsStatus({
-    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+    items: PROJECT_AGENTS.filter((a): a is Exclude<LocalProjectAgent, "claude_code"> => a !== "claude_code" && isLocalProjectAgent(a)).map((runner) => ({
       runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
       source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
       login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,
@@ -43,6 +43,18 @@ function applyInstalledAgents() {
   } satisfies AgentsStatusResponse);
 }
 applyInstalledAgents();
+if (installedParam !== undefined && !installedParam.includes("endpoint")) {
+  const snapDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(runtime), "snapshot")!;
+  const realSnap = snapDesc.get!;
+  Object.defineProperty(runtime, "snapshot", {
+    configurable: true,
+    set: snapDesc.set,
+    get() {
+      const snap = realSnap.call(runtime);
+      return { ...snap, providers: [] };
+    },
+  });
+}
 
 /**
  * `host.params.fakeSessions`: the agents' terminal sessions are made up, so the import sheet has

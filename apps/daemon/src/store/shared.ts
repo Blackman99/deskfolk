@@ -165,6 +165,7 @@ export type SessionRow = {
   project_dir?: string | null;
   project_agent?: ProjectAgent | null;
   project_config_dir?: string | null;
+  project_provider_id?: string | null;
   project_agent_session?: string | null;
   project_source?: string | null;
   project_model?: string | null;

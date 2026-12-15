@@ -8,11 +8,12 @@ import {
   type SessionSummary,
   type SessionWaitingOnYou,
   type Turn,
-  isAgentEffort,
   isProjectAgent,
+  isProjectEffort,
   parseConsultSetting,
   parseProjectContext,
 } from "@real-bot/protocol";
+import { deleteProjectApiMessages } from "./project-api-history";
 import { consultantsOf } from "./project-sessions";
 import { incomingPlaybookId } from "./playbooks";
 import { forgetLessonSources } from "./lessons";
@@ -246,7 +247,7 @@ function storedProjectEffort(row: Pick<SessionRow, "kind" | "project_agent" | "p
   if (row.kind !== "project") return row.project_effort ?? null;
   if (row.project_agent !== null && !isProjectAgent(row.project_agent)) return null;
   const agent = row.project_agent ?? "claude_code";
-  return isAgentEffort(agent, row.project_effort) ? row.project_effort : null;
+  return isProjectEffort(agent, row.project_effort) ? row.project_effort : null;
 }
 
 /** `messageLimit` sizes the first page of history; a phone asks for fewer and pages back as it scrolls. */
@@ -487,6 +488,7 @@ export function deleteSession(ctx: StoreContext, id: string, opts: { eraseQuotes
       `UPDATE memories SET source_session_id = NULL, source_message_id = NULL WHERE source_session_id = ?`,
       [id],
     );
+    deleteProjectApiMessages(ctx, id);
     ctx.db.run(`DELETE FROM agent_runs WHERE session_id = ?`, [id]);
     ctx.db.run(`DELETE FROM session_participants WHERE session_id = ?`, [id]);
     ctx.db.run(`DELETE FROM sessions WHERE id = ?`, [id]);
@@ -597,6 +599,7 @@ export function clearSessionMessages(ctx: StoreContext, id: string, opts: { eras
     ctx.db.run(`UPDATE memories SET source_message_id = NULL WHERE source_session_id = ?`, [id]);
     ctx.db.run(`UPDATE sessions SET last_read_at = ?, updated_at = ? WHERE id = ?`, [now, now, id]);
     // A project session starts over in its directory (ADR 0095): its agent's next run is a new session.
+    deleteProjectApiMessages(ctx, id);
     ctx.db.run(`DELETE FROM agent_runs WHERE session_id = ?`, [id]);
     ctx.db.run(`UPDATE sessions SET project_agent_session = NULL, project_source = NULL, project_context = NULL WHERE id = ? AND kind = 'project'`, [id]);
     // Its consultants (ADR 0116) start over with it: the switch's note would hand the old ones back.

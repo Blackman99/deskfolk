@@ -60,7 +60,9 @@ add("PUT", "runtime/claude-code/accounts", { config_dirs: list(string) }, ["conf
 get("runtime/claude-code/sessions", { limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) });
 // Any agent's terminal sessions to carry on (Codex, ADR 0099 addendum).
 get(`runtime/agents/(${PROJECT_AGENTS.join("|")})/sessions`, { limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) });
+const projectEffort = one(...CLAUDE_EFFORTS, "none", "off", "minimal", "min", "default", "extra_high", "maximum");
 add("POST", "project-sessions", { agent: one(...PROJECT_AGENTS), dir: string, config_dir: nullable(string),
+  provider_id: nullable(string), model: nullable(string), effort: nullable(projectEffort),
   import: object({ session_id: string, config_dir: nullable(string) }, ["session_id"]) });
 get("project-sessions/:id/(run|replay|commands|tasks)");
 get("project-sessions/:id/locate", { path: string }, ["path"]);
@@ -86,9 +88,9 @@ get("project-sessions/:id/github/(pulls|issues)/[1-9][0-9]{0,7}", { repo: gitRep
 // A picture in an issue's or PR's text, read from GitHub's own hosts (the daemon checks the host).
 get("project-sessions/:id/github/image", { url: (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 4096 }, ["url"]);
 // The consultant switch (ADR 0116 addendum 2026-11-23): at most CONSULT_MEMBERS_MAX members.
-const consultMember = object({ agent: one(...PROJECT_AGENTS), model: nullable(string), effort: nullable(effort), config_dir: nullable(string) }, ["agent"]);
+const consultMember = object({ agent: one(...PROJECT_AGENTS), model: nullable(string), effort: nullable(effort), config_dir: nullable(string), provider_id: nullable(string) }, ["agent"]);
 const consultSetting: Check = v => object({ on: bool, members: list(consultMember) }, ["on", "members"])(v) && (v as { members: unknown[] }).members.length <= CONSULT_MEMBERS_MAX;
-add("PATCH", "project-sessions/:id", { model: nullable(string), effort: nullable(one(...CLAUDE_EFFORTS)), mode: nullable(one("plan")), config_dir: nullable(string), consult: nullable(consultSetting) }, [], true);
+add("PATCH", "project-sessions/:id", { model: nullable(string), effort: nullable(projectEffort), mode: nullable(one("plan")), config_dir: nullable(string), provider_id: nullable(string), consult: nullable(consultSetting) }, [], true);
 get("runtime/claude-code/models", { config_dir: string });
 add("POST", "agent-runs/:id/(approve|deny|stop)");
 // What it runs in the background and its subagents (ADR 0095, 25): a task opened, or ended. Claude Code names them.

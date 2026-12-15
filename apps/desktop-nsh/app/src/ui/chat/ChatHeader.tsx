@@ -10,7 +10,7 @@ import { signal, Text, token, View, type JSX } from "nsh";
 import type { SessionSummary } from "@real-bot/protocol";
 import { folkMotion } from "../../m/folk-motion";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions";
-import { dirDisplay, projectAgentOf } from "../../m/sidebar/project-groups";
+import { dirDisplay, projectAgentOf, projectSessionAgentLabel, projectSessionVendor } from "../../m/sidebar/project-groups";
 import { classifySession, isFileDropSession, youBotPeer } from "../../m/sidebar/session-groups";
 import { botWorkStatus, isWorkingStatus, sidebarStatus } from "../../m/sidebar/session-status";
 import { sessionPresence, sessionTitle } from "../../m/sidebar/session-title";
@@ -281,10 +281,14 @@ export function ChatHeader(props: {
                     {(session) =>
                       plainIdentity(
                         <View accessible={false} class="shrink-0 overflow-hidden" style={{ borderRadius: 11 }}>
-                          <AgentLogo runner={projectAgentOf(session())} size={36} />
+                          <AgentLogo
+                            runner={projectAgentOf(session())}
+                            vendor={projectSessionVendor(session(), snapshot().providers, snapshot().settings.default_provider_id)}
+                            size={36}
+                          />
                         </View>,
                         `${titleOf(session())}${archivedSuffix(session())}`,
-                        `${t().project.agentNames[projectAgentOf(session())]} · ${dirDisplay(session().project_dir)}`,
+                        `${projectSessionAgentLabel(session(), snapshot().providers, t().project.agentNames, snapshot().settings.default_provider_id)} · ${dirDisplay(session().project_dir)}`,
                         session().project_dir ?? undefined,
                         "top-project-identity",
                       )

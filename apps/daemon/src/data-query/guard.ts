@@ -27,6 +27,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "session_read_cursors",
   // Live page presentation records (ADR 0120): UI projection, not a Bot query table.
   "live_pages",
+  // Model-endpoint project session multi-hop history (ADR 0124): holds raw file contents and shell outputs.
+  "project_api_messages",
 ]);
 
 /** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own; `messages_fts*` is internal search index state. */

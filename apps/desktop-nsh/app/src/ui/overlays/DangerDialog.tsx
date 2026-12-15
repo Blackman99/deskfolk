@@ -7,7 +7,7 @@
  */
 import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import type { BotRunner } from "@real-bot/protocol";
+import type { BotRunner, ProjectAgent } from "@real-bot/protocol";
 import type { DangerCopy } from "../../m/overlays/danger-confirm.ts";
 import { viewportSize } from "../../platform/viewport";
 import { WheelLayer } from "../../platform/wheel-layer";
@@ -96,7 +96,7 @@ export function DangerDialog(props: {
                       class="flex-row items-center gap-[11px] px-3 py-[10px] rounded-(--radius-card-sm) border border-line bg-sidebar-bg"
                     >
                       <If when={props.copy.targetAgent}>
-                        {(agent: () => BotRunner) => (
+                        {(agent: () => BotRunner | ProjectAgent) => (
                           <View
                             testID="danger-target-logo"
                             accessible={false}

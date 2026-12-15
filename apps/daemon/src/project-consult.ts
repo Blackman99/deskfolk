@@ -18,9 +18,10 @@
 import {
   CONSULT_TASK_PREFIX,
   consultTaskParts,
-  isAgentEffort,
   isConsultTask,
+  isLocalProjectAgent,
   isProjectAgent,
+  isProjectEffort,
   PROJECT_AGENT_CAPS,
   PROJECT_AGENTS,
   type AgentRun,
@@ -59,6 +60,7 @@ export const CONSULT_WAIT_MS: Record<ProjectAgent, number> = {
   grok: 4 * 60_000,
   opencode: 4 * 60_000,
   zcode: 4 * 60_000,
+  endpoint: 30 * 60_000,
 };
 /** What Codex is told it may wait on the app's MCP server, in seconds: past any wait above. */
 export const CONSULT_CODEX_TIMEOUT_S = 24 * 60 * 60;
@@ -71,7 +73,7 @@ export const CONSULT_TOOL_SPEC: AgentTool = {
   name: CONSULT_TOOL,
   readOnly: true,
   description: [
-    "Ask another local coding agent (Claude Code, Codex, Antigravity, Grok, OpenCode or ZCode), or another model, to talk a plan or a question over with you: a consultant.",
+    "Ask another local coding agent (Claude Code, Codex, Antigravity, Grok, OpenCode or ZCode), or a configured model endpoint (agent='endpoint', e.g. DeepSeek), to talk a plan or a question over with you: a consultant.",
     "Use it only when the user asks you to bring in another agent or model; never on your own.",
     "The consultant works in this same project directory and only looks: it reads and searches, and changes nothing.",
     "It sees only what you send in `message`, so give it what it needs: the plan, the files to look at, the question.",
@@ -82,10 +84,11 @@ export const CONSULT_TOOL_SPEC: AgentTool = {
   ].join(" "),
   inputSchema: {
     properties: {
-      agent: { type: "string", enum: [...PROJECT_AGENTS], description: `Which agent to ask: ${PROJECT_AGENTS.join(", ")}. Leave it out when going on with \`consultant\`.` },
-      config_dir: { type: "string", description: "The account config directory to run it on, when the user asks for a specific account of that agent. Leave it out for that agent's default account." },
-      model: { type: "string", description: "The model it runs on, as that agent names it (Claude Code: opus, sonnet, haiku or a full id; Codex: for example gpt-5.6-terra). Leave it out for that agent's default." },
-      effort: { type: "string", description: "Its thinking level, as that agent names it (low, medium, high). Not used for Antigravity (its models name their own level). Leave it out for its default." },
+      agent: { type: "string", enum: [...PROJECT_AGENTS], description: `Which agent to ask: ${PROJECT_AGENTS.join(", ")} (where endpoint is a configured API model endpoint). Leave it out when going on with \`consultant\`.` },
+      config_dir: { type: "string", description: "The account config directory to run it on, when the user asks for a specific account of a local agent. Leave it out for that agent's default account." },
+      provider_id: { type: "string", description: "For agent='endpoint': the endpoint id or endpoint name (e.g. 'DeepSeek'). Leave out for Settings' default endpoint." },
+      model: { type: "string", description: "The model it runs on, as that agent or endpoint names it (Claude Code: opus, sonnet, haiku or a full id; Codex: for example gpt-5.6-terra; endpoint: e.g. deepseek-reasoner). Leave it out for the default." },
+      effort: { type: "string", description: "Its thinking level, as that agent or endpoint names it (low, medium, high, none). Not used for Antigravity (its models name their own level). Leave it out for its default." },
       message: { type: "string", description: "What you say to it: the question, the plan and the context it needs, or your answer to its question. Leave it out only to keep waiting for an answer still coming." },
       consultant: { type: "string", description: "The id of a consultant asked before in this session, to go on with it." },
     },
@@ -257,9 +260,16 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
     }
   }
 
+  function agentLabel(agent: ProjectAgent, providerId: string | null): string {
+    if (agent === "endpoint" && providerId) {
+      return store.providersCached().find((p) => p.id === providerId)?.name ?? AGENT_NAMES[agent];
+    }
+    return AGENT_NAMES[agent];
+  }
+
   function header(consultant: string): string {
     const project = store.projectOf(consultant);
-    const agent = project ? AGENT_NAMES[project.agent] : "?";
+    const agent = project ? agentLabel(project.agent, project.providerId) : "?";
     return `${en() ? "Consultant" : "参谋"} ${consultant} · ${agent}${project?.model ? ` · ${project.model}` : ""}${project?.configDir ? ` · ${tildeDir(project.configDir)}` : ""}`;
   }
 
@@ -313,7 +323,7 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
       const askedDir = text("config_dir");
       let configDir: string | null = null;
       if (askedDir) {
-        if (!PROJECT_AGENT_CAPS[agent].accounts) {
+        if (!PROJECT_AGENT_CAPS[agent].accounts || !isLocalProjectAgent(agent)) {
           return fail(zh ? `${AGENT_NAMES[agent]} 不支持指定账号` : `${AGENT_NAMES[agent]} does not pick an account`);
         }
         const normalized = normalizeConfigDir(askedDir);
@@ -323,11 +333,25 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
         }
         configDir = listed;
       }
+      const askedProvider = text("provider_id") || text("provider");
+      let providerId: string | null = null;
+      if (askedProvider) {
+        if (agent !== "endpoint") {
+          return fail(zh ? `${AGENT_NAMES[agent]} 不支持指定端点` : `${AGENT_NAMES[agent]} does not pick a model endpoint`);
+        }
+        const lower = askedProvider.toLowerCase();
+        const found = store.providersCached().find((p) => p.id === askedProvider || p.name.toLowerCase() === lower);
+        if (!found) {
+          return fail(zh ? `未找到模型端点「${askedProvider}」` : `model endpoint "${askedProvider}" not found`);
+        }
+        providerId = found.id;
+      }
       const parentName = store.getSession(sessionId).name;
       const rawEffort = text("effort");
+      const label = agentLabel(agent, providerId);
       const created = store.createConsultantSession({
-        parentId: sessionId, agent, configDir, model: text("model") || null, effort: rawEffort && isAgentEffort(agent, rawEffort) ? rawEffort : null,
-        name: `${zh ? "参谋" : "Consultant"} · ${AGENT_NAMES[agent]}${parentName ? ` — ${parentName}` : ""}`.slice(0, 120),
+        parentId: sessionId, agent, configDir, providerId, model: text("model") || null, effort: rawEffort && isProjectEffort(agent, rawEffort) ? rawEffort : null,
+        name: `${zh ? "参谋" : "Consultant"} · ${label}${parentName ? ` — ${parentName}` : ""}`.slice(0, 120),
       });
       consultant = created.id;
     }

@@ -5,6 +5,7 @@
  */
 import { cleanup, computed, createMotion, effect, token, View } from "nsh";
 import type { ProjectAgent } from "@real-bot/protocol";
+import type { VendorId } from "../../m/model-source";
 import type { SessionStatusResult } from "../../m/sidebar/session-status";
 import { LoopsHeld } from "../interface/motion";
 import { AgentLogo, AgentMark } from "../settings/AgentLogo";
@@ -25,6 +26,8 @@ const DOT_COLOR: Record<string, string> = {
 
 export function AgentAvatar(props: {
   agent: ProjectAgent;
+  /** Built-in vendor logo id (e.g. `"deepseek"`) when `agent === "endpoint"`. */
+  vendor?: VendorId | null;
   /** Its tip: the agent's name. */
   title: string;
   status?: SessionStatusResult | null;
@@ -68,11 +71,11 @@ export function AgentAvatar(props: {
         when={props.compact}
         else={
           <View class="overflow-hidden" style={{ width: logo(), height: logo(), borderRadius: logo() * 0.3 }}>
-            <AgentLogo runner={props.agent} size={logo()} />
+            <AgentLogo runner={props.agent} vendor={props.vendor} size={logo()} />
           </View>
         }
       >
-        <AgentMark runner={props.agent} size={logo()} />
+        <AgentMark runner={props.agent} vendor={props.vendor} size={logo()} />
       </If>
       <If when={shown()}>
         {(s) => (

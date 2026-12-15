@@ -124,6 +124,7 @@ import * as prompts from "./prompts";
 import * as sharedSkills from "./shared-skills";
 import * as planItemsModule from "./plan-items";
 import * as largeJobs from "./large-jobs";
+import * as projectApiHistory from "./project-api-history";
 import * as projectSessions from "./project-sessions";
 
 export { HttpError } from "../errors";
@@ -482,6 +483,15 @@ export class Store {
   readonly agentTasksOfSession = this.bind(projectSessions.agentTasksOfSession);
   readonly updateAgentRun = this.bind(projectSessions.updateAgentRun);
   readonly interruptLiveAgentRuns = this.bind(projectSessions.interruptLiveAgentRuns);
+  // Model-endpoint project session history --------------------------------------------------
+  readonly currentProjectApiEpoch = this.bindRead(projectApiHistory.currentProjectApiEpoch);
+  readonly appendProjectApiMessage = this.bind(projectApiHistory.appendProjectApiMessage);
+  readonly listActiveProjectApiMessages = this.bindRead(projectApiHistory.listActiveProjectApiMessages);
+  readonly listReplayProjectApiMessages = this.bindRead(projectApiHistory.listReplayProjectApiMessages);
+  readonly advanceProjectApiEpoch = this.bind(projectApiHistory.advanceProjectApiEpoch);
+  readonly compactProjectApiHistory = this.bind(projectApiHistory.compactProjectApiHistory);
+  readonly patchDanglingProjectToolCalls = this.bind(projectApiHistory.patchDanglingProjectToolCalls);
+  readonly deleteProjectApiMessages = this.bind(projectApiHistory.deleteProjectApiMessages);
   readonly patchBot = this.bind(bots.patchBot);
   readonly archiveBot = this.bind(bots.archiveBot);
   readonly restoreBot = this.bind(bots.restoreBot);

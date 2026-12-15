@@ -26,6 +26,7 @@ import { migrateNotifications } from "./notification-migration";
 import { migrateAcceptanceCheckKinds, migrateDerivedChecks, migrateNullableTaskSession, migratePlans, migrateRequirements, migrateTaskBriefs } from "./plan-migration";
 import { REQUIREMENT_CARD_TRIGGERS, settleAnsweredLegacyCards } from "./plan-requirements";
 import { migratePlaybooks } from "./playbook-migration";
+import { migrateProjectApiSessions } from "./project-api-migration";
 import { migrateProjectSessions } from "./project-sessions";
 import { migratePrompts } from "./prompts";
 import { migrateQuality } from "./quality";
@@ -381,6 +382,8 @@ export function migrateSchema(db: Database): void {
   migratePlaybooks(db);
   // Project sessions (ADR 0095): `sessions.kind` widened, and their columns.
   migrateProjectSessions(db);
+  // Model-endpoint project sessions: `sessions.project_provider_id` and `project_api_messages`.
+  migrateProjectApiSessions(db);
   // File-drop message origin columns.
   migrateFileDropOrigin(db);
   // Query performance indexes & FTS5 trigram index for message search.

@@ -1,4 +1,4 @@
-import { AGENT_KINDS, CONSULT_MEMBERS_MAX, isAgentEffort, isAgentModelName, isProjectAgent, isProjectAgentMode, parseConsultSetting, PROJECT_AGENT_CAPS, PROJECT_AGENTS, type ProjectConsultSetting, type AgentReplay, type AgentTaskDetail, type CreateProjectSessionRequest, type ProjectAgent, type ProjectAgentMode } from "@real-bot/protocol";
+import { AGENT_KINDS, CONSULT_MEMBERS_MAX, isAgentModelName, isLocalProjectAgent, isProjectAgent, isProjectAgentMode, isProjectEffort, parseConsultSetting, PROJECT_AGENT_CAPS, PROJECT_AGENTS, type ProjectConsultSetting, type AgentReplay, type AgentTaskDetail, type CreateProjectSessionRequest, type ProjectAgent, type ProjectAgentMode } from "@real-bot/protocol";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,8 @@ import { sameModelBase } from "../../agents/agent-context";
 import { HttpError } from "../../errors";
 import { jsonResponse, matchPath } from "../../http";
 import { sessionUpsertFields } from "../../session-events";
+import { readEndpointReplay } from "../../project-api-replay";
+import { ENDPOINT_PROJECT_COMMANDS } from "../../project-runner-endpoint";
 import { locateProjectPath } from "../../project-paths";
 import { occurred } from "../helpers";
 import type { RouteCtx } from "../route-ctx";
@@ -38,12 +40,19 @@ const KEPT_OUTPUT = 4000;
  * because locating an agent may probe the machine.
  */
 export async function assertProjectAgentInstalled(
-  probes: Pick<LocalApiOptions, "claudeCode" | "agents">,
+  probes: Pick<LocalApiOptions, "claudeCode" | "agents" | "store">,
   body: Record<string, unknown>,
 ): Promise<void> {
   const request = body as CreateProjectSessionRequest;
   const agent = request.agent ?? "claude_code";
   if (!isProjectAgent(agent)) throw new HttpError(422, "invalid_args", `agent must be one of ${PROJECT_AGENTS.join(", ")}`);
+  if (agent === "endpoint") {
+    const hasEndpoint = probes.store.providersCached().some((provider) => provider.models.length > 0);
+    if (!hasEndpoint) {
+      throw new HttpError(422, "agent_not_installed", "No model endpoint with models is configured");
+    }
+    return;
+  }
   const status = agent === "claude_code"
     ? await probes.claudeCode!.current()
     : await probes.agents!.current(agent);
@@ -198,9 +207,12 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
   const { input, store, publish, projects, method, path, url, options } = ctx;
   let params: ReturnType<typeof matchPath>;
   /** Your accounts of an agent besides the daemon's own: Claude's account directories, Codex's homes (ADR 0099). */
-  const accountsOf = (agent: ProjectAgent): string[] => (agent === "claude_code"
-    ? claudeSessionRoots(store.claudeCodeConfigDirs()).flatMap((root) => (root.configDir ? [root.configDir] : []))
-    : store.agentConfigDirs(agent));
+  const accountsOf = (agent: ProjectAgent): string[] => {
+    if (!isLocalProjectAgent(agent)) return [];
+    return agent === "claude_code"
+      ? claudeSessionRoots(store.claudeCodeConfigDirs()).flatMap((root) => (root.configDir ? [root.configDir] : []))
+      : store.agentConfigDirs(agent);
+  };
 
   // A new session in a directory, or one carrying a terminal session on, read through the agent's
   // own door (`agents/agent-sessions.ts`): only an account the listing reads is looked in, and the
@@ -212,6 +224,7 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
     const caps = PROJECT_AGENT_CAPS[agent];
     if (body.import && !caps.importable) throw new HttpError(422, "invalid_args", `a ${agent} session cannot be carried on from a terminal`);
     if (body.config_dir != null && !caps.accounts) throw new HttpError(422, "invalid_args", `a ${agent} session picks no account`);
+    if (body.provider_id != null && agent !== "endpoint") throw new HttpError(422, "invalid_args", `a ${agent} session picks no model endpoint`);
     const locale = store.settingsCached().locale;
     const done = (created: ReturnType<typeof store.createProjectSession>) => {
       publish({ event: "session.upsert", occurred_at: occurred(), ...sessionUpsertFields(created) });
@@ -234,7 +247,32 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       if (configDir !== null && !accountsOf(agent).includes(configDir)) {
         throw new HttpError(422, "invalid_args", `config_dir is not one of your ${agent === "claude_code" ? "Claude" : agent} accounts`);
       }
-      return done(store.createProjectSession({ dir: dir.replace(/[\\/]+$/, "") || dir, agent, configDir, locale }));
+      let providerId: string | null = null;
+      if (body.provider_id !== undefined && body.provider_id !== null) {
+        if (typeof body.provider_id !== "string" || !body.provider_id.trim()) {
+          throw new HttpError(422, "invalid_args", "provider_id must be a provider id or null");
+        }
+        const trimmed = body.provider_id.trim();
+        if (!store.providersCached().some((p) => p.id === trimmed)) {
+          throw new HttpError(422, "invalid_args", `provider ${trimmed} does not exist`);
+        }
+        providerId = trimmed;
+      }
+      let model: string | null = null;
+      if (body.model !== undefined && body.model !== null) {
+        if (typeof body.model !== "string" || !isAgentModelName(body.model.trim())) {
+          throw new HttpError(422, "invalid_args", "model must be a model name or null");
+        }
+        model = body.model.trim();
+      }
+      let effort: string | null = null;
+      if (body.effort !== undefined && body.effort !== null) {
+        if (!isProjectEffort(agent, body.effort)) {
+          throw new HttpError(422, "invalid_args", "effort is not valid for this agent");
+        }
+        effort = body.effort.trim();
+      }
+      return done(store.createProjectSession({ dir: dir.replace(/[\\/]+$/, "") || dir, agent, configDir, providerId, model, effort, locale }));
     };
     if (!input.agentInstalledChecked) {
       return assertProjectAgentInstalled(options, body as Record<string, unknown>).then(() => proceed());
@@ -297,6 +335,8 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       }
       case "zcode":
         return jsonResponse(empty, 200, null);
+      case "endpoint":
+        return jsonResponse(readEndpointReplay(store, params.id!), 200, null);
       case "claude_code": {
         const configDirs = store.claudeCodeConfigDirs();
         const root = claudeSessionRoots(configDirs).find((entry) => entry.configDir === project.configDir) ?? claudeSessionRoots(configDirs)[0]!;
@@ -315,12 +355,14 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
   // of Claude Code without a prompt and kept a while; in a Codex session, the commands the app
   // carries out for Codex and the directory's skills, asked of its app-server (ADR 0099).
   params = matchPath(path, "/v1/project-sessions/:id/commands");
-  if (params && method === "GET" && (options.claudeCommands || options.codexCommands)) {
+  if (params && method === "GET") {
     const project = store.projectOf(params.id!);
     if (!project) throw new HttpError(404, "not_found", "not a project session");
     const none = () => jsonResponse({ commands: [], checked_at: new Date().toISOString(), error: null }, 200, null);
     if (!PROJECT_AGENT_CAPS[project.agent].commands) return none();
     switch (project.agent) {
+      case "endpoint":
+        return jsonResponse({ commands: [...ENDPOINT_PROJECT_COMMANDS], checked_at: new Date().toISOString(), error: null }, 200, null);
       case "codex":
         return options.codexCommands ? options.codexCommands.list(project.dir).then((list) => jsonResponse(list, 200, null)) : none();
       case "claude_code":
@@ -369,11 +411,11 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
   // while a run is still writing it. A key left out stays; null is the agent's own default.
   params = matchPath(path, "/v1/project-sessions/:id");
   if (params && method === "PATCH") {
-    const body = (input.body ?? {}) as { model?: unknown; effort?: unknown; mode?: unknown; config_dir?: unknown; consult?: unknown };
+    const body = (input.body ?? {}) as { model?: unknown; effort?: unknown; mode?: unknown; config_dir?: unknown; provider_id?: unknown; consult?: unknown };
     const project = store.projectOf(params.id!);
     if (!project) throw new HttpError(404, "not_found", "not a project session");
     const caps = PROJECT_AGENT_CAPS[project.agent];
-    const change: { model?: string | null; effort?: string | null; mode?: ProjectAgentMode | null; configDir?: string | null; consult?: ProjectConsultSetting | null } = {};
+    const change: { model?: string | null; effort?: string | null; mode?: ProjectAgentMode | null; configDir?: string | null; providerId?: string | null; consult?: ProjectConsultSetting | null } = {};
     if (body.model !== undefined) {
       const model = typeof body.model === "string" ? body.model.trim() : body.model;
       if (model !== null && (typeof model !== "string" || !isAgentModelName(model))) {
@@ -382,18 +424,29 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       change.model = model;
     }
     if (body.effort !== undefined) {
-      if (body.effort !== null && !isAgentEffort(project.agent, body.effort)) {
-        const kind = AGENT_KINDS[project.agent];
-        throw new HttpError(422, "invalid_args", kind.efforts.length > 0
-          ? `effort must be ${kind.efforts.join(", ")} or null`
-          : `${kind.label} takes no effort level: effort must be null`);
+      if (body.effort !== null && !isProjectEffort(project.agent, body.effort)) {
+        if (isLocalProjectAgent(project.agent)) {
+          const kind = AGENT_KINDS[project.agent];
+          throw new HttpError(422, "invalid_args", kind.efforts.length > 0
+            ? `effort must be ${kind.efforts.join(", ")} or null`
+            : `${kind.label} takes no effort level: effort must be null`);
+        }
+        throw new HttpError(422, "invalid_args", "effort must be a valid thinking level or null");
       }
-      change.effort = body.effort;
+      change.effort = typeof body.effort === "string" ? body.effort.trim() : null;
     }
     if (body.mode !== undefined) {
       if (!caps.plan) throw new HttpError(422, "invalid_args", `a ${project.agent} session has no plan mode`);
       if (body.mode !== null && !isProjectAgentMode(body.mode)) throw new HttpError(422, "invalid_args", "mode must be plan or null");
       change.mode = body.mode;
+    }
+    if (body.provider_id !== undefined) {
+      if (project.agent !== "endpoint") throw new HttpError(422, "invalid_args", `a ${project.agent} session picks no model endpoint`);
+      const providerId = typeof body.provider_id === "string" ? body.provider_id.trim() : body.provider_id;
+      if (providerId !== null && (typeof providerId !== "string" || !store.providersCached().some((p) => p.id === providerId))) {
+        throw new HttpError(422, "invalid_args", "provider_id must be a configured model endpoint or null");
+      }
+      change.providerId = providerId;
     }
     if (body.config_dir !== undefined) {
       if (!caps.accounts) throw new HttpError(422, "invalid_args", `a ${project.agent} session picks no account`);
@@ -427,6 +480,12 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       if (consult) {
         const kept = project.consult?.members ?? [];
         for (const member of consult.members) {
+          if (member.provider_id) {
+            const already = kept.some((one) => one.agent === member.agent && (one.provider_id ?? null) === member.provider_id);
+            if (!already && !store.providersCached().some((p) => p.id === member.provider_id)) {
+              throw new HttpError(422, "invalid_args", `provider_id ${member.provider_id} is not a configured endpoint`);
+            }
+          }
           if (!member.config_dir) continue;
           const already = kept.some((one) => one.agent === member.agent && (one.config_dir ?? null) === member.config_dir);
           if (!already && !accountsOf(member.agent).includes(member.config_dir)) {
@@ -436,8 +495,8 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
       }
       change.consult = consult;
     }
-    if (change.model === undefined && change.effort === undefined && change.mode === undefined && change.configDir === undefined && change.consult === undefined) {
-      throw new HttpError(422, "invalid_args", "model, effort, mode, config_dir or consult is required");
+    if (change.model === undefined && change.effort === undefined && change.mode === undefined && change.configDir === undefined && change.providerId === undefined && change.consult === undefined) {
+      throw new HttpError(422, "invalid_args", "model, effort, mode, config_dir, provider_id or consult is required");
     }
     const session = store.tuneProjectSession(params.id!, change);
     // The switch is read as each line goes in; nothing of a run going now changes with it.

@@ -187,6 +187,7 @@ export type SessionUpsertInput = {
   project_dir?: string | null;
   project_agent?: ProjectAgent | null;
   project_config_dir?: string | null;
+  project_provider_id?: string | null;
   project_agent_session?: string | null;
   project_source?: string | null;
   project_model?: string | null;
@@ -217,6 +218,7 @@ export function sessionUpsertFields(session: SessionUpsertInput) {
     // A project session's directory and agent (ADR 0095), so the sidebar can group it.
     ...(session.kind === "project"
       ? { project_dir: session.project_dir ?? null, project_agent: session.project_agent ?? null, project_config_dir: session.project_config_dir ?? null,
+          project_provider_id: session.project_provider_id ?? null,
           project_agent_session: session.project_agent_session ?? null, project_source: session.project_source ?? null,
           project_model: session.project_model ?? null, project_effort: session.project_effort ?? null, project_mode: session.project_mode ?? null,
           project_parent_id: session.project_parent_id ?? null, project_consult: session.project_consult ?? null,

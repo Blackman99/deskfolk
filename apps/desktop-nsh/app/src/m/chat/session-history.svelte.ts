@@ -506,6 +506,7 @@ export class SessionHistory {
                     project_dir: detail.project_dir ?? s.project_dir ?? null,
                     project_agent: detail.project_agent ?? s.project_agent ?? null,
                     project_config_dir: detail.project_config_dir ?? s.project_config_dir ?? null,
+                    project_provider_id: detail.project_provider_id !== undefined ? detail.project_provider_id : (s.project_provider_id ?? null),
                     project_agent_session: detail.project_agent_session ?? s.project_agent_session ?? null,
                     project_source: detail.project_source ?? s.project_source ?? null,
                     // Null is a choice here (back to the agent's default), not a gap to fill.

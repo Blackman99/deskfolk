@@ -26,8 +26,8 @@ export type DangerTarget = {
   target?: string;
   /** Optional second line under `target` (e.g. a project's folder, an endpoint's URL). */
   targetDetail?: string;
-  /** Optional local agent whose logo identifies the target (e.g. a project session's agent or a local-agent Bot's runner). */
-  targetAgent?: BotRunner;
+  /** Optional agent whose logo identifies the target (e.g. a project session's agent or a local-agent Bot's runner). */
+  targetAgent?: BotRunner | ProjectAgent;
 };
 
 export type DangerCopy = {
@@ -39,8 +39,8 @@ export type DangerCopy = {
   target?: string;
   /** Optional secondary context under `target`. */
   targetDetail?: string;
-  /** Optional local agent whose logo identifies `target`. */
-  targetAgent?: BotRunner;
+  /** Optional agent whose logo identifies `target`. */
+  targetAgent?: BotRunner | ProjectAgent;
   /**
    * A box to tick before confirming, off by default. Clearing a history or deleting a group keeps
    * what you said there (ADR 0040); this is where you ask for it to be erased as well.
@@ -94,7 +94,7 @@ export function visibleDangerKind(
   return confirm.kind;
 }
 
-function cleanTarget(target?: string, targetDetail?: string, targetAgent?: BotRunner): DangerTarget | undefined {
+function cleanTarget(target?: string, targetDetail?: string, targetAgent?: BotRunner | ProjectAgent): DangerTarget | undefined {
   const cleanName = target?.trim() || undefined;
   const cleanDetail = targetDetail?.trim() || undefined;
   if (!cleanName && !cleanDetail && !targetAgent) return undefined;

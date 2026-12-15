@@ -20,7 +20,7 @@
  */
 import { cleanup, effect, keymap, platform, signal, Text, View } from "nsh";
 import type { PasteEvent } from "nsh/types";
-import { speechReady, type SessionSummary } from "@real-bot/protocol";
+import { isLocalProjectAgent, speechReady, type SessionSummary } from "@real-bot/protocol";
 import { justSent } from "../../m/chat/composer-mode";
 import { ComposerAttachments as StagedFiles, uploadedShare } from "../../m/chat/composer-attachments.svelte";
 import { splitDraggedPaths } from "../../m/chat/attachments";
@@ -348,23 +348,29 @@ export function ProjectComposer(props: {
     />
   );
   /** The account, model and level; bare on a phone, where the + opens its sheet. */
-  const agentTune = (bare: boolean) => (
-    <AgentTune
-      testID="project-tune"
-      agent={s().agent()}
-      agentName={s().agentName()}
-      models={s().claudeSession() ? undefined : agentTuneModels(agentStatusOf(agentsStatus(), s().agent()), s().agent(), props.selected.project_model ?? "", t().project.modelDefault)}
-      tune={{ account: s().account(), model: props.selected.project_model ?? "", effort: props.selected.project_effort ?? "" }}
-      accounts={s().accountShown() ? s().accountOptions() : null}
-      accountLocked={s().live()}
-      disabled={!connected()}
-      client={runtime.client}
-      onPick={(change) => void s().tune(change)}
-      onOpen={s().askOptions}
-      bare={bare}
-      onHandle={bare ? (handle) => tuneSheet.set(handle) : undefined}
-    />
-  );
+  const agentTune = (bare: boolean) => {
+    const curAgent = s().agent();
+    return (
+      <AgentTune
+        testID="project-tune"
+        agent={curAgent}
+        agentName={s().agentName()}
+        providerId={props.selected.project_provider_id ?? ""}
+        providers={runtime.snapshot.providers}
+        defaultProviderId={runtime.snapshot.settings.default_provider_id}
+        models={curAgent === "claude_code" || !isLocalProjectAgent(curAgent) ? undefined : agentTuneModels(agentStatusOf(agentsStatus(), curAgent), curAgent, props.selected.project_model ?? "", t().project.modelDefault)}
+        tune={{ account: s().account(), model: props.selected.project_model ?? "", effort: props.selected.project_effort ?? "" }}
+        accounts={s().accountShown() ? s().accountOptions() : null}
+        accountLocked={s().live()}
+        disabled={!connected()}
+        client={runtime.client}
+        onPick={(change) => void s().tune(change)}
+        onOpen={s().askOptions}
+        bare={bare}
+        onHandle={bare ? (handle) => tuneSheet.set(handle) : undefined}
+      />
+    );
+  };
 
   /** One editor per conversation, as in `Composer`: undo history, IME state and any late revision stay with the session. */
   const editorNode = () => (

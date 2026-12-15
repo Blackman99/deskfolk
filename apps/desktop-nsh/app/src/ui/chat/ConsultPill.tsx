@@ -15,12 +15,13 @@
  */
 import { cleanup, signal, Text, View, type ViewRef } from "nsh";
 import { Popover } from "nsh/base";
-import { CONSULT_MEMBERS_MAX, type AgentsStatusResponse, type ClaudeCodeStatus, type ConsultMember, type ProjectConsultSetting } from "@real-bot/protocol";
+import { connectorFor, CONSULT_MEMBERS_MAX, type AgentsStatusResponse, type ClaudeCodeStatus, type ConsultMember, type ProjectConsultSetting, type Provider } from "@real-bot/protocol";
 import type { MessengerApi } from "../../m/messenger-api";
+import type { VendorId } from "../../m/model-source";
 import { canAddMember, withMember, withoutMember, withSwitch } from "../../m/chat/consult";
 import { modelLabel } from "../../m/taskmap/model-label";
 import { frameOf, onPressOutside } from "../../platform/press";
-import { copy } from "../../runtime";
+import { copy, runtime } from "../../runtime";
 import { BottomSheet } from "../BottomSheet";
 import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
@@ -38,7 +39,13 @@ export type ConsultHandle = { open(): void };
 const membersOf = (setting: ProjectConsultSetting | null | undefined): ConsultMember[] => (setting?.members ?? []).map((member) => ({ ...member }));
 const consultOn = (setting: ProjectConsultSetting | null | undefined) => Boolean(setting?.on) && membersOf(setting).length > 0;
 const memberName = (member: ConsultMember) => modelLabel(member.model) || copy().project.agentNames[member.agent];
-const memberKey = (member: ConsultMember) => `${member.agent}|${member.config_dir ?? ""}|${member.model ?? ""}|${member.effort ?? ""}`;
+const memberKey = (member: ConsultMember) => `${member.agent}|${member.config_dir ?? ""}|${member.provider_id ?? ""}|${member.model ?? ""}|${member.effort ?? ""}`;
+function memberVendor(member: ConsultMember, providers?: readonly Provider[]): VendorId | null {
+  if (member.agent !== "endpoint" || !member.provider_id) return null;
+  const list = providers ?? runtime.snapshot.providers;
+  const ep = list.find((p) => p.id === member.provider_id);
+  return ep ? (connectorFor(ep.base_url, ep.api_format)?.connector.id ?? null) : null;
+}
 
 /** Who the consultants are, in a line (the phone's + says it under 参谋); null with none. */
 export function consultNames(setting: ProjectConsultSetting | null | undefined): string | null {
@@ -86,7 +93,7 @@ export function ConsultChip(props: {
       <If when={props.look !== "count" && on()}>
         <View testID="consult-logos" class="flex-row items-center gap-[3px]">
           <Each of={members()} key={memberKey}>
-            {(member) => <AgentLogo runner={member().agent} size={14} />}
+            {(member) => <AgentLogo runner={member().agent} vendor={memberVendor(member())} size={14} />}
           </Each>
         </View>
       </If>
@@ -101,6 +108,8 @@ export function ConsultPill(props: {
   disabled: boolean;
   agents: AgentsStatusResponse | null;
   claude: ClaudeCodeStatus | null;
+  providers?: readonly Provider[];
+  defaultProviderId?: string | null;
   client: Pick<MessengerApi, "claudeCodeModels"> | null;
   /** Called as the menu opens, to ask again for the agents and models the picker lists. */
   onOpen?: () => void;
@@ -140,7 +149,8 @@ export function ConsultPill(props: {
   const on = () => consultOn(props.setting);
   /** The model and, quieter, its level and account. */
   const levelOf = (member: ConsultMember) => (member.effort ? (t().sidebar.thinkingLevels[member.effort as keyof ReturnType<typeof copy>["sidebar"]["thinkingLevels"]] ?? member.effort) : null);
-  const accountOf = (member: ConsultMember) => consultAccountLabel(member, props.agents, props.claude, t());
+  const providers = () => props.providers ?? runtime.snapshot.providers;
+  const accountOf = (member: ConsultMember) => consultAccountLabel(member, props.agents, props.claude, t(), providers());
 
   const tree = consultTuneTree({
     get t() {
@@ -151,6 +161,12 @@ export function ConsultPill(props: {
     },
     get claude() {
       return props.claude;
+    },
+    get providers() {
+      return providers();
+    },
+    get defaultProviderId() {
+      return props.defaultProviderId ?? runtime.snapshot.settings.default_provider_id;
     },
     get client() {
       return props.client;
@@ -193,7 +209,7 @@ export function ConsultPill(props: {
       <Each of={members()} key={memberKey}>
         {(member, index) => (
           <View testID={`consult-member-${index()}`} class={`flex-row items-center gap-2 rounded-(--radius-sm) ${sheet ? "min-h-[48px] pl-3 pr-1" : "px-[10px] py-[5px]"}`}>
-            <AgentLogo runner={member().agent} size={sheet ? 20 : 18} />
+            <AgentLogo runner={member().agent} vendor={memberVendor(member(), providers())} size={sheet ? 20 : 18} />
             <View class="flex-1 shrink min-w-0">
               <Text class={`font-medium text-ink line-clamp-1 ${sheet ? "text-[15px]" : "text-[13px]"}`}>
                 <Text>{memberName(member())}</Text>

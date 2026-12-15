@@ -245,7 +245,7 @@ export function Sidebar(props: {
       loadAgentsStatus(api);
     });
   });
-  const availableProjectAgents = computed(() => installedProjectAgents(claudeStatus(), agentsStatus()));
+  const availableProjectAgents = computed(() => installedProjectAgents(claudeStatus(), agentsStatus(), snapshot().providers));
   const canImportProject = () => availableProjectAgents().some((agent) => PROJECT_AGENT_CAPS[agent].importable);
   function openDirOfMenu(): void {
     const dir = dirMenuFor()?.dir;

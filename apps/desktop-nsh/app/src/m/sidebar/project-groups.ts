@@ -1,12 +1,17 @@
 import {
+  connectorFor,
+  isProjectAgent,
   PROJECT_AGENT_CAPS,
   PROJECT_AGENTS,
+  projectAgentCaps,
   type AgentRun,
   type AgentsStatusResponse,
   type ClaudeCodeStatus,
   type ProjectAgent,
+  type Provider,
   type SessionSummary,
 } from "@real-bot/protocol";
+import type { VendorId } from "../model-source.ts";
 import { agentStatusOf } from "../runner-choice.ts";
 import { isConsultantSession } from "./session-groups.ts";
 import { listingAgent, tildePath, type ImportListing } from "./import-claude-session.ts";
@@ -15,12 +20,14 @@ import { applyKeyOrder, type SidebarOrder } from "./sidebar-order.ts";
 /** The agents a project session can run, in the order the sheet offers them (ADR 0095: Claude Code first, ADR 0099: then Codex). */
 export { PROJECT_AGENTS };
 
-/** Whether a project agent is installed on this computer; null while the daemon has not reported yet. */
+/** Whether a project agent is available on this computer; null while the daemon has not reported yet. */
 export function projectAgentInstalled(
   agent: ProjectAgent,
   claude: ClaudeCodeStatus | null,
   agents: AgentsStatusResponse | null,
+  providers?: readonly Pick<Provider, "models">[],
 ): boolean | null {
+  if (agent === "endpoint") return providers ? providers.some((p) => p.models.length > 0) : false;
   if (agent === "claude_code") return claude ? Boolean(claude.path) : null;
   if (!agents) return null;
   const status = agentStatusOf(agents, agent);
@@ -28,12 +35,57 @@ export function projectAgentInstalled(
   return Boolean(status?.path);
 }
 
-/** The project agents confirmed installed on this computer, in `PROJECT_AGENTS` order. */
+/** The project agents confirmed available on this computer, in `PROJECT_AGENTS` order. */
 export function installedProjectAgents(
   claude: ClaudeCodeStatus | null,
   agents: AgentsStatusResponse | null,
+  providers?: readonly Pick<Provider, "models">[],
 ): ProjectAgent[] {
-  return PROJECT_AGENTS.filter((agent) => projectAgentInstalled(agent, claude, agents) === true);
+  return PROJECT_AGENTS.filter((agent) => projectAgentInstalled(agent, claude, agents, providers) === true);
+}
+
+/** Safe agent lookup: returns `projectAgentCaps(agent)` without crashing on unknown values from a newer daemon. */
+export { projectAgentCaps };
+
+/** Resolves the configured endpoint for an `endpoint` project session (explicit or Settings' default). */
+export function projectEndpointOf(
+  session: Pick<SessionSummary, "project_agent" | "project_provider_id">,
+  providers: readonly Pick<Provider, "id" | "name" | "base_url" | "api_format" | "models">[],
+  defaultProviderId?: string | null,
+): Pick<Provider, "id" | "name" | "base_url" | "api_format" | "models"> | null {
+  if (session.project_agent !== "endpoint") return null;
+  if (session.project_provider_id) {
+    return providers.find((p) => p.id === session.project_provider_id) ?? null;
+  }
+  return (defaultProviderId ? providers.find((p) => p.id === defaultProviderId && p.models.length > 0) : null)
+    ?? providers.find((p) => p.models.length > 0)
+    ?? null;
+}
+
+/** Built-in vendor logo id (e.g. `"deepseek"`) for an endpoint project session, or null for custom endpoints / local agents. */
+export function projectSessionVendor(
+  session: Pick<SessionSummary, "project_agent" | "project_provider_id">,
+  providers: readonly Pick<Provider, "id" | "name" | "base_url" | "api_format" | "models">[],
+  defaultProviderId?: string | null,
+): VendorId | null {
+  const ep = projectEndpointOf(session, providers, defaultProviderId);
+  if (!ep) return null;
+  return connectorFor(ep.base_url, ep.api_format)?.connector.id ?? null;
+}
+
+/** Display label for a project session's agent (endpoint name for `endpoint` sessions, or safe fallback). */
+export function projectSessionAgentLabel(
+  session: Pick<SessionSummary, "project_agent" | "project_provider_id">,
+  providers: readonly Pick<Provider, "id" | "name" | "base_url" | "api_format" | "models">[],
+  agentNames: Record<ProjectAgent, string>,
+  defaultProviderId?: string | null,
+): string {
+  const agent = projectAgentOf(session);
+  if (agent === "endpoint") {
+    const ep = projectEndpointOf(session, providers, defaultProviderId);
+    if (ep?.name) return ep.name;
+  }
+  return isProjectAgent(agent) ? agentNames[agent] : String(agent);
 }
 
 /**
@@ -59,7 +111,7 @@ function newestFirst(a: SessionSummary, b: SessionSummary): number {
 }
 
 /** The agent a project session runs; a row from before agents were named is Claude Code's. */
-export function projectAgentOf(session: SessionSummary): ProjectAgent {
+export function projectAgentOf(session: Pick<SessionSummary, "project_agent">): ProjectAgent {
   return session.project_agent ?? "claude_code";
 }
 

@@ -73,6 +73,7 @@ export function createAgentSessions(deps: { store: Store; codex: CodexSessions; 
           }
         }
         case "zcode":
+        case "endpoint":
           return { items: [], error: null };
       }
     },
@@ -121,6 +122,8 @@ export function createAgentSessions(deps: { store: Store; codex: CodexSessions; 
         }
         case "zcode":
           throw new HttpError(422, "invalid_args", "a zcode session cannot be carried on from a terminal");
+        case "endpoint":
+          throw new HttpError(422, "invalid_args", "an endpoint session cannot be carried on from a terminal");
       }
     },
   };

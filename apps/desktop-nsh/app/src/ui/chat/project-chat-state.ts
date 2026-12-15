@@ -9,8 +9,9 @@
 import { computed, effect, signal, untracked } from "nsh";
 import {
   isHiddenTranscriptKind,
+  isLocalProjectAgent,
   PLAN_APPROVAL_KIND,
-  PROJECT_AGENT_CAPS,
+  projectAgentCaps,
   runAwaitsAsk,
   USER_MEMBER,
   type AgentRunTask,
@@ -31,7 +32,7 @@ import { isCommandTask, placeTasks, sessionTasks, taskCommandRow, taskStepRow, t
 import { placeProjectLivePages } from "../../m/pages/livepage-placement.ts";
 import { describeStep, stepRow, type StepRow } from "../../m/chat/turn-activity.ts";
 import { loadClaudeModels } from "../../m/claude-models.svelte.ts";
-import { isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups.ts";
+import { isLiveRun, projectAgentOf, projectSessionAgentLabel } from "../../m/sidebar/project-groups.ts";
 import { messagesForSession } from "../../m/snapshot.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
@@ -104,12 +105,13 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
   const account = () => selected().project_config_dir ?? "";
   /** What it has beyond a conversation is in `PROJECT_AGENT_CAPS`; Claude Code's models and accounts are its own lists (ADR 0099). */
   const agent = () => projectAgentOf(selected());
-  const caps = () => PROJECT_AGENT_CAPS[agent()];
-  const agentName = () => t().project.agentNames[agent()];
+  const caps = () => projectAgentCaps(agent());
+  const agentName = () => projectSessionAgentLabel(selected(), snapshot().providers, t().project.agentNames, snapshot().settings.default_provider_id);
   const claudeSession = () => agent() === "claude_code";
   /** Your accounts (or the agent's), asked for unless they were had a moment ago: as the composer shows, and as its picker opens. */
   function askOptions(): void {
     const api = runtime.client;
+    if (agent() === "endpoint") return;
     if (claudeSession()) loadClaudeStatus(api);
     else loadAgentsStatus(api);
   }
@@ -135,7 +137,11 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
     if (agent() === "claude_code") untracked(() => void loadClaudeModels(api, dir));
   });
   /** Claude Code's accounts by the email each signs in with; another agent's (Codex's homes) as Settings lists them. */
-  const accountOptions = () => (claudeSession() ? accountChoices(claudeStatus(), account(), t().project.defaultAccount) : agentAccountOptions(agentStatusOf(agentsStatus(), agent()), account(), t()));
+  const accountOptions = () => {
+    const a = agent();
+    if (!isLocalProjectAgent(a)) return [];
+    return claudeSession() ? accountChoices(claudeStatus(), account(), t().project.defaultAccount) : agentAccountOptions(agentStatusOf(agentsStatus(), a), account(), t());
+  };
   /** Picked only with a second account to pick, or the session already on one. */
   const accountShown = () => caps().accounts && accountOptions().length > 1;
   const tuneFailed = signal(false);

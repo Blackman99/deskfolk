@@ -5,9 +5,11 @@
  * not a `tint-*` image; only an agent of your own, which has no brand, wears the app's ink.
  */
 import { Image, View, token } from "nsh";
-import type { BotRunner } from "@real-bot/protocol";
+import type { BotRunner, ProjectAgent } from "@real-bot/protocol";
 import type { VendorId } from "../../m/model-source";
 import { GLYPHS } from "./logo-glyphs";
+
+export type LogoRunner = BotRunner | ProjectAgent;
 
 type Tile = { background: string; color?: string; padding?: number };
 
@@ -25,7 +27,7 @@ const CONNECTOR_TILE: Record<VendorId, Tile> = {
   elevenlabs: { background: "#ffffff", color: "#000000", padding: 0.22 },
 };
 
-const AGENT_TILE: Record<BotRunner, Tile> = {
+const AGENT_TILE: Record<LogoRunner, Tile> = {
   claude_code: { background: "#f0eee6", padding: 0.18 },
   codex: { background: "#ffffff", padding: 0 },
   grok: { background: "#000000", color: "#ffffff", padding: 0.18 },
@@ -33,6 +35,7 @@ const AGENT_TILE: Record<BotRunner, Tile> = {
   antigravity: { background: "#ffffff", padding: 0.14 },
   zcode: { background: "#ffffff", color: "#000000", padding: 0.2 },
   custom: { background: "", padding: 0.16 },
+  endpoint: { background: "", padding: 0.16 },
 };
 
 const cache = new Map<string, string>();
@@ -78,12 +81,18 @@ export function ConnectorLogo(props: { id: VendorId; size?: number }) {
 const transparentCache = new Map<string, string>();
 
 /** A local agent's mark without its solid light tile, sized for compact sidebar rows over dark/light glass. */
-function markUri(runner: BotRunner, color: string, size: number): string {
-  const key = runner === "claude_code" ? "spark" : `agent:${runner}`;
+function markUri(runner: LogoRunner, color: string, size: number, vendor?: VendorId | null): string {
+  const key = runner === "endpoint" && vendor
+    ? vendor
+    : runner === "claude_code"
+      ? "spark"
+      : runner === "endpoint"
+        ? "agent:custom"
+        : `agent:${runner}`;
   const cacheKey = `${key}|${color}|${size}`;
   const known = transparentCache.get(cacheKey);
   if (known) return known;
-  let svg = GLYPHS[key] ?? "";
+  let svg = GLYPHS[key] ?? GLYPHS["agent:custom"] ?? "";
   // Codex's SVG bakes a solid white rounded square behind its gradient knot; strip it on bare marks.
   if (runner === "codex") {
     svg = svg.replace(/<path d="M19\.503 0H4\.496[^"]*" fill="#fff"\/>/, "");
@@ -98,19 +107,27 @@ function markUri(runner: BotRunner, color: string, size: number): string {
   return uri;
 }
 
-export function AgentLogo(props: { runner: BotRunner; size?: number }) {
-  const key = () => (props.runner === "claude_code" ? "spark" : `agent:${props.runner}`);
-  return <Tiled glyph={key()} tile={AGENT_TILE[props.runner]} size={props.size ?? 36} custom={props.runner === "custom"} testID={`agent-logo-${props.runner}`} />;
+export function AgentLogo(props: { runner: LogoRunner; vendor?: VendorId | null; size?: number }) {
+  const key = () => {
+    if (props.runner === "endpoint") return props.vendor ?? "agent:custom";
+    return props.runner === "claude_code" ? "spark" : `agent:${props.runner}`;
+  };
+  const tile = () => {
+    if (props.runner === "endpoint" && props.vendor) return CONNECTOR_TILE[props.vendor];
+    return AGENT_TILE[props.runner] ?? AGENT_TILE.custom;
+  };
+  const isCustom = () => props.runner === "custom" || (props.runner === "endpoint" && !props.vendor);
+  return <Tiled glyph={key()} tile={tile()} size={props.size ?? 36} custom={isCustom()} testID={`agent-logo-${props.runner}`} />;
 }
 
 /** Bare brand glyph (no white tile background), adapting monochrome marks to the theme ink. */
-export function AgentMark(props: { runner: BotRunner; size?: number }) {
+export function AgentMark(props: { runner: LogoRunner; vendor?: VendorId | null; size?: number }) {
   const size = () => props.size ?? 16;
   const color = () => token("ink-secondary");
   return (
     <Image
       testID={`agent-mark-${props.runner}`}
-      src={markUri(props.runner, color(), size())}
+      src={markUri(props.runner, color(), size(), props.vendor)}
       style={{ width: size(), height: size(), flexShrink: 0 }}
       accessible={false}
     />

@@ -75,6 +75,7 @@ describe("schema", () => {
       "playbook_revisions",
       "playbooks",
       "profile_revisions",
+      "project_api_messages",
       "prompt_overrides",
       "prompt_revisions",
       "providers",

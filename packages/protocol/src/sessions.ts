@@ -73,6 +73,8 @@ export type Session = {
   project_dir?: string | null;
   project_agent?: ProjectAgent | null;
   project_config_dir?: string | null;
+  /** For `endpoint` project sessions: the configured model endpoint id (`Provider.id`). */
+  project_provider_id?: string | null;
   project_agent_session?: string | null;
   project_source?: string | null;
   /** The model its runs ask for (an alias or a full id, as the agent names it); null: the agent's own default. */

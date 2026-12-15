@@ -5,7 +5,7 @@
  * a project session in each state), plus the add menu.
  */
 import { host, List, Scroll, signal, Text, View, type ViewRef } from "nsh";
-import { AGENT_KINDS, PROJECT_AGENTS, type AgentsStatusResponse, type Bot, type ClaudeCodeStatus, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
+import { AGENT_KINDS, isLocalProjectAgent, PROJECT_AGENTS, type AgentsStatusResponse, type Bot, type ClaudeCodeStatus, type LocalProjectAgent, type ProjectAgent, type SessionSummary } from "@real-bot/protocol";
 import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { dangerCopy, dangerTarget, type DangerKind } from "../src/m/overlays/danger-confirm";
 import { formatListTime, listTimeSource } from "../src/m/sidebar/list-time";
@@ -35,7 +35,7 @@ if (installedParam !== undefined) {
   const has = (agent: ProjectAgent) => installedParam.includes(agent);
   rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
   rememberAgentsStatus({
-    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+    items: PROJECT_AGENTS.filter((a): a is Exclude<LocalProjectAgent, "claude_code"> => a !== "claude_code" && isLocalProjectAgent(a)).map((runner) => ({
       runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
       source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
       login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,

@@ -51,7 +51,9 @@ export function characterLooks(
       });
   const figures = assignFigures(data.characters.map((c) => c.key), preferred);
   if (data.source.kind === "project") {
-    const source = agentSource(data.source.agent, input.agentName);
+    const source = data.source.agent === "endpoint"
+      ? { kind: "custom" as const, name: input.agentName }
+      : agentSource(data.source.agent, input.agentName);
     return data.characters.map((c, i) => ({ name: i === 0 ? input.agentName : (c.description ?? c.key), figure: figures[i]!, face: figureFace(null), avatar: null, source }));
   }
   return data.characters.map((c, i) => {

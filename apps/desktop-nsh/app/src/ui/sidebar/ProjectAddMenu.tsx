@@ -77,7 +77,7 @@ export function ProjectAddMenu(props: ProjectAddMenuProps) {
 }
 
 function installedOf(props: ProjectAddMenuProps): readonly ProjectAgent[] {
-  return props.agents ?? installedProjectAgents(claudeStatus(), agentsStatus());
+  return props.agents ?? installedProjectAgents(claudeStatus(), agentsStatus(), runtime.snapshot.providers);
 }
 
 function checkingOf(props: ProjectAddMenuProps): boolean {

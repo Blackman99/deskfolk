@@ -14,9 +14,13 @@ import { createGrokProjectRunner } from "./project-runner-grok";
 import { createAcpProjectRunner, OPENCODE_PROJECT_PROFILE, ZCODE_PROJECT_PROFILE } from "./project-runner-acp";
 import type { AcpLaunch } from "./agents/opencode-acp";
 import type { RpcPeer } from "./engine/agent/jsonrpc";
+import { createCompletionsClient, type CompletionsClient } from "./completions";
 import { createCodexProjectRunner } from "./project-runner-codex";
+import { createEndpointProjectRunner } from "./project-runner-endpoint";
 import { createConsultDesk } from "./project-consult";
 import { createProjectRunner, type ProjectRunner, type ProjectRunnerDeps } from "./project-runner";
+import type { WakeWatch } from "./wake";
+import type { ShellStream } from "./workspace-tools";
 
 export type ProjectRunnersDeps = ProjectRunnerDeps & {
   /** The Codex a Codex session's run starts; a test brings its stand-in. */
@@ -45,6 +49,12 @@ export type ProjectRunnersDeps = ProjectRunnerDeps & {
   consultPollMs?: number;
   /** How long a consultant's call waits before saying it is still at it, whatever the asking agent; a test's is short. */
   consultWaitMs?: number;
+  /** Completion client, shell stream hub, and local-endpoint override for built-in `endpoint` project sessions. */
+  completions?: CompletionsClient;
+  streams?: ShellStream;
+  wake?: WakeWatch;
+  localEndpoint?: (baseUrl: string) => boolean;
+  endpointShellTimeoutMs?: number;
 };
 
 export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
@@ -76,6 +86,16 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
       store, consult, onTool: deps.onTool, ...(deps.settleMs !== undefined ? { settleMs: deps.settleMs } : {}),
       ...(deps.resolveZCode ? { resolve: deps.resolveZCode } : {}),
       ...(deps.zcodeCommands ? { commands: deps.zcodeCommands } : {}),
+    }),
+    endpoint: createEndpointProjectRunner({
+      store,
+      completions: deps.completions ?? createCompletionsClient(),
+      consult,
+      onTool: deps.onTool,
+      ...(deps.streams ? { streams: deps.streams } : {}),
+      ...(deps.wake ? { wake: deps.wake } : {}),
+      ...(deps.localEndpoint ? { localEndpoint: deps.localEndpoint } : {}),
+      ...(deps.endpointShellTimeoutMs !== undefined ? { shellTimeoutMs: deps.endpointShellTimeoutMs } : {}),
     }),
   };
   const all = Object.values(runners);

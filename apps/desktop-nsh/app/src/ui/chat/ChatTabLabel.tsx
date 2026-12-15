@@ -5,7 +5,7 @@
  */
 import { Text, token, View } from "nsh";
 import type { SessionSummary } from "@real-bot/protocol";
-import { dirDisplay, isLiveRun, projectAgentOf } from "../../m/sidebar/project-groups";
+import { dirDisplay, isLiveRun, projectAgentOf, projectSessionVendor } from "../../m/sidebar/project-groups";
 import { classifySession, isFileDropSession, youBotPeer } from "../../m/sidebar/session-groups";
 import { botWorkStatus, sidebarStatus } from "../../m/sidebar/session-status";
 import { sessionPresence } from "../../m/sidebar/session-title";
@@ -90,7 +90,11 @@ export function ChatTabLabel(props: {
               }
             >
               <View class="w-[20px] h-[20px] overflow-hidden" style={{ borderRadius: 6 }}>
-                <AgentLogo runner={projectAgentOf(props.session)} size={20} />
+                <AgentLogo
+                  runner={projectAgentOf(props.session)}
+                  vendor={projectSessionVendor(props.session, snapshot().providers, snapshot().settings.default_provider_id)}
+                  size={20}
+                />
               </View>
               <If when={isLiveRun(snapshot().agentRuns[props.session.id])}>
                 <Dot />

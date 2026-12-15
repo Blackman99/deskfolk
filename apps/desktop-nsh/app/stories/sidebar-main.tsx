@@ -6,7 +6,7 @@
  * reach the network itself.
  */
 import { host, Scroll, signal, Text, View } from "nsh";
-import { AGENT_KINDS, PROJECT_AGENTS, type AgentRun, type AgentsStatusResponse, type ClaudeCodeStatus, type GitRepoSummary, type Hold, type ProjectAgent, type SessionSummary, type Turn } from "@real-bot/protocol";
+import { AGENT_KINDS, isLocalProjectAgent, PROJECT_AGENTS, type AgentRun, type AgentsStatusResponse, type ClaudeCodeStatus, type GitRepoSummary, type Hold, type LocalProjectAgent, type ProjectAgent, type SessionSummary, type Turn } from "@real-bot/protocol";
 import { rememberAgentsStatus, rememberClaudeStatus } from "../src/m/chat/project-agent-options.svelte";
 import { projectGitStore } from "../src/m/git/git-store.svelte";
 import { isSessionPinned, togglePinnedId } from "../src/m/sidebar/pinned-sessions";
@@ -25,7 +25,7 @@ if (installedParam !== undefined) {
   const has = (agent: ProjectAgent) => installedParam.includes(agent);
   rememberClaudeStatus({ path: has("claude_code") ? "/usr/local/bin/claude" : null, logged_in: has("claude_code") ? true : null } as unknown as ClaudeCodeStatus);
   rememberAgentsStatus({
-    items: PROJECT_AGENTS.filter((a) => a !== "claude_code").map((runner) => ({
+    items: PROJECT_AGENTS.filter((a): a is Exclude<LocalProjectAgent, "claude_code"> => a !== "claude_code" && isLocalProjectAgent(a)).map((runner) => ({
       runner, custom_id: null, label: AGENT_KINDS[runner].label, path: has(runner) ? `/usr/local/bin/${runner}` : null,
       source: has(runner) ? "path" : null, version: null, logged_in: has(runner) ? true : null, auth: null,
       login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,

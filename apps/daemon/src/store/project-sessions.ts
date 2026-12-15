@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { isAgentEffort, isConsultTask, isProjectAgent, parseConsultSetting, parseProjectContext, type ProjectConsultSetting, type ProjectContextUsage, isProjectAgentMode, PROJECT_AGENT_AUTHOR, USER_MEMBER, type AgentRun, type AskAnswer, type AskSpec, type AgentRunApproval, type AgentRunStatus, type AgentRunTask, type AgentTask, type Message, type PermissionMode, type ProjectAgent, type ProjectAgentMode, type SessionDetail } from "@real-bot/protocol";
+import { isConsultTask, isProjectAgent, isProjectAgentMode, isProjectEffort, parseConsultSetting, parseProjectContext, type ProjectConsultSetting, type ProjectContextUsage, PROJECT_AGENT_AUTHOR, USER_MEMBER, type AgentRun, type AskAnswer, type AskSpec, type AgentRunApproval, type AgentRunStatus, type AgentRunTask, type AgentTask, type Message, type PermissionMode, type ProjectAgent, type ProjectAgentMode, type SessionDetail } from "@real-bot/protocol";
 import type { ImportedSession } from "../agents/agent-sessions";
 import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
@@ -78,6 +78,8 @@ export type ProjectOf = {
   dir: string;
   agent: ProjectAgent;
   configDir: string | null;
+  /** For `endpoint` project sessions: the configured endpoint id (`Provider.id`), or null for default. */
+  providerId: string | null;
   agentSession: string | null;
   source: string | null;
   /** The model its runs ask for; null leaves it to the agent's own default (your settings). */
@@ -105,8 +107,8 @@ export function projectDirs(ctx: StoreContext): string[] {
 /** A project session's directory and agent, or null for any other conversation. */
 export function projectOf(ctx: StoreContext, sessionId: string): ProjectOf | null {
   const row = ctx.db
-    .query<{ kind: string; project_dir: string | null; project_agent: string | null; project_config_dir: string | null; project_agent_session: string | null; project_source: string | null; project_model: string | null; project_effort: string | null; project_mode: string | null; project_parent_id: string | null; project_consult: string | null; project_context: string | null }, [string]>(
-      `SELECT kind, project_dir, project_agent, project_config_dir, project_agent_session, project_source, project_model, project_effort, project_mode, project_parent_id, project_consult, project_context FROM sessions WHERE id = ?`,
+    .query<{ kind: string; project_dir: string | null; project_agent: string | null; project_config_dir: string | null; project_provider_id: string | null; project_agent_session: string | null; project_source: string | null; project_model: string | null; project_effort: string | null; project_mode: string | null; project_parent_id: string | null; project_consult: string | null; project_context: string | null }, [string]>(
+      `SELECT kind, project_dir, project_agent, project_config_dir, project_provider_id, project_agent_session, project_source, project_model, project_effort, project_mode, project_parent_id, project_consult, project_context FROM sessions WHERE id = ?`,
     )
     .get(sessionId);
   if (!row || row.kind !== "project" || !row.project_dir) return null;
@@ -114,9 +116,9 @@ export function projectOf(ctx: StoreContext, sessionId: string): ProjectOf | nul
   // to another build and must never silently run under Claude Code.
   if (row.project_agent !== null && !isProjectAgent(row.project_agent)) return null;
   const agent: ProjectAgent = row.project_agent ?? "claude_code";
-  return { dir: row.project_dir, agent, configDir: row.project_config_dir,
+  return { dir: row.project_dir, agent, configDir: row.project_config_dir, providerId: row.project_provider_id ?? null,
     agentSession: row.project_agent_session, source: row.project_source, model: row.project_model,
-    effort: isAgentEffort(agent, row.project_effort) ? row.project_effort : null,
+    effort: isProjectEffort(agent, row.project_effort) ? row.project_effort : null,
     mode: isProjectAgentMode(row.project_mode) ? row.project_mode : null, parentId: row.project_parent_id,
     consult: parseConsultSetting(row.project_consult), context: parseProjectContext(row.project_context) };
 }
@@ -145,7 +147,7 @@ export function consultantsOf(ctx: StoreContext, parentId: string): string[] {
  */
 export function createConsultantSession(
   ctx: StoreContext,
-  input: { parentId: string; agent: ProjectAgent; configDir?: string | null; model: string | null; effort: string | null; name: string },
+  input: { parentId: string; agent: ProjectAgent; configDir?: string | null; providerId?: string | null; model: string | null; effort: string | null; name: string },
 ): SessionDetail {
   const parent = projectOf(ctx, input.parentId);
   if (!parent) throw new HttpError(404, "not_found", "not a project session");
@@ -154,9 +156,9 @@ export function createConsultantSession(
   const id = ulid();
   ctx.db.transaction(() => {
     ctx.db.run(
-      `INSERT INTO sessions (id, kind, name, last_read_at, project_dir, project_agent, project_config_dir, project_model, project_effort, project_parent_id, created_at, updated_at)
-       VALUES (?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, input.name, now, parent.dir, input.agent, input.configDir ?? null, input.model, input.effort, input.parentId, now, now],
+      `INSERT INTO sessions (id, kind, name, last_read_at, project_dir, project_agent, project_config_dir, project_provider_id, project_model, project_effort, project_parent_id, created_at, updated_at)
+       VALUES (?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.name, now, parent.dir, input.agent, input.configDir ?? null, input.providerId ?? null, input.model, input.effort, input.parentId, now, now],
     );
     ctx.db.run(`INSERT INTO session_participants (session_id, member, joined_at, left_at) VALUES (?, ?, ?, NULL)`, [id, USER_MEMBER, now]);
   })();
@@ -181,7 +183,7 @@ function consultedSessions(ctx: StoreContext): string[] {
  * on or off (ADR 0098), and the account its next run spends: a key left out stays, null goes back
  * to the agent's default (for the account, the daemon's own environment).
  */
-export function tuneProjectSession(ctx: StoreContext, sessionId: string, change: { model?: string | null; effort?: string | null; mode?: ProjectAgentMode | null; configDir?: string | null; consult?: ProjectConsultSetting | null }): SessionDetail {
+export function tuneProjectSession(ctx: StoreContext, sessionId: string, change: { model?: string | null; effort?: string | null; mode?: ProjectAgentMode | null; configDir?: string | null; providerId?: string | null; consult?: ProjectConsultSetting | null }): SessionDetail {
   if (!projectOf(ctx, sessionId)) throw new HttpError(404, "not_found", "not a project session");
   // The consultant switch (ADR 0116 addendum 2026-11-23): with no members it is off.
   if (change.consult !== undefined) {
@@ -192,6 +194,7 @@ export function tuneProjectSession(ctx: StoreContext, sessionId: string, change:
   if (change.effort !== undefined) ctx.db.run(`UPDATE sessions SET project_effort = ? WHERE id = ? AND kind = 'project'`, [change.effort, sessionId]);
   if (change.mode !== undefined) ctx.db.run(`UPDATE sessions SET project_mode = ? WHERE id = ? AND kind = 'project'`, [change.mode, sessionId]);
   if (change.configDir !== undefined) ctx.db.run(`UPDATE sessions SET project_config_dir = ? WHERE id = ? AND kind = 'project'`, [change.configDir, sessionId]);
+  if (change.providerId !== undefined) ctx.db.run(`UPDATE sessions SET project_provider_id = ? WHERE id = ? AND kind = 'project'`, [change.providerId, sessionId]);
   return getSession(ctx, sessionId);
 }
 
@@ -302,6 +305,7 @@ export const AGENT_NAMES: Record<ProjectAgent, string> = {
   grok: "Grok",
   opencode: "OpenCode",
   zcode: "ZCode",
+  endpoint: "Model Endpoint",
 };
 
 /**
@@ -340,7 +344,7 @@ export function nameProjectSessionIfUnnamed(ctx: StoreContext, sessionId: string
  */
 export function createProjectSession(
   ctx: StoreContext,
-  input: { dir: string; agent: ProjectAgent; configDir: string | null; imported?: ImportedSession | null; continues?: boolean; locale: "zh" | "en" },
+  input: { dir: string; agent: ProjectAgent; configDir: string | null; providerId?: string | null; model?: string | null; effort?: string | null; imported?: ImportedSession | null; continues?: boolean; locale: "zh" | "en" },
 ): SessionDetail {
   if (!input.dir.trim()) throw new HttpError(422, "invalid_args", "dir is required");
   const imported = input.imported ?? null;
@@ -350,9 +354,9 @@ export function createProjectSession(
   const id = ulid();
   ctx.db.transaction(() => {
     ctx.db.run(
-      `INSERT INTO sessions (id, kind, name, last_read_at, project_dir, project_agent, project_config_dir, project_source, project_agent_session, created_at, updated_at)
-       VALUES (?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, imported?.title ?? null, now, input.dir, input.agent, input.configDir, imported?.session_id ?? null, imported && input.continues ? imported.session_id : null, now, now],
+      `INSERT INTO sessions (id, kind, name, last_read_at, project_dir, project_agent, project_config_dir, project_provider_id, project_model, project_effort, project_source, project_agent_session, created_at, updated_at)
+       VALUES (?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, imported?.title ?? null, now, input.dir, input.agent, input.configDir, input.providerId ?? null, input.model ?? null, input.effort ?? null, imported?.session_id ?? null, imported && input.continues ? imported.session_id : null, now, now],
     );
     ctx.db.run(`INSERT INTO session_participants (session_id, member, joined_at, left_at) VALUES (?, ?, ?, NULL)`, [id, USER_MEMBER, now]);
     if (!imported) return;

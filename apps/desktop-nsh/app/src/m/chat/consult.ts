@@ -10,7 +10,13 @@ import { CONSULT_MEMBERS_MAX, type ConsultMember, type ProjectConsultSetting } f
 const NONE: ProjectConsultSetting = { on: false, members: [] };
 
 export function sameMember(a: ConsultMember, b: ConsultMember): boolean {
-  return a.agent === b.agent && (a.config_dir ?? null) === (b.config_dir ?? null) && a.model === b.model && a.effort === b.effort;
+  return (
+    a.agent === b.agent &&
+    (a.config_dir ?? null) === (b.config_dir ?? null) &&
+    (a.provider_id ?? null) === (b.provider_id ?? null) &&
+    a.model === b.model &&
+    a.effort === b.effort
+  );
 }
 
 /** Whether another one can be added: under the most, and not already there. */
