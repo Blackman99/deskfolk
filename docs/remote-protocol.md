@@ -205,6 +205,7 @@ All routes reject unknown body/query fields and wrong types **before** effects/r
 | providers | POST/PATCH `/:id` | name/base_url strings (required create), api_key, models, available_models string[], nullable default_model; PATCH if_revision |
 | mcp-servers | POST/PATCH `/:id` | name(required create), transport stdio/http, command, args string[], url, headers exact{name,value}[], auth, enabled bool, nullable usage_note; PATCH if_revision |
 | skills | POST/PATCH `/:id` | create requires bot_id/name/description/body; optional uses string[]/enabled; PATCH name/description/body/uses/enabled +if_revision |
+| skills `/:id` | GET | No body/query; one skill including its `body`. The snapshot's `skills` list (and `skill.upsert` events) carry `SkillSummary` rows without `body` — an editor reads the body through this route |
 | routines | POST/PATCH `/:id` | create requires bot_id/title/instruction/schedule; optional enabled; PATCH title/instruction/schedule/enabled +if_revision. Schedule exact daily{kind,time} or weekly{kind,time,weekdays:string[]} |
 | memories `/:id` | PATCH | subject/body strings, enabled bool, if_revision; no POST |
 | sessions | POST | required name, members ULID[] |
