@@ -29,6 +29,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "live_pages",
   // Model-endpoint project session multi-hop history (ADR 0124): holds raw file contents and shell outputs.
   "project_api_messages",
+  // Schema catch-up bookkeeping (store/schema-steps.ts): which one-time backfills already ran.
+  "schema_steps",
 ]);
 
 /** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own; `messages_fts*` is internal search index state. */

@@ -355,7 +355,7 @@ export function mayMakeStanding(ctx: StoreContext, id: string, card: { taskId: s
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** A card about old rules nobody pressed, none of whose rules is still unverified, says so in place of its buttons. */
 const SETTLE_LEGACY_CARDS = `UPDATE messages SET control = json_set(control, '$.settled_at', ${NOW_SQL})
-  WHERE json_valid(control) AND json_extract(control, '$.kind') = 'requirement' AND json_extract(control, '$.event') = 'legacy'
+  WHERE control IS NOT NULL AND json_valid(control) AND json_extract(control, '$.kind') = 'requirement' AND json_extract(control, '$.event') = 'legacy'
     AND json_array_length(COALESCE(json_extract(control, '$.acted'), '[]')) = 0 AND json_type(control, '$.settled_at') IS NULL
     AND NOT EXISTS (SELECT 1 FROM json_each(json_extract(messages.control, '$.requirement_ids')) named
       JOIN requirements r ON r.id = named.value WHERE r.status = 'unverified')`;

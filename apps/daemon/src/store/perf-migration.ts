@@ -25,8 +25,19 @@ export function rebuildMessageFts(db: Database): void {
   `);
 }
 
+/**
+ * Whether `messages_fts` still points at the right rows: `VACUUM` and table rebuilds renumber
+ * `messages.rowid` without any trigger seeing it, so the index goes on answering for rows that
+ * moved. The full comparison counts every indexed message — a scan of the whole table — so the
+ * cheap test comes first: both sides' highest rowid is a b-tree end read, and they disagree as
+ * soon as renumbering happened. Only then (or when the newest message is a hidden line that never
+ * entered the index) is the full count paid for.
+ */
 function ftsNeedsRebuild(db: Database): boolean {
   try {
+    const srcHi = db.query<{ hi: number }, []>(`SELECT COALESCE(MAX(rowid), 0) AS hi FROM messages`).get()?.hi ?? 0;
+    const ftsHi = db.query<{ hi: number }, []>(`SELECT COALESCE(MAX(id), 0) AS hi FROM messages_fts_docsize`).get()?.hi ?? 0;
+    if (srcHi === ftsHi) return false;
     const src = db
       .query<{ n: number; lo: number; hi: number }, []>(
         `SELECT COUNT(*) AS n, COALESCE(MIN(rowid), 0) AS lo, COALESCE(MAX(rowid), 0) AS hi
@@ -57,6 +68,11 @@ export function migratePerfIndexes(db: Database): void {
   db.run(`CREATE INDEX IF NOT EXISTS notifications_open_session ON notifications (action_state, kind, session_id) WHERE action_state = 'open'`);
   db.run(`CREATE INDEX IF NOT EXISTS turns_live_activity ON turns (status, last_activity_at DESC, id DESC) WHERE status IN ('running', 'waiting_approval', 'waiting_ask')`);
   db.run(`CREATE INDEX IF NOT EXISTS message_filings_msg ON message_filings (message_id, is_primary DESC)`);
+  // The catch-up passes that look for a control card to settle or an offer to add run on every
+  // open so they keep catching rows an older build writes. Control is on a small share of lines
+  // (cards, receipts, status answers), so this partial index reads only those instead of every
+  // message row.
+  db.run(`CREATE INDEX IF NOT EXISTS messages_with_control ON messages (id) WHERE control IS NOT NULL`);
 
   // External-content FTS5 trigram index: stores no duplicate message bodies and supports fast
   // case-insensitive substring matching for both Latin and CJK queries (>= 3 characters).

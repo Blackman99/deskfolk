@@ -102,6 +102,7 @@ describe("schema", () => {
       "route_learnings",
       "route_reviews",
       "routines",
+      "schema_steps",
       "session_notification_preferences",
       "session_participants",
       "session_read_cursors",

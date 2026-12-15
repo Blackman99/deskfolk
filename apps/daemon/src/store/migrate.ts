@@ -40,11 +40,13 @@ import { migrateSpendLedger, migrateSpendPurpose } from "./spend-migration";
 import { migrateSubmissions, SUBMISSION_TRIGGERS } from "./submission-migration";
 import { migrateSupervisor } from "./supervisor-migration";
 import { migrateBuiltinModels } from "./builtin-models-migration";
+import { createSchemaSteps } from "./schema-steps";
 import { DORMANT_PLAN_TRIGGERS } from "./tasks";
 import { migrateToolExecutions } from "./tool-execution-migration";
 import { lapseSupersededWorkQuestions, WORK_QUESTION_TRIGGERS } from "./work-questions";
 
 export function migrateSchema(db: Database): void {
+  createSchemaSteps(db);
   const turnCols = db.query<{ name: string }, []>("PRAGMA table_info(turns)").all();
   if (!turnCols.some((column) => column.name === "partial_text")) db.run("ALTER TABLE turns ADD COLUMN partial_text TEXT");
   // First, before anything below writes a turn: the hold triggers read it, and a trigger naming a

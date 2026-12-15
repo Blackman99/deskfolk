@@ -35,7 +35,7 @@ const CEILING_ACTIONS: readonly CeilingAction[] = ["another_way", "another_plan"
  */
 export function offerIgnoreOnOpenCeilingCards(db: Database): void {
   db.run(`UPDATE messages SET control = json_set(control, '$.offer', json_insert(json_extract(control, '$.offer'), '$[#]', 'ignore'))
-    WHERE control LIKE '%"ceiling"%' AND json_extract(control, '$.kind') = 'ceiling'
+    WHERE control IS NOT NULL AND control LIKE '%"ceiling"%' AND json_extract(control, '$.kind') = 'ceiling'
       AND json_array_length(COALESCE(json_extract(control, '$.acted'), '[]')) = 0 AND json_array_length(json_extract(control, '$.offer')) > 0
       AND NOT EXISTS (SELECT 1 FROM json_each(control, '$.offer') WHERE value = 'ignore')`);
 }

@@ -54,6 +54,9 @@ export function migrateNotifications(db: Database): void {
   if (!messageCols.includes("message_seq")) {
     db.run(`ALTER TABLE messages ADD COLUMN message_seq INTEGER NOT NULL DEFAULT 0`);
   }
+  // Empty once every line has a number, so the check below reads an empty index instead of all of
+  // `messages` on every open (a line waits in it only between its insert and its own trigger).
+  db.run(`CREATE INDEX IF NOT EXISTS messages_unsequenced ON messages (created_at, id) WHERE message_seq = 0`);
   const unsequenced = db
     .query<{ id: string }, []>(`SELECT id FROM messages WHERE message_seq = 0 ORDER BY created_at ASC, id ASC`)
     .all();

@@ -217,7 +217,10 @@ export class Store {
     this.db.run("PRAGMA foreign_keys = ON");
     if (options.filename && options.filename !== ":memory:") {
       this.db.run("PRAGMA journal_mode = WAL");
-      this.db.run("PRAGMA cache_size = -2000");
+      // 16 MiB of page cache: at 2 MiB a history of tens of thousands of messages evicted every
+      // page between seeks and deep page reads took twice as long. The pages are only faulted in
+      // as they are read, so an idle database stays near nothing.
+      this.db.run("PRAGMA cache_size = -16000");
       this.db.run("PRAGMA temp_store = FILE");
       this.db.run("PRAGMA journal_size_limit = 16777216");
       this.db.run("PRAGMA synchronous = NORMAL");

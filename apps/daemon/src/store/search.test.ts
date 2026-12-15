@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ulid } from "../ids";
 import { Store } from "./index";
 import { rebuildMessageFts } from "./perf-migration";
+import { SHORT_QUERY_SCAN_ROWS } from "./search";
 
 const dirs: string[] = [];
 const stores: Store[] = [];
@@ -64,6 +66,33 @@ describe("store search pagination, Unicode folding, and FTS5 sync", () => {
     void bot;
   });
 
+  test("a 1-2 character scan reads a bounded page and hands back a cursor that goes on to older lines", () => {
+    const { store } = tempStore();
+    store.createBot({ name: "Archivist", duties: "notes", boundaries: "none" });
+    const session = store.listSessions()[0]!;
+    // More ordinary lines than one page reads, with the only match below them: the first page
+    // cannot reach it and has to say where to go on instead of answering "no hit".
+    const base = Date.UTC(2026, 0, 1);
+    const insert = store.db.prepare(
+      `INSERT INTO messages (id, session_id, turn_id, parent_id, kind, author, body, created_at, message_seq)
+       VALUES (?, ?, NULL, NULL, 'user', 'user', ?, ?, ?)`,
+    );
+    const ids: string[] = [];
+    store.db.transaction(() => {
+      for (let i = 0; i < SHORT_QUERY_SCAN_ROWS + 5; i++) {
+        const id = ulid();
+        ids.push(id);
+        insert.run(id, session.id, i === 0 ? "最早一行 性能" : `ordinary line ${i}`, new Date(base + i * 1000).toISOString(), i + 1);
+      }
+    })();
+    const first = store.searchPage("性能");
+    expect(first.items.filter((h) => h.kind === "message")).toHaveLength(0);
+    expect(first.next).not.toBeNull();
+    const second = store.searchPage("性能", { cursor: first.next });
+    expect(second.items.filter((h) => h.kind === "message").map((h) => h.id)).toEqual([ids[0]]);
+    expect(second.next).toBeNull();
+  });
+
   test("case-insensitive search matches non-ASCII scripts (Cyrillic, accented Latin) for both short and long queries", () => {
     const { store } = tempStore();
     store.createBot({ name: "Polyglot", duties: "languages", boundaries: "none" });
@@ -102,6 +131,24 @@ describe("store search pagination, Unicode folding, and FTS5 sync", () => {
 
     // Drift before reopen is auto-healed by migratePerfIndexes().
     store.db.run(`INSERT INTO messages_fts(messages_fts) VALUES('delete-all')`);
+    store.close();
+    stores.pop();
+
+    const reopened = new Store({ filename: file });
+    stores.push(reopened);
+    expect(reopened.search("lighthouse").filter((h) => h.kind === "message").map((h) => h.id)).toEqual([m2.id, m1.id]);
+  });
+
+  test("reopening Store rebuilds messages_fts when rowids were renumbered under it", () => {
+    const { store, file } = tempStore();
+    store.createBot({ name: "Keeper", duties: "records", boundaries: "none" });
+    const session = store.listSessions()[0]!;
+    const m1 = store.insertMessage({ sessionId: session.id, kind: "user", author: "user", body: "first lighthouse beacon" });
+    const m2 = store.insertMessage({ sessionId: session.id, kind: "user", author: "user", body: "second lighthouse beacon" });
+    // A table rebuild that renumbers the newest row's rowid: the FTS triggers do not fire on a
+    // rowid change, so the index still answers for the old rowid. The high rowid on the two sides
+    // no longer agrees, which is the cheap check that catches it.
+    store.db.run("UPDATE messages SET rowid = rowid + 10 WHERE id = ?", [m2.id]);
     store.close();
     stores.pop();
 

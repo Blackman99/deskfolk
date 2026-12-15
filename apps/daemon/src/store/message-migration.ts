@@ -153,9 +153,18 @@ export function migrateMessageControl(db: Database): void {
   // every other one is a receipt, a status answer about your stops or a restart notice, which always
   // had one; the answer is also the only such line filed under a plan. Every open, not once: an
   // installed app from before the mark that shares this data folder keeps writing them unmarked.
-  const statusAnswer: MessageControl = { kind: "status", hold_ids: [], offer: [], scopes: [] };
+  // The partial index holds only lines still unmarked, so an open with none left reads an empty
+  // index instead of all of `messages`.
   db.run(
-    `UPDATE messages SET control = ? WHERE kind = 'system' AND hidden_from_bots = 1 AND control IS NULL AND task_id IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS messages_unmarked_status_answer ON messages (id)
+     WHERE kind = 'system' AND hidden_from_bots = 1 AND control IS NULL AND task_id IS NOT NULL`,
+  );
+  const statusAnswer: MessageControl = { kind: "status", hold_ids: [], offer: [], scopes: [] };
+  // Without the hint the planner picks `messages_task` (it cannot know this index is empty) and
+  // reads every filed line: 3 ms at 60k messages against 0.01 ms through the partial index.
+  db.run(
+    `UPDATE messages INDEXED BY messages_unmarked_status_answer SET control = ?
+     WHERE kind = 'system' AND hidden_from_bots = 1 AND control IS NULL AND task_id IS NOT NULL`,
     [JSON.stringify(statusAnswer)],
   );
 }

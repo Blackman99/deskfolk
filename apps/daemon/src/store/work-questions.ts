@@ -127,7 +127,7 @@ export function answerWorkQuestion(ctx: StoreContext, messageId: string, input: 
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** A card nothing can answer any more says so, in place of its answer box. */
 const LAPSE_CARDS = `UPDATE messages SET control = json_set(control, '$.superseded_at', ${NOW_SQL})
-  WHERE json_valid(control) AND json_extract(control, '$.kind') = 'work_question'
+  WHERE control IS NOT NULL AND json_valid(control) AND json_extract(control, '$.kind') = 'work_question'
     AND json_type(control, '$.answer') IS NULL AND json_type(control, '$.superseded_at') IS NULL`;
 /** ...and its `ask` no longer counts toward the Dock badge. */
 const VOID_SUPERSEDED_ASKS = `UPDATE notifications SET action_state = 'voided', resolution_reason = 'superseded',

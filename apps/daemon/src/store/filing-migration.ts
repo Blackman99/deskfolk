@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { isoNow, isoPlus } from "../ids";
+import { runStep } from "./schema-steps";
 
 /** Only nullable/new columns: old CHECKs and ordinary field mappings remain unchanged (ADR 0040). */
 export function migrateFiling(db: Database, now: string = isoNow()): void {
@@ -32,17 +33,18 @@ export function migrateFiling(db: Database, now: string = isoNow()): void {
   db.run('CREATE INDEX IF NOT EXISTS session_participants_member ON session_participants (member, left_at, session_id)');
   // SCHEMA_SQL creates message_filings before this catches up old columns. Import each legacy
   // message only once; a deliberately undetermined new filing must not regain its old default.
+  // These run on every open (an older build sharing the database keeps writing unfiled lines), so
+  // the small index of still-unfiled lines below is what keeps them from reading all of `messages`
+  // once everything older is filled in.
+  db.run(`CREATE INDEX IF NOT EXISTS messages_filing_pending ON messages (id) WHERE filing_state IS NULL`);
   db.transaction(() => {
+    // Without the hint the planner reads `messages_task` (it cannot know this index is empty):
+    // 3.3 ms at 60k filed lines against 0.01 ms through the partial index.
     db.run(`INSERT OR IGNORE INTO message_filings (message_id, task_id, ticket_id, part_key, filed_by, strength, is_primary, created_at)
-      SELECT id, task_id, ticket_id, NULL, 'legacy', 'default', 1, created_at FROM messages
+      SELECT id, task_id, ticket_id, NULL, 'legacy', 'default', 1, created_at FROM messages INDEXED BY messages_filing_pending
       WHERE filing_state IS NULL AND task_id IS NOT NULL`);
     db.run(`UPDATE messages SET filing_state = CASE WHEN task_id IS NOT NULL THEN 'filed'
       WHEN kind = 'user' THEN 'undetermined' ELSE 'none' END WHERE filing_state IS NULL`);
-    db.run(`INSERT OR IGNORE INTO user_quote_filings (quote_id, task_id, ticket_id, part_key)
-      SELECT q.id, f.task_id, f.ticket_id, f.part_key FROM message_filings f JOIN user_quotes q ON q.message_id = f.message_id`);
-    db.run(`INSERT OR IGNORE INTO user_quote_filings (quote_id, task_id, ticket_id, part_key)
-      SELECT id, task_id, ticket_id, part_key FROM user_quotes WHERE task_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM user_quote_filings f WHERE f.quote_id = user_quotes.id)`);
     const cutoff = isoPlus(now, -(24 * 60 * 60 * 1000));
     // Only the old done rows, once. This does not reinterpret active/parked or their old CHECKs.
     db.run(`UPDATE tasks SET stage = 'delivered', delivered_at = COALESCE(delivered_at, closed_at, spec_updated_at, created_at),
@@ -52,4 +54,13 @@ export function migrateFiling(db: Database, now: string = isoNow()): void {
         THEN COALESCE(closed_at, ?2) ELSE closed_at END
       WHERE status = 'done' AND stage IS NULL AND routine_id IS NULL`, [cutoff, now]);
   })();
+  // The quote-filing table's legacy backfill joins every filing to every quote; nothing on the
+  // rows shows afterwards whether they came from this pass, so it runs once by mark.
+  runStep(db, "quote-filings-backfill", () => {
+    db.run(`INSERT OR IGNORE INTO user_quote_filings (quote_id, task_id, ticket_id, part_key)
+      SELECT q.id, f.task_id, f.ticket_id, f.part_key FROM message_filings f JOIN user_quotes q ON q.message_id = f.message_id`);
+    db.run(`INSERT OR IGNORE INTO user_quote_filings (quote_id, task_id, ticket_id, part_key)
+      SELECT id, task_id, ticket_id, part_key FROM user_quotes WHERE task_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM user_quote_filings f WHERE f.quote_id = user_quotes.id)`);
+  });
 }

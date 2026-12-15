@@ -59,6 +59,110 @@ function parseRowidCursor(cursor: string | null | undefined): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/**
+ * Lines a 1–2 character search (too short for the trigram index, so a scan) reads per request.
+ *
+ * Without a cap a query that matches nothing walks every message in history while the daemon's
+ * event loop waits: 33 ms at 60k messages, linear after that. Stopping here keeps one request to
+ * a few ms and hands back the cursor of the last line read, so scrolling carries on from there
+ * instead of repeating the scan.
+ */
+export const SHORT_QUERY_SCAN_ROWS = 10_000;
+/** The window read first: a page of hits usually fills inside it, and its index walk is short. */
+const SHORT_QUERY_FIRST_ROWS = 1_000;
+
+type MessageHitRow = {
+  rowid: number;
+  id: string;
+  session_id: string;
+  parent_id: string | null;
+  created_at: string;
+  snippet: string;
+};
+type RawMessageCandidate = {
+  rowid: number;
+  id: string;
+  session_id: string;
+  parent_id: string | null;
+  created_at: string;
+  body: string;
+  ask_answer: string | null;
+};
+
+/** Sentinels for the two cursors of a scan window: every real line sorts below this timestamp and
+ * id, and above an empty string, so one statement serves the first page and a cursor page. */
+const ABOVE_ALL = { created_at: "9999-12-31T23:59:59.999Z", id: "\uffff" };
+const BELOW_ALL = { created_at: "", id: "" };
+
+/** The `rows`-th newest line older than `before` (the last line a window of `rows` holds), or null
+ * when fewer than `rows` lines remain. An index seek, no rows of `messages` read. */
+function shortQueryWindowEnd(
+  ctx: StoreContext,
+  before: { created_at: string; id: string },
+  rows: number,
+): { created_at: string; id: string } | null {
+  return ctx.db
+    .query<{ created_at: string; id: string }, [string, string, number]>(
+      `SELECT created_at, id FROM messages
+       WHERE kind != 'profile_change' AND ${notBotOnlyLine()}
+         AND (created_at < ?1 OR (created_at = ?1 AND id < ?2))
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1 OFFSET ?3`,
+    )
+    .get(before.created_at, before.id, rows - 1) ?? null;
+}
+
+/**
+ * Matching lines between an exclusive upper bound (`above`, newest side) and an inclusive lower
+ * bound (`below`, oldest side) — both sentinels when there is no bound on that side.
+ */
+function shortQueryMatches(
+  ctx: StoreContext,
+  above: { created_at: string; id: string },
+  below: { created_at: string; id: string },
+  needle: string,
+  fetchLimit: number,
+): MessageHitRow[] {
+  return ctx.db
+    .query<MessageHitRow, [string, string, string, string, string, string, number]>(
+      `SELECT m.rowid, m.id, m.session_id, m.parent_id, m.created_at, substr(m.body, 1, 160) AS snippet
+       FROM messages m
+       JOIN sessions s ON s.id = m.session_id AND s.project_parent_id IS NULL
+       WHERE m.kind != 'profile_change' AND ${notBotOnlyLine("m")}
+         AND (m.created_at < ?1 OR (m.created_at = ?1 AND m.id < ?2))
+         AND (m.created_at > ?3 OR (m.created_at = ?3 AND m.id >= ?4))
+         AND (instr(lower(m.body), ?5) > 0 OR instr(lower(COALESCE(json_extract(m.ask_answer, '$.custom'), '')), ?6) > 0)
+       ORDER BY m.created_at DESC, m.id DESC
+       LIMIT ?7`,
+    )
+    .all(above.created_at, above.id, below.created_at, below.id, needle, needle, fetchLimit);
+}
+
+/**
+ * The matching lines among the newest {@link SHORT_QUERY_SCAN_ROWS} from `before` (inclusive of
+ * the newest, exclusive of `before`), and the last line read when the cap cut the scan short
+ * (`end` null when every older line was read).
+ *
+ * Reads a small first window first: a common 1–2 character query fills its page inside it, and
+ * only a query whose matches are rare pays for reading the whole cap.
+ */
+function shortQueryScan(
+  ctx: StoreContext,
+  before: { created_at: string; id: string } | null,
+  needle: string,
+  fetchLimit: number,
+): { matched: MessageHitRow[]; end: { created_at: string; id: string } | null } {
+  const from = before ?? ABOVE_ALL;
+  const firstEnd = shortQueryWindowEnd(ctx, from, SHORT_QUERY_FIRST_ROWS);
+  let matched = shortQueryMatches(ctx, from, firstEnd ?? BELOW_ALL, needle, fetchLimit);
+  if (matched.length >= fetchLimit || firstEnd === null) return { matched, end: null };
+  // Not filled inside the first window: go on to the cap, reading only the lines below the first
+  // window. What is left below the cap is where a later page continues from.
+  const capEnd = shortQueryWindowEnd(ctx, from, SHORT_QUERY_SCAN_ROWS);
+  matched = matched.concat(shortQueryMatches(ctx, firstEnd, capEnd ?? BELOW_ALL, needle, fetchLimit - matched.length));
+  return { matched, end: capEnd };
+}
+
 function parseCreatedCursor(cursor: string | null | undefined): { created_at: string; id: string } | null {
   if (!cursor || !cursor.startsWith("c:")) return null;
   const rest = cursor.slice(2);
@@ -176,28 +280,12 @@ export function searchPage(
   // Message search: FTS5 trigram index for >= 3 code-point queries (O(log N) inverted index,
   // native Unicode case folding), bounded SQLite scan with cursor for 1-2 char queries.
   // Queries `messageLimit + 1` rows so callers receive an explicit `next` cursor when older hits exist.
-  type MessageHitRow = {
-    rowid: number;
-    id: string;
-    session_id: string;
-    parent_id: string | null;
-    created_at: string;
-    snippet: string;
-  };
-  type RawMessageCandidate = {
-    rowid: number;
-    id: string;
-    session_id: string;
-    parent_id: string | null;
-    created_at: string;
-    body: string;
-    ask_answer: string | null;
-  };
-
   const useFts = codePointLen(needle) >= 3;
   const unicodeFold = needsUnicodeCaseFold(needle);
   const fetchLimit = messageLimit + 1;
   let matchedRows: MessageHitRow[] = [];
+  /** Where a 1–2 character page stopped reading with lines still unread; the next page goes on from there. */
+  let scanEnd: { created_at: string; id: string } | null = null;
 
   if (useFts) {
     const beforeRowid = parseRowidCursor(cursor);
@@ -282,33 +370,14 @@ export function searchPage(
     const beforeCreated = parseCreatedCursor(cursor);
     if (cursor !== null && beforeCreated === null) return { items: [], next: null };
     if (!unicodeFold) {
-      matchedRows = beforeCreated !== null
-        ? ctx.db
-            .query<MessageHitRow, [string, string, string, string, string, number]>(
-              `SELECT m.rowid, m.id, m.session_id, m.parent_id, m.created_at, substr(m.body, 1, 160) AS snippet
-               FROM messages m
-               JOIN sessions s ON s.id = m.session_id AND s.project_parent_id IS NULL
-               WHERE m.kind != 'profile_change' AND ${notBotOnlyLine("m")}
-                 AND (m.created_at < ?1 OR (m.created_at = ?2 AND m.id < ?3))
-                 AND (instr(lower(m.body), ?4) > 0 OR instr(lower(COALESCE(json_extract(m.ask_answer, '$.custom'), '')), ?5) > 0)
-               ORDER BY m.created_at DESC, m.id DESC
-               LIMIT ?6`,
-            )
-            .all(beforeCreated.created_at, beforeCreated.created_at, beforeCreated.id, needle, needle, fetchLimit)
-        : ctx.db
-            .query<MessageHitRow, [string, string, number]>(
-              `SELECT m.rowid, m.id, m.session_id, m.parent_id, m.created_at, substr(m.body, 1, 160) AS snippet
-               FROM messages m
-               JOIN sessions s ON s.id = m.session_id AND s.project_parent_id IS NULL
-               WHERE m.kind != 'profile_change' AND ${notBotOnlyLine("m")}
-                 AND (instr(lower(m.body), ?1) > 0 OR instr(lower(COALESCE(json_extract(m.ask_answer, '$.custom'), '')), ?2) > 0)
-               ORDER BY m.created_at DESC, m.id DESC
-               LIMIT ?3`,
-            )
-            .all(needle, needle, fetchLimit);
+      const scan = shortQueryScan(ctx, beforeCreated, needle, fetchLimit);
+      matchedRows = scan.matched;
+      scanEnd = scan.end;
     } else {
       const batchSize = 500;
       let cur = beforeCreated;
+      let examined = 0;
+      let capped = false;
       const stmtFirst = ctx.db.query<RawMessageCandidate, [number]>(
         `SELECT m.rowid, m.id, m.session_id, m.parent_id, m.created_at, m.body, m.ask_answer
          FROM messages m
@@ -327,7 +396,9 @@ export function searchPage(
          LIMIT ?4`,
       );
       while (matchedRows.length < fetchLimit) {
-        const batch = cur !== null ? stmtNext.all(cur.created_at, cur.created_at, cur.id, batchSize) : stmtFirst.all(batchSize);
+        const take = Math.min(batchSize, SHORT_QUERY_SCAN_ROWS - examined);
+        if (take <= 0) { capped = cur !== null; break; }
+        const batch = cur !== null ? stmtNext.all(cur.created_at, cur.created_at, cur.id, take) : stmtFirst.all(take);
         if (batch.length === 0) break;
         for (const row of batch) {
           if (row.body.toLowerCase().includes(needle) || parseCustomAskAnswer(row.ask_answer).toLowerCase().includes(needle)) {
@@ -342,10 +413,13 @@ export function searchPage(
             if (matchedRows.length >= fetchLimit) break;
           }
         }
-        if (batch.length < batchSize) break;
+        examined += batch.length;
         const tail = batch[batch.length - 1]!;
         cur = { created_at: tail.created_at, id: tail.id };
+        if (matchedRows.length >= fetchLimit || batch.length < take) break;
+        if (examined >= SHORT_QUERY_SCAN_ROWS) { capped = true; break; }
       }
+      scanEnd = capped && matchedRows.length < fetchLimit ? cur : null;
     }
   }
 
@@ -356,7 +430,9 @@ export function searchPage(
     ? useFts
       ? `r:${lastRow.rowid}`
       : `c:${lastRow.created_at}|${lastRow.id}`
-    : null;
+    : !useFts && scanEnd
+      ? `c:${scanEnd.created_at}|${scanEnd.id}`
+      : null;
 
   const messages = pageRows
     .filter((m) => !consultants.has(m.session_id))
