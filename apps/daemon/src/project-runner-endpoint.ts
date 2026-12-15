@@ -548,9 +548,10 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
           transientMessages.push({ role: "user", content: retryNote(locale, result.failKind) });
           continue;
         }
+        const detail = result.errorDetail ? (en ? `: ${result.errorDetail}` : `：${result.errorDetail}`) : "";
         const errMsg = en
-          ? `Model request failed (${result.failKind}).`
-          : `模型请求失败（${result.failKind}）。`;
+          ? `Model request failed (${result.failKind})${detail}`
+          : `模型请求失败（${result.failKind}）${detail}。`;
         store.insertAgentLine(live.sessionId, { kind: "system", body: errMsg });
         updateRun(live.runId, { status: "failed", error: errMsg, activity: null, partial: null });
         return;

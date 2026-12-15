@@ -30,6 +30,8 @@ export type Forms = {
   cap: CapForms;
   think: Map<string, ThinkForm>;
   openaiThink: Map<string, OpenAiThinkForm>;
+  /** Endpoints/models (`baseUrl model`) that rejected `reasoning_content` in assistant history. */
+  noReasoningCarry: Set<string>;
   auth: Map<string, AnthropicAuth>;
 };
 
@@ -64,7 +66,10 @@ export function refitOpenAiThinking(
   baseUrl: string,
 ): OpenAiThinkForm | null {
   if (Object.keys(sent).length === 0 || form === "none") return null;
-  if ("reasoning_effort" in sent && /reasoning_effort/i.test(body)) {
+  if (
+    "reasoning_effort" in sent &&
+    /reasoning_effort|thinking[ _]?(?:level|budget|config|mode)|does not support thinking|only works in thinking/i.test(body)
+  ) {
     const isDeepSeek = connectorFor(baseUrl, "openai")?.connector.id === "deepseek";
     return isDeepSeek ? "deepseek_thinking" : "none";
   }
@@ -72,6 +77,11 @@ export function refitOpenAiThinking(
     return "none";
   }
   return null;
+}
+
+/** Whether a 400 refusal indicates the endpoint rejects `reasoning_content` in assistant history. */
+export function reasoningCarryRefused(body: string): boolean {
+  return /reasoning_content/i.test(body);
 }
 
 export function capSent(form: CapForm, maxTokens: number | undefined): number | undefined {

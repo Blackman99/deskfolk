@@ -1070,4 +1070,114 @@ describe("OpenAI reasoning carry, cache usage, and thinking refit (DeepSeek)", (
     expect(nextRes.ok).toBe(true);
     expect(bodies[3]!.thinking).toEqual({ type: "enabled" });
   });
+
+  test("preserves Gemini extra_content (thought_signature) on tool calls, handles omitted index/id/args, and strips extra_content on model switch", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    const client = createCompletionsClient({
+      local: () => false,
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return sseRes(
+          // Two parallel tool calls without `index`: first has thought_signature + empty args, second omits id.
+          chunk({
+            tool_calls: [
+              {
+                id: "call_gem_1",
+                type: "function",
+                function: { name: "list_dir", arguments: "" },
+                extra_content: { google: { thought_signature: "sig_abc_123" } },
+              },
+            ],
+          }) +
+          chunk({
+            tool_calls: [
+              {
+                type: "function",
+                function: { name: "read_file", arguments: '{"path":"hello.ts"}' },
+              },
+            ],
+          }) +
+          chunk({}, "stop") +
+          "data: [DONE]\n\n",
+        );
+      },
+    });
+    const first = await client.complete({ ...request(geminiUrl), model: "models/gemini-4-neon", thinkingLevel: "high" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("expected ok");
+    expect(first.toolCalls).toEqual([
+      { id: "call_gem_1", name: "list_dir", arguments: "{}", extra_content: { google: { thought_signature: "sig_abc_123" } } },
+      { id: "call_2", name: "read_file", arguments: '{"path":"hello.ts"}' },
+    ]);
+
+    const messages = [
+      { role: "user" as const, content: "check perf" },
+      { role: "assistant" as const, content: "", tool_calls: first.toolCalls, carry: first.carry },
+      { role: "tool" as const, tool_call_id: "call_gem_1", content: "[]" },
+      { role: "tool" as const, tool_call_id: "call_2", content: "code" },
+    ];
+    await client.complete({ ...request(geminiUrl), model: "models/gemini-4-neon", thinkingLevel: "high", messages });
+    const sameModelAssistant = (bodies[1]!.messages as Array<Record<string, unknown>>)[1]!;
+    const echoedCalls = sameModelAssistant.tool_calls as Array<Record<string, unknown>>;
+    expect(echoedCalls[0]!.extra_content).toEqual({ google: { thought_signature: "sig_abc_123" } });
+
+    // Switching to another model strips Gemini's extra_content.
+    await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-chat", messages });
+    const otherAssistant = (bodies[2]!.messages as Array<Record<string, unknown>>)[1]!;
+    const strippedCalls = otherAssistant.tool_calls as Array<Record<string, unknown>>;
+    expect(strippedCalls[0]!.extra_content).toBeUndefined();
+  });
+
+  test("strips reasoning_content on 400 rejection, steps down Gemini thinking_level 400, and extracts Google REST errorDetail", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let step = 0;
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    const client = createCompletionsClient({
+      local: () => false,
+      fetch: async (_url, init) => {
+        step += 1;
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (step === 1) {
+          return new Response(
+            JSON.stringify([{ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "reasoning_content"' } }]),
+            { status: 400 },
+          );
+        }
+        if (step === 2) {
+          return new Response(
+            JSON.stringify([{ error: { code: 400, message: "Thinking level is not supported for this model" } }]),
+            { status: 400 },
+          );
+        }
+        if (step === 4) {
+          return new Response(
+            JSON.stringify([{ error: { code: 400, message: "Function call is missing a thought_signature" } }]),
+            { status: 400 },
+          );
+        }
+        return sseRes(textSse("ok"));
+      },
+    });
+    const carry = { kind: "openai_reasoning" as const, key: `${geminiUrl} models/gemini-4-neon`, reasoning: "hidden" };
+    const msgs = [
+      { role: "user" as const, content: "hi" },
+      { role: "assistant" as const, content: "ok", carry },
+      { role: "user" as const, content: "next" },
+    ];
+    const ok = await client.complete({ ...request(geminiUrl), model: "models/gemini-4-neon", thinkingLevel: "high", messages: msgs });
+    expect(ok.ok).toBe(true);
+    expect((bodies[0]!.messages as Array<Record<string, unknown>>)[1]!.reasoning_content).toBe("hidden");
+    expect((bodies[1]!.messages as Array<Record<string, unknown>>)[1]!.reasoning_content).toBeUndefined();
+    expect(bodies[1]!.reasoning_effort).toBe("high");
+    expect(bodies[2]!.reasoning_effort).toBeUndefined();
+
+    // Unrecoverable 400 carries extracted errorDetail.
+    const failed = await client.complete({ ...request(geminiUrl), model: "models/gemini-4-neon", messages: [{ role: "user", content: "bad" }] });
+    expect(failed.ok).toBe(false);
+    if (failed.ok) throw new Error("expected fail");
+    expect(failed.failKind).toBe("refused");
+    expect(failed.errorDetail).toContain("thought_signature");
+  });
 });

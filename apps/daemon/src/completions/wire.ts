@@ -81,22 +81,36 @@ export function completionsUrl(baseUrl: string): string {
  * an assistant line with tool calls keeps them with null content, and a tool result stays as it
  * is (it answers a call, and endpoints take an empty one).
  */
-export function toApiMessages(messages: ChatMessage[], matchCarryKey?: string): unknown[] {
+export function toApiMessages(
+  messages: ChatMessage[],
+  matchCarryKey?: string,
+  opts?: { stripReasoning?: boolean },
+): unknown[] {
   const out: unknown[] = [];
   for (const m of messages) {
     const content = m.role === "tool" ? (m.content ?? "") : withoutBlankText(m.content);
     const calls = m.role === "assistant" && m.tool_calls?.length ? m.tool_calls : null;
-    const reasoning = m.role === "assistant" && m.carry?.kind === "openai_reasoning" && matchCarryKey && m.carry.key === matchCarryKey
-      ? m.carry.reasoning
+    const openAiCarry =
+      m.role === "assistant" &&
+      m.carry?.kind === "openai_reasoning" &&
+      Boolean(matchCarryKey) &&
+      m.carry.key === matchCarryKey
+        ? m.carry
+        : null;
+    const reasoning = openAiCarry && !opts?.stripReasoning && typeof openAiCarry.reasoning === "string"
+      ? openAiCarry.reasoning
       : null;
-    if (content === null && !calls && !reasoning && m.role !== "tool") continue;
+    const msgExtra = openAiCarry?.extra_content ?? null;
+    if (content === null && !calls && !reasoning && !msgExtra && m.role !== "tool") continue;
     const msg: Record<string, unknown> = { role: m.role, content: content ?? "" };
     if (reasoning !== null) msg.reasoning_content = reasoning;
+    if (msgExtra !== null) msg.extra_content = msgExtra;
     if (calls) {
       msg.tool_calls = calls.map((c) => ({
         id: c.id,
         type: "function",
         function: { name: c.name, arguments: c.arguments },
+        ...(c.extra_content && openAiCarry ? { extra_content: c.extra_content } : {}),
       }));
       if (content === null) msg.content = null;
     }
@@ -203,6 +217,7 @@ export function fail(
     hadChoices?: boolean;
     usage?: MappedUsage | null;
     missingReason?: CompletionOk["missingReason"];
+    errorDetail?: string;
   },
 ): Attempt {
   return {
@@ -211,10 +226,35 @@ export function fail(
     hadChoices: extra.hadChoices ?? false,
     usage: extra.usage ?? null,
     missingReason: extra.missingReason ?? null,
+    ...(extra.errorDetail ? { errorDetail: extra.errorDetail } : {}),
     retryable: extra.retryable,
     retryBurned: extra.retryBurned,
     retryAfterMs: extra.retryAfterMs,
   };
+}
+
+/** Extracts a concise human-readable error message from OpenAI / Gemini / Anthropic JSON or text error bodies. */
+export function extractErrorDetail(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let picked: string | null = null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (first && typeof first === "object") {
+      const obj = first as Record<string, unknown>;
+      const nested = obj.error && typeof obj.error === "object" ? (obj.error as Record<string, unknown>) : null;
+      if (typeof nested?.message === "string" && nested.message.trim()) picked = nested.message.trim();
+      else if (typeof obj.error === "string" && obj.error.trim()) picked = obj.error.trim();
+      else if (typeof obj.message === "string" && obj.message.trim()) picked = obj.message.trim();
+    }
+  } catch {
+    // fall back to plain text
+  }
+  const clean = (picked ?? trimmed).replace(/\s+/g, " ").trim();
+  if (!clean) return undefined;
+  return clean.length > 240 ? `${clean.slice(0, 237)}...` : clean;
 }
 
 export function parseRetryAfter(header: string | null, clock: Clock): number | undefined {

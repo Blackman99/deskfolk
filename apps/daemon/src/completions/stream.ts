@@ -5,10 +5,10 @@ import { promptBytes } from "../local-model";
 import type { FailKind } from "../prompts";
 import type { WakeWatch } from "../wake";
 import { postAnthropic } from "./anthropic";
-import { capSent, openaiThinkingFields, refitCap, refitOpenAiThinking, type CapForm, type Forms, type OpenAiThinkForm } from "./caps";
+import { capSent, openaiThinkingFields, reasoningCarryRefused, refitCap, refitOpenAiThinking, type CapForm, type Forms, type OpenAiThinkForm } from "./caps";
 import { originKey, type OriginGate } from "./origin-gate";
 import { readSse } from "./sse";
-import { abortableSleep, afterLocal, bearer, completionsUrl, fail, parseRetryAfter, preflight, PROMPT_OVER_CONTEXT, sessionHeader, toApiMessages, type Attempt, type LocalSizing } from "./wire";
+import { abortableSleep, afterLocal, bearer, completionsUrl, extractErrorDetail, fail, parseRetryAfter, preflight, PROMPT_OVER_CONTEXT, sessionHeader, toApiMessages, type Attempt, type LocalSizing } from "./wire";
 
 const MAX_ATTEMPTS = 3;
 /** Failures that only say the network was not there: the ones a sleep produces. */
@@ -29,6 +29,7 @@ export async function completeStreaming(
   let lastUsage: MappedUsage | null = null;
   let lastMissing: CompletionOk["missingReason"] = null;
   let lastHadChoices = false;
+  let lastErrorDetail: string | undefined;
   const key = originKey(request.baseUrl);
   let wakeRetries = 0;
   // A local server cuts a prompt past its window instead of refusing it (ADR 0067): one clearly too
@@ -62,6 +63,7 @@ export async function completeStreaming(
     lastUsage = result.usage;
     lastMissing = result.missingReason;
     lastHadChoices = result.hadChoices;
+    lastErrorDetail = result.ok ? undefined : result.errorDetail;
     if (result.ok && sizing) {
       const cut = await afterLocal(sizing, request, bytes, result.usage);
       if (cut) return { ok: false, failKind: "context_full", hadChoices: true, usage: result.usage, missingReason: result.missingReason, contextFull: cut };
@@ -91,6 +93,7 @@ export async function completeStreaming(
     hadChoices: lastHadChoices,
     usage: lastUsage,
     missingReason: lastMissing,
+    ...(lastErrorDetail ? { errorDetail: lastErrorDetail } : {}),
   };
 }
 
@@ -123,12 +126,14 @@ async function oneStreamAttempt(
     // once the cap is out of the way, reads as it does on Chat Completions (ADR 0068).
     if (response.status === 400) {
       const refusal = await response.text().catch(() => "");
-      return fail(PROMPT_OVER_CONTEXT.test(refusal) ? "context_full" : "refused", { retryable: false, retryBurned: false });
+      const errorDetail = extractErrorDetail(refusal);
+      if (errorDetail) console.warn(`[completions] 400 ${request.model}: ${errorDetail}`);
+      return fail(PROMPT_OVER_CONTEXT.test(refusal) ? "context_full" : "refused", { retryable: false, retryBurned: false, errorDetail });
     }
     return streamResponse(response, clock, request, wallAt, sleptThrough, local);
   }
   const matchCarryKey = carryKey(request.baseUrl, request.model);
-  const post = (form: CapForm, thinkForm: OpenAiThinkForm) => {
+  const post = (form: CapForm, thinkForm: OpenAiThinkForm, stripReasoning: boolean) => {
     const thinking = openaiThinkingFields(thinkForm, request.thinkingLevel, request.baseUrl);
     return {
       thinking,
@@ -143,7 +148,7 @@ async function oneStreamAttempt(
           model: request.model,
           ...thinking,
           [form.field]: capSent(form, request.maxTokens),
-          messages: toApiMessages(request.messages, matchCarryKey),
+          messages: toApiMessages(request.messages, matchCarryKey, { stripReasoning }),
           tools: request.tools.length ? request.tools : undefined,
           stream: true,
           stream_options: { include_usage: true },
@@ -158,18 +163,29 @@ async function oneStreamAttempt(
   try {
     let form = capForms.get(capKey) ?? { field: "max_tokens" };
     let thinkForm: OpenAiThinkForm = forms.openaiThink.get(capKey) ?? "reasoning_effort";
+    let stripReasoning = forms.noReasoningCarry.has(capKey);
     let thinkStepped = false;
-    let sent = post(form, thinkForm);
+    let reasoningStepped = false;
+    let sent = post(form, thinkForm, stripReasoning);
     response = await sent.response;
-    // Refused for the thinking parameter or cap alone: sent again at once the way the endpoint
-    // asked. Each refit only steps down once, so a few iterations cover every combination.
-    for (let refits = 0; refits < 4 && response.status === 400; refits++) {
+    // Refused for the thinking parameter, reasoning_content history, or cap alone: sent again at
+    // once the way the endpoint asked. Each refit only steps down once, so a few iterations cover
+    // every combination.
+    for (let refits = 0; refits < 5 && response.status === 400; refits++) {
       refusal = await response.text();
+      if (!stripReasoning && reasoningCarryRefused(refusal)) {
+        stripReasoning = true;
+        reasoningStepped = true;
+        sent = post(form, thinkForm, stripReasoning);
+        response = await sent.response;
+        refusal = null;
+        continue;
+      }
       const nextThink = refitOpenAiThinking(refusal, thinkForm, sent.thinking, request.baseUrl);
       if (nextThink) {
         thinkForm = nextThink;
         thinkStepped = true;
-        sent = post(form, thinkForm);
+        sent = post(form, thinkForm, stripReasoning);
         response = await sent.response;
         refusal = null;
         continue;
@@ -178,14 +194,20 @@ async function oneStreamAttempt(
       if (!refit) break;
       form = refit.form;
       if (refit.keep) capForms.set(capKey, form);
-      sent = post(form, thinkForm);
+      sent = post(form, thinkForm, stripReasoning);
       response = await sent.response;
       refusal = null;
     }
     if (thinkStepped && response.status !== 400) forms.openaiThink.set(capKey, thinkForm);
-    if (response.status === 400) {
+    if (reasoningStepped && response.status !== 400) forms.noReasoningCarry.add(capKey);
+    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
       refusal ??= await response.text().catch(() => "");
-      if (PROMPT_OVER_CONTEXT.test(refusal)) return fail("context_full", { retryable: false, retryBurned: false });
+      if (response.status === 400 && PROMPT_OVER_CONTEXT.test(refusal)) {
+        return fail("context_full", { retryable: false, retryBurned: false });
+      }
+      const errorDetail = extractErrorDetail(refusal);
+      if (errorDetail) console.warn(`[completions] ${response.status} ${request.model}: ${errorDetail}`);
+      return fail("refused", { retryable: false, retryBurned: false, errorDetail });
     }
   } catch {
     if (request.signal.aborted) {

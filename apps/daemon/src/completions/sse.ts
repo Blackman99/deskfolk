@@ -4,7 +4,7 @@ import type { Clock, CompletionRequest, MappedUsage, ToolCall } from "../complet
 import { declinedFinish, RepeatWatch } from "../hop-limits";
 import { ThinkStrip } from "../local-model";
 import type { FailKind } from "../prompts";
-import { fail, mapUsage, missingForStream, parseJson, type Attempt } from "./wire";
+import { extractErrorDetail, fail, mapUsage, missingForStream, parseJson, type Attempt } from "./wire";
 
 export async function readSse(
   body: ReadableStream<Uint8Array>,
@@ -21,12 +21,14 @@ export async function readSse(
   let retryBurned = false;
   let content = "";
   let reasoningContent = "";
+  let messageExtraContent: Record<string, unknown> | undefined;
   let finishReason: string | null = null;
-  const tools = new Map<number, { id: string; name: string; arguments: string }>();
+  const tools = new Map<number, { id: string; name: string; arguments: string; extra_content?: Record<string, unknown> }>();
   let usage: MappedUsage | null = null;
   let sawUsagePacket = false;
   let hadChoices = false;
   let sawDone = false;
+  let streamErrorDetail: string | undefined;
   // Watched as it streams, so a reply that loops is cut off within seconds instead of running on
   // to the cap (see hop-limits.ts).
   const repeats = new RepeatWatch();
@@ -59,11 +61,12 @@ export async function readSse(
   // what came so far is half a reply, and the same request may go through on another try.
   const streamFailed = (): Attempt =>
     fail(streamError ?? "endpoint_error", {
-      retryable: true,
+      retryable: streamError !== "refused",
       retryBurned,
       hadChoices,
       usage,
       missingReason: missingForStream(content, tools, usage, sawUsagePacket, true),
+      ...(streamErrorDetail ? { errorDetail: streamErrorDetail } : {}),
     });
 
   const takeAnthropic = (event: Record<string, unknown>): "done" | "repeat" | "error" | null => {
@@ -118,6 +121,13 @@ export async function readSse(
     }
     if (anthropic) return takeAnthropic(parsed);
     request.onEvent?.(parsed);
+    if (parsed.error && typeof parsed.error === "object") {
+      const errObj = parsed.error as Record<string, unknown>;
+      streamErrorDetail = extractErrorDetail(JSON.stringify(parsed));
+      const code = typeof errObj.code === "number" ? errObj.code : Number(errObj.status ?? NaN);
+      streamError = Number.isFinite(code) && code >= 400 && code < 500 && code !== 429 ? "refused" : "endpoint_error";
+      return "error";
+    }
     const mapped = mapUsage(parsed.usage);
     if (mapped) {
       usage = mapped;
@@ -130,6 +140,9 @@ export async function readSse(
     // An empty string is no finish reason: some endpoints send `""` on every chunk until the last.
     if (typeof choice.finish_reason === "string" && choice.finish_reason.trim() !== "") finishReason = normalizeFinish(choice.finish_reason);
     const delta = (choice.delta ?? choice.message ?? {}) as Record<string, unknown>;
+    if (delta.extra_content && typeof delta.extra_content === "object" && !Array.isArray(delta.extra_content)) {
+      messageExtraContent = { ...(messageExtraContent ?? {}), ...(delta.extra_content as Record<string, unknown>) };
+    }
     if (typeof delta.content === "string" && delta.content.length > 0) {
       const visible = think.feed(delta.content);
       if (visible.length > 0) {
@@ -213,16 +226,33 @@ export async function readSse(
   }
 
   content = think.finish(content);
-  const toolCalls = [...tools.entries()]
+  const toolCalls: ToolCall[] = [...tools.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, v]) => v);
+    .map(([, v], i) => {
+      // Gemini's OpenAI-compatible layer sometimes omits `id` or sends empty `arguments` for 0-arg tools.
+      const normalizedArgs = finishReason !== "length" && v.name && v.arguments.trim() === "" ? "{}" : v.arguments;
+      const normalizedId = v.id || (v.name && parseJson(normalizedArgs) !== undefined ? `call_${i + 1}` : "");
+      return {
+        id: normalizedId,
+        name: v.name,
+        arguments: normalizedArgs,
+        ...(v.extra_content ? { extra_content: v.extra_content } : {}),
+      };
+    });
   const missingReason = missingForStream(content, tools, usage, sawUsagePacket, !sawDone);
   const classified = classifyHop(hadChoices, finishReason, toolCalls, sawDone);
   if (classified.ok) {
+    const hasToolExtras = classified.toolCalls.some((c) => Boolean(c.extra_content));
     const carry = anthropic && anthropic.thinking.length > 0 && classified.toolCalls.length > 0
       ? { key: carryKey(request.baseUrl, request.model), blocks: anthropic.thinking }
-      : !anthropic && reasoningContent.length > 0
-        ? { kind: "openai_reasoning" as const, key: carryKey(request.baseUrl, request.model), reasoning: reasoningContent }
+      : !anthropic && (reasoningContent.length > 0 || messageExtraContent || hasToolExtras)
+        ? {
+            kind: "openai_reasoning" as const,
+            key: carryKey(request.baseUrl, request.model),
+            ...(reasoningContent.length > 0 ? { reasoning: reasoningContent } : {}),
+            ...(messageExtraContent ? { extra_content: messageExtraContent } : {}),
+            ...(hasToolExtras ? { tool_extras: true } : {}),
+          }
         : undefined;
     return {
       ok: true,
@@ -325,19 +355,40 @@ export function normalizeFinish(reason: string): string {
   return CAP_FINISH.has(lower) ? "length" : lower;
 }
 
-function mergeToolDeltas(tools: Map<number, { id: string; name: string; arguments: string }>, calls: unknown[]): void {
+function mergeToolDeltas(
+  tools: Map<number, { id: string; name: string; arguments: string; extra_content?: Record<string, unknown> }>,
+  calls: unknown[],
+): void {
+  const nextFreeIndex = () => (tools.size === 0 ? 0 : Math.max(...tools.keys()) + 1);
   for (const raw of calls) {
     if (!raw || typeof raw !== "object") continue;
     const call = raw as {
       index?: number;
       id?: string;
       function?: { name?: string; arguments?: string };
+      extra_content?: unknown;
     };
-    const index = typeof call.index === "number" ? call.index : 0;
+    let index: number;
+    if (typeof call.index === "number") {
+      index = call.index;
+    } else if (typeof call.id === "string" && call.id) {
+      // Gemini's OpenAI-compatible stream frequently omits `index` on parallel/sequential tool calls.
+      const existing = [...tools.entries()].find(([, entry]) => entry.id === call.id);
+      index = existing ? existing[0] : nextFreeIndex();
+    } else if (typeof call.function?.name === "string" && call.function.name) {
+      const latestKey = tools.size === 0 ? -1 : Math.max(...tools.keys());
+      const latest = latestKey >= 0 ? tools.get(latestKey) : undefined;
+      index = latest && !latest.name ? latestKey : nextFreeIndex();
+    } else {
+      index = tools.size === 0 ? 0 : Math.max(...tools.keys());
+    }
     const current = tools.get(index) ?? { id: "", name: "", arguments: "" };
     if (typeof call.id === "string" && call.id) current.id = call.id;
     if (typeof call.function?.name === "string" && call.function.name) current.name = call.function.name;
     if (typeof call.function?.arguments === "string") current.arguments += call.function.arguments;
+    if (call.extra_content && typeof call.extra_content === "object" && !Array.isArray(call.extra_content)) {
+      current.extra_content = { ...(current.extra_content ?? {}), ...(call.extra_content as Record<string, unknown>) };
+    }
     tools.set(index, current);
   }
 }

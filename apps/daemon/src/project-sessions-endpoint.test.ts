@@ -637,4 +637,99 @@ describe("endpoint project sessions (DeepSeek / API runner)", () => {
     expect(msgs.some((m) => m.kind === "bot")).toBe(false);
     expect(msgs.some((m) => m.kind === "system" && /截断|truncated/i.test(m.body))).toBe(true);
   });
+
+  test("Gemini endpoint preserves thought_signature extra_content across multi-hop parallel tool calls without index", async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    let hop = 0;
+    const h = await startHarness({
+      permission: "auto",
+      withProvider: false,
+      fetch: async (_url, init) => {
+        hop += 1;
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        sentBodies.push(body);
+        if (hop === 1) {
+          return sseResponse([
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    id: "gem_tc_1",
+                    type: "function",
+                    function: { name: "list_dir", arguments: "" },
+                    extra_content: { google: { thought_signature: "CvcQ_gemini_sig==" } },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    id: "gem_tc_2",
+                    type: "function",
+                    function: { name: "read_file", arguments: JSON.stringify({ path: "hello.ts" }) },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: { prompt_tokens: 3100, completion_tokens: 80, total_tokens: 3180 },
+            }),
+          ]);
+        }
+        // Verify hop 2 echoes Gemini's thought_signature back on the first tool call.
+        const msgs = body.messages as Array<Record<string, unknown>>;
+        const assistant = msgs.find((m) => m.role === "assistant")!;
+        const calls = assistant.tool_calls as Array<Record<string, unknown>>;
+        if (!calls?.[0]?.extra_content) {
+          return new Response(
+            JSON.stringify([{ error: { code: 400, message: "Function call is missing a thought_signature in functionCall parts" } }]),
+            { status: 400 },
+          );
+        }
+        return sseResponse([
+          sseChunk({ choices: [{ index: 0, delta: { content: "Inspected project with Gemini." }, finish_reason: null }] }),
+          sseChunk({
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            usage: { prompt_tokens: 3400, completion_tokens: 30, total_tokens: 3430 },
+          }),
+        ]);
+      },
+    });
+    const gemini = await h.store.createProvider({
+      name: "Gemini",
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+      api_key: "sk-gemini-test",
+      api_format: "openai",
+      models: [{ name: "models/gemini-4-neon", thinking_levels: ["low", "medium", "high"], context_window: 1_000_000 }],
+      default_model: "models/gemini-4-neon",
+    });
+    const created = await h.call<SessionDetail>("POST", "/v1/project-sessions", {
+      agent: "endpoint",
+      dir: h.projectDir,
+      provider_id: gemini.id,
+      model: "models/gemini-4-neon",
+      effort: "high",
+    });
+    expect(created.status).toBe(201);
+    const sid = created.body.id;
+
+    await h.call("POST", `/v1/sessions/${sid}/messages`, { body: "Inspect the project" });
+    await h.api.projects.idle();
+    expect(hop).toBe(2);
+    const run = h.store.latestAgentRun(sid);
+    expect(run?.status).toBe("completed");
+    const msgs = h.store.listMessages(sid, { limit: 20 }).items;
+    expect(msgs.some((m) => m.kind === "bot" && m.body.includes("Inspected project with Gemini."))).toBe(true);
+    const hop2Assistant = (sentBodies[1]!.messages as Array<Record<string, unknown>>).find((m) => m.role === "assistant")!;
+    expect((hop2Assistant.tool_calls as Array<Record<string, unknown>>)[0]!.extra_content).toEqual({
+      google: { thought_signature: "CvcQ_gemini_sig==" },
+    });
+  });
 });

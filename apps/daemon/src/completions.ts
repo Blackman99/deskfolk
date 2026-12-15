@@ -14,6 +14,8 @@ export type ToolCall = {
   id: string;
   name: string;
   arguments: string;
+  /** Provider-specific metadata attached to this tool call (e.g. Gemini `extra_content.google.thought_signature`). */
+  extra_content?: Record<string, unknown>;
 };
 
 export type ChatContentPart =
@@ -37,7 +39,13 @@ export type ChatMessage = {
  */
 export type ReplyCarry =
   | { kind?: "anthropic"; key: string; blocks: unknown[] }
-  | { kind: "openai_reasoning"; key: string; reasoning: string };
+  | {
+      kind: "openai_reasoning";
+      key: string;
+      reasoning?: string;
+      extra_content?: Record<string, unknown>;
+      tool_extras?: boolean;
+    };
 
 export type MappedUsage = {
   input_tokens: number | null;
@@ -75,6 +83,8 @@ export type CompletionFail = {
   missingReason: "stream_interrupted" | "endpoint_omitted" | null;
   /** With `context_full`: the numbers behind it, for the line the turn fails with (ADR 0067). */
   contextFull?: ContextFull;
+  /** Short provider error message extracted from a 4xx/5xx/stream error body when available. */
+  errorDetail?: string;
 };
 
 /**
@@ -255,7 +265,7 @@ export function createCompletionsClient(options: CompletionsOptions = {}): Compl
   const gate = createOriginGate(options.originLimit ?? ORIGIN_STREAM_LIMIT);
   const localGate = createOriginGate(options.originLimit ?? LOCAL_STREAM_LIMIT);
   const readingGate = createOriginGate(options.originLimit ?? ORIGIN_STREAM_LIMIT);
-  const forms: Forms = { cap: new Map(), think: new Map(), openaiThink: new Map(), auth: new Map() };
+  const forms: Forms = { cap: new Map(), think: new Map(), openaiThink: new Map(), noReasoningCarry: new Set(), auth: new Map() };
   const sizing: LocalSizing = {
     bytesPerToken: new Map(),
     lastRead: new Map(),
