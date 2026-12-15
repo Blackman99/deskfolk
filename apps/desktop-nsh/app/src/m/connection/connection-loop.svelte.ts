@@ -504,7 +504,7 @@ export class ConnectionLoop {
           resolve();
           return;
         }
-        const frames = sync.receive(frame);
+        const frames = sync.receive(frame, raw);
         if (!frames) {
           reject(new Error("event gap"));
           this.host.markDisconnected();
@@ -597,7 +597,7 @@ export class ConnectionLoop {
           resolve();
           return;
         }
-        const frames = sync.receive(frame);
+        const frames = sync.receive(frame, raw);
         if (!frames) {
           reject(new Error("event gap"));
           this.host.markDisconnected();

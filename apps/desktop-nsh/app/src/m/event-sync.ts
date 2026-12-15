@@ -13,6 +13,23 @@ function isNotificationFrame(frame: SequencedEvent): boolean {
   return event === "notification.upsert" || event === "notification.removed" || event === "notification.summary";
 }
 
+const textEncoder = new TextEncoder();
+let countScratch: Uint8Array | null = null;
+
+/**
+ * UTF-8 length of a received frame's text without a copy of it. Every UTF-16 code unit takes at
+ * most three bytes, so a text bound by the scratch size is counted in place; a larger one (a huge
+ * event) is encoded once.
+ */
+function utf8ByteLength(text: string): number {
+  if (text.length === 0) return 0;
+  if (text.length * 3 <= 64 * 1024) {
+    countScratch ??= new Uint8Array(64 * 1024);
+    return textEncoder.encodeInto(text, countScratch).written;
+  }
+  return textEncoder.encode(text).length;
+}
+
 /** One buffer spans subscription, the HTTP snapshot and any session-detail read. */
 export class EventSync {
   private cursor: EventCursor | null = null;
@@ -57,7 +74,12 @@ export class EventSync {
     this.buffering = true;
   }
 
-  receive(frame: SyncFrame): SequencedEvent[] | null {
+  /**
+   * `raw` is the text the frame arrived as, when the caller has it: while buffering, the byte cap
+   * only needs the frame's size, and measuring the text is cheaper than serialising the parsed
+   * frame again (no copy of a multi-KB partial, no big string to collect).
+   */
+  receive(frame: SyncFrame, raw?: string): SequencedEvent[] | null {
     if (frame.type === "resnapshot") {
       this.close();
       return null;
@@ -69,7 +91,7 @@ export class EventSync {
       return null;
     }
     if (this.buffering) {
-      this.bytes += new TextEncoder().encode(JSON.stringify(frame)).length;
+      this.bytes += utf8ByteLength(raw ?? JSON.stringify(frame));
       if (this.buffer.length >= MAX_BUFFER_COUNT || this.bytes > MAX_BUFFER_BYTES) {
         this.close();
         return null;

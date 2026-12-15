@@ -1405,7 +1405,7 @@ export class MessengerRuntime {
       const { event: _e, occurred_at: _at, ...policy } = event;
       this.notificationCenter.applyNotificationPolicyChanged(policy);
     }
-    if (this.api instanceof RemoteApi) this.api.observeSnapshot(this.snapshot);
+    if (this.api instanceof RemoteApi) this.api.observeEvent(event, this.snapshot.settings.settings_rev);
     if (event.event === "settings.changed") {
       this.syncSettingsDraft(event);
     }

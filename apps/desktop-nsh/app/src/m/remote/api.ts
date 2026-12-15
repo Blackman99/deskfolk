@@ -11,6 +11,7 @@ import type {
   CustomAgent,
   ClearSessionRequest,
   CatchupResponse,
+  ClientEvent,
   EventCursor,
   StreamFrame,
   ToolFrame,
@@ -268,6 +269,26 @@ export class RemoteApi extends ApiBase<PendingRemote> {
     for (const row of snapshot.routines) note("routines", row.id, row.updated_at);
     if ("annotations" in snapshot) this.noteAnnotations(snapshot.annotations);
   }
+  /**
+   * Notes the revisions one event changed, from the event itself: the row it carries and its
+   * `updated_at`. Every event used to call {@link observeSnapshot}, walking every bot, session,
+   * provider, MCP server, skill, memory and routine on the phone for a change to one of them.
+   */
+  observeEvent(event: ClientEvent, settingsRev: number): void {
+    this.settingsRev = settingsRev;
+    switch (event.event) {
+      case "bot.upsert": this.revisions.set(`bots/${event.id}`, event.updated_at); break;
+      case "session.upsert": this.revisions.set(`sessions/${event.id}`, event.updated_at); break;
+      case "provider.upsert": this.revisions.set(`providers/${event.id}`, event.updated_at); break;
+      case "mcp.upsert": this.revisions.set(`mcp-servers/${event.id}`, event.updated_at); break;
+      case "skill.upsert": this.revisions.set(`skills/${event.id}`, event.updated_at); break;
+      case "memory.upsert": this.revisions.set(`memories/${event.id}`, event.updated_at); break;
+      case "routine.upsert": this.revisions.set(`routines/${event.id}`, event.updated_at); break;
+      case "annotation.upsert": this.noteAnnotations([event]); break;
+      default: break;
+    }
+  }
+
   /**
    * 批注不在守护进程的快照里：它们的修订号从拉回来的每一行记——列表、建、改、整批发送的回包，和
    * 事件落进来的快照——安静的会话里改和删才带得上 if_revision。只往新里记：一张在路上的列表可能比

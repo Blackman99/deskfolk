@@ -98,15 +98,40 @@ type MessageIndex = {
   unlinkedInterrupts: number;
 };
 
-const messageIndices = new WeakMap<readonly Message[], MessageIndex>();
+/**
+ * One message array's index. A full index is the maps over every loaded message; a delta is what
+ * one event changed on top of the array it started from.
+ *
+ * Copying the maps for every event made applying one cost O(all loaded messages): 20 µs at 3 000
+ * messages, 155 µs at 30 000 (Bun; slower in QuickJS). A delta only names the session bucket it
+ * replaced and the one message it added or changed, so applying an event is O(1); a reader walks
+ * back through the deltas until it finds its answer or a full index, and a chain longer than
+ * {@link FOLD_CHAIN_DEPTH} is folded into a full index once, on the first read that needs it.
+ */
+type MessageDelta = {
+  kind: "delta";
+  /** The array this change started from. */
+  parent: readonly Message[];
+  depth: number;
+  sessionId: string;
+  /** The session's bucket afterwards; null when the session's lines were dropped. */
+  bucket: Message[] | null;
+  removed?: Message;
+  added?: Message;
+};
+type MessageEntry = { kind: "full"; index: MessageIndex } | MessageDelta;
+
+const messageIndices = new WeakMap<readonly Message[], MessageEntry>();
+/** A read that finds a chain this deep folds it into a full index for the array it started from. */
+const FOLD_CHAIN_DEPTH = 32;
+/** An event arriving on a chain this deep folds the previous array first, so a chain stays bounded. */
+const MAX_CHAIN_DEPTH = 64;
 
 function isUnlinkedInterrupt(m: Message): boolean {
   return m.kind === "system" && m.body === INTERRUPT_NOTE_BODY && !m.source_turn_id;
 }
 
-function getMessageIndex(messages: readonly Message[]): MessageIndex {
-  const cached = messageIndices.get(messages);
-  if (cached) return cached;
+function buildIndex(messages: readonly Message[]): MessageIndex {
   const bySession = new Map<string, Message[]>();
   const byId = new Map<string, Message>();
   let unlinkedInterrupts = 0;
@@ -121,9 +146,78 @@ function getMessageIndex(messages: readonly Message[]): MessageIndex {
     }
     bucket.push(m);
   }
+  return { bySession, byId, unlinkedInterrupts };
+}
+
+/**
+ * The full index of `messages`, resolving whatever deltas lie between it and the last full index.
+ * The deltas are replayed onto one copy of the base maps, not one copy per delta.
+ */
+function fullIndex(messages: readonly Message[]): MessageIndex {
+  const entry = messageIndices.get(messages);
+  if (entry?.kind === "full") return entry.index;
+  if (!entry) {
+    const idx = buildIndex(messages);
+    messageIndices.set(messages, { kind: "full", index: idx });
+    return idx;
+  }
+  const deltas: MessageDelta[] = [];
+  let array: readonly Message[] = messages;
+  let node: MessageEntry | undefined = entry;
+  while (node?.kind === "delta") {
+    deltas.push(node);
+    array = node.parent;
+    node = messageIndices.get(array);
+  }
+  const base = node?.kind === "full" ? node.index : buildIndex(array);
+  const bySession = new Map(base.bySession);
+  const byId = new Map(base.byId);
+  let unlinkedInterrupts = base.unlinkedInterrupts;
+  for (let i = deltas.length - 1; i >= 0; i--) {
+    const delta = deltas[i]!;
+    if (delta.bucket && delta.bucket.length > 0) bySession.set(delta.sessionId, delta.bucket);
+    else bySession.delete(delta.sessionId);
+    if (delta.removed) {
+      byId.delete(delta.removed.id);
+      if (isUnlinkedInterrupt(delta.removed)) unlinkedInterrupts--;
+    }
+    if (delta.added) {
+      byId.set(delta.added.id, delta.added);
+      if (isUnlinkedInterrupt(delta.added)) unlinkedInterrupts++;
+    }
+  }
   const idx: MessageIndex = { bySession, byId, unlinkedInterrupts };
-  messageIndices.set(messages, idx);
+  messageIndices.set(messages, { kind: "full", index: idx });
   return idx;
+}
+
+/** The bucket of `sessionId`, or null; the same array for as long as the session's lines are untouched. */
+function sessionBucket(messages: readonly Message[], sessionId: string): Message[] | null {
+  let array = messages;
+  let entry = messageIndices.get(array);
+  while (entry) {
+    if (entry.kind === "full") return entry.index.bySession.get(sessionId) ?? null;
+    if (entry.sessionId === sessionId) return entry.bucket && entry.bucket.length > 0 ? entry.bucket : null;
+    if (entry.depth >= FOLD_CHAIN_DEPTH) return fullIndex(messages).bySession.get(sessionId) ?? null;
+    array = entry.parent;
+    entry = messageIndices.get(array);
+  }
+  return fullIndex(array).bySession.get(sessionId) ?? null;
+}
+
+/** How many unlinked interrupt notes are in `messages`, resolved through the delta chain. */
+function unlinkedInterruptCount(messages: readonly Message[]): number {
+  let array = messages;
+  let entry = messageIndices.get(array);
+  let delta = 0;
+  while (entry?.kind === "delta") {
+    if (entry.depth >= FOLD_CHAIN_DEPTH) return fullIndex(messages).unlinkedInterrupts;
+    if (entry.removed && isUnlinkedInterrupt(entry.removed)) delta--;
+    if (entry.added && isUnlinkedInterrupt(entry.added)) delta++;
+    array = entry.parent;
+    entry = messageIndices.get(array);
+  }
+  return fullIndex(array).unlinkedInterrupts + delta;
 }
 
 /**
@@ -132,13 +226,23 @@ function getMessageIndex(messages: readonly Message[]): MessageIndex {
  */
 export function messagesForSession(messages: readonly Message[], sessionId: string): readonly Message[] {
   if (!sessionId || messages.length === 0) return EMPTY_MESSAGES;
-  return getMessageIndex(messages).bySession.get(sessionId) ?? EMPTY_MESSAGES;
+  return sessionBucket(messages, sessionId) ?? EMPTY_MESSAGES;
 }
 
 /** O(1) lookup by message id over any snapshot message array. */
 export function messageById(messages: readonly Message[], id: string): Message | undefined {
   if (!id || messages.length === 0) return undefined;
-  return getMessageIndex(messages).byId.get(id);
+  let array = messages;
+  let entry = messageIndices.get(array);
+  while (entry) {
+    if (entry.kind === "full") return entry.index.byId.get(id);
+    if (entry.added?.id === id) return entry.added;
+    if (entry.removed?.id === id) return undefined;
+    if (entry.depth >= FOLD_CHAIN_DEPTH) return fullIndex(messages).byId.get(id);
+    array = entry.parent;
+    entry = messageIndices.get(array);
+  }
+  return fullIndex(array).byId.get(id);
 }
 
 /** Shallow element-identity equality for filtered per-session reactive slices (`turns`, `judgements`). */
@@ -149,25 +253,34 @@ export function sameRefArray<T>(a: readonly T[] | undefined, b: readonly T[] | u
   return true;
 }
 
-function linkMessageIndex(nextMessages: Message[], prev: MessageIndex, sessionId: string, nextBucket: Message[] | null, oldMsg: Message | undefined, newMsg: Message | undefined): void {
-  const bySession = new Map(prev.bySession);
-  if (nextBucket && nextBucket.length > 0) bySession.set(sessionId, nextBucket);
-  else bySession.delete(sessionId);
-  const byId = new Map(prev.byId);
-  let unlinkedInterrupts = prev.unlinkedInterrupts;
-  if (oldMsg) {
-    byId.delete(oldMsg.id);
-    if (isUnlinkedInterrupt(oldMsg)) unlinkedInterrupts--;
-  }
-  if (newMsg) {
-    byId.set(newMsg.id, newMsg);
-    if (isUnlinkedInterrupt(newMsg)) unlinkedInterrupts++;
-  }
-  messageIndices.set(nextMessages, { bySession, byId, unlinkedInterrupts });
+/**
+ * Records what `nextMessages` changed from `prevMessages` as a delta on the new array, in place of
+ * copying both maps.
+ */
+function linkMessageIndex(
+  nextMessages: Message[],
+  prevMessages: readonly Message[],
+  sessionId: string,
+  nextBucket: Message[] | null,
+  oldMsg: Message | undefined,
+  newMsg: Message | undefined,
+): void {
+  const prev = messageIndices.get(prevMessages);
+  const depth = prev?.kind === "delta" ? prev.depth + 1 : 0;
+  if (depth >= MAX_CHAIN_DEPTH) fullIndex(prevMessages);
+  messageIndices.set(nextMessages, {
+    kind: "delta",
+    parent: prevMessages,
+    depth: depth >= MAX_CHAIN_DEPTH ? 1 : depth,
+    sessionId,
+    bucket: nextBucket,
+    removed: oldMsg,
+    added: newMsg,
+  });
 }
 
 function dropSessionMessages(messages: Message[], sessionId: string): Message[] {
-  const idx = getMessageIndex(messages);
+  const idx = fullIndex(messages);
   const removed = idx.bySession.get(sessionId);
   if (!removed || removed.length === 0) return messages;
   const next = messages.filter((m) => m.session_id !== sessionId);
@@ -179,7 +292,7 @@ function dropSessionMessages(messages: Message[], sessionId: string): Message[] 
     byId.delete(m.id);
     if (isUnlinkedInterrupt(m)) unlinkedInterrupts--;
   }
-  messageIndices.set(next, { bySession, byId, unlinkedInterrupts });
+  messageIndices.set(next, { kind: "full", index: { bySession, byId, unlinkedInterrupts } });
   return next;
 }
 
@@ -380,15 +493,14 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
       const update = (message: Message): Message => message.id === event.message_id && message.session_id === event.session_id
         ? { ...message, filing_state: event.filing_state, filings: event.filings, task_id: primary?.task_id ?? null, ticket_id: primary?.ticket_id ?? null }
         : message;
-      const idx = getMessageIndex(snapshot.messages);
-      const existing = idx.byId.get(event.message_id);
+      const existing = messageById(snapshot.messages, event.message_id);
       let nextMessages = snapshot.messages;
       if (existing && existing.session_id === event.session_id) {
         const updated = update(existing);
         nextMessages = mapChanged(snapshot.messages, (m) => (m.id === event.message_id ? updated : m));
-        const prevBucket = idx.bySession.get(event.session_id) ?? [];
+        const prevBucket = sessionBucket(snapshot.messages, event.session_id) ?? [];
         const nextBucket = mapChanged(prevBucket, (m) => (m.id === event.message_id ? updated : m));
-        linkMessageIndex(nextMessages, idx, event.session_id, nextBucket, existing, updated);
+        linkMessageIndex(nextMessages, snapshot.messages, event.session_id, nextBucket, existing, updated);
       }
       return {
         ...snapshot,
@@ -400,16 +512,15 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
     case "message.upsert": {
       const { event: _e, occurred_at: _at, ...message } = event;
       if (isHiddenTranscriptKind(message.kind)) return snapshot;
-      const idx = getMessageIndex(snapshot.messages);
-      const existing = idx.byId.get(message.id);
+      const existing = messageById(snapshot.messages, message.id);
       const nextMessages = existing
         ? mapChanged(snapshot.messages, (m) => (m.id === message.id ? message : m))
         : [...snapshot.messages, message];
-      const prevBucket = idx.bySession.get(message.session_id) ?? [];
+      const prevBucket = sessionBucket(snapshot.messages, message.session_id) ?? [];
       const nextBucket = existing
         ? mapChanged(prevBucket, (m) => (m.id === message.id ? message : m))
         : [...prevBucket, message];
-      linkMessageIndex(nextMessages, idx, message.session_id, nextBucket, existing, message);
+      linkMessageIndex(nextMessages, snapshot.messages, message.session_id, nextBucket, existing, message);
       return {
         ...snapshot,
         messages: nextMessages,
@@ -419,11 +530,10 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
     case "message.created": {
       const { event: _e, occurred_at: _at, ...message } = event;
       if (isHiddenTranscriptKind(message.kind)) return snapshot;
-      const idx = getMessageIndex(snapshot.messages);
-      if (idx.byId.has(message.id)) return snapshot;
+      if (messageById(snapshot.messages, message.id)) return snapshot;
       const nextMessages = [...snapshot.messages, message];
-      const prevBucket = idx.bySession.get(message.session_id) ?? [];
-      linkMessageIndex(nextMessages, idx, message.session_id, [...prevBucket, message], undefined, message);
+      const prevBucket = sessionBucket(snapshot.messages, message.session_id) ?? [];
+      linkMessageIndex(nextMessages, snapshot.messages, message.session_id, [...prevBucket, message], undefined, message);
       // A consultant's lines are read in its task's popup, never counted as unread (ADR 0116).
       const sessions = mapChanged(snapshot.sessions, (s) =>
         s.id === message.session_id
@@ -442,16 +552,15 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
     case "turn.upsert": {
       const { event: _e, occurred_at: _at, ...turn } = event;
       const voidApprovals = turn.status === "stopped" || turn.status === "redirected" || turn.status === "interrupted";
-      const idx = getMessageIndex(snapshot.messages);
       let nextMessages = snapshot.messages;
-      if (idx.unlinkedInterrupts > 0) {
-        const target = idx.byId.get(turn.trigger_message_id);
+      if (unlinkedInterruptCount(snapshot.messages) > 0) {
+        const target = messageById(snapshot.messages, turn.trigger_message_id);
         if (target && isUnlinkedInterrupt(target)) {
           const updated = { ...target, source_turn_id: turn.id };
           nextMessages = mapChanged(snapshot.messages, (m) => (m.id === target.id ? updated : m));
-          const prevBucket = idx.bySession.get(target.session_id) ?? [];
+          const prevBucket = sessionBucket(snapshot.messages, target.session_id) ?? [];
           const nextBucket = mapChanged(prevBucket, (m) => (m.id === target.id ? updated : m));
-          linkMessageIndex(nextMessages, idx, target.session_id, nextBucket, target, updated);
+          linkMessageIndex(nextMessages, snapshot.messages, target.session_id, nextBucket, target, updated);
         }
       }
       return {
@@ -614,8 +723,7 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
       return { ...snapshot, holds: known ? snapshot.holds.map((row) => (row.id === hold.id ? hold : row)) : [hold, ...rest], holdsOn: true };
     }
     case "reaction.changed": {
-      const idx = getMessageIndex(snapshot.messages);
-      const target = idx.byId.get(event.message_id);
+      const target = messageById(snapshot.messages, event.message_id);
       if (!target) return snapshot;
       const reactions =
         event.op === "add"
@@ -635,9 +743,9 @@ export function applyEvent(snapshot: Snapshot, event: ClientEvent): Snapshot {
             );
       const updated = { ...target, reactions };
       const nextMessages = mapChanged(snapshot.messages, (m) => (m.id === event.message_id ? updated : m));
-      const prevBucket = idx.bySession.get(target.session_id) ?? [];
+      const prevBucket = sessionBucket(snapshot.messages, target.session_id) ?? [];
       const nextBucket = mapChanged(prevBucket, (m) => (m.id === event.message_id ? updated : m));
-      linkMessageIndex(nextMessages, idx, target.session_id, nextBucket, target, updated);
+      linkMessageIndex(nextMessages, snapshot.messages, target.session_id, nextBucket, target, updated);
       return { ...snapshot, messages: nextMessages };
     }
     default:

@@ -1013,3 +1013,46 @@ test("messagesForSession preserves array identity for untouched conversations ac
   expect(messagesForSession(s.messages, "s1")).toBe(s1Before);
   expect(messagesForSession(s.messages, "s2")).toHaveLength(0);
 });
+
+test("a long chain of events resolves like a full index: lookups, buckets, edits and the interrupt count stay right", () => {
+  const line = (i: number, session: string) => ({
+    id: `m-${i}`, session_id: session, turn_id: null, parent_id: null, kind: "bot" as const,
+    author: "writer", body: `body ${i}`, source_turn_id: null, created_at: `t-${i}`,
+    attachments: [], reactions: [],
+  });
+  // One unlinked 中断 note first, then 90 messages over two conversations — past both the depth a
+  // read folds at and the one an event folds at, so every lookup below crosses several deltas.
+  let s = applyEvent(emptySnapshot(), {
+    event: "message.created", occurred_at: "t", id: "cut-1", session_id: "s1", turn_id: "turn-cut",
+    parent_id: null, kind: "system", author: "writer", body: "中断", source_turn_id: null,
+    created_at: "t0", attachments: [], reactions: [],
+  });
+  for (let i = 0; i < 90; i++) {
+    s = applyEvent(s, { event: "message.created", occurred_at: "t", ...line(i, i % 2 === 0 ? "s1" : "s2") });
+  }
+  for (let i = 0; i < 90; i++) expect(messageById(s.messages, `m-${i}`)?.body).toBe(`body ${i}`);
+  expect(messageById(s.messages, "m-missing")).toBeUndefined();
+  expect(messagesForSession(s.messages, "s1")).toHaveLength(1 + 45);
+  expect(messagesForSession(s.messages, "s2")).toHaveLength(45);
+  expect(messagesForSession(s.messages, "s-none")).toHaveLength(0);
+
+  // An edit reads the current row through the chain and is what both lookups then return.
+  s = applyEvent(s, { event: "message.upsert", occurred_at: "t", ...line(3, "s2"), body: "edited" });
+  expect(messageById(s.messages, "m-3")?.body).toBe("edited");
+  expect(messagesForSession(s.messages, "s2").find((m) => m.id === "m-3")?.body).toBe("edited");
+  expect(messagesForSession(s.messages, "s2")).toHaveLength(45);
+  expect(messagesForSession(s.messages, "s1")).toHaveLength(1 + 45);
+
+  // The interrupt count survived the chain: continuing stamps the note's source_turn_id.
+  s = applyEvent(s, {
+    event: "turn.upsert", occurred_at: "t2", id: "turn-next", session_id: "s1", bot_id: "writer",
+    status: "running", trigger_message_id: "cut-1", last_activity_at: "t2", created_at: "t2",
+    updated_at: "t2", partial_text: null,
+  });
+  expect(messageById(s.messages, "cut-1")?.source_turn_id).toBe("turn-next");
+
+  // A reaction resolves the row through the chain as well.
+  s = applyEvent(s, { event: "reaction.changed", occurred_at: "t3", op: "add", message_id: "m-2", actor: "user", emoji: "👍" });
+  expect(messageById(s.messages, "m-2")?.reactions).toHaveLength(1);
+  expect(messagesForSession(s.messages, "s1").find((m) => m.id === "m-2")?.reactions).toHaveLength(1);
+});
