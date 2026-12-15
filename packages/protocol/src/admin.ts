@@ -111,6 +111,15 @@ export type Skill = {
   retrospective?: RetrospectiveOrigin | null;
 };
 
+/**
+ * A skill as the runtime snapshot and its events list it: everything but the `body`.
+ *
+ * A body is up to 32,000 characters and only the editor shows it; carrying every skill's whole
+ * body made skills three quarters of the snapshot (and of every window's and phone's heap) for a
+ * list that shows names. `GET /v1/skills/:id` returns the skill with its body.
+ */
+export type SkillSummary = Omit<Skill, "body">;
+
 export type CreateSkillRequest = {
   bot_id: string;
   name: string;

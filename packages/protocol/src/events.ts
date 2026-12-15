@@ -1,4 +1,4 @@
-import type { Approval, McpServer, Memory, Routine, Skill } from "./admin.ts";
+import type { Approval, McpServer, Memory, Routine, SkillSummary } from "./admin.ts";
 import type { Bot } from "./bots.ts";
 import type { BuiltinModelRole } from "./models.ts";
 import type { Locale, USER_MEMBER } from "./constants.ts";
@@ -102,7 +102,7 @@ export type ClientEvent =
   | { event: "spend.repriced"; occurred_at: string }
   | ({ event: "routine.upsert"; occurred_at: string } & Routine)
   | { event: "routine.removed"; occurred_at: string; id: string }
-  | ({ event: "skill.upsert"; occurred_at: string } & Skill)
+  | ({ event: "skill.upsert"; occurred_at: string } & SkillSummary)
   | { event: "skill.removed"; occurred_at: string; id: string }
   | ({ event: "memory.upsert"; occurred_at: string } & Memory)
   | { event: "memory.removed"; occurred_at: string; id: string }

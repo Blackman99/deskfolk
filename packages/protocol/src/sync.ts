@@ -1,4 +1,4 @@
-import type { Approval, McpServer, Memory, Routine, Skill } from "./admin.ts";
+import type { Approval, McpServer, Memory, Routine, SkillSummary } from "./admin.ts";
 import type { Bot } from "./bots.ts";
 import type { ClientEvent } from "./events.ts";
 import type { Hold } from "./holds.ts";
@@ -75,7 +75,7 @@ export type RuntimeSnapshot = EventCursor & {
   approvals: Approval[];
   mcpServers: McpServer[];
   providers: Provider[];
-  skills: Skill[];
+  skills: SkillSummary[];
   memories: Memory[];
   routines: Routine[];
   notificationSummary?: import("./notifications.ts").NotificationSummary;
