@@ -52,7 +52,7 @@ export const PROJECT_AGENT_CAPS: Record<ProjectAgent, ProjectAgentCaps> = {
   grok: { plan: true, commands: true, accounts: true, importable: true, branches: true, replay: true, tasks: true, stopsTask: true, asksFirst: true },
   opencode: { plan: true, commands: true, accounts: false, importable: true, branches: true, replay: true, tasks: true, stopsTask: false, asksFirst: true },
   zcode: { plan: false, commands: true, accounts: false, importable: false, branches: false, replay: false, tasks: false, stopsTask: false, asksFirst: false },
-  endpoint: { plan: false, commands: true, accounts: false, importable: false, branches: false, replay: true, tasks: false, stopsTask: false, asksFirst: true },
+  endpoint: { plan: true, commands: true, accounts: false, importable: false, branches: false, replay: true, tasks: false, stopsTask: false, asksFirst: true },
 };
 
 /** Safe fallback caps for an unknown `ProjectAgent` from a newer daemon. */

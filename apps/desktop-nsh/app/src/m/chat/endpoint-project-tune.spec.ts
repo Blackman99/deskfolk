@@ -52,7 +52,7 @@ describe("endpoint project sessions frontend helpers", () => {
     });
     expect(projectAgentCaps("endpoint").asksFirst).toBe(true);
     expect(projectAgentCaps("endpoint").replay).toBe(true);
-    expect(projectAgentCaps("endpoint").plan).toBe(false);
+    expect(projectAgentCaps("endpoint").plan).toBe(true);
   });
 
   test("endpointProjectTuneTree cascades endpoint → model → thinking and commits PATCH", () => {

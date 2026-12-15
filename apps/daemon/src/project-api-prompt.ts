@@ -25,14 +25,16 @@ export function readProjectRuleFile(projectDir: string): { name: string; content
   return null;
 }
 
-/** System prompt for a model-endpoint project session (normal or read-only consultant). */
+/** System prompt for a model-endpoint project session (normal, plan mode, or read-only consultant). */
 export function buildEndpointProjectPrompt(opts: {
   projectDir: string;
   readOnly: boolean;
+  planMode?: boolean;
   hasConsult: boolean;
   locale: Locale;
 }): string {
   const osName = platform() === "darwin" ? "macOS" : platform() === "win32" ? "Windows" : "Linux";
+  const planning = Boolean(opts.planMode && !opts.readOnly);
   const lines: string[] = [
     "You are a coding agent working directly inside the user's project directory.",
     `Project directory: ${opts.projectDir}`,
@@ -43,10 +45,14 @@ export function buildEndpointProjectPrompt(opts: {
     "- Prefer `read_file`, `glob`, and `grep` over running shell commands for reading and searching.",
     opts.readOnly
       ? "- This session is read-only: inspect files, analyze, and answer without modifying files or running commands."
-      : "- Prefer `edit_file` for targeted changes to existing files, and `write_file` for creating new files or full rewrites.",
+      : planning
+        ? "- PLAN MODE IS ACTIVE: inspect the codebase with read-only tools and do NOT modify files or run shell commands. Use `ask_user` if key requirements or trade-offs are ambiguous. When your plan is ready, call `submit_plan` with a clear, actionable Markdown implementation plan (concrete files, steps, and verification) and wait for the user's approval."
+        : "- Prefer `edit_file` for targeted changes to existing files, and `write_file` for creating new files or full rewrites.",
     opts.readOnly
       ? "- When asked for a recommendation or review, cite concrete file paths and line numbers."
-      : "- Verify your changes (e.g., tests or typechecks via `shell`) before claiming a task is complete.",
+      : planning
+        ? "- Cite concrete file paths and line numbers in your plan. Once the user approves, plan mode ends and file-editing and shell tools become available."
+        : "- Verify your changes (e.g., tests or typechecks via `shell`) before claiming a task is complete.",
     "- Keep responses concise, direct, and technical. Match the user's language.",
   ];
   if (opts.hasConsult && !opts.readOnly) {

@@ -9,6 +9,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import {
   isLocalEndpoint,
+  PLAN_APPROVAL_KIND,
   type AgentReplayDecision,
   type AgentRun,
   type AgentRunApproval,
@@ -93,8 +94,14 @@ type QueuedLine = {
   editBefore?: string;
 };
 
+type ApprovalAnswer =
+  | { kind: "allow" }
+  | { kind: "deny" }
+  | { kind: "revise"; line: QueuedLine };
+
 type PendingApproval = {
-  resolve: (allow: boolean) => void;
+  approval: AgentRunApproval;
+  resolve: (answer: ApprovalAnswer) => void;
 };
 
 type LiveRun = {
@@ -433,15 +440,6 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       content: userContent,
     });
 
-    const tools = endpointProjectTools({ readOnly, hasConsult: Boolean(live.consultMount) });
-    const systemPrompt = buildEndpointProjectPrompt({
-      projectDir: project.dir,
-      readOnly,
-      hasConsult: Boolean(live.consultMount),
-      locale,
-    });
-    const toolsBytes = promptBytes([], tools);
-    const systemBytes = Buffer.byteLength(systemPrompt);
     const configDirs = allCredentialConfigDirs(store);
     const home = homedir();
 
@@ -458,13 +456,24 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
     for (let hop = 0; ; hop++) {
       if (live.controller.signal.aborted || live.stopped) break;
 
-      // Refresh target each hop so live model/thinking tuning takes effect immediately.
+      // Refresh target and plan mode each hop so live model/thinking/plan toggles take effect immediately.
       const hopResolved = hop === 0 ? resolved : await resolveTarget(live.sessionId);
       if ("error" in hopResolved) {
         store.insertAgentLine(live.sessionId, { kind: "system", body: hopResolved.error });
         updateRun(live.runId, { status: "failed", error: hopResolved.error, activity: null, partial: null });
         return;
       }
+      const planMode = !readOnly && store.projectOf(live.sessionId)?.mode === "plan";
+      const tools = endpointProjectTools({ readOnly, hasConsult: Boolean(live.consultMount), planMode });
+      const systemPrompt = buildEndpointProjectPrompt({
+        projectDir: project.dir,
+        readOnly,
+        planMode,
+        hasConsult: Boolean(live.consultMount),
+        locale,
+      });
+      const toolsBytes = promptBytes([], tools);
+      const systemBytes = Buffer.byteLength(systemPrompt);
 
       // Enforce daily spend cap at hop boundaries.
       if (dailySpendCapBlocked(store)) {
@@ -646,6 +655,23 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
 
       if (result.toolCalls.length === 0) {
         const reply = textSegments.join("\n\n").trim();
+        if (planMode && reply) {
+          const answer = await waitApproval(live, { kind_key: PLAN_APPROVAL_KIND, target: project.dir, summary: reply }, null);
+          if (live.controller.signal.aborted || live.stopped) return;
+          updateRun(live.runId, { status: "running", approval: null });
+          store.insertAgentLine(live.sessionId, { kind: "bot", body: reply });
+          if (answer.kind === "allow") {
+            store.tuneProjectSession(live.sessionId, { mode: null });
+            live.queue.unshift({
+              messageId: null,
+              text: en ? "The plan is approved. Implement it now." : "计划已批准，现在按计划去做。",
+              attachments: [],
+            });
+          } else if (answer.kind === "revise") {
+            live.queue.unshift(answer.line);
+          }
+          return;
+        }
         if (reply) store.insertAgentLine(live.sessionId, { kind: "bot", body: reply });
         return;
       }
@@ -653,7 +679,8 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       // Execute tool calls sequentially so approval cards and file writes stay ordered and clear.
       for (const call of result.toolCalls) {
         if (live.controller.signal.aborted || live.stopped) break;
-        await runOneToolCall(live, call, hopResolved, project.dir, readOnly, configDirs, home);
+        const step = await runOneToolCall(live, call, hopResolved, project.dir, readOnly, planMode, locale, configDirs, home, textSegments);
+        if (step === "keep_planning") return;
       }
     }
 
@@ -675,15 +702,28 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
     }
   }
 
+  async function waitApproval(live: LiveRun, approval: AgentRunApproval, activity: string | null): Promise<ApprovalAnswer> {
+    updateRun(live.runId, { status: "waiting_approval", approval, activity, ...(approval.kind_key === PLAN_APPROVAL_KIND ? { partial: null } : {}) });
+    const answer = await new Promise<ApprovalAnswer>((resolveApproval) => {
+      live.approval = { approval, resolve: resolveApproval };
+    });
+    live.approval = null;
+    return answer;
+  }
+
   async function runOneToolCall(
     live: LiveRun,
     call: ToolCall,
     target: ResolvedTarget,
     projectDir: string,
     readOnly: boolean,
+    planMode: boolean,
+    locale: Locale,
     configDirs: string[],
     home: string,
-  ): Promise<void> {
+    textSegments: string[],
+  ): Promise<"continue" | "keep_planning"> {
+    const en = locale === "en";
     const startedAt = isoNow();
     const parsed = parseArgsJson(call.arguments);
     if (!parsed.ok) {
@@ -700,10 +740,117 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
         startedAt,
         endedAt: isoNow(),
       });
-      return;
+      return "continue";
     }
 
     const args = parsed.value;
+    if (call.name === "submit_plan") {
+      if (readOnly) {
+        store.appendProjectApiMessage({
+          sessionId: live.sessionId,
+          runId: live.runId,
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify({ ok: false, error: "Consultants cannot submit plans; answer directly." }),
+          model: target.model,
+          providerId: target.provider.id,
+          ok: false,
+          startedAt,
+          endedAt: isoNow(),
+        });
+        return "continue";
+      }
+      const planText = typeof args.plan === "string" ? args.plan.trim() : "";
+      if (!planText) {
+        store.appendProjectApiMessage({
+          sessionId: live.sessionId,
+          runId: live.runId,
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify({ ok: false, error: "plan must be a non-empty markdown string" }),
+          model: target.model,
+          providerId: target.provider.id,
+          ok: false,
+          startedAt,
+          endedAt: isoNow(),
+        });
+        return "continue";
+      }
+      const answer = await waitApproval(live, { kind_key: PLAN_APPROVAL_KIND, target: projectDir, summary: planText }, null);
+      if (live.controller.signal.aborted || live.stopped) return "keep_planning";
+      updateRun(live.runId, { status: "running", approval: null });
+      store.insertAgentLine(live.sessionId, { kind: "bot", body: planText });
+      textSegments.length = 0;
+      if (answer.kind === "allow") {
+        store.tuneProjectSession(live.sessionId, { mode: null });
+        store.appendProjectApiMessage({
+          sessionId: live.sessionId,
+          runId: live.runId,
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify({
+            ok: true,
+            approved: true,
+            message: en
+              ? "The plan is approved. Plan mode is now off; implement the plan now."
+              : "计划已批准，已退出计划模式，现在按计划开始实现。",
+          }),
+          model: target.model,
+          providerId: target.provider.id,
+          ok: true,
+          startedAt,
+          endedAt: isoNow(),
+        });
+        return "continue";
+      }
+      if (answer.kind === "revise") {
+        store.appendProjectApiMessage({
+          sessionId: live.sessionId,
+          runId: live.runId,
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: JSON.stringify({
+            ok: true,
+            approved: false,
+            feedback: answer.line.text,
+            message: en
+              ? "The user requested revisions to the plan. Stay in plan mode, update the plan based on their feedback, and call submit_plan again."
+              : "用户对计划提出了修改意见。请保持计划模式，按意见调整方案后再次调用 submit_plan。",
+          }),
+          model: target.model,
+          providerId: target.provider.id,
+          ok: true,
+          startedAt,
+          endedAt: isoNow(),
+        });
+        return "continue";
+      }
+      store.appendProjectApiMessage({
+        sessionId: live.sessionId,
+        runId: live.runId,
+        role: "tool",
+        toolCallId: call.id,
+        toolName: call.name,
+        content: JSON.stringify({
+          ok: true,
+          approved: false,
+          message: en
+            ? "The user chose to keep planning and will tell you what to adjust next."
+            : "用户选择接着改计划，等待用户的下一步说明。",
+        }),
+        model: target.model,
+        providerId: target.provider.id,
+        ok: true,
+        startedAt,
+        endedAt: isoNow(),
+      });
+      return "keep_planning";
+    }
+
     const action = actionOfEndpointTool(call.name, args, projectDir);
     const permission = store.projectPermissionMode(live.sessionId);
     const decision = decideEndpointTool({
@@ -711,6 +858,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       projectDir,
       permission,
       readOnly,
+      planMode,
       configDirs,
       accounts: (runner) => (runner === "claude_code" ? store.claudeCodeConfigDirs() : store.agentConfigDirs(runner)),
       home,
@@ -746,14 +894,10 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       denialReason = decision.reason;
       replayDecision = { decision: "reject", source: "policy", reason_type: "policy" };
     } else {
-      const approval: AgentRunApproval = decision.approval;
-      updateRun(live.runId, { status: "waiting_approval", approval, activity: activityLine(call.name, args) });
-      const userAllowed = await new Promise<boolean>((resolveApproval) => {
-        live.approval = { resolve: resolveApproval };
-      });
-      live.approval = null;
-      if (live.controller.signal.aborted || live.stopped) return;
+      const answer = await waitApproval(live, decision.approval, activityLine(call.name, args));
+      if (live.controller.signal.aborted || live.stopped) return "keep_planning";
       updateRun(live.runId, { status: "running", approval: null });
+      const userAllowed = answer.kind === "allow";
       allowed = userAllowed;
       if (userAllowed) {
         replayDecision = { decision: "accept", source: "user", reason_type: "user_temporary" };
@@ -783,7 +927,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
         startedAt,
         endedAt,
       });
-      return;
+      return "continue";
     }
 
     updateRun(live.runId, { activity: activityLine(call.name, args) });
@@ -825,6 +969,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       startedAt,
       endedAt,
     });
+    return "continue";
   }
 
   function startRun(sessionId: string, first: QueuedLine): void {
@@ -881,7 +1026,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
         if (live.approval) {
           const resolveApproval = live.approval.resolve;
           live.approval = null;
-          resolveApproval(false);
+          resolveApproval({ kind: "deny" });
         }
         if (liveRuns.get(sessionId) === live) liveRuns.delete(sessionId);
       }
@@ -897,7 +1042,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
     if (live.approval) {
       const resolveApproval = live.approval.resolve;
       live.approval = null;
-      resolveApproval(false);
+      resolveApproval({ kind: "deny" });
     }
     live.controller.abort();
     return updateRun(live.runId, { status: "stopped", activity: null, partial: null, approval: null, asks: [] }) ?? store.getAgentRun(live.runId);
@@ -913,6 +1058,16 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       const existing = liveRuns.get(message.session_id);
       if (existing) {
         if (existing.questions.takeLine(message)) return;
+        // A line sent while a plan approval card waits feeds revision feedback straight into planning.
+        if (existing.approval?.approval.kind_key === PLAN_APPROVAL_KIND) {
+          const pending = existing.approval;
+          existing.approval = null;
+          pending.resolve({
+            kind: "revise",
+            line: { messageId: message.id, text: message.body, attachments: message.attachments },
+          });
+          return;
+        }
         existing.queue.push({ messageId: message.id, text: message.body, attachments: message.attachments });
         return;
       }
@@ -969,7 +1124,7 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       }
       const resolveApproval = live.approval.resolve;
       live.approval = null;
-      resolveApproval(allow);
+      resolveApproval(allow ? { kind: "allow" } : { kind: "deny" });
       return store.getAgentRun(runId);
     },
 

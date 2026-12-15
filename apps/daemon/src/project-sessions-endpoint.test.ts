@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentReplay, AgentRun, Message, Provider, SessionDetail, ToolFrame } from "@real-bot/protocol";
@@ -731,5 +731,194 @@ describe("endpoint project sessions (DeepSeek / API runner)", () => {
     expect((hop2Assistant.tool_calls as Array<Record<string, unknown>>)[0]!.extra_content).toEqual({
       google: { thought_signature: "CvcQ_gemini_sig==" },
     });
+  });
+
+  test("plan mode: omits write/shell tools, supports submit_plan revision and approval that unlocks edits, and blocks hallucinated writes", async () => {
+    const seenToolNames: string[][] = [];
+    let hop = 0;
+    const h = await startHarness({
+      permission: "auto",
+      fetch: async (_url, init) => {
+        hop += 1;
+        const body = JSON.parse(String(init?.body)) as {
+          tools?: Array<{ function: { name: string } }>;
+          messages: Array<{ role: string; content?: unknown }>;
+        };
+        seenToolNames.push((body.tools ?? []).map((t) => t.function.name));
+
+        if (hop === 1) {
+          // Model tries a hallucinated write_file (must be refused) alongside submit_plan in hop 2.
+          return sseResponse([
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "tc_plan_write",
+                    type: "function",
+                    function: { name: "write_file", arguments: JSON.stringify({ path: "blocked.txt", content: "nope" }) },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+          ]);
+        }
+        if (hop === 2) {
+          // Verify write_file was denied by plan mode guard, then submit draft plan v1.
+          const toolResult = body.messages.filter((m) => m.role === "tool").at(-1);
+          expect(String(toolResult?.content)).toContain("Plan mode is active");
+          return sseResponse([
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "tc_submit_1",
+                    type: "function",
+                    function: { name: "submit_plan", arguments: JSON.stringify({ plan: "## Plan v1\nBump hello.ts to 2" }) },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+          ]);
+        }
+        if (hop === 3) {
+          // Verify user revision feedback reached the model while still in plan mode, then submit v2.
+          const toolResult = body.messages.filter((m) => m.role === "tool").at(-1);
+          expect(String(toolResult?.content)).toContain("Make it version 3");
+          return sseResponse([
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "tc_submit_2",
+                    type: "function",
+                    function: { name: "submit_plan", arguments: JSON.stringify({ plan: "## Plan v2\nBump hello.ts to 3" }) },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+          ]);
+        }
+        if (hop === 4) {
+          // After approval, plan mode is off and edit_file is unlocked.
+          return sseResponse([
+            sseChunk({
+              choices: [{
+                index: 0,
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: "tc_edit_after_plan",
+                    type: "function",
+                    function: {
+                      name: "edit_file",
+                      arguments: JSON.stringify({ path: "hello.ts", old_string: "version = 1", new_string: "version = 3" }),
+                    },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            }),
+            sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+          ]);
+        }
+        return sseResponse([
+          sseChunk({ choices: [{ index: 0, delta: { content: "Implemented Plan v2 (version = 3)." }, finish_reason: null }] }),
+          sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+        ]);
+      },
+    });
+
+    const created = await h.call<SessionDetail>("POST", "/v1/project-sessions", {
+      agent: "endpoint",
+      dir: h.projectDir,
+      provider_id: h.provider!.id,
+    });
+    const sid = created.body.id;
+
+    // Enable plan mode via PATCH route (verify capabilities allow it).
+    const patched = await h.call<SessionDetail>("PATCH", `/v1/project-sessions/${sid}`, { mode: "plan" });
+    expect(patched.status).toBe(200);
+    expect(patched.body.project_mode).toBe("plan");
+
+    await h.call("POST", `/v1/sessions/${sid}/messages`, { body: "Plan a version bump" });
+
+    // Wait for Plan v1 card.
+    const card1 = await waitFor(async () => {
+      const r = await h.call<{ run: AgentRun | null }>("GET", `/v1/project-sessions/${sid}/run`);
+      return r.body.run?.status === "waiting_approval" && r.body.run.approval?.kind_key === "plan" ? r.body.run : null;
+    });
+    expect(card1.approval?.summary).toContain("Plan v1");
+    expect(existsSync(join(h.projectDir, "blocked.txt"))).toBe(false);
+
+    // Send a revision line while the plan card waits.
+    await h.call("POST", `/v1/sessions/${sid}/messages`, { body: "Make it version 3 instead" });
+
+    // Wait for Plan v2 card.
+    const card2 = await waitFor(async () => {
+      const r = await h.call<{ run: AgentRun | null }>("GET", `/v1/project-sessions/${sid}/run`);
+      return r.body.run?.status === "waiting_approval" && r.body.run.approval?.summary.includes("Plan v2") ? r.body.run : null;
+    });
+    expect(h.store.projectOf(sid)?.mode).toBe("plan");
+
+    // Approve Plan v2 -> plan mode turns off and implementation runs in the same run.
+    const approved = await h.call<AgentRun>("POST", `/v1/agent-runs/${card2.id}/approve`);
+    expect(approved.status).toBe(200);
+    await h.api.projects.idle();
+
+    expect(h.store.projectOf(sid)?.mode).toBeNull();
+    expect(readFileSync(join(h.projectDir, "hello.ts"), "utf8")).toContain("version = 3");
+
+    // Verify plan-mode hops omitted write/shell tools and included submit_plan, while post-approval hop flipped them.
+    expect(seenToolNames[0]).toContain("submit_plan");
+    expect(seenToolNames[0]).not.toContain("edit_file");
+    expect(seenToolNames[0]).not.toContain("shell");
+    expect(seenToolNames[3]).not.toContain("submit_plan");
+    expect(seenToolNames[3]).toContain("edit_file");
+    expect(seenToolNames[3]).toContain("shell");
+  });
+
+  test("plan mode: plain-text plan raises approval card and Keep planning leaves plan mode on", async () => {
+    const h = await startHarness({
+      permission: "auto",
+      fetch: async () =>
+        sseResponse([
+          sseChunk({ choices: [{ index: 0, delta: { content: "## Markdown Plan\n1. Inspect\n2. Refactor" }, finish_reason: null }] }),
+          sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+        ]),
+    });
+    const created = await h.call<SessionDetail>("POST", "/v1/project-sessions", {
+      agent: "endpoint",
+      dir: h.projectDir,
+      provider_id: h.provider!.id,
+    });
+    const sid = created.body.id;
+    await h.call("PATCH", `/v1/project-sessions/${sid}`, { mode: "plan" });
+    await h.call("POST", `/v1/sessions/${sid}/messages`, { body: "Draft a refactor plan" });
+
+    const waiting = await waitFor(async () => {
+      const r = await h.call<{ run: AgentRun | null }>("GET", `/v1/project-sessions/${sid}/run`);
+      return r.body.run?.status === "waiting_approval" && r.body.run.approval?.kind_key === "plan" ? r.body.run : null;
+    });
+    expect(waiting.approval?.summary).toContain("## Markdown Plan");
+
+    // Click Keep planning (deny) -> plan mode remains on and run finishes cleanly.
+    await h.call("POST", `/v1/agent-runs/${waiting.id}/deny`);
+    await h.api.projects.idle();
+    expect(h.store.projectOf(sid)?.mode).toBe("plan");
+    expect(h.store.latestAgentRun(sid)?.status).toBe("completed");
+    const msgs = h.store.listMessages(sid, { limit: 20 }).items;
+    expect(msgs.some((m) => m.kind === "bot" && m.body.includes("## Markdown Plan"))).toBe(true);
   });
 });

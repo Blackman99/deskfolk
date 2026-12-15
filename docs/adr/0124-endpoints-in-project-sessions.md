@@ -10,7 +10,7 @@ On 2026-12-14 you asked how project sessions should support API-only models such
 
 1. **协议与数据模型 / Protocol and schema.**
    - `PROJECT_AGENTS` 新增 `"endpoint"`（排在 `opencode` / `zcode` 之后），并拆出 `LocalProjectAgent = Exclude<ProjectAgent, "endpoint">`，把本机 CLI 耦合收敛在类型边界内；同时新增 `isProjectEffort`（本机 Agent 校验 `isAgentEffort`，`endpoint` 校验 `isThinkingLevel`）与 `projectAgentCaps`（对未知未来 `ProjectAgent` 做安全兜底，避免旧客户端/手机端崩溃）。
-   - `PROJECT_AGENT_CAPS.endpoint`：`{ plan: false, commands: true, accounts: false, importable: false, branches: false, replay: true, tasks: false, stopsTask: false, asksFirst: true }`。
+   - `PROJECT_AGENT_CAPS.endpoint`：`{ plan: true, commands: true, accounts: false, importable: false, branches: false, replay: true, tasks: false, stopsTask: false, asksFirst: true }`。
    - `sessions` 表新增 `project_provider_id TEXT`（不复用 `project_config_dir`）；新建 `project_api_messages` 表（独立迁移 `store/project-api-migration.ts`，并列入 `data-query/guard.ts` 的 `DENIED_TABLES`，对 Bot 数据查询不可见），按 `epoch` 与 `seq` 持久化每跳的 `user`/`assistant`/`tool`/`summary` 记录、reasoning carry、地点与权限决定。清空历史与删除会话在事务中同步清理。
 
 2. **补全层 DeepSeek / 纯 API 兼容增强 / Completion-layer compatibility for DeepSeek and OpenAI-format reasoning.**
@@ -37,7 +37,8 @@ On 2026-12-14 you asked how project sessions should support API-only models such
 
 ## 一期取舍与验证边界 / Phase 1 trade-offs and verification
 
-- **不做 Plan mode（`plan: false`）和后台 shell/子代理（`tasks: false`, `stopsTask: false`）**：聚焦单线稳定闭环，留作二期扩展。
+- **计划模式（`plan: true`）**：计划模式下只开放只读工具与 `submit_plan`（并硬拦截任何写文件和 `shell` 调用）；调用 `submit_plan` 或计划轮次直接给出 Markdown 方案时弹出标准计划审批卡（`PLAN_APPROVAL_KIND`），批准后关闭计划模式并原地开始实现，卡等待时发话直接进入修订，「接着改」保持计划模式。
+- **不做后台 shell/子代理（`tasks: false`, `stopsTask: false`）**：聚焦单线稳定闭环，留作二期扩展。
 - **不做终端导入与多账号（`importable: false`, `branches: false`, `accounts: false`）**：由「端点」取代「账号」维度。
 - **视觉能力按目录项判定**：`input_image === false` 的模型自动把图片附件降级为路径文本；未标 `false` 的模型（含支持视觉的新型号）正常发图。
 - **验证边界**：当前自动化测试覆盖本地假 SSE 服务端与无头桌面 UI 流程（含多跳 `reasoning_content` 回传、估算花费触发每日上限、截断续写、空回复提示、审批与 Stop 修补、`/compact`、`/clear` 与只读参谋）；真实 DeepSeek 在线 API 探测（如中途切换思考开关对历史无 `reasoning_content` 工具行的行为）留待有真实 Key 预算时单独验证。

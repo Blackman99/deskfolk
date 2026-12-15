@@ -43,6 +43,7 @@ export type ProjectApiToolName =
   | "grep"
   | "shell"
   | "ask_user"
+  | "submit_plan"
   | "consult"
   | "describe_page"
   | "show_page";
@@ -55,8 +56,9 @@ function toChatTool(
   return { type: "function", function: { name, description, parameters } };
 }
 
-/** Builds the tool list offered to an endpoint project session (read-only consultants get read tools only). */
-export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: boolean }): ChatTool[] {
+/** Builds the tool list offered to an endpoint project session (consultants get read tools; plan mode adds `submit_plan` and omits edits/shell). */
+export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: boolean; planMode?: boolean }): ChatTool[] {
+  const planning = Boolean(opts.planMode && !opts.readOnly);
   const tools: ChatTool[] = [
     toChatTool(
       "read_file",
@@ -143,7 +145,23 @@ export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: bool
     ),
   ];
 
-  if (!opts.readOnly) {
+  if (planning) {
+    tools.push(
+      toChatTool(
+        "submit_plan",
+        "Present the completed Markdown implementation plan to the user for approval. Call this when your research is complete and the plan is ready to review.",
+        {
+          type: "object",
+          properties: {
+            plan: { type: "string", description: "The full implementation plan in Markdown (concrete files, steps, and verification)." },
+          },
+          required: ["plan"],
+        },
+      ),
+    );
+  }
+
+  if (!opts.readOnly && !planning) {
     tools.push(
       toChatTool(
         "edit_file",
@@ -248,12 +266,13 @@ export function allCredentialConfigDirs(store: Store): string[] {
   return [...dirs];
 }
 
-/** Evaluates one endpoint tool call against Deskfolk's permission mode and credential boundaries. */
+/** Evaluates one endpoint tool call against Deskfolk's permission mode, plan mode, and credential boundaries. */
 export function decideEndpointTool(opts: {
   action: AppAction;
   projectDir: string;
   permission: PermissionMode;
   readOnly: boolean;
+  planMode?: boolean;
   configDirs: string[];
   accounts?: (runner: "claude_code" | "grok") => string[];
   home?: string;
@@ -263,8 +282,17 @@ export function decideEndpointTool(opts: {
   if (action.appName === "shell" && asksKeychainForSecret(action.command ?? "", process.platform)) {
     return { kind: "deny", reason: "accessing system keychains or stored secrets is not permitted" };
   }
+  if (opts.planMode && !opts.readOnly && (action.appName === "write_file" || action.appName === "shell")) {
+    return { kind: "deny", reason: "Plan mode is active: file edits and shell commands are disabled until the user approves the plan." };
+  }
   // App-internal read-only / interactive tools bypass filesystem policy.
-  if (action.vendorTool === "ask_user" || action.vendorTool === "consult" || action.vendorTool === "describe_page" || action.vendorTool === "show_page") {
+  if (
+    action.vendorTool === "ask_user" ||
+    action.vendorTool === "submit_plan" ||
+    action.vendorTool === "consult" ||
+    action.vendorTool === "describe_page" ||
+    action.vendorTool === "show_page"
+  ) {
     if (opts.readOnly && action.vendorTool !== "ask_user") {
       return { kind: "deny", reason: `tool ${action.vendorTool} is not available in read-only mode` };
     }
