@@ -81,13 +81,17 @@ export function completionsUrl(baseUrl: string): string {
  * an assistant line with tool calls keeps them with null content, and a tool result stays as it
  * is (it answers a call, and endpoints take an empty one).
  */
-export function toApiMessages(messages: ChatMessage[]): unknown[] {
+export function toApiMessages(messages: ChatMessage[], matchCarryKey?: string): unknown[] {
   const out: unknown[] = [];
   for (const m of messages) {
     const content = m.role === "tool" ? (m.content ?? "") : withoutBlankText(m.content);
     const calls = m.role === "assistant" && m.tool_calls?.length ? m.tool_calls : null;
-    if (content === null && !calls && m.role !== "tool") continue;
+    const reasoning = m.role === "assistant" && m.carry?.kind === "openai_reasoning" && matchCarryKey && m.carry.key === matchCarryKey
+      ? m.carry.reasoning
+      : null;
+    if (content === null && !calls && !reasoning && m.role !== "tool") continue;
     const msg: Record<string, unknown> = { role: m.role, content: content ?? "" };
+    if (reasoning !== null) msg.reasoning_content = reasoning;
     if (calls) {
       msg.tool_calls = calls.map((c) => ({
         id: c.id,
@@ -147,7 +151,7 @@ export function mapUsage(raw: unknown): MappedUsage | null {
     input_tokens: num(u.prompt_tokens),
     output_tokens: num(u.completion_tokens),
     total_tokens: num(u.total_tokens),
-    cached_tokens: num(details.cached_tokens),
+    cached_tokens: num(details.cached_tokens) ?? num(u.prompt_cache_hit_tokens),
     reasoning_tokens: num(outDetails.reasoning_tokens),
     cost_usd_ticks: num(u.cost_in_usd_ticks),
   };

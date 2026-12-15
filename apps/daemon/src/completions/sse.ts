@@ -20,6 +20,7 @@ export async function readSse(
   let first = true;
   let retryBurned = false;
   let content = "";
+  let reasoningContent = "";
   let finishReason: string | null = null;
   const tools = new Map<number, { id: string; name: string; arguments: string }>();
   let usage: MappedUsage | null = null;
@@ -138,6 +139,9 @@ export async function readSse(
       }
     }
     // Ollama sends a model's thinking as `reasoning`, DeepSeek and vLLM as `reasoning_content`.
+    if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
+      reasoningContent += delta.reasoning_content;
+    }
     const thought = typeof delta.reasoning_content === "string" ? delta.reasoning_content : delta.reasoning;
     if (thoughtRepeats && typeof thought === "string" && thoughtRepeats.feed(thought)) return "repeat";
     const calls = delta.tool_calls;
@@ -215,6 +219,11 @@ export async function readSse(
   const missingReason = missingForStream(content, tools, usage, sawUsagePacket, !sawDone);
   const classified = classifyHop(hadChoices, finishReason, toolCalls, sawDone);
   if (classified.ok) {
+    const carry = anthropic && anthropic.thinking.length > 0 && classified.toolCalls.length > 0
+      ? { key: carryKey(request.baseUrl, request.model), blocks: anthropic.thinking }
+      : !anthropic && reasoningContent.length > 0
+        ? { kind: "openai_reasoning" as const, key: carryKey(request.baseUrl, request.model), reasoning: reasoningContent }
+        : undefined;
     return {
       ok: true,
       content,
@@ -224,9 +233,7 @@ export async function readSse(
       usage,
       missingReason,
       ...(classified.toolArgsCut ? { toolArgsCut: true } : {}),
-      ...(anthropic && anthropic.thinking.length > 0 && classified.toolCalls.length > 0
-        ? { carry: { key: carryKey(request.baseUrl, request.model), blocks: anthropic.thinking } }
-        : {}),
+      ...(carry ? { carry } : {}),
       retryable: false,
       retryBurned,
     };

@@ -1,5 +1,9 @@
 /** The output cap a request names, and fitting it again when a provider refuses it. */
+import { connectorFor, type ThinkingLevel } from "@real-bot/protocol";
 import type { AnthropicAuth, ThinkForm } from "../anthropic-messages";
+
+/** How an OpenAI-compatible endpoint takes thinking controls once a refusal narrows it. */
+export type OpenAiThinkForm = "reasoning_effort" | "deepseek_thinking" | "none";
 
 /**
  * How one endpoint and model take the output cap, once they have refused it the first way. Most
@@ -25,8 +29,50 @@ type CapForms = Map<string, CapForm>;
 export type Forms = {
   cap: CapForms;
   think: Map<string, ThinkForm>;
+  openaiThink: Map<string, OpenAiThinkForm>;
   auth: Map<string, AnthropicAuth>;
 };
+
+const THINK_OFF = new Set(["none", "off"]);
+
+/** Extra thinking fields for an OpenAI-compatible Chat Completions request. */
+export function openaiThinkingFields(
+  form: OpenAiThinkForm,
+  level: ThinkingLevel | undefined,
+  baseUrl: string,
+): Record<string, unknown> {
+  if (!level || form === "none") return {};
+  const off = THINK_OFF.has(level.trim().toLowerCase());
+  const isDeepSeek = connectorFor(baseUrl, "openai")?.connector.id === "deepseek";
+  if (form === "deepseek_thinking") {
+    return { thinking: { type: off ? "disabled" : "enabled" } };
+  }
+  // DeepSeek's OpenAI-compatible API defaults thinking on for reasoner/thinking models and expects
+  // `thinking: { type: "disabled" }` rather than `reasoning_effort: "none"` to turn it off.
+  if (isDeepSeek && off) return { thinking: { type: "disabled" } };
+  return { reasoning_effort: level };
+}
+
+/**
+ * Steps down an OpenAI-compatible thinking form when a 400 names the thinking field we sent.
+ * Returns null when the 400 is about something else.
+ */
+export function refitOpenAiThinking(
+  body: string,
+  form: OpenAiThinkForm,
+  sent: Record<string, unknown>,
+  baseUrl: string,
+): OpenAiThinkForm | null {
+  if (Object.keys(sent).length === 0 || form === "none") return null;
+  if ("reasoning_effort" in sent && /reasoning_effort/i.test(body)) {
+    const isDeepSeek = connectorFor(baseUrl, "openai")?.connector.id === "deepseek";
+    return isDeepSeek ? "deepseek_thinking" : "none";
+  }
+  if ("thinking" in sent && /\bthinking\b/i.test(body)) {
+    return "none";
+  }
+  return null;
+}
 
 export function capSent(form: CapForm, maxTokens: number | undefined): number | undefined {
   if (maxTokens === undefined || form.limit === null) return undefined;

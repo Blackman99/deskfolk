@@ -1,11 +1,11 @@
 /** A streamed turn hop: attempts, retries and waits around one request. */
-import { ANTHROPIC_DEFAULT_CAP } from "../anthropic-messages";
+import { ANTHROPIC_DEFAULT_CAP, carryKey } from "../anthropic-messages";
 import type { Clock, CompletionOk, CompletionRequest, CompletionResult, FetchLike, MappedUsage } from "../completions";
 import { promptBytes } from "../local-model";
 import type { FailKind } from "../prompts";
 import type { WakeWatch } from "../wake";
 import { postAnthropic } from "./anthropic";
-import { capSent, refitCap, type CapForm, type Forms } from "./caps";
+import { capSent, openaiThinkingFields, refitCap, refitOpenAiThinking, type CapForm, type Forms, type OpenAiThinkForm } from "./caps";
 import { originKey, type OriginGate } from "./origin-gate";
 import { readSse } from "./sse";
 import { abortableSleep, afterLocal, bearer, completionsUrl, fail, parseRetryAfter, preflight, PROMPT_OVER_CONTEXT, sessionHeader, toApiMessages, type Attempt, type LocalSizing } from "./wire";
@@ -127,43 +127,62 @@ async function oneStreamAttempt(
     }
     return streamResponse(response, clock, request, wallAt, sleptThrough, local);
   }
-  const post = (form: CapForm) =>
-    fetchImpl(completionsUrl(request.baseUrl), {
-      method: "POST",
-      headers: {
-        ...bearer(request.apiKey),
-        "Content-Type": "application/json",
-        ...sessionHeader(request.affinity),
-      },
-      body: JSON.stringify({
-        model: request.model,
-        ...(request.thinkingLevel ? { reasoning_effort: request.thinkingLevel } : {}),
-        [form.field]: capSent(form, request.maxTokens),
-        messages: toApiMessages(request.messages),
-        tools: request.tools.length ? request.tools : undefined,
-        stream: true,
-        stream_options: { include_usage: true },
+  const matchCarryKey = carryKey(request.baseUrl, request.model);
+  const post = (form: CapForm, thinkForm: OpenAiThinkForm) => {
+    const thinking = openaiThinkingFields(thinkForm, request.thinkingLevel, request.baseUrl);
+    return {
+      thinking,
+      response: fetchImpl(completionsUrl(request.baseUrl), {
+        method: "POST",
+        headers: {
+          ...bearer(request.apiKey),
+          "Content-Type": "application/json",
+          ...sessionHeader(request.affinity),
+        },
+        body: JSON.stringify({
+          model: request.model,
+          ...thinking,
+          [form.field]: capSent(form, request.maxTokens),
+          messages: toApiMessages(request.messages, matchCarryKey),
+          tools: request.tools.length ? request.tools : undefined,
+          stream: true,
+          stream_options: { include_usage: true },
+        }),
+        signal: request.signal,
       }),
-      signal: request.signal,
-    });
+    };
+  };
   let response: Response;
   // The refusal last read, which says whether the prompt itself is over the model's context.
   let refusal: string | null = null;
   try {
     let form = capForms.get(capKey) ?? { field: "max_tokens" };
-    response = await post(form);
-    // Refused for the cap alone: sent again at once the way the endpoint asked. Each refit only
-    // renames the field once or lowers the cap, so a few are enough: a reasoning model may want the
-    // other name and then a lower limit, and a full context comes on top of either.
-    for (let refits = 0; refits < 3 && response.status === 400; refits++) {
+    let thinkForm: OpenAiThinkForm = forms.openaiThink.get(capKey) ?? "reasoning_effort";
+    let thinkStepped = false;
+    let sent = post(form, thinkForm);
+    response = await sent.response;
+    // Refused for the thinking parameter or cap alone: sent again at once the way the endpoint
+    // asked. Each refit only steps down once, so a few iterations cover every combination.
+    for (let refits = 0; refits < 4 && response.status === 400; refits++) {
       refusal = await response.text();
+      const nextThink = refitOpenAiThinking(refusal, thinkForm, sent.thinking, request.baseUrl);
+      if (nextThink) {
+        thinkForm = nextThink;
+        thinkStepped = true;
+        sent = post(form, thinkForm);
+        response = await sent.response;
+        refusal = null;
+        continue;
+      }
       const refit = refitCap(refusal, form, request.maxTokens);
       if (!refit) break;
       form = refit.form;
       if (refit.keep) capForms.set(capKey, form);
-      response = await post(form);
+      sent = post(form, thinkForm);
+      response = await sent.response;
       refusal = null;
     }
+    if (thinkStepped && response.status !== 400) forms.openaiThink.set(capKey, thinkForm);
     if (response.status === 400) {
       refusal ??= await response.text().catch(() => "");
       if (PROMPT_OVER_CONTEXT.test(refusal)) return fail("context_full", { retryable: false, retryBurned: false });

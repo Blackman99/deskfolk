@@ -987,3 +987,87 @@ describe("cutting one call short (直接插入, ADR 0069)", () => {
     expect(turn.signal.aborted).toBe(false);
   });
 });
+
+describe("OpenAI reasoning carry, cache usage, and thinking refit (DeepSeek)", () => {
+  const sseRes = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  const chunk = (d: Record<string, unknown>, finish: string | null = null) =>
+    sseChunk({ id: "chatcmpl-ds", choices: [{ index: 0, delta: d, finish_reason: finish }] });
+
+  test("accumulates reasoning_content into carry and sends it back only for the same endpoint+model", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const client = createCompletionsClient({
+      local: () => false,
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return sseRes(
+          chunk({ reasoning_content: "step 1; " }) +
+          chunk({ reasoning_content: "step 2" }) +
+          chunk({
+            tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "read_file", arguments: '{"path":"a.ts"}' } }],
+          }) +
+          sseChunk({
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140, prompt_cache_hit_tokens: 80 },
+          }) +
+          "data: [DONE]\n\n",
+        );
+      },
+    });
+    const first = await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-reasoner" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("expected ok");
+    expect(first.usage?.cached_tokens).toBe(80);
+    expect(first.carry).toEqual({
+      kind: "openai_reasoning",
+      key: "https://api.deepseek.com deepseek-reasoner",
+      reasoning: "step 1; step 2",
+    });
+
+    const messages = [
+      { role: "user" as const, content: "inspect" },
+      { role: "assistant" as const, content: "", tool_calls: first.toolCalls, carry: first.carry },
+      { role: "tool" as const, tool_call_id: "call_1", content: "ok" },
+    ];
+    await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-reasoner", messages });
+    const sameModelMsgs = bodies[1]!.messages as Array<Record<string, unknown>>;
+    expect(sameModelMsgs[1]!.reasoning_content).toBe("step 1; step 2");
+
+    // Switching models drops the reasoning_content from the earlier model.
+    await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-chat", messages });
+    const otherModelMsgs = bodies[2]!.messages as Array<Record<string, unknown>>;
+    expect(otherModelMsgs[1]!.reasoning_content).toBeUndefined();
+  });
+
+  test("DeepSeek thinkingLevel none sends thinking disabled, and 400 on reasoning_effort steps down and sticks", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let calls = 0;
+    const client = createCompletionsClient({
+      local: () => false,
+      fetch: async (_url, init) => {
+        calls += 1;
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (calls === 2 && "reasoning_effort" in body) {
+          return new Response(JSON.stringify({ error: { message: "Unknown parameter: reasoning_effort" } }), { status: 400 });
+        }
+        return sseRes(textSse("ok"));
+      },
+    });
+    const offRes = await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-chat", thinkingLevel: "none" });
+    expect(offRes.ok).toBe(true);
+    expect(bodies[0]!.thinking).toEqual({ type: "disabled" });
+    expect(bodies[0]!.reasoning_effort).toBeUndefined();
+
+    // High sends reasoning_effort first; on 400 it steps down to DeepSeek thinking enabled and remembers it.
+    const highRes = await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-chat", thinkingLevel: "high" });
+    expect(highRes.ok).toBe(true);
+    expect(bodies[1]!.reasoning_effort).toBe("high");
+    expect(bodies[2]!.thinking).toEqual({ type: "enabled" });
+    expect(bodies[2]!.reasoning_effort).toBeUndefined();
+
+    // Next call uses the remembered form right away.
+    const nextRes = await client.complete({ ...request("https://api.deepseek.com"), model: "deepseek-chat", thinkingLevel: "high" });
+    expect(nextRes.ok).toBe(true);
+    expect(bodies[3]!.thinking).toEqual({ type: "enabled" });
+  });
+});

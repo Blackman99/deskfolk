@@ -159,7 +159,7 @@ export function toAnthropicMessages(messages: ChatMessage[], carryKey: string): 
     }
     if (m.role === "assistant") {
       const blocks: Block[] = [];
-      if (m.carry && m.carry.key === carryKey && m.tool_calls?.length) blocks.push(...(m.carry.blocks as Block[]));
+      if (m.carry && m.carry.kind !== "openai_reasoning" && m.carry.key === carryKey && m.tool_calls?.length) blocks.push(...(m.carry.blocks as Block[]));
       blocks.push(...contentBlocks(m.content));
       for (const call of m.tool_calls ?? []) {
         blocks.push({ type: "tool_use", id: toolId(call.id), name: call.name, input: toolInput(call.arguments) });
