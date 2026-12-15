@@ -15,7 +15,7 @@ import { providersCached } from "./providers";
 import { toRoutine } from "./routines";
 import { listSessionsByIds } from "./sessions";
 import { settingsCached } from "./settings";
-import { findSkill, withLearning as skillWithLearning } from "./skills";
+import { findSkill, skillSummary, withLearning as skillWithLearning } from "./skills";
 import { toApproval, toBot, type ApprovalRow, type BotRow, type RoutineRow, type StoreContext } from "./shared";
 import { getTurn } from "./turns";
 import { getHold } from "./holds";
@@ -332,7 +332,7 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
       }
       case "skills": {
         const row = findSkill(ctx, id);
-        out.push(row ? { event: "skill.upsert", occurred_at, ...skillWithLearning(ctx, row) } : { event: "skill.removed", occurred_at, id });
+        out.push(row ? { event: "skill.upsert", occurred_at, ...skillSummary(skillWithLearning(ctx, row)) } : { event: "skill.removed", occurred_at, id });
         break;
       }
       case "memories": {

@@ -1,4 +1,4 @@
-import { type Skill } from "@real-bot/protocol";
+import { type Skill, type SkillSummary } from "@real-bot/protocol";
 import { learningOutcome } from "./routing";
 import { retrospectiveOrigin, retrospectiveOrigins } from "./retrospective-origin";
 import { HttpError } from "../errors";
@@ -90,21 +90,44 @@ export function withLearning(ctx: StoreContext, skill: Skill): Skill {
   return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
 }
 
-/** Single-pass version for `readSnapshot()`: avoids re-reading each skill's full 32 KB `body` row-by-row. */
-export function listSkillsWithLearning(ctx: StoreContext): Skill[] {
+/** A skill as the runtime snapshot and its events carry it: everything but the body. */
+export function skillSummary(skill: Skill): SkillSummary {
+  const { body: _body, ...summary } = skill;
+  return summary;
+}
+
+/** A skills row without its `body`, which the snapshot's summaries do not read. */
+type SkillSummaryRow = Omit<SkillRow, "body">;
+
+/**
+ * Single-pass version for `readSnapshot()`: avoids re-reading each skill's full 32 KB `body` row-by-row,
+ * and leaves the body out entirely — the snapshot lists summaries, the editor asks for one skill.
+ */
+export function listSkillsWithLearning(ctx: StoreContext): SkillSummary[] {
   const rows = ctx.db
-    .query<SkillRow & { learned_chain_id?: string | null; retrospective_id?: string | null }, []>(
-      `SELECT * FROM skills ORDER BY bot_id ASC, name COLLATE NOCASE ASC, id ASC`,
+    .query<SkillSummaryRow & { learned_chain_id?: string | null; retrospective_id?: string | null }, []>(
+      `SELECT id, bot_id, name, description, uses, enabled, created_at, updated_at, learned_chain_id, retrospective_id
+       FROM skills ORDER BY bot_id ASC, name COLLATE NOCASE ASC, id ASC`,
     )
     .all();
   const retroIds = rows.map((r) => r.retrospective_id).filter((id): id is string => Boolean(id));
   const retros = retrospectiveOrigins(ctx, retroIds);
   return rows.map((row) => {
-    const skill = toSkill(row);
+    const summary: SkillSummary = {
+      id: row.id,
+      bot_id: row.bot_id,
+      name: row.name,
+      description: row.description,
+      uses: parseSkillUsesJson(row.uses),
+      enabled: row.enabled === 1,
+      learning: null,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
     const retrospective = row.retrospective_id ? retros.get(row.retrospective_id) : undefined;
-    const withOrigin = retrospective ? { ...skill, retrospective } : skill;
+    const withOrigin = retrospective ? { ...summary, retrospective } : summary;
     if (!row.learned_chain_id) return withOrigin;
-    const outcome = learningOutcome(ctx, { botId: skill.bot_id, chainId: row.learned_chain_id });
+    const outcome = learningOutcome(ctx, { botId: summary.bot_id, chainId: row.learned_chain_id });
     return outcome ? { ...withOrigin, learning: outcome } : withOrigin;
   });
 }

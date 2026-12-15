@@ -23,6 +23,7 @@ import { FORGET, REMEMBER } from "../prompts/tools/memory";
 import { UPDATE_SKILL } from "../prompts/tools/profile";
 import type { TurnAdmission } from "../quiesce";
 import type { Store } from "../store";
+import { skillSummary } from "../store/skills";
 import type { Routing } from "./routing";
 import type { SpendTracker } from "./spend";
 import type { CallTarget, EndpointTarget } from "./types";
@@ -341,7 +342,7 @@ export function createChains(deps: ChainsDeps): Chains {
             publish({
               event: "skill.upsert",
               occurred_at: occurred(),
-              ...store.skillWithLearning(item.skill),
+              ...skillSummary(store.skillWithLearning(item.skill)),
             });
           }
         }

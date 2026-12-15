@@ -281,6 +281,9 @@ test("quality events, the report and lessons are readable remotely; a lesson can
 
 test("project skills are listed, shared, turned off and unshared remotely; nothing else rides along", () => {
   expect(() => validateBusiness({ v: 1, id, method: "GET", path: "/v1/shared-skills" })).not.toThrow();
+  // The snapshot lists skills without bodies; the phone's editor reads one skill's body by id.
+  expect(() => validateBusiness({ v: 1, id, method: "GET", path: `/v1/skills/${id}` })).not.toThrow();
+  expect(() => validateBusiness({ v: 1, id, method: "GET", path: `/v1/skills/not-an-id` })).toThrow();
   expect(() => validateBusiness({ v: 1, id, method: "POST", path: `/v1/skills/${id}/share` })).not.toThrow();
   expect(() => validateBusiness({ v: 1, id, method: "PATCH", path: `/v1/shared-skills/${id}`, body: { enabled: false } })).not.toThrow();
   expect(() => validateBusiness({ v: 1, id, method: "PATCH", path: `/v1/shared-skills/${id}`, body: { enabled: false, body: "x" } })).toThrow();

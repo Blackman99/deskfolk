@@ -42,7 +42,7 @@ function add(method: Route["method"], pattern: string, body?: Fields, required?:
 }
 function get(pattern: string, query?: Fields, queryRequired?: string[]): void { routes.push({ method: "GET", path: path(pattern), query, queryRequired }); }
 get("(snapshot|settings|providers|bots|sessions|mcp-servers|skills|memories|routines|credential-operations|capabilities)");
-get("(providers|bots|sessions|attachments|requests|tasks)/:id");
+get("(providers|bots|sessions|attachments|requests|tasks|skills)/:id");
 get("sessions/:id/(judgements|routes|composer-suggestions)");
 // ADR 0050: quality events, the report and lessons; marking a turn's trouble as the model's.
 get("quality/events", { bot_id: string, ticket_id: string, category: one("model", "pipeline", "execution", "review_miss", "unclear", "orchestration"), limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) });

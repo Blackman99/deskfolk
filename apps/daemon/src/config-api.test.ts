@@ -47,6 +47,17 @@ describe("empty roster and settings", () => {
     expect(((await reUsed.json()) as { uses: string[] }).uses).toEqual(["github", "slack"]);
     await Bun.sleep(20);
     expect(events.some((e) => e.event === "skill.upsert" && e.id === skill.id)).toBe(true);
+    // The event carries the skill without its body, as the snapshot lists it; the editor reads the
+    // body back by id.
+    const upserted = events.find((e) => e.event === "skill.upsert" && e.id === skill.id);
+    expect(upserted).not.toHaveProperty("body");
+    const one = await fetch(`${h.origin}/v1/skills/${skill.id}`, { headers: auth(h) });
+    expect(one.status).toBe(200);
+    expect(((await one.json()) as { body: string }).body).toBe("use conventional commits");
+    const snapshot = await fetch(`${h.origin}/v1/snapshot`, { headers: auth(h) });
+    const snapSkills = ((await snapshot.json()) as { skills: Array<Record<string, unknown>> }).skills;
+    expect(snapSkills.map((row) => row.id)).toEqual([skill.id]);
+    expect(snapSkills[0]).not.toHaveProperty("body");
     const listed = await fetch(`${h.origin}/v1/skills`, { headers: auth(h) });
     const page = (await listed.json()) as { items: Array<{ id: string }> };
     expect(page.items.map((row) => row.id)).toEqual([skill.id]);

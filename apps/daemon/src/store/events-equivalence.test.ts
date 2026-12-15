@@ -72,7 +72,9 @@ describe("scoped committedEvents equivalence against full store reads", () => {
     expect(skillEvent).toBeDefined();
     if (skillEvent?.event === "skill.upsert") {
       const { event: _ev, occurred_at: _at, ...rest } = skillEvent;
-      expect(rest).toEqual(store.listSkills(botA.id).find((s) => s.id === skill.id)!);
+      // The event and the snapshot carry the skill without its body; the editor reads that apart.
+      const { body: _body, ...listed } = store.listSkills(botA.id).find((s) => s.id === skill.id)!;
+      expect(rest).toEqual(listed);
     }
 
     const memory = store.rememberMemory({ bot_id: botA.id, subject: "style", body: "be concise" });

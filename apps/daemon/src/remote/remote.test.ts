@@ -521,6 +521,9 @@ test("real relay budget supports 50MiB and concurrent 1MiB GETs, cancellation an
   for (let n = 0; n < 32; n++) f.store.createSkill({ bot_id: bot.bot.id, name: `large-${n}`, description: "fixture", body: "x".repeat(32000) });
   const extra = f.store.createBot({ name: "Extra snapshot", duties: "", boundaries: "" });
   f.store.createSkill({ bot_id: extra.bot.id, name: "extra", description: "fixture", body: "x".repeat(32000) });
+  // Skill bodies stay out of the snapshot; what still makes it big is what the snapshot carries —
+  // here a roster whose duties are long (no length limit) — so the response crosses relay pages.
+  for (let n = 0; n < 16; n++) f.store.createBot({ name: `Pad ${n}`, duties: "d".repeat(40_000), boundaries: "" });
   const ca = await f.connect(a), cb = await f.connect(b);
   const large = Buffer.alloc(50 * 1024 * 1024, 0x6a), small = Buffer.alloc(1024 * 1024, 0x37);
   writeFileSync(join(f.root, "large.bin"), large); writeFileSync(join(f.root, "small.bin"), small);
@@ -531,6 +534,10 @@ test("real relay budget supports 50MiB and concurrent 1MiB GETs, cancellation an
   expect(Date.now() - started).toBeGreaterThan(20_000);
   const state = await ca.rpc({ v: 1, id: ulid(), method: "GET", path: "/v1/snapshot" });
   expect(state.body.skills).toHaveLength(33); expect(state.snapshotPage.count).toBeGreaterThan(1);
+  // The skills are summaries here; the body is read one skill at a time, over the same link.
+  expect(state.body.skills[0]).not.toHaveProperty("body");
+  const one = await ca.rpc({ v: 1, id: ulid(), method: "GET", path: `/v1/skills/${state.body.skills[0].id}` });
+  expect(one.status).toBe(200); expect(one.body.body).toHaveLength(32_000);
   const late = Buffer.alloc(4); late.writeUInt32BE(big.streamId);
   ca.socket.send(new Uint8Array(ca.noise.send(6, late)));
   expect((await ca.rpc({ v: 1, id: ulid(), method: "GET", path: "/v1/bots" })).status).toBe(200);

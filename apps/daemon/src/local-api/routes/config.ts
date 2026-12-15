@@ -3,6 +3,7 @@ import { displayAvatar } from "../../avatar-display";
 import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
 import { occurred, spendFilterFrom } from "../helpers";
+import { skillSummary } from "../../store/skills";
 import type { RouteCtx } from "../route-ctx";
 
 /** Local API routes: approvals, MCP servers, skills, memories, routines, spend and search. */
@@ -85,10 +86,14 @@ export function configRoutes(ctx: RouteCtx): Response | Promise<Response> | null
       enabled?: boolean;
     };
     const skill = store.createSkill(body);
-    publish({ event: "skill.upsert", occurred_at: occurred(), ...skill });
+    publish({ event: "skill.upsert", occurred_at: occurred(), ...skillSummary(skill) });
     return jsonResponse(skill, 201, null);
   }
   params = matchPath(path, "/v1/skills/:id");
+  // The snapshot lists skills without their bodies; the editor asks for the one it opens.
+  if (params && method === "GET") {
+    return jsonResponse(store.getSkill(params.id!), 200, null);
+  }
   if (params && method === "PATCH") {
     const body = (input.body) as {
       name?: string;
@@ -98,7 +103,7 @@ export function configRoutes(ctx: RouteCtx): Response | Promise<Response> | null
       enabled?: boolean;
     };
     const skill = store.patchSkill(params.id!, body);
-    publish({ event: "skill.upsert", occurred_at: occurred(), ...skill });
+    publish({ event: "skill.upsert", occurred_at: occurred(), ...skillSummary(skill) });
     return jsonResponse(skill, 200, null);
   }
   if (params && method === "DELETE") {

@@ -20,6 +20,7 @@ import { offeredIn } from "../prompts/builtin-tools";
 import type { TurnAdmission } from "../quiesce";
 import { sessionUpsertFields } from "../session-events";
 import { checkLines, isReservedTaskPath, jobArgsDigest, promptPartNumber, type Store } from "../store";
+import { skillSummary } from "../store/skills";
 import { checkedJobId, jobIdOf, jobPair, jobReply, jobStatusOf } from "./job-adapter";
 import { TOOL_FAILURES_KEPT } from "../store/routing";
 import { ENGINE_LEVELS } from "../store/schema-gate";
@@ -977,7 +978,7 @@ export function createTools(deps: ToolsDeps): Tools {
       } else if (item.kind === "routine_removed") {
         publish({ event: "routine.removed", occurred_at: occurred(), id: item.id });
       } else if (item.kind === "skill") {
-        publish({ event: "skill.upsert", occurred_at: occurred(), ...item.skill });
+        publish({ event: "skill.upsert", occurred_at: occurred(), ...skillSummary(item.skill) });
       } else if (item.kind === "skill_removed") {
         publish({ event: "skill.removed", occurred_at: occurred(), id: item.id });
       } else if (item.kind === "memory") {
