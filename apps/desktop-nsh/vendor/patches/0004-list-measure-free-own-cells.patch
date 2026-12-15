@@ -1,0 +1,190 @@
+--- a/src/core/list.rs
++++ b/src/core/list.rs
+@@ -152,6 +152,18 @@
+             _ => None,
+         }
+     }
++
++    // Deskfolk: vendor/patches/0004-list-measure-free-own-cells.patch
++    /// Item a free cell still shows as its own (`update_window`'s
++    /// `own_slot`): `layout_cells` lays every cell out at the list's
++    /// current cross width, so its size belongs to that item even before
++    /// the window takes it back.
++    pub(super) fn free_own(&self) -> Option<u32> {
++        match (self.index, self.rendered, self.requested) {
++            (None, Some(r), Some(q)) if r == q && !self.stale && self.cell != u32::MAX => Some(r),
++            _ => None,
++        }
++    }
+ }
+ 
+ /// A non-recycled cell: the header, footer or empty placeholder.
+@@ -1708,16 +1720,27 @@
+         }
+     }
+ 
+-    /// Records the size of item `i` when it has none yet, without
+-    /// scrolling: for a cell the window just bound to the row it already
+-    /// shows (a cell that took back the row now at its index after the
+-    /// items changed, [`Self::adopt_orphans`]). No render lays it out
+-    /// again, so it is measured where it is placed, in the same commit, and
+-    /// the rows after it move with it. The window was set from the
+-    /// estimate: the list updates again in the next commit.
++    // Deskfolk: vendor/patches/0004-list-measure-free-own-cells.patch
++    /// Whether any slot is currently assigned to item `i`.
++    pub(super) fn is_bound(&self, i: u32) -> bool {
++        self.by_index.contains_key(&i)
++    }
++
++    // Deskfolk: vendor/patches/0004-list-measure-free-own-cells.patch
++    /// Whether `slot` has an unsent index shift from `follow_items`.
++    pub(super) fn is_moved(&self, slot: u32) -> bool {
++        self.moved.iter().any(|&(s, _)| s == slot)
++    }
++
++    /// Records the size of item `i` when it has none yet or differs from
++    /// what the newly-bound cell laid out to, without scrolling: for a cell
++    /// the window just bound to the row it already shows (`adopt_orphans`,
++    /// or `own_slot` after a width resize or content update while unbound).
++    /// No render lays it out again, so it is measured where it is placed,
++    /// in the same commit, and the rows after it move with it.
+     pub(super) fn measured_unknown(&mut self, i: u32, size: f32) {
+         let idx = i as usize;
+-        if !self.sizes.get(idx).is_some_and(|s| s.is_nan()) {
++        if idx >= self.sizes.len() || self.sizes[idx] == size {
+             return;
+         }
+         let row = self.row_of(i);
+@@ -2014,6 +2037,21 @@
+             self.offset - overscan,
+             self.offset + self.viewport + overscan,
+         )
++    }
++
++    // Deskfolk: backported from upstream longbridge/nsh PR #6228
++    /// The span of content (main axis, content coordinates) where
++    /// `update_window` currently binds items: the viewport and overscan with
++    /// unused overscan near an end folded to the opposite side.
++    pub(super) fn bound_window(&self) -> (f32, f32) {
++        let (start, end) = self.item_window(self.natural_offset());
++        if self.inverted {
++            let len = self.content_len();
++            (len - end, len - start)
++        } else {
++            let lead = self.leading();
++            (start + lead, end + lead)
++        }
+     }
+ 
+     /// The natural span whose items are bound with the viewport at `at`:
+--- a/src/core/mod.rs
++++ b/src/core/mod.rs
+@@ -11614,13 +11614,19 @@
+         let main_of = |s: taffy::Size<f32>| if horizontal { s.width } else { s.height };
+ 
+         // Sizes of cells showing their item, and of the extras.
++        // Deskfolk: also measure free cells that still show their own item
++        // (`free_own`), since `layout_cells` already re-laid them out at the
++        // list's new cross width (vendor/patches/0004-list-measure-free-own-cells.patch).
+         let mut ready = std::mem::take(&mut self.cells_scratch);
+         ready.clear();
+-        ready.extend(
+-            list.slots
+-                .iter()
+-                .filter_map(|s| s.ready().map(|i| (i, s.cell))),
+-        );
++        ready.extend(list.slots.iter().enumerate().filter_map(|(slot, s)| {
++            s.ready()
++                .or_else(|| {
++                    s.free_own()
++                        .filter(|i| !list.is_bound(*i) && !list.is_moved(slot as u32))
++                })
++                .map(|i| (i, s.cell))
++        }));
+         let extras = list.extras;
+         // An inverted list that loads at its start keeps its rows in
+         // place when scrolled away from it (`keeps_visible_rows`).
+@@ -11883,17 +11889,52 @@
+         let list = self.nodes[key as usize].list.as_ref().expect("list");
+         let content_len = list.content_len();
+         let blocks = list.blocks();
++        let old_len = self.nodes[key as usize]
++            .scroll
++            .as_ref()
++            .and_then(|s| s.content)
++            .map_or(0.0, |c| if horizontal { c.width.0 } else { c.height.0 });
++        // Deskfolk: backported from upstream longbridge/nsh PR #6041 and #6228
++        // (vendor/patches/0004-list-measure-free-own-cells.patch).
++        let inverted_shifted = list.inverted
++            && self.nodes[key as usize]
++                .scroll
++                .as_ref()
++                .and_then(|s| s.content)
++                .is_some_and(|c| {
++                    let prev = if horizontal { c.width.0 } else { c.height.0 };
++                    prev != content_len
++                });
+         // Cells left without an item, or not showing theirs yet (a paced
+         // bind, or one the frame's rounds did not reach), still show their
+         // last one. Those in the render window (the data changed, the list
+         // jumped) would show through: move them out of sight. They, the ones
+-        // never placed and, once the items changed, all of them are hidden
+-        // until placed again ([`Core::set_spare`]); the few the window leaves
+-        // behind while scrolling are out of sight already and soon reused,
+-        // so they stay drawn, but screen readers skip them: they would read
+-        // rows out of the window, by frames rows measured since may have
+-        // passed ([`Core::set_left_behind`]).
++        // never placed, any cell laid out again while unbound (cross-axis
++        // resize or style/content changes inside it while its mounted frame
++        // stayed stale), any unbound cell overlapping the folded overscan
++        // where bound cells are placed, any left-behind cell in an inverted
++        // list whose content length changed and, once the items changed, all
++        // of them are hidden until placed again ([`Core::set_spare`]); the
++        // few the window leaves behind untouched while scrolling are out of
++        // sight already and soon reused, so they stay drawn, but screen
++        // readers skip them: they would read rows out of the window, by
++        // frames rows measured since may have passed ([`Core::set_left_behind`]).
+         let (window_start, window_end) = list.render_window();
++        let (raw_bound_start, raw_bound_end) = list.bound_window();
++        let (mut bound_start, mut bound_end) = (raw_bound_start, raw_bound_end);
++        for &(index, cell) in &ready {
++            let Some(cell_layout) = self.nodes.get(cell as usize).and_then(|c| c.layout) else {
++                continue;
++            };
++            let cell_main = main_of(self.rounded_layout(cell_layout).size);
++            let main_at =
++                list.to_content(list.item_at(index), list.row_extent(index).max(cell_main));
++            let cell_end = main_at + cell_main;
++            if cell_end > raw_bound_start && main_at < raw_bound_end {
++                bound_start = bound_start.min(main_at);
++                bound_end = bound_end.max(cell_end);
++            }
++        }
+         let motion = outer.is_none() && self.list_motion.active();
+         if motion {
+             let cells: Vec<Key> = list
+@@ -11934,7 +11975,11 @@
+                 (frame.origin.y.0 - inset.0, frame.size.height.0)
+             };
+             if start + size <= window_start || start >= window_end {
+-                if changed {
++                if changed
++                    || self.nodes[cell as usize].relaid
++                    || inverted_shifted
++                    || (start + size > bound_start && start < bound_end)
++                {
+                     self.set_spare(cell, true);
+                 } else {
+                     self.set_left_behind(cell, true);
+@@ -12099,11 +12144,6 @@
+         };
+         // Platforms clamp the offset to the content: grow the content
+         // before scrolling, scroll before shrinking it.
+-        let old_len = self.nodes[key as usize]
+-            .scroll
+-            .as_ref()
+-            .and_then(|s| s.content)
+-            .map_or(0.0, |c| if horizontal { c.width.0 } else { c.height.0 });
+         let list = self.nodes[key as usize].list.as_mut().expect("list");
+         if anchor != 0.0 {
+             list.issue_scroll_by(anchor);

@@ -1503,6 +1503,15 @@ impl Surface {
     pub(crate) fn live_resize(&self, on: bool) {
         if let Ok(mut mounter) = self.mounter.try_borrow_mut() {
             mounter.set_live_resize(on);
+        } else if !on {
+            // Do not drop `viewDidEndLiveResize` if the mounter is borrowed;
+            // otherwise `live_resize` stays true and defers future frames.
+            let key = self.key;
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                if let Some(surface) = Surface::with_key(key) {
+                    surface.live_resize(false);
+                }
+            });
         }
         if !on {
             self.revisit();

@@ -506,8 +506,13 @@ impl Mounter {
                 }
                 let old = std::mem::replace(&mut view.state_mut().frame, *frame);
                 // Plain views go through `place_shown`, which needs no
-                // answer from anything they contain.
+                // answer from anything they contain. Not a view never
+                // placed: left at its parent's origin, what it holds would
+                // show over the view there (a virtual list's new cell over
+                // its first row) until the resize ends
+                // (backported from nsh-platform-macos 0.8.1; vendor/patches/0005-macos-live-resize-placed-once.patch).
                 if self.live_resize
+                    && view.placed_once()
                     && self.layout_animation.is_none()
                     && matches!(view.kind(), ViewKind::View | ViewKind::Text)
                     && view.state().live.is_none()

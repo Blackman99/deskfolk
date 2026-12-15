@@ -3351,8 +3351,6 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b66be38948f3ac337e4caef469810de9eb0b61e58baf2caaf1f4aa5b19ddd3b"
 dependencies = [
  "cap-std",
  "crc32fast",
