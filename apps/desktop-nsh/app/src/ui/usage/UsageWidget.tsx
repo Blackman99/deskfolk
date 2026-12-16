@@ -211,10 +211,17 @@ export function UsageWidget() {
       <If when={visible()}>
         <Overlay
           style={{ left: boxLeft(), top: boxTop() }}
-          onPressOutside={() => {
-            menuAt.set(null);
-            if (usageWidget.open) closeAll();
-          }}
+          // Only while something of it is open. Since NSH 0.10 a shown overlay that watches presses
+          // outside it turns every right click elsewhere in the window into one that only closes it
+          // (upstream #4221): the resting ball must not, or no context menu would open anywhere.
+          onPressOutside={
+            open()
+              ? () => {
+                  menuAt.set(null);
+                  if (usageWidget.open) closeAll();
+                }
+              : undefined
+          }
           onCancel={open() ? escape : undefined}
         >
           <View

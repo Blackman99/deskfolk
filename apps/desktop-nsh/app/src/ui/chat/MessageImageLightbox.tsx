@@ -40,7 +40,7 @@ import type { MessengerApi } from "../../m/messenger-api.ts";
 import { artifactKind, svgDisplayBlob } from "../../m/overlays/artifacts.ts";
 import { saveFile } from "../../m/save-file.ts";
 import { holdLevels } from "../../platform/page-levels";
-import { copy } from "../../runtime";
+import { copy, runtime } from "../../runtime";
 import { onWheel, openWheelLayer } from "../../platform/wheel";
 import { Icon } from "../Icon";
 import { ImageContextMenu } from "../ImageContextMenu";
@@ -352,6 +352,10 @@ export function MessageImageLightbox(props: {
   cleanup(holdBack(requestClose));
   // On the hosted phone page the picture has an entry of its own (written before it showed), so Back reaches it here.
   cleanup(holdLevels({ name: "image", depth: () => 1, inModal: false, stepOut: requestClose }));
+  // And there the overlay hears no cancel: from NSH 0.9 the web page keeps an entry of its own while
+  // an overlay listens to `onCancel` (longbridge/nsh#4580), a second one over the picture's that
+  // Back then had to pass. Escape closes it through the keymap instead.
+  const hostedPage = runtime.hosted;
   if (instant()) {
     grown.set(true);
   } else {
@@ -393,6 +397,7 @@ export function MessageImageLightbox(props: {
     minus: () => step(1 / 1.5),
     "-": () => step(1 / 1.5),
     "0": () => zoom.set(null),
+    ...(hostedPage ? { escape: requestClose } : {}),
   };
   for (const [key, run] of Object.entries(keys)) {
     try {
@@ -516,7 +521,7 @@ export function MessageImageLightbox(props: {
   const hot = () => grown() && phase() !== "back";
 
   return (
-    <Overlay onCancel={requestClose} style={{ width: viewportSize().width, height: viewportSize().height }}>
+    <Overlay onCancel={hostedPage ? undefined : requestClose} style={{ width: viewportSize().width, height: viewportSize().height }}>
       <View
         testID="msg-image-lightbox"
         class={`flex-1 transition-colors duration-[220ms] ${hot() ? "bg-bg/90" : "bg-transparent"}`}
