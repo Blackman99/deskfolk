@@ -31,7 +31,7 @@ import type { FileOnDisk } from "./file-on-disk";
 import type { PressedPicture } from "./chat/image-origin";
 import { Icon } from "./Icon";
 import { linkTarget, prepareMarkdown, unresolvedToken, type RenderMarkdownOptions } from "./markdown";
-import { openWebLink } from "./open-web-link";
+import { openWebLink, preconnectWebUrl } from "./open-web-link";
 import { FileIcon } from "./overlays/FileIcon";
 import { cssColor } from "./styles";
 import { tip } from "./tip";

@@ -143,7 +143,7 @@ export function ProjectDirPicker(props: {
       <If when={props.mode === "new" && shown() !== OTHER}>{startFailure()}</If>
       <If when={props.mode === "new" && shown() !== OTHER && pending()}>
         <View testID="project-starting" role="text" class="flex-row items-center gap-2 px-[10px] py-[4px]">
-          <Icon name="spinner" size={14} class={`tint-brand ${reduceMotion() ? "" : "animate-spin"}`} />
+          <Icon name="spinner" size={12} class={`tint-brand ${reduceMotion() ? "" : "animate-spin"}`} />
           <Text class="text-[12px] text-ink-muted">{t().project.opening(agentName())}</Text>
         </View>
       </If>

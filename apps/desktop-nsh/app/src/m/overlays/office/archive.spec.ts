@@ -18,9 +18,11 @@ function officeZip(kind: OfficeKind, extra: Record<string, Uint8Array> = {}): Ar
 }
 
 /**
- * Stored (method 0) ZIP whose central directory reports `originalSize`.
- * Local payloads stay empty: the checker returns false from its filter, so it
- * never slices them. Sizes above 4 GiB go in a ZIP64 extra field.
+ * Deflated (method 8) ZIP whose central directory reports `originalSize`.
+ * Each local entry holds enough zero payload bytes (`ceil(originalSize / 1032)`)
+ * to satisfy fflate's archive bounds and deflate ratio checks; the checker
+ * returns false from its filter, so it never inflates them. Sizes above 4 GiB
+ * go in a ZIP64 extra field.
  */
 function fakeArchive(entries: Array<{ name: string; originalSize: number }>): ArrayBuffer {
   const locals: Uint8Array[] = [];
@@ -28,22 +30,27 @@ function fakeArchive(entries: Array<{ name: string; originalSize: number }>): Ar
   let localEnd = 0;
   for (const entry of entries) {
     const name = strToU8(entry.name);
+    const compressedSize = Math.ceil(entry.originalSize / 1032);
     const zip64 = entry.originalSize > 0xffffffff;
-    const local = new Uint8Array(30 + name.length);
+    const local = new Uint8Array(30 + name.length + compressedSize);
     const localView = new DataView(local.buffer);
     localView.setUint32(0, 0x04034b50, true);
     localView.setUint16(4, 20, true);
+    localView.setUint16(8, 8, true);
+    localView.setUint32(18, compressedSize, true);
+    localView.setUint32(22, zip64 ? 0xffffffff : entry.originalSize, true);
     localView.setUint16(26, name.length, true);
     local.set(name, 30);
     locals.push(local);
 
-    const extra = zip64 ? 20 : 0;
+    const extra = zip64 ? 12 : 0;
     const central = new Uint8Array(46 + name.length + extra);
     const view = new DataView(central.buffer);
     view.setUint32(0, 0x02014b50, true);
     view.setUint16(4, zip64 ? 45 : 20, true);
     view.setUint16(6, 20, true);
-    view.setUint32(20, zip64 ? 0xffffffff : entry.originalSize, true);
+    view.setUint16(10, 8, true);
+    view.setUint32(20, compressedSize, true);
     view.setUint32(24, zip64 ? 0xffffffff : entry.originalSize, true);
     view.setUint16(28, name.length, true);
     view.setUint16(30, extra, true);
@@ -51,7 +58,7 @@ function fakeArchive(entries: Array<{ name: string; originalSize: number }>): Ar
     central.set(name, 46);
     if (zip64) {
       view.setUint16(46 + name.length, 0x0001, true);
-      view.setUint16(48 + name.length, 16, true);
+      view.setUint16(48 + name.length, 8, true);
       view.setUint32(50 + name.length, entry.originalSize, true);
       view.setUint32(54 + name.length, Math.floor(entry.originalSize / 0x100000000), true);
     }

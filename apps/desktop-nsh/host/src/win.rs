@@ -69,7 +69,6 @@ pub fn run(config: Config) -> std::process::ExitCode {
         limits: Limits::standalone(),
         data_dir: Some(crate::config::nsh_data_dir(&config.data_dir)),
         asset_base: config.bundle.parent().map(|dir| AssetBase::Directory(dir.join("assets"))),
-        chunks: config.bundle.parent().map(std::path::Path::to_path_buf),
         host,
         fps: config.fps,
         // One copy of the release at a time, as the 0.4.0 app was: a later launch (the Start menu

@@ -118,7 +118,7 @@ export function ProjectSessionSheet(props: { mode?: "new" | "import"; agent?: Pr
             }
           >
             <View testID="project-agents-loading" role="text" class="flex-row items-center gap-2">
-              <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+              <Icon name="spinner" size={12} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
               <FieldHint>{t().project.checkingAgents}</FieldHint>
             </View>
           </If>
@@ -137,7 +137,7 @@ export function ProjectSessionSheet(props: { mode?: "new" | "import"; agent?: Pr
                 else={
                   <If when={!items()}>
                     <View testID="import-loading" role="text" class="flex-row items-center gap-2">
-                      <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                      <Icon name="spinner" size={12} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
                       <FieldHint>{t().sidebar.importClaudeLoading}</FieldHint>
                     </View>
                   </If>

@@ -274,7 +274,7 @@ export class RemoteApi extends ApiBase<PendingRemote> {
    * `updated_at`. Every event used to call {@link observeSnapshot}, walking every bot, session,
    * provider, MCP server, skill, memory and routine on the phone for a change to one of them.
    */
-  observeEvent(event: ClientEvent, settingsRev: number): void {
+  observeEvent(event: ClientEvent, settingsRev: number | undefined): void {
     this.settingsRev = settingsRev;
     switch (event.event) {
       case "bot.upsert": this.revisions.set(`bots/${event.id}`, event.updated_at); break;

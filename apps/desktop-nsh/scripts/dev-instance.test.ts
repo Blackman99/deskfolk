@@ -248,13 +248,24 @@ describe("the dev app wears the app's icon", () => {
 });
 
 describe("the app build dev.ts runs", () => {
-  test("plain: split source chunks with externalized maps kept on disk outside the shell folder", () => {
-    expect(appBuildPlan("App.tsx", "/b/app", false)).toEqual({
+  test("plain on macOS: split source chunks with externalized maps kept on disk outside the shell folder", () => {
+    expect(appBuildPlan("App.tsx", "/b/app", false, "darwin")).toEqual({
       args: ["build", "App.tsx", "--out", "/b/app-stage", "--split"],
       bundle: join("/b/app", "bundle.js"),
       stage: "/b/app-stage",
       mapDir: "/b/app-map",
     });
+  });
+
+  test("plain on Linux/Windows: single source bundle with externalized maps (no chunk loader in NSH 0.8.0)", () => {
+    for (const platform of ["linux", "win32"] as const) {
+      expect(appBuildPlan("App.tsx", "/b/app", false, platform)).toEqual({
+        args: ["build", "App.tsx", "--out", "/b/app-stage"],
+        bundle: join("/b/app", "bundle.js"),
+        stage: "/b/app-stage",
+        mapDir: "/b/app-map",
+      });
+    }
   });
 
   test("lean: the release package's bytecode, built aside and published into the shell's folder", () => {

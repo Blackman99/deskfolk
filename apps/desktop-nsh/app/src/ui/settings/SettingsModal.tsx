@@ -102,7 +102,7 @@ export function SettingsModal(props: {
   openDeleteProviderConfirm: (id: string) => void;
   closeSettings: () => void;
   workbench?: boolean;
-  onHandle?: (handle: SettingsModalHandle) => void;
+  onHandle?: (handle: SettingsModalHandle | null) => void;
   /** The shell's bottom bar, where it shows one under settings' list (a phone). */
   mobileNavigation?: { active: Destination; updateAvailable?: boolean; filesUnread?: number; onNavigate: (destination: Destination) => void } | null;
 }) {

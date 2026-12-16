@@ -149,11 +149,16 @@ export function appBuildPlan(
   entry: string,
   out: string,
   lean: boolean,
+  platform: NodeJS.Platform = process.platform,
 ): { args: string[]; bundle: string; stage: string; mapDir: string | null } {
   const stage = `${out}-stage`;
   if (!lean) {
+    // Only `nsh-platform-macos` exposes `AppOptions::chunks` in NSH 0.8.0; Linux and Windows
+    // runners cannot load split chunks on demand, so keep their plain dev bundles single-file.
+    const args = ["build", entry, "--out", stage];
+    if (platform === "darwin") args.push("--split");
     return {
-      args: ["build", entry, "--out", stage, "--split"],
+      args,
       bundle: join(out, "bundle.js"),
       stage,
       mapDir: `${out}-map`,

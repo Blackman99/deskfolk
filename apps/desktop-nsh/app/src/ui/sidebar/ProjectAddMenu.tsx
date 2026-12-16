@@ -160,7 +160,7 @@ function InSheet(props: ProjectAddMenuProps): JSX.Element {
               ? [
                   <View testID={notice.testID} class="flex-row items-center gap-2 px-4 py-2">
                     <If when={notice.loading}>
-                      <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                      <Icon name="spinner" size={12} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
                     </If>
                     <Text class="text-[13px] text-ink-muted">{notice.text}</Text>
                   </View>,
@@ -255,7 +255,7 @@ function Dropdown(props: ProjectAddMenuProps): JSX.Element {
               ? [
                   <View testID={notice.testID} class="flex-row items-center gap-2 px-[10px] py-[8px]">
                     <If when={notice.loading}>
-                      <Icon name="spinner" size={13} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                      <Icon name="spinner" size={12} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
                     </If>
                     <Text class="text-[12px] text-ink-muted">{notice.text}</Text>
                   </View>,
