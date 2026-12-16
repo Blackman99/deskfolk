@@ -21,7 +21,8 @@ test("Markdown names a file, a picture and Bots as chips that open them", async 
   // External http(s) links carry the inline external-open icon.
   expect(app.count("id:md >> id:md-external-link-icon")).toBe(1);
   expect(app.texts()).toContain("@Editor");
-  expect(app.texts()).toContain("@Nobody");
+  // Plain text, read within its paragraph (NSH 0.10 flows inline text into the line).
+  expect(app.texts().some((t) => t.includes("有问题找 @Nobody"))).toBe(true);
   await app.press("text:@Editor");
   await app.waitUntil(() => app.texts().includes("profile:bot-editor"));
   await app.press("id:md >> text:weekly.md");

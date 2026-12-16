@@ -112,12 +112,18 @@ test("the new-group form wants a name and two Bots, then makes the group", async
   await app.press("id:group-members-trigger");
   await app.waitFor("text:Writer");
   await app.press("text:Writer");
+  // The picker stays open for more picks and its list lies over Save: Escape closes it first, as a
+  // person would (since NSH 0.9 a test's press on a covered view fails, #5072).
+  await app.keyboard.press("escape");
+  await app.waitFor("text:Sheeter", { state: "gone" });
   await app.press("id:group-save");
   await app.waitFor("id:group-members-error");
   await app.press("id:group-members-trigger");
   await app.waitFor("text:Editor");
   await app.press("text:Editor");
   await app.waitFor("id:group-members-error", { state: "gone" });
+  await app.keyboard.press("escape");
+  await app.waitFor("text:Sheeter", { state: "gone" });
   await app.press("id:group-save");
   await app.waitFor("id:create-group-sheet", { state: "gone" });
   expect((await read(app)).groups).toContain("表格小组");

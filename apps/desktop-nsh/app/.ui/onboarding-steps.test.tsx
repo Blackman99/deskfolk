@@ -94,6 +94,9 @@ test("a preset fills the endpoint form, the format and the name; the other way a
     await app.hover("id:connect-mode-tip");
     await app.waitFor("text:" + t.onboarding.connectClaudeDesc);
     expect(app.shows("text:" + t.onboarding.connectEndpointDesc)).toBe(true);
+    // The heading's card closes a moment after the pointer left it, and lies over the switch till
+    // then: a press there would land on it (since NSH 0.9 a test's press on a covered view fails).
+    await app.waitFor("id:onboarding-tip-2-text", { state: "gone" });
     await app.press("id:connect-mode-endpoint");
     await app.waitFor("id:onboarding-endpoint");
   } finally {

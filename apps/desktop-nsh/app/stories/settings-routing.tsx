@@ -86,6 +86,10 @@ export default function SettingsRouting() {
   let handle: SettingsModalHandle | null = null;
   const settingsBack = () => log.set(`back:${handle?.backWithinSettings()}`);
   onCleanup(keymap.bind("mod+shift+b", settingsBack, { when: "always" }));
+  // A request awaiting a retry, on and off; by key too, for the open settings' backdrop covers the
+  // button (since NSH 0.9 a test's press on a covered view fails, #5072).
+  const togglePending = () => (runtime.pendingMutation = runtime.pendingMutation ? null : { id: "m-1", code: "unknown" });
+  onCleanup(keymap.bind("mod+alt+shift+m", togglePending, { when: "always" }));
 
   async function patchImmediate(patch: { locale?: "zh" | "en"; theme?: "system" | "light" | "dark"; launch_at_login?: boolean }): Promise<boolean> {
     saveFailed.set(false);
@@ -162,7 +166,7 @@ export default function SettingsRouting() {
         {button("story-read", "read", () => void read())}
         {button("story-cleanup", "cleanup", () => void cleanup())}
         {button("story-add-provider", "add endpoint", () => void addProvider())}
-        {button("story-pending", "pending", () => (runtime.pendingMutation = runtime.pendingMutation ? null : { id: "m-1", code: "unknown" }))}
+        {button("story-pending", "pending", togglePending)}
         {button("story-settings-back", "settings back", settingsBack)}
         <Text testID="story-log" class="text-[12px] text-ink-muted">{`log:${log()}`}</Text>
         <Text testID="story-roles-back" class="text-[12px] text-ink-muted">{`roles-back:${roleBack()}`}</Text>

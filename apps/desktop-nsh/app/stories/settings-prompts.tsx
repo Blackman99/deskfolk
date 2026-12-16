@@ -1,7 +1,8 @@
 /** Settings › Prompts, Lessons and Notifications: the prompt list and its editor page, the lessons, the three notification cards. */
 import type { Lesson, LessonPatch, PromptSummary } from "@real-bot/protocol";
-import { effect, ErrorBoundary, Scroll, signal, Text, View } from "nsh";
+import { cleanup as onCleanup, effect, ErrorBoundary, keymap, Scroll, signal, Text, View } from "nsh";
 import { viewportSize } from "../src/platform/viewport";
+import { PROBE_KEYS } from "./settings-prompts-keys";
 import { copy, runtime } from "../src/runtime";
 import { LessonsSettings } from "../src/ui/settings/LessonsSettings";
 import { NotificationSettings } from "../src/ui/settings/NotificationSettings";
@@ -91,11 +92,19 @@ export default function SettingsPrompts() {
       probe.set(`${what}!${String(error)}`);
     }
   };
-  const probeButton = (id: string, label: string, run: () => Promise<unknown>) => (
-    <View role="button" testID={id} onPress={() => void read(label, run)} class="px-2 py-1 border border-line rounded-(--radius-sm)">
-      <Text class="text-[12px]">{label}</Text>
-    </View>
-  );
+  /**
+   * A probe's button, and its key (`PROBE_KEYS`, which the tests press): an editor's dialog lies
+   * over the buttons, and since NSH 0.9 a test's press on a covered view fails (#5072).
+   */
+  const probeButton = (id: string, label: string, run: () => Promise<unknown>) => {
+    const key = PROBE_KEYS[id];
+    if (key) onCleanup(keymap.bind(key, () => void read(label, run), { when: "always" }));
+    return (
+      <View role="button" testID={id} onPress={() => void read(label, run)} class="px-2 py-1 border border-line rounded-(--radius-sm)">
+        <Text class="text-[12px]">{label}</Text>
+      </View>
+    );
+  };
 
   const onPatch = async (id: string, patch: LessonPatch): Promise<Lesson> => {
     log.set(`patch:${id}:${JSON.stringify(patch)}`);

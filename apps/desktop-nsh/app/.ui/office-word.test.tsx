@@ -27,9 +27,10 @@ test("runs, links, numbering, alignment, page breaks, merged cells and pictures 
   await app.press("id:story-open-richword");
   await app.waitFor("id:office-docpage", { timeout: OPEN_MS });
   await app.waitFor("text:Second level heading");
-  // A coloured run is a span of its own; the code and the link read in the line.
-  expect(app.texts()).toContain("loud red");
-  expect(app.texts().some((t) => t.includes("code()") && t.includes("a link") && t.includes("struck"))).toBe(true);
+  // A coloured run keeps its colour within the line (since NSH 0.10 the runs read as one text); the
+  // code and the link read in the line.
+  expect(app.texts().some((t) => t.startsWith("loud red") && t.includes("code()") && t.includes("a link") && t.includes("struck"))).toBe(true);
+  expect(app.spanStyle("text:loud red").color).not.toBe(app.spanStyle("text:then").color);
   // A numbered list with a bullet nested in it.
   for (const line of ["numbered one", "nested bullet", "numbered two", "1.", "2.", "◦"]) expect(app.texts()).toContain(line);
   expect(app.texts()).toContain("centred line");

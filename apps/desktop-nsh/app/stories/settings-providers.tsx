@@ -1,5 +1,5 @@
 /** The model providers page with its editor flyout and delete confirmation, and the MCP servers page. */
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup as onCleanup, keymap, Scroll, signal, Text, View } from "nsh";
 import { copy, runtime } from "../src/runtime";
 import { dangerCopy, dangerTarget } from "../src/m/overlays/danger-confirm.ts";
 import { ProviderEditorController } from "../src/m/settings/provider-editor.svelte.ts";
@@ -75,6 +75,10 @@ export default function SettingsProviders() {
     for (const row of await api.mcpServers()) if (row.name.startsWith("T-")) await api.deleteMcpServer(row.id);
     await refreshApi();
   };
+  // The tests read and clean up through these keys as well: a dialog's backdrop lies over the
+  // buttons below, and since NSH 0.9 a test's press on a covered view fails (#5072).
+  onCleanup(keymap.bind("mod+alt+shift+g", () => void refreshApi(), { when: "always" }));
+  onCleanup(keymap.bind("mod+alt+shift+k", () => void cleanup(), { when: "always" }));
 
   return (
     <Scroll class="flex-1 bg-bg">

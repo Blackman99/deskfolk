@@ -1,12 +1,14 @@
 import { expect, open, test } from "nsh/test";
 import { openStory, seeded } from "./fixture";
+import { PROBE_KEYS } from "../stories/settings-prompts-keys";
 
 type App = Awaited<ReturnType<typeof openStory>>;
 
 const probe = (app: App) => app.texts().find((t) => t.startsWith("probe:")) ?? "";
 /** Reads what the daemon holds through the story's probe button (the test process has no network of its own). */
 async function read(app: App, button: string, label: string): Promise<string> {
-  await app.press(`id:${button}`);
+  // By the probe's key: the prompt editor's dialog covers the story's buttons.
+  await app.keyboard.press(PROBE_KEYS[button]!);
   await app.waitUntil(() => probe(app).startsWith(`probe:${label}=`), { timeout: 8000 });
   return probe(app);
 }

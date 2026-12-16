@@ -61,6 +61,12 @@ test("conversation external links carry the icon, open in WebView by default, an
   expect(app.openedUrls()).toEqual(["https://example.org/guide"]);
 
   // The WebView toolbar's button still lets you pop the page out to the system default browser.
+  // The "copied" toast lies over the toolbar's corner for a few seconds: close it first, as a person
+  // would (since NSH 0.9 a test's press on a covered view fails instead of reaching the cover, #5072).
+  if (app.shows("id:toast")) {
+    await app.press("id:toast-close");
+    await app.waitFor("id:toast", { state: "gone" });
+  }
   await app.press("id:web-pane-open-browser");
   await app.waitUntil(() => app.openedUrls().includes("https://example.com/docs"), { timeout: 5_000 });
 

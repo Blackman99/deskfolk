@@ -95,10 +95,11 @@ test("what is pending over any page shows on the page: a request awaiting a retr
   const app = await openModal();
   try {
     expect(app.shows("id:pending-credentials")).toBe(false);
-    await app.press("id:story-pending");
+    // The story's key for its "pending" button, which the open settings cover.
+    await app.keyboard.press("mod+alt+shift+m");
     await app.waitFor("id:credential-retry");
     expect(app.shows("id:pending-credentials")).toBe(true);
-    await app.press("id:story-pending");
+    await app.keyboard.press("mod+alt+shift+m");
     await app.waitFor("id:credential-retry", { state: "gone", timeout: 15_000 });
   } finally {
     await restore(app);

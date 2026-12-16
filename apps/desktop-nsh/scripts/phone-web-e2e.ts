@@ -814,8 +814,10 @@ try {
   await mac.api("POST", `/v1/sessions/${mac.writerDirect}/messages`, { body: "看这张图 [pic.png](out/pic.png)" });
   await mac.api("POST",`/v1/sessions/${mac.writerDirect}/messages`, { body: "看这个文件 [report.md](out/report.md)" });
   await until("the file's link on the phone", 20_000, () => shownIn(page, "conversation", "看这个文件"));
+  // Visible ones only: NSH's web page keeps the last text it measured in a hidden element after the
+  // app's own (from 0.10), which `.last()` alone would pick.
   await entryBeforeShown("the file", "artifact-preview", async () => {
-    await page.getByText("report.md", { exact: true }).last().tap();
+    await page.getByText("report.md", { exact: true }).filter({ visible: true }).last().tap();
     await until("the file over the conversation", 15_000, () => onTop(page, "preview-sheet"));
     await until("the file's entry", 10_000, async () => new URL(page.url()).searchParams.has("a"));
   });
@@ -906,7 +908,7 @@ try {
   await testid(page, "tools-workspace").tap();
   await until("the workspace", 10_000, () => onTop(page, "workspace-pane"));
   await testid(page, "artifact-picker").first().tap();
-  await page.getByText("notes.md", { exact: true }).last().tap();
+  await page.getByText("notes.md", { exact: true }).filter({ visible: true }).last().tap();
   await until("the workspace's file", 20_000, () => shownIn(page, "workspace-pane", "顶层文件"));
   // A Bot renamed on the Mac: the roster under the workspace takes the name, so the snapshot moved.
   const editorBot = (await mac.api<{ items: Array<{ id: string; name: string }> }>("GET", "/v1/bots")).items.find((bot) => bot.name === "Editor")!;

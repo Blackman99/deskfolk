@@ -10,7 +10,8 @@ type App = Awaited<ReturnType<typeof openStory>>;
 
 /** The runtime's own list (a GET the story makes), not the snapshot the page draws. */
 async function readApi(app: App, last: { seq: number }): Promise<Api> {
-  await app.press("id:api-refresh");
+  // The story's key for its GET button, which an open dialog's backdrop covers.
+  await app.keyboard.press("mod+alt+shift+g");
   const find = () => app.texts().find((text) => text.startsWith('{"seq":'));
   await app.waitUntil(() => {
     const text = find();
@@ -29,7 +30,8 @@ async function opened(options: { width?: number; height?: number } = {}) {
 }
 
 async function cleanUp(app: App) {
-  await app.press("id:api-cleanup");
+  // The story's key for its cleanup button, which a dialog a test left open covers.
+  await app.keyboard.press("mod+alt+shift+k");
   await app.wait(400);
 }
 
