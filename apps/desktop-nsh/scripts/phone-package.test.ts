@@ -195,6 +195,19 @@ describe("what the phone's first screen downloads", () => {
     ).not.toThrow();
   });
 
+  test("passes the image size reader, and the app's Rust as NSH 0.10 splits it, one side module per component", () => {
+    const split = {
+      [`${APP_NATIVE_GATE}__WebLinks`]: { url: "nsh-app-deskfolk-native--WebLinks.0123456789.wasm", gate: `${APP_NATIVE_GATE}__WebLinks` },
+      [`${APP_NATIVE_GATE}____set`]: { url: "nsh-app-deskfolk-native----set.0123456789.wasm", gate: `${APP_NATIVE_GATE}____set` },
+      [APP_PDF_GATE]: sides[APP_PDF_GATE],
+    };
+    expect(() => checkFirstScreen(page({ chunks, sides: split, chunkSides: { "Main.js": ["nsh_part_core", "nsh_feature_imagesize"] } }))).not.toThrow();
+  });
+
+  test("fails on the filesystem in the first chunk: only a drop of local files reads through it", () => {
+    expect(() => checkFirstScreen(page({ chunks, sides, chunkSides: { "Main.js": ["nsh_part_core", "nsh_std_fs"] } }))).toThrow(/would load nsh_std_fs/);
+  });
+
   test("fails on a heavy part the first chunk loads, naming it", () => {
     expect(() => checkFirstScreen(page({ chunks, sides, chunkSides: { "Main.js": ["nsh_part_core", "nsh_part_rich_editor"] } }))).toThrow(/would load nsh_part_rich_editor.*lazy-views/);
   });

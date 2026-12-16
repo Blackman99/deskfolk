@@ -141,9 +141,12 @@ export const FIRST_CHUNK = "Main.js";
 
 /**
  * The parts of `nsh/base` the first screen may load beside the engine: small, and on most screens.
- * Every other part, and the app's own Rust, is a side module a later chunk loads (`src/ui/lazy-views.ts`).
+ * And `nsh_feature_imagesize` (about 10 KB compressed), which reads an image's size for `Image`:
+ * from NSH 0.10 the engine leaves it out unless the entry shows images, and the roster does. Every
+ * other part, the filesystem (`nsh_std_fs`) and the app's own Rust is a side module a later chunk
+ * loads (`src/ui/lazy-views.ts`).
  */
-export const FIRST_SCREEN_SIDES = ["nsh_part_core", "nsh_part_menu", "nsh_part_overlays", "nsh_part_select", "nsh_part_combobox"] as const;
+export const FIRST_SCREEN_SIDES = ["nsh_part_core", "nsh_part_menu", "nsh_part_overlays", "nsh_part_select", "nsh_part_combobox", "nsh_feature_imagesize"] as const;
 
 /** The app's own Rust (`app/native`), which must stay a side module, out of the engine every page downloads first. */
 export const APP_NATIVE_GATE = "nsh_ui_set_deskfolk_native";
@@ -166,8 +169,11 @@ export function checkFirstScreen(index: string): void {
   if (extra.length) {
     throw new Error(`the first screen would load ${extra.join(", ")}: something ${FIRST_CHUNK} imports statically draws with it; import its view from src/ui/lazy-views.ts`);
   }
+  // NSH 0.10 makes a set one side module per component (`<gate>__<Component>`, `<gate>____set`
+  // for what they share); before, one module under the gate itself.
+  const sideOf = (gate: string) => Object.values(app.sides ?? {}).some((side) => side.gate === gate || side.gate?.startsWith(`${gate}__`));
   for (const [gate, specifier] of [[APP_NATIVE_GATE, "deskfolk/native"], [APP_PDF_GATE, "deskfolk/pdf"]] as const) {
-    if (!Object.values(app.sides ?? {}).some((side) => side.gate === gate)) {
+    if (!sideOf(gate)) {
       throw new Error(`the app's own Rust (${gate}) is linked into the engine: something the entry imports takes ${specifier}`);
     }
   }

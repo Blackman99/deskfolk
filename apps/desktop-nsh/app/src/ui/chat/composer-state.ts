@@ -4,7 +4,6 @@
  * what to type, what the editor's description says, whether Send is the main button, and what the
  * ✨ button does. `Composer.tsx` calls them inside its reactive reads.
  */
-import { readFile, stat } from "fs/promises";
 import type { Bot, SessionSummary } from "@real-bot/protocol";
 import type { Copy } from "../../m/copy";
 import { composerAction, lockedReason, type ComposerAction } from "../../m/chat/composer-mode";
@@ -197,35 +196,12 @@ export const DROPPED_FILE_MAX = 512 * 1024 * 1024;
 export type UriFiles = { files: File[]; folders: string[]; tooLarge: string[]; unreadable: string[] };
 
 /**
- * Reads the local files a drop or a Finder copy names (`file:` URLs) into `File`s, of any type.
- * Left out, by name: a folder (an attachment is a file), a file over {@link DROPPED_FILE_MAX}
- * (its bytes would all go through the app), and one that cannot be read (gone, or outside what
- * nsh.json lets the app read). The type is the one the drop names (`mimeTypes`, by the file's
- * name), else the extension's. `fetch` takes no `file:` URL, so a desktop reads through `fs`
- * (`capabilities.fs.read`).
+ * Reads the local files a drop or a Finder copy names (`file:` URLs) into `File`s, of any type
+ * (`dropped-files.ts`). That module, which reads through `fs/promises`, is loaded only here: a
+ * static import would put NSH's filesystem module on the phone page's first screen, where no drop
+ * names a local file (NSH 0.10's web runtime keeps it out of the engine, `phone-package.ts`).
  */
 export async function filesFromUris(uris: readonly string[], mimeTypes: readonly string[] = []): Promise<UriFiles> {
-  const read: UriFiles = { files: [], folders: [], tooLarge: [], unreadable: [] };
-  for (const [index, uri] of uris.entries()) {
-    const name = nameOfUri(uri);
-    try {
-      const path = pathOfFileUri(uri);
-      if (path) {
-        const info = await stat(path);
-        if (info.isDirectory()) {
-          read.folders.push(name);
-          continue;
-        }
-        if (info.size > DROPPED_FILE_MAX) {
-          read.tooLarge.push(name);
-          continue;
-        }
-      }
-      const bytes = path ? await readFile(path) : new Uint8Array(await (await fetch(uri)).arrayBuffer());
-      read.files.push(new File([bytes as Uint8Array<ArrayBuffer>], name, { type: mimeTypes[index] || mimeOfName(name) }));
-    } catch {
-      read.unreadable.push(name);
-    }
-  }
-  return read;
+  const { readUriFiles } = await import("./dropped-files");
+  return readUriFiles(uris, mimeTypes);
 }
