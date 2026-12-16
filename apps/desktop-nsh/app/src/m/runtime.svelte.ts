@@ -86,7 +86,7 @@ import type {
 import { NotificationCenter, type NotificationCenterHost } from "./notifications/notification-center.svelte.ts";
 import { TabOwnership, type NotificationOpenIntent, type TabOwnershipHost } from "./notifications/tab-ownership.svelte.ts";
 import { RemoteAdmin, type RemoteAdminHost } from "./remote/remote-admin.svelte.ts";
-import { AdminMutations, type AdminMutationsHost } from "./admin-mutations.svelte.ts";
+import { AdminMutations, type AdminMutationsHost, type CreatingProjectState } from "./admin-mutations.svelte.ts";
 import { AnnotationStore, type AnnotationStoreHost } from "./annotations/annotation-store.svelte.ts";
 import { ChatActivity, type ChatActivityHost } from "./chat/activity.svelte.ts";
 import type { AgentCallLog } from "./taskmap/live.svelte.ts";
@@ -740,6 +740,7 @@ export class MessengerRuntime {
     }
   }
 
+  get creatingProject(): CreatingProjectState | null { return this.adminMutations.creatingProject; }
   createProjectSession(body: CreateProjectSessionRequest): Promise<ApiError | null> { return this.adminMutations.createProjectSession(body); }
   tuneProjectSession(sessionId: string, change: PatchProjectSessionRequest): Promise<ApiError | null> { return this.adminMutations.tuneProjectSession(sessionId, change); }
   answerAgentRun(runId: string, allow: boolean): Promise<ApiError | null> { return this.adminMutations.answerAgentRun(runId, allow); }

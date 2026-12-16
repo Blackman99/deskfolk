@@ -88,6 +88,7 @@ test("what was seen is kept, and after a restart shown at once while it is looke
   restarted.later(3_600_000);
   restarted.answerWith("4");
   restarted.hold();
+  expect(restarted.agents.last("codex")?.version).toBe("1");
   const shown = await restarted.agents.list();
   expect(shown.refreshing).toBe(true);
   expect(shown.items.find((item) => item.runner === "codex")?.version).toBe("1");

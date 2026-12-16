@@ -119,3 +119,50 @@ test('one skill is read with its body; a refused read comes back as the error, a
   const off = new AdminMutations({ ...host, api: null } satisfies AdminMutationsHost);
   expect(await off.loadSkill('s-1')).toMatchObject({ code: 'disconnected' });
 });
+
+test('creatingProject tracks an in-flight project session creation and clears on finish or error', async () => {
+  let resolveCreate!: (value: { id: string }) => void;
+  let rejectCreate!: (reason: unknown) => void;
+  let failNext = false;
+  const opened: string[] = [];
+  const api = {
+    createProjectSession() {
+      return new Promise<{ id: string }>((resolve, reject) => {
+        resolveCreate = resolve;
+        rejectCreate = reject;
+      });
+    },
+  } as unknown as MessengerApi;
+  const host = {
+    api,
+    pendingMutation: null,
+    durablePending: [],
+    endpointKey: '',
+    views: new Map(),
+    selectedId: null,
+    profileBotId: null,
+    reconcilePendingMutation() {},
+    closeSheets() {},
+    async selectSession(id: string) { opened.push(id); },
+    closeProfile() {},
+    closeSessionSettings() {},
+    clearHighlight() {},
+    markDisconnected() {},
+  } satisfies AdminMutationsHost;
+  const mutations = new AdminMutations(host);
+  expect(mutations.creatingProject).toBeNull();
+
+  const first = mutations.createProjectSession({ agent: 'codex', dir: '/Users/a/proj' });
+  expect(mutations.creatingProject).toEqual({ agent: 'codex', dir: '/Users/a/proj', mode: 'new' });
+  resolveCreate({ id: 's-1' });
+  expect(await first).toBeNull();
+  expect(mutations.creatingProject).toBeNull();
+  expect(opened).toEqual(['s-1']);
+
+  failNext = true;
+  const second = mutations.createProjectSession({ agent: 'claude_code', import: { session_id: 'src-1', config_dir: null } });
+  expect(mutations.creatingProject).toEqual({ agent: 'claude_code', dir: null, mode: 'import' });
+  if (failNext) rejectCreate(new ApiError(404, 'not_found', 'missing'));
+  expect((await second)?.status).toBe(404);
+  expect(mutations.creatingProject).toBeNull();
+});

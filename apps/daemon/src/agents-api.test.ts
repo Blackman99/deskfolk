@@ -30,6 +30,7 @@ function start(options: { agents?: AgentProbe } = {}) {
   const store = new Store({ endpointKey: memoryKeyStore() });
   const looks: string[] = [];
   const agents: AgentProbe = options.agents ?? {
+    last() { return null; },
     async list() { return { items: (["codex", "grok"] as OtherRunner[]).map((runner) => statusOf(runner)), custom_agents: store.customAgents() }; },
     async current(runner, customId) { looks.push(`current ${runner}`); return statusOf(runner, customId ?? null); },
     async detect(runner, customId) { looks.push(`detect ${runner} ${customId ?? ""}`.trim()); return statusOf(runner, customId ?? null); },

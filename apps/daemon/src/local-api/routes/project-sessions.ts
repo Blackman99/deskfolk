@@ -34,10 +34,23 @@ import type { LocalApiOptions } from "../types";
 /** As much of a finished task's output as its row in the list keeps, the size a Bot's kept command has. */
 const KEPT_OUTPUT = 4000;
 
+function isProjectAgentInstalled(
+  agent: Exclude<ProjectAgent, "endpoint">,
+  status: { path: string | null; error?: string | null },
+): boolean {
+  // ZCode is bridged through an external ACP server (`zcode-acp`): require `initialize` to succeed
+  // (no status error) as well as finding the binary, so a broken or mismatched bridge is not offered.
+  return agent === "zcode" ? Boolean(status.path) && !status.error : Boolean(status.path);
+}
+
 /**
  * Verifies the agent a `POST /v1/project-sessions` names is installed on this computer before a
  * session (new or carrying a terminal session on) is created. Runs before the synchronous write
  * because locating an agent may probe the machine.
+ *
+ * When a cached or remembered probe result already knows the agent is installed, returns at once
+ * and refreshes stale status in the background so opening a new project session never stalls on a
+ * multi-second CLI/RPC probe.
  */
 export async function assertProjectAgentInstalled(
   probes: Pick<LocalApiOptions, "claudeCode" | "agents" | "store">,
@@ -53,15 +66,20 @@ export async function assertProjectAgentInstalled(
     }
     return;
   }
+  const last = agent === "claude_code"
+    ? probes.claudeCode!.last()
+    : probes.agents!.last?.(agent) ?? null;
+  if (last && isProjectAgentInstalled(agent, last)) {
+    void (agent === "claude_code"
+      ? probes.claudeCode!.current()
+      : probes.agents!.current(agent)
+    ).catch(() => undefined);
+    return;
+  }
   const status = agent === "claude_code"
     ? await probes.claudeCode!.current()
     : await probes.agents!.current(agent);
-  // ZCode is bridged through an external ACP server (`zcode-acp`): require `initialize` to succeed
-  // (no status error) as well as finding the binary, so a broken or mismatched bridge is not offered.
-  const installed = agent === "zcode"
-    ? Boolean(status.path) && !status.error
-    : Boolean(status.path);
-  if (!installed) {
+  if (!isProjectAgentInstalled(agent, status)) {
     throw new HttpError(422, "agent_not_installed", `${AGENT_KINDS[agent].label} is not installed on this computer`);
   }
 }

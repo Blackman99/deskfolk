@@ -163,3 +163,28 @@ test("the probe asks once at a time and keeps the answer for a while", async () 
   await probe.current();
   expect(asked).toBe(2);
 });
+
+test("the probe remembers what it last saw across restarts so last() is immediate before re-probing", async () => {
+  const saved: Array<{ status: Awaited<ReturnType<typeof describeClaudeCode>>; at: number }> = [];
+  let clock = 1_000;
+  let version = "2.1.0";
+  const make = () => createClaudeCodeProbe({
+    setting: () => null,
+    now: () => clock,
+    remembered: { load: () => saved.at(-1) ?? null, save: (entry) => { saved.push(entry); } },
+    describe: async () => ({
+      path: "/c", source: "known", version, sdk_version: "2.1.0", outdated: false, logged_in: true, auth_method: "claude.ai",
+      subscription_type: "pro", email: null, base_url_set: false, proxy: null, proxy_source: null, checked_at: "", error: null,
+    }),
+  });
+  const first = make();
+  expect(first.last()).toBeNull();
+  await first.current();
+  expect(saved.at(-1)?.status.version).toBe("2.1.0");
+  // After restart and >60s later: last() has the remembered status immediately; current() refreshes.
+  clock += 120_000;
+  version = "2.2.0";
+  const restarted = make();
+  expect(restarted.last()?.version).toBe("2.1.0");
+  expect((await restarted.current()).version).toBe("2.2.0");
+});

@@ -16,6 +16,8 @@ export type ClaudeCodeProbe = {
 
 export const CLAUDE_CODE_STATUS_MAX_AGE_MS = 60_000;
 
+export type ClaudeCodeStatusMemory = { status: ClaudeCodeStatus; at: number };
+
 export function createClaudeCodeProbe(deps: {
   /** The path set in Settings, read at each ask. */
   setting: () => string | null;
@@ -23,6 +25,8 @@ export function createClaudeCodeProbe(deps: {
   configDirs?: () => string[];
   env?: Record<string, string | undefined>;
   describe?: (deps: DescribeDeps) => Promise<ClaudeCodeStatus>;
+  /** What was last seen, kept across restarts (the store's settings), so opening a session does not stall. */
+  remembered?: { load: () => ClaudeCodeStatusMemory | null; save: (entry: ClaudeCodeStatusMemory) => void };
   now?: () => number;
   /** Extra seams for tests (which, login shell, run). */
   overrides?: Partial<DescribeDeps>;
@@ -30,6 +34,12 @@ export function createClaudeCodeProbe(deps: {
   const now = deps.now ?? Date.now;
   const describe = deps.describe ?? describeClaudeCode;
   let cached: { status: ClaudeCodeStatus; at: number } | null = null;
+  try {
+    const remembered = deps.remembered?.load();
+    if (remembered) cached = remembered;
+  } catch {
+    // Nothing kept, or nothing that reads: Claude Code is looked at on the first ask.
+  }
   let inFlight: Promise<ClaudeCodeStatus> | null = null;
 
   function detect(): Promise<ClaudeCodeStatus> {
@@ -38,6 +48,11 @@ export function createClaudeCodeProbe(deps: {
       try {
         const status = await describe({ setting: deps.setting(), configDirs: deps.configDirs?.() ?? [], env: deps.env ?? process.env, ...deps.overrides });
         cached = { status, at: now() };
+        try {
+          deps.remembered?.save(cached);
+        } catch {
+          // Kept for this run only.
+        }
         return status;
       } finally {
         inFlight = null;

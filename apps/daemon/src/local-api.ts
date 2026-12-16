@@ -81,6 +81,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     claudeCode: options.claudeCode ?? createClaudeCodeProbe({
       setting: () => options.store.claudeCodePath(),
       configDirs: () => options.store.claudeCodeConfigDirs(),
+      remembered: { load: () => options.store.claudeCodeStatusMemory(), save: (entry) => options.store.rememberClaudeCodeStatus(entry) },
       ...(options.claudeDescribe ? { describe: options.claudeDescribe } : {}),
     }),
   };

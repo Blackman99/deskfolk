@@ -88,12 +88,13 @@ function scripted(seen: Seen, step: Step, ownSession = "own-1", preface: (line: 
   };
 }
 
-function start(step: Step, opts: { ownSession?: string; preface?: (line: string) => SDKMessage[]; claudeModels?: ClaudeModelList; claudeContextWindow?: ClaudeContextWindowProbe; claudeCommands?: ClaudeCommandList; query?: ProjectQuery; status?: ClaudeCodeStatus; agentDescribe?: (runner: Exclude<keyof typeof AGENT_KINDS, "claude_code">, custom: { id: string; name: string } | null) => Promise<AgentStatus> } = {}) {
+function start(step: Step, opts: { ownSession?: string; preface?: (line: string) => SDKMessage[]; claudeModels?: ClaudeModelList; claudeContextWindow?: ClaudeContextWindowProbe; claudeCommands?: ClaudeCommandList; query?: ProjectQuery; status?: ClaudeCodeStatus; claudeCode?: ClaudeCodeProbe; agents?: import("./agents/status").AgentProbe; agentDescribe?: (runner: Exclude<keyof typeof AGENT_KINDS, "claude_code">, custom: { id: string; name: string } | null) => Promise<AgentStatus> } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "project-session-")));
   const store = new Store({ endpointKey: memoryKeyStore() });
   const seen: Seen = { options: [], lines: [], closed: 0, models: [], efforts: [], modes: [], verdicts: [], answers: [] };
-  const claudeCode: ClaudeCodeProbe = opts.status ? { last: () => opts.status!, current: async () => opts.status!, detect: async () => opts.status! } : probe;
+  const claudeCode: ClaudeCodeProbe = opts.claudeCode ?? (opts.status ? { last: () => opts.status!, current: async () => opts.status!, detect: async () => opts.status! } : probe);
   const api = createLocalApi({ store, token: "project-test", schedule: false, claudeCode, projectQuery: opts.query ?? scripted(seen, step, opts.ownSession, opts.preface),
+    ...(opts.agents ? { agents: opts.agents } : {}),
     ...(opts.agentDescribe ? { agentDescribe: opts.agentDescribe } : {}),
     ...(opts.claudeModels ? { claudeModels: opts.claudeModels } : {}),
     ...(opts.claudeContextWindow ? { claudeContextWindow: opts.claudeContextWindow } : {}),
@@ -1454,4 +1455,39 @@ test("POST /v1/project-sessions refuses agents not installed locally (new, impor
   const codexOk = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "codex", dir: h.dir });
   expect(codexOk.status).toBe(201);
   expect(codexOk.body.project_agent).toBe("codex");
+});
+
+test("POST /v1/project-sessions returns immediately when an installed agent is cached even while a stale probe refresh is slow", async () => {
+  let claudeRefreshes = 0;
+  let codexRefreshes = 0;
+  const neverResolves = new Promise<never>(() => {});
+  const slowClaude: ClaudeCodeProbe = {
+    last: () => signedIn,
+    current: () => { claudeRefreshes += 1; return neverResolves; },
+    detect: () => neverResolves,
+  };
+  const codexInstalled: AgentStatus = {
+    runner: "codex", custom_id: null, label: "Codex", path: "/usr/local/bin/codex", source: "path", version: "1.0.0",
+    logged_in: true, auth: null, login_command: null, models: [], default_model: null, proxy: null, proxy_source: null,
+    checked_at: new Date().toISOString(), error: null,
+  };
+  const slowAgents: import("./agents/status").AgentProbe = {
+    last: (runner) => (runner === "codex" ? codexInstalled : null),
+    current: (runner) => { if (runner === "codex") codexRefreshes += 1; return neverResolves; },
+    detect: () => neverResolves,
+    list: async () => ({ items: [codexInstalled], custom_agents: [] }),
+    noteModels: () => {},
+  };
+  const h = start(async () => "ok", { claudeCode: slowClaude, agents: slowAgents });
+
+  // Neither Claude Code nor Codex stalls waiting for the slow refresh probe.
+  const claudeMade = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "claude_code", dir: h.dir });
+  expect(claudeMade.status).toBe(201);
+  expect(claudeMade.body.project_agent).toBe("claude_code");
+  expect(claudeRefreshes).toBe(1);
+
+  const codexMade = await h.call<SessionDetail>("POST", "/v1/project-sessions", { agent: "codex", dir: h.dir });
+  expect(codexMade.status).toBe(201);
+  expect(codexMade.body.project_agent).toBe("codex");
+  expect(codexRefreshes).toBe(1);
 });

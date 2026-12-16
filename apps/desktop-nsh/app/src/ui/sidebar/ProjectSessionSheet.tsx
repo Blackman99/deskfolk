@@ -16,6 +16,8 @@ import { installedProjectAgents } from "../../m/sidebar/project-groups";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { EmptyState } from "../EmptyState";
+import { Icon } from "../Icon";
+import { reduceMotion } from "../interface/motion";
 import { Modal, narrowWindow } from "../Modal";
 import { FieldError, FieldHint } from "../settings/provider-fields";
 import { ProjectAgentTiles } from "./ProjectAgentTiles";
@@ -115,7 +117,10 @@ export function ProjectSessionSheet(props: { mode?: "new" | "import"; agent?: Pr
               </View>
             }
           >
-            <FieldHint testID="project-agents-loading">{t().project.checkingAgents}</FieldHint>
+            <View testID="project-agents-loading" role="text" class="flex-row items-center gap-2">
+              <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+              <FieldHint>{t().project.checkingAgents}</FieldHint>
+            </View>
           </If>
         }
       >
@@ -131,7 +136,10 @@ export function ProjectSessionSheet(props: { mode?: "new" | "import"; agent?: Pr
                 when={loadFailed()}
                 else={
                   <If when={!items()}>
-                    <FieldHint testID="import-loading">{t().sidebar.importClaudeLoading}</FieldHint>
+                    <View testID="import-loading" role="text" class="flex-row items-center gap-2">
+                      <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                      <FieldHint>{t().sidebar.importClaudeLoading}</FieldHint>
+                    </View>
                   </If>
                 }
               >

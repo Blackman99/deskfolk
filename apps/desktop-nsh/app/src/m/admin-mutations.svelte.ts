@@ -5,6 +5,7 @@ import type {
   CreateGroupRequest,
   CreateProjectSessionRequest,
   PatchProjectSessionRequest,
+  ProjectAgent,
   CreateProviderRequest,
   CreateRoutineRequest,
   CreateSkillRequest,
@@ -19,6 +20,7 @@ import type {
   SettingsPatch,
   ThinkingLevel,
 } from "@real-bot/protocol";
+import { state } from "../lib/reactive.ts";
 import { ApiError } from "./api.ts";
 import type { MessengerApi } from "./messenger-api.ts";
 import { RemoteApi, type DurablePendingRequest } from "./remote/api.ts";
@@ -51,6 +53,13 @@ export interface AdminMutationsHost {
 /** A Bot of first launch's team: the request, and once made, the Bot and its direct. */
 export type TeamMember = { body: CreateBotRequest; made: { botId: string; directId: string } | null };
 
+/** In-flight project session creation (new or carrying on a terminal session), for loading indicators. */
+export type CreatingProjectState = {
+  agent: ProjectAgent;
+  dir: string | null;
+  mode: "new" | "import";
+};
+
 /**
  * Every write the settings, Bot, group, skill, routine, memory, provider and MCP sheets make, the
  * retry of a request a dropped link left unconfirmed, and the one mapping from a write's failure
@@ -59,6 +68,11 @@ export type TeamMember = { body: CreateBotRequest; made: { botId: string; direct
  * {@link AdminMutationsHost}.
  */
 export class AdminMutations {
+  #creatingProject$s = state<CreatingProjectState | null>(null);
+  private createProjectSeq = 0;
+
+  get creatingProject(): CreatingProjectState | null { return this.#creatingProject$s.get(); }
+
   constructor(private readonly host: AdminMutationsHost) {}
 
   async patchSettings(patch: SettingsPatch): Promise<ApiError | null> {
@@ -183,6 +197,12 @@ export class AdminMutations {
   async createProjectSession(body: CreateProjectSessionRequest): Promise<ApiError | null> {
     const api = this.host.api;
     if (!api) return null;
+    const seq = ++this.createProjectSeq;
+    this.#creatingProject$s.set({
+      agent: body.agent ?? "claude_code",
+      dir: body.dir?.trim() || null,
+      mode: body.import ? "import" : "new",
+    });
     try {
       const session = await api.createProjectSession(body);
       if (this.host.api !== api) return null;
@@ -191,6 +211,8 @@ export class AdminMutations {
       return null;
     } catch (error) {
       return this.sheetFailure(error, api);
+    } finally {
+      if (this.createProjectSeq === seq) this.#creatingProject$s.set(null);
     }
   }
 

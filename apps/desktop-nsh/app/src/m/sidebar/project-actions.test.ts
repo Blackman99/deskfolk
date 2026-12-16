@@ -37,4 +37,9 @@ test("a new session in a listed directory; one the daemon will not take opens th
   await newProjectIn(gone, "/Users/a/gone");
   expect(asked).toEqual([{ agent: "claude_code", dir: "/Users/a/gone" }]);
   expect(gone.calls.filter((c) => c.name === "openCreateProject").map((c) => c.args)).toEqual([["new", "claude_code"]]);
+
+  // While a project session is already being opened, a second press does not fire a duplicate request.
+  const busy = fakeRuntime({}, { creatingProject: { agent: "claude_code", dir: "/Users/a/proj", mode: "new" } });
+  await newProjectIn(busy, "/Users/a/proj");
+  expect(busy.calls).toEqual([]);
 });

@@ -7,6 +7,7 @@ import { Text, View, type JSX, type ViewRef } from "nsh";
 import type { UiFloor } from "@real-bot/protocol";
 import { Icon, type IconName } from "./Icon";
 import { floor as markFloor } from "./interface/floor";
+import { reduceMotion } from "./interface/motion";
 import { shadow } from "./styles";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-soft";
@@ -53,6 +54,7 @@ export function Button(props: {
   size?: "sm" | "md" | "lg";
   icon?: IconName;
   trailingIcon?: IconName;
+  loading?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   class?: string;
@@ -74,18 +76,22 @@ export function Button(props: {
   // NSH takes a `ref` that is a function (or a `let`), never undefined: one that marks only a floor.
   const marked = props.floor ? markFloor(props.floor, floorColours) : null;
   const floorRef = (node: ViewRef) => marked?.(node);
+  const isDisabled = () => Boolean(props.disabled || props.loading);
   return (
     <View
       role="button"
       ref={floorRef}
       testID={props.testID}
       accessibilityLabel={props.label}
-      disabled={props.disabled}
+      accessibilityState={props.loading ? { disabled: isDisabled(), busy: true } : undefined}
+      disabled={isDisabled()}
       onPress={() => props.onPress?.()}
       class={`cursor-pointer select-none disabled:cursor-default group flex-row items-center justify-center gap-[6px] shrink-0 active:scale-[0.97] disabled:opacity-[0.45] ${BOX[variant()]} ${size().box} ${props.class ?? ""}`}
       style={{ boxShadow: variant() === "secondary" ? shadow("xs") : undefined }}
     >
-      <If when={props.icon}>{(name) => <Icon name={name()} size={iconSize()} class={TINT[variant()]} />}</If>
+      <If when={props.loading} else={<If when={props.icon}>{(name) => <Icon name={name()} size={iconSize()} class={TINT[variant()]} />}</If>}>
+        <Icon name="spinner" size={iconSize()} class={`${reduceMotion() ? "" : "animate-spin "}${TINT[variant()]}`} />
+      </If>
       <Text class={`font-semibold line-clamp-1 ${size().text} ${INK[variant()]}`}>
         {props.children}
       </Text>

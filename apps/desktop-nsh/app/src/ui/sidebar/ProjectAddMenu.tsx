@@ -20,6 +20,7 @@ import { installedProjectAgents } from "../../m/sidebar/project-groups";
 import { copy, runtime } from "../../runtime";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
 import { Icon, type IconName } from "../Icon";
+import { reduceMotion } from "../interface/motion";
 import { narrowWindow } from "../Modal";
 import { MENU_SURFACE, shadow } from "../styles";
 import { AgentLogo } from "../settings/AgentLogo";
@@ -85,7 +86,7 @@ function checkingOf(props: ProjectAddMenuProps): boolean {
 }
 
 /** The entries in order, as the Svelte menu lays them out; separators go between groups. */
-function groupsOf(props: ProjectAddMenuProps, compactGit = false): { groups: Entry[][]; notice: { testID: string; text: string } | null } {
+function groupsOf(props: ProjectAddMenuProps, compactGit = false): { groups: Entry[][]; notice: { testID: string; text: string; loading?: boolean } | null } {
   const t = copy();
   const installed = installedOf(props);
   const checking = checkingOf(props);
@@ -116,10 +117,10 @@ function groupsOf(props: ProjectAddMenuProps, compactGit = false): { groups: Ent
       ]);
     }
   }
-  let notice: { testID: string; text: string } | null = null;
+  let notice: { testID: string; text: string; loading?: boolean } | null = null;
   if (out.length === 0) {
     if (checking) {
-      notice = { testID: "project-add-checking", text: t.project.checkingAgents };
+      notice = { testID: "project-add-checking", text: t.project.checkingAgents, loading: true };
     } else {
       notice = { testID: "project-add-none", text: t.project.noInstalledAgents };
       if (props.onOpenAgentsSettings) {
@@ -155,7 +156,16 @@ function InSheet(props: ProjectAddMenuProps): JSX.Element {
         {() => {
           const { groups, notice } = groupsOf(props, true);
           return [
-            ...(notice ? [<Text testID={notice.testID} class="px-4 py-2 text-[13px] text-ink-muted">{notice.text}</Text>] : []),
+            ...(notice
+              ? [
+                  <View testID={notice.testID} class="flex-row items-center gap-2 px-4 py-2">
+                    <If when={notice.loading}>
+                      <Icon name="spinner" size={14} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                    </If>
+                    <Text class="text-[13px] text-ink-muted">{notice.text}</Text>
+                  </View>,
+                ]
+              : []),
             ...groups.flatMap((group, i) => [
               ...(i > 0 ? [<SheetSeparator />] : []),
               ...group.map(row),
@@ -241,7 +251,16 @@ function Dropdown(props: ProjectAddMenuProps): JSX.Element {
         {() => {
           const { groups: gs, notice } = built();
           return [
-            ...(notice ? [<Text testID={notice.testID} class="px-[10px] py-[8px] text-[12px] text-ink-muted">{notice.text}</Text>] : []),
+            ...(notice
+              ? [
+                  <View testID={notice.testID} class="flex-row items-center gap-2 px-[10px] py-[8px]">
+                    <If when={notice.loading}>
+                      <Icon name="spinner" size={13} class={`tint-brand shrink-0 ${reduceMotion() ? "" : "animate-spin"}`} />
+                    </If>
+                    <Text class="text-[12px] text-ink-muted">{notice.text}</Text>
+                  </View>,
+                ]
+              : []),
             ...gs.flatMap((group, i) => [
               ...(i > 0 ? [<View class="h-[1px] mx-[6px] my-1 bg-line" />] : []),
               ...group.map(row),

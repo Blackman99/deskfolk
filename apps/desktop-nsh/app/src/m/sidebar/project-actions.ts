@@ -4,7 +4,7 @@ import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { pickWorkspaceFolder, workspacePickerAvailable } from "../settings/pick-workspace.ts";
 import { newProjectRequest } from "./import-claude-session.ts";
 
-type Host = Pick<MessengerRuntime, "createProjectSession" | "openCreateProject">;
+type Host = Pick<MessengerRuntime, "createProjectSession" | "openCreateProject"> & { readonly creatingProject?: MessengerRuntime["creatingProject"] };
 
 /**
  * A new project session of an agent in a folder you pick (ADR 0095, ADR 0099): the Mac's own
@@ -34,5 +34,6 @@ export async function newProjectInFolder(
 
 /** A new session of an agent in a directory the list already shows; one gone since opens the sheet to pick another. */
 export async function newProjectIn(runtime: Host, dir: string, agent: ProjectAgent = "claude_code"): Promise<void> {
+  if (runtime.creatingProject) return;
   if (await runtime.createProjectSession(newProjectRequest(dir, agent))) runtime.openCreateProject("new", agent);
 }

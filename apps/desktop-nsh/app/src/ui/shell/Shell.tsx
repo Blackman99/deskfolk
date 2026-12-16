@@ -55,6 +55,7 @@ import { CallEditor } from "../settings/CallEditor";
 import { SettingsModal } from "../lazy-views";
 import { CreateBotSheet } from "../sidebar/CreateBotSheet";
 import { CreateGroupSheet } from "../sidebar/CreateGroupSheet";
+import { ProjectOpeningNotice } from "../sidebar/ProjectOpeningNotice";
 import { ProjectSessionSheet } from "../sidebar/ProjectSessionSheet";
 import { SessionContextMenu } from "../sidebar/SessionContextMenu";
 import type { MenuAt } from "../sidebar/SessionRow";
@@ -796,6 +797,7 @@ function ShellLayers(props: { s: ShellState }) {
       <If when={runtime.createProjectOpen}>
         <ProjectSessionSheet mode={runtime.createProjectMode} agent={runtime.createProjectAgent} onClose={() => (runtime.createProjectOpen = false)} />
       </If>
+      <ProjectOpeningNotice />
       <If when={runtime.createGroupOpen}>
         <CreateGroupSheet bots={s.visibleBots()} onClose={() => (runtime.createGroupOpen = false)} />
       </If>

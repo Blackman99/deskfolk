@@ -6,7 +6,7 @@
  * else about an agent is stored: Deskfolk runs it and asks it about itself, it never keeps its
  * credentials.
  */
-import { AGENT_KINDS, BUILTIN_MODEL_ROLES, isBotRunner, type AgentStatus, type BotRunner, type CustomAgent } from "@real-bot/protocol";
+import { AGENT_KINDS, BUILTIN_MODEL_ROLES, isBotRunner, type AgentStatus, type BotRunner, type ClaudeCodeStatus, type CustomAgent } from "@real-bot/protocol";
 import { CLAUDE_CONFIG_DIRS_MAX, normalizeConfigDir, sameConfigDir, tildeDir, tooWideForConfigDir } from "../claude-code/account";
 import { HttpError } from "../errors";
 import { ulid } from "../ids";
@@ -259,4 +259,26 @@ export function agentStatusMemory(ctx: StoreContext): Record<string, { status: A
 
 export function rememberAgentStatuses(ctx: StoreContext, memory: Record<string, { status: AgentStatus; at: number }>): void {
   setSetting(ctx, STATUS_MEMORY_KEY, JSON.stringify(memory));
+}
+
+/** Where Claude Code's last status is kept across restarts, matching `STATUS_MEMORY_KEY` above. */
+const CLAUDE_STATUS_MEMORY_KEY = "claude_code_status_cache";
+
+/** Last Claude Code status and when it was seen; null when absent or unreadable. */
+export function claudeCodeStatusMemory(ctx: StoreContext): { status: ClaudeCodeStatus; at: number } | null {
+  try {
+    const raw = setting(ctx, CLAUDE_STATUS_MEMORY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { status?: ClaudeCodeStatus; at?: unknown };
+    if (parsed && typeof parsed.at === "number" && parsed.status && typeof parsed.status === "object" && "path" in parsed.status) {
+      return { status: parsed.status, at: parsed.at };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberClaudeCodeStatus(ctx: StoreContext, entry: { status: ClaudeCodeStatus; at: number }): void {
+  setSetting(ctx, CLAUDE_STATUS_MEMORY_KEY, JSON.stringify(entry));
 }

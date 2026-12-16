@@ -44,6 +44,8 @@ export type AgentProbe = {
    * of them afresh ("Check again"); `wait` waits for the looks still going, asking nothing new.
    */
   list(maxAgeMs?: number, wait?: boolean): Promise<AgentsStatusResponse>;
+  /** The last answer (including what was remembered across restarts), without asking again; null before the first. */
+  last(runner: OtherRunner, customId?: string | null): AgentStatus | null;
   current(runner: OtherRunner, customId?: string | null, maxAgeMs?: number): Promise<AgentStatus>;
   detect(runner: OtherRunner, customId?: string | null): Promise<AgentStatus>;
   /** Models an agent offered in a session (an ACP agent's config options): kept for the next look. */
@@ -97,6 +99,9 @@ export function createAgentProbe(deps: AgentProbeDeps): AgentProbe {
     return detect(runner, customId);
   }
   return {
+    last(runner: OtherRunner, customId: string | null = null) {
+      return cache.get(key(runner, customId))?.status ?? null;
+    },
     current,
     detect,
     async list(maxAgeMs = AGENT_STATUS_MAX_AGE_MS, wait = false) {

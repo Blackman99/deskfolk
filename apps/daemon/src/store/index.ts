@@ -784,6 +784,8 @@ export class Store {
   readonly customAgents = this.bind(agents.customAgents);
   readonly agentStatusMemory = this.bind(agents.agentStatusMemory);
   readonly rememberAgentStatuses = this.bind(agents.rememberAgentStatuses);
+  readonly claudeCodeStatusMemory = this.bind(agents.claudeCodeStatusMemory);
+  readonly rememberClaudeCodeStatus = this.bind(agents.rememberClaudeCodeStatus);
   readonly customAgent = this.bind(agents.customAgent);
   /** Accounts out of usage and the failure lines that pick up by themselves at a reset (ADR 0110). */
   readonly accountsOut = this.bind(accountLimits.accountsOut);

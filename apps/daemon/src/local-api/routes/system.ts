@@ -54,6 +54,11 @@ export function systemRoutes(ctx: RouteCtx): Response | Promise<Response> | null
   // its credentials. No receipt (isNonReceiptPath): each answer is a fresh look, and the path and
   // the account list are set whole, so a repeat sets the same thing.
   if (path === "/v1/runtime/claude-code" && method === "GET") {
+    const last = options.claudeCode!.last();
+    if (last) {
+      void options.claudeCode!.current().catch(() => undefined);
+      return jsonResponse(last, 200, null);
+    }
     return options.claudeCode!.current().then((status) => jsonResponse(status, 200, null));
   }
   if (path === "/v1/runtime/claude-code/detect" && method === "POST") {

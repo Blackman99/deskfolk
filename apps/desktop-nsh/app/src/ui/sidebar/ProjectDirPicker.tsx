@@ -21,6 +21,7 @@ import { pickWorkspaceFolder, workspacePickerAvailable } from "../../m/settings/
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
+import { reduceMotion } from "../interface/motion";
 import { narrowWindow } from "../Modal";
 import { FieldError, FieldHint } from "../settings/provider-fields";
 import { WorkspacePicker } from "../settings/WorkspacePicker";
@@ -50,6 +51,7 @@ export function ProjectDirPicker(props: {
   const picked = signal<ImportListing | null>(null);
   const typed = signal("");
   const pending = signal(false);
+  const startingDir = signal<string | null>(null);
   const startError = signal<"invalid" | "not_installed" | "failed" | null>(null);
   const importError = signal<"missing" | "not_installed" | "failed" | null>(null);
   const locale = () => (runtime.snapshot.settings.locale === "en" ? "en" : "zh");
@@ -77,9 +79,15 @@ export function ProjectDirPicker(props: {
       return;
     }
     pending.set(true);
+    startingDir.set(dir);
     startError.set(null);
-    const failure = await runtime.createProjectSession(newProjectRequest(dir, props.agent));
-    pending.set(false);
+    let failure: Awaited<ReturnType<typeof runtime.createProjectSession>>;
+    try {
+      failure = await runtime.createProjectSession(newProjectRequest(dir, props.agent));
+    } finally {
+      pending.set(false);
+      startingDir.set(null);
+    }
     if (failure) startError.set(failure.code === "agent_not_installed" ? "not_installed" : failure.status === 422 || failure.status === 404 ? "invalid" : "failed");
     else props.onDone?.();
   }
@@ -89,8 +97,12 @@ export function ProjectDirPicker(props: {
     if (!session || pending()) return;
     pending.set(true);
     importError.set(null);
-    const failure = await runtime.createProjectSession(importRequest(session));
-    pending.set(false);
+    let failure: Awaited<ReturnType<typeof runtime.createProjectSession>>;
+    try {
+      failure = await runtime.createProjectSession(importRequest(session));
+    } finally {
+      pending.set(false);
+    }
     // A session file that went away since the list was read.
     if (failure) importError.set(failure.code === "agent_not_installed" ? "not_installed" : failure.status === 404 ? "missing" : "failed");
     else props.onDone?.();
@@ -129,6 +141,12 @@ export function ProjectDirPicker(props: {
   return (
     <View testID="project-dirs" class="flex-col gap-[2px]">
       <If when={props.mode === "new" && shown() !== OTHER}>{startFailure()}</If>
+      <If when={props.mode === "new" && shown() !== OTHER && pending()}>
+        <View testID="project-starting" role="text" class="flex-row items-center gap-2 px-[10px] py-[4px]">
+          <Icon name="spinner" size={14} class={`tint-brand ${reduceMotion() ? "" : "animate-spin"}`} />
+          <Text class="text-[12px] text-ink-muted">{t().project.opening(agentName())}</Text>
+        </View>
+      </If>
       <If when={props.mode === "import" && props.items && dirs().length === 0}>
         <FieldHint testID="import-empty">{t().project.importEmpty(agentName())}</FieldHint>
       </If>
@@ -197,8 +215,8 @@ export function ProjectDirPicker(props: {
                           )}
                         </If>
                         <View class="flex-row">
-                          <Button variant="primary" testID="import-submit" disabled={pending()} onPress={() => void carryOn()}>
-                            {t().sidebar.importClaudeSubmit}
+                          <Button variant="primary" testID="import-submit" loading={pending()} onPress={() => void carryOn()}>
+                            {pending() ? t().project.importingSubmit : t().sidebar.importClaudeSubmit}
                           </Button>
                         </View>
                       </View>
@@ -221,7 +239,12 @@ export function ProjectDirPicker(props: {
               >
                 <Icon name="folder" size={16} class="tint-ink" />
                 {names(entry().label, tildePath(entry().dir))}
-                <Icon name="plus" size={16} class="tint-ink-muted group-hover:tint-brand" />
+                <If
+                  when={startingDir() === entry().dir}
+                  else={<Icon name="plus" size={16} class="tint-ink-muted group-hover:tint-brand" />}
+                >
+                  <Icon name="spinner" size={16} class={`tint-brand ${reduceMotion() ? "" : "animate-spin"}`} />
+                </If>
               </View>
             </View>
           </If>
@@ -300,8 +323,8 @@ export function ProjectDirPicker(props: {
               </If>
               {startFailure()}
               <View class="flex-row">
-                <Button variant="primary" testID="project-start" disabled={pending() || !typed().trim()} onPress={() => void start(typed())}>
-                  {t().project.start}
+                <Button variant="primary" testID="project-start" loading={pending()} disabled={!typed().trim()} onPress={() => void start(typed())}>
+                  {pending() ? t().project.starting : t().project.start}
                 </Button>
               </View>
             </View>
