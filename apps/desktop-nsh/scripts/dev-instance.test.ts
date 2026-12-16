@@ -257,7 +257,7 @@ describe("the app build dev.ts runs", () => {
     });
   });
 
-  test("plain on Linux/Windows: single source bundle with externalized maps (no chunk loader in NSH 0.8.0)", () => {
+  test("plain on Linux/Windows: single source bundle with externalized maps (NSH's Linux and Windows hosts load no chunks)", () => {
     for (const platform of ["linux", "win32"] as const) {
       expect(appBuildPlan("App.tsx", "/b/app", false, platform)).toEqual({
         args: ["build", "App.tsx", "--out", "/b/app-stage"],

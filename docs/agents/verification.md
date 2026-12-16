@@ -77,4 +77,8 @@
 - `FORCE_COLOR=`（留空）照样会输出颜色，有的 daemon 测试会因此失败。要用 `env -u FORCE_COLOR`。
 - `app/.nsh/rust/hack` 过期时，`nsh check`、`nsh build`、`nsh package` 都会失败。每个 checkout 各删一次。
 - 别的会话可能同时在改这个仓库。不要 `git stash`；只暂存自己改的文件；`--amend` 之前先确认 HEAD 是自己的提交；fast-forward 之前确认对方未提交的文件和你的不重叠。
+- NSH 0.9 起，无头测试按在被盖住的视图上会直接失败（`is covered: a press there reaches …`），不再落到盖住它的东西上。故事里的辅助按钮被对话框盖住时，给它绑一个键（`keymap.bind("mod+alt+shift+…", 动作, { when: "always" })`，测试里 `app.keyboard.press`）；弹出的列表、提示卡先关掉或等它消失再按。
+- NSH 0.10 起，一段里的行内文字和它所在的段落连成一条，`app.texts()` 里读到的是整段；要看其中一段的样式，用 `app.spanStyle("text:…")`。
+- NSH 0.10 的网页版在应用的节点后面留着一个隐藏的量字元素，装着最后量过的那段字。Playwright 的 `getByText(…).last()` 会选中它，要先 `.filter({ visible: true })`。
+- NSH 0.10 起，窗口里只要显示着一个监听 `onPressOutside` 的 `Overlay`，别处的右键就只用来关它，不再弹任何菜单。常驻的浮层（比如用量小球）只在展开时监听。网页版上监听 `onCancel` 的浮层还会多占一条历史记录：手机页上自己写了记录的层（`holdLevels`）就不要再听 `onCancel`。
 - Antigravity 作为 Deskfolk 的项目会话运行时，碰到别的 Agent 的登录或设置文件、钥匙串里 Agent 和应用的条目，命令会被应用停下。上面这些验证都用不到它们。

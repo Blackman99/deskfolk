@@ -153,7 +153,7 @@ export function appBuildPlan(
 ): { args: string[]; bundle: string; stage: string; mapDir: string | null } {
   const stage = `${out}-stage`;
   if (!lean) {
-    // Only `nsh-platform-macos` exposes `AppOptions::chunks` in NSH 0.8.0; Linux and Windows
+    // Only `nsh-platform-macos` exposes `AppOptions::chunks` (NSH 0.8 and 0.10 alike); Linux and Windows
     // runners cannot load split chunks on demand, so keep their plain dev bundles single-file.
     const args = ["build", entry, "--out", stage];
     if (platform === "darwin") args.push("--split");
