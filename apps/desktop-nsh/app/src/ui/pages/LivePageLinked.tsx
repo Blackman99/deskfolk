@@ -151,7 +151,7 @@ export function LivePageLinked(props: {
   const selectMode = () => props.node.select ?? (props.inSplit ? "one" : "none");
 
   /** Which columns this table shows at its width, and which fold under each row. */
-  const plan = computed<TablePlan>(() =>
+  const plan = computed((): TablePlan =>
     props.node.type === "table"
       ? planTableColumns(props.width, props.node.columns, { selectMany: selectMode() === "many" })
       : { mode: "cards", visible: [], folded: [] },

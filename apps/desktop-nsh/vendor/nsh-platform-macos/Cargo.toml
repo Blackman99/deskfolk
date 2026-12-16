@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.97"
 name = "nsh-platform-macos"
-version = "0.8.0"
+version = "0.10.0"
 build = false
 autolib = false
 autobins = false
@@ -102,6 +102,11 @@ path = "tests/draw_on_show.rs"
 harness = false
 
 [[test]]
+name = "hidden_animation"
+path = "tests/hidden_animation.rs"
+harness = false
+
+[[test]]
 name = "layout_marks"
 path = "tests/layout_marks.rs"
 harness = false
@@ -120,11 +125,11 @@ harness = false
 version = "0.4"
 
 [dev-dependencies.nsh-dev]
-version = "0.8.0"
+version = "0.10.0"
 features = ["server"]
 
 [dev-dependencies.nsh-gpu]
-version = "0.8.0"
+version = "0.10.0"
 
 [target.'cfg(target_os = "macos")'.dependencies.block2]
 version = "0.6.2"
@@ -139,26 +144,26 @@ version = "0.3.1"
 version = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-base]
-version = "0.8.0"
+version = "0.10.0"
 default-features = false
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-core]
-version = "0.8.0"
+version = "0.10.0"
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-dev]
-version = "0.8.0"
+version = "0.10.0"
 features = ["client"]
 optional = true
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-engine]
-version = "0.8.0"
+version = "0.10.0"
 default-features = false
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-platform-apple]
-version = "0.8.0"
+version = "0.10.0"
 
 [target.'cfg(target_os = "macos")'.dependencies.nsh-testing]
-version = "0.8.0"
+version = "0.10.0"
 features = ["agent"]
 optional = true
 default-features = false
@@ -200,6 +205,7 @@ features = [
     "NSFontDescriptor",
     "NSGraphics",
     "NSGraphicsContext",
+    "NSHapticFeedback",
     "NSImage",
     "NSImageRep",
     "NSLayoutConstraint",
@@ -220,12 +226,17 @@ features = [
     "NSText",
     "NSLayoutManager",
     "NSTextContainer",
+    "NSTextContentManager",
+    "NSTextElement",
     "NSTextField",
     "NSActionCell",
     "NSUserInterfaceValidation",
     "NSTextFieldCell",
     "NSTextInputClient",
     "NSTextInputContext",
+    "NSTextLayoutFragment",
+    "NSTextLayoutManager",
+    "NSTextRange",
     "NSTextStorage",
     "NSTextView",
     "NSToolbar",

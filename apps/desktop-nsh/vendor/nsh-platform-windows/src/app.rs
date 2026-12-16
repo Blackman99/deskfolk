@@ -21,7 +21,7 @@ use windows::{
         System::Ole::OleInitialize,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+            WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, PostQuitMessage},
         },
     },
     core::HSTRING,
@@ -103,6 +103,17 @@ pub(crate) fn ui_sets() -> Vec<nsh_core::element::Registry> {
         })
 }
 
+/// What this host offers the signed packages it runs: the host profile
+/// ([`nsh_engine::host_profile()`]) of the UI sets its engines serve
+/// ([`set_ui_sets`]). A launcher choosing a package
+/// (`nsh_engine::updates::launch`) or verifying one
+/// (`nsh_engine::load_package`) passes it, so a package needing a Rust
+/// nshm or a runtime part this build lacks is refused before it runs.
+#[cfg(feature = "js")]
+pub fn host_profile() -> nsh_engine::package::HostProfile {
+    nsh_engine::host_profile(&ui_sets())
+}
+
 /// What [`run_app`] runs.
 #[derive(Debug)]
 #[allow(
@@ -118,6 +129,21 @@ pub enum AppSource {
     /// rebuild.
     #[cfg(feature = "dev")]
     DevServer(String),
+}
+
+impl AppSource {
+    /// Whether this source connects to a `nsh run` dev server rather than a
+    /// standalone bundle or Rust root.
+    fn is_dev_server(&self) -> bool {
+        #[cfg(feature = "dev")]
+        {
+            matches!(self, Self::DevServer(_))
+        }
+        #[cfg(not(feature = "dev"))]
+        {
+            false
+        }
+    }
 }
 
 /// Options of an [`AppView`] and [`run_app`].
@@ -478,7 +504,7 @@ impl AppView {
             cache: options.cache.clone(),
             storage: options.storage.clone(),
             clock: Default::default(),
-            context: Default::default(),
+            context: nsh_engine::desktop_context(self.surface.standalone.get()),
             pinned: Default::default(),
             clipboard: None,
             host: options.host.clone(),
@@ -519,6 +545,33 @@ impl AppView {
         self.surface.native.components().register(name, factory);
     }
 
+    /// The embedding app's appearance, which stands in for the system's:
+    /// [`Appearance::Light`] or [`Appearance::Dark`] (the host's own light
+    /// or dark mode), or [`Appearance::System`] to follow the system's
+    /// again, at once and for every app loaded later. An appearance the app
+    /// sets itself (`nsh.json` `"appearance"`, `setColorScheme`) still wins,
+    /// as it does over the system's.
+    pub fn set_appearance(&self, appearance: Appearance) {
+        self.surface.host_dark.set(match appearance {
+            Appearance::Light => Some(false),
+            Appearance::Dark => Some(true),
+            Appearance::System => None,
+        });
+        crate::system::host_environment_changed(&self.surface);
+    }
+
+    /// Development: loads the app from a `nsh dev` server (`ws://host:port/ws`)
+    /// and loads it again on every rebuild (in place when it can: hot
+    /// updates), with the dev server's assets, and build and runtime errors
+    /// shown over the app (Ctrl+R or F5 loads the latest build again). Its
+    /// logs reach the developer's terminal once the embedding app installed
+    /// [`crate::dev::init_logging`]. Connecting again replaces the session;
+    /// dropping the view ends it.
+    #[cfg(feature = "dev")]
+    pub fn connect_dev_server(self: &Rc<Self>, url: impl Into<String>) {
+        crate::dev::start(self, url.into());
+    }
+
     /// The embedding app's locale, which stands in for the user's: what
     /// `Intl` formats for by default and what `locale()` (`nsh/device`) and
     /// Rust components' `locale()` read, at once and for every app loaded
@@ -540,6 +593,24 @@ impl AppView {
     pub fn set_font_scale(&self, scale: Option<f32>) {
         let mut host = self.surface.host_environment.get();
         host.font_scale = scale;
+        self.surface.host_environment.set(host);
+        crate::system::host_environment_changed(&self.surface);
+    }
+
+    /// Draws the app `scale` times as large as the platform's points (1.0,
+    /// the default: as large), as an app's interface zoom does: text,
+    /// spacing, sizes, radii, borders, shadows, images and icons grow
+    /// together, on whole device pixels. The app keeps laying out in its
+    /// own points, in a window `scale` times smaller: `windowSize()` and
+    /// breakpoints follow, as a browser's do under its zoom, and with
+    /// [`AppView::set_font_scale`] text grows by both. Held to 0.5–3; a
+    /// value that is not finite and positive is 1.0. Views keep their
+    /// state, focus and scroll positions; it applies at once and to every
+    /// app loaded later. System UI (menus, alerts, pickers) keeps the
+    /// system's size.
+    pub fn set_ui_scale(&self, scale: f32) {
+        let mut host = self.surface.host_environment.get();
+        host.ui_scale = Some(scale);
         self.surface.host_environment.set(host);
         crate::system::host_environment_changed(&self.surface);
     }
@@ -672,6 +743,37 @@ pub(crate) fn request_restart() -> bool {
     }
 }
 
+/// Gives the standalone app's memory back to Windows once none of its windows
+/// can be seen ([`crate::gfx::trim`]): the process heaps release their free
+/// blocks, and the working set is emptied, so a minimized or hidden app holds
+/// little physical memory. What the app touches again comes back from the
+/// standby list without disk reads. A view embedded in another app leaves the
+/// process to that app.
+pub(crate) fn release_process_memory() {
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{
+            Memory::{GetProcessHeaps, HEAP_FLAGS, HeapCompact},
+            Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
+        },
+    };
+    if !STANDALONE.get() {
+        return;
+    }
+    // SAFETY: the process's own heap handles, read into a buffer of the
+    // count asked for; `usize::MAX` for both sizes empties the working set.
+    unsafe {
+        let mut heaps = vec![HANDLE::default(); GetProcessHeaps(&mut []) as usize];
+        let count = GetProcessHeaps(&mut heaps) as usize;
+        for heap in &heaps[..count.min(heaps.len())] {
+            HeapCompact(*heap, HEAP_FLAGS(0));
+        }
+        if let Err(error) = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) {
+            log::debug!("could not empty the working set: {error}");
+        }
+    }
+}
+
 /// Waits, at most [`nsh_core::restart::WAIT_LIMIT`], for the process this
 /// one replaces when the app restarted ([`nsh_core::restart::WAIT_FOR_ENV`]),
 /// so that the two never run side by side.
@@ -721,6 +823,7 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
         return std::process::ExitCode::SUCCESS;
     }
     // The app to run, when it is known now (a dev server's comes later).
+    let dev_host = source.is_dev_server();
     let app = match &source {
         AppSource::Rust(root) => Some(App::Rust(root.clone())),
         AppSource::Bundle(bundle) => Some(App::Js(bundle.clone())),
@@ -742,16 +845,14 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
         options.transparent = true;
     }
     // A backdrop shows through a window without a redirection bitmap,
-    // which only a window being made can drop. A development host's
-    // options come with its app, after the window is made: it is composed
-    // in case they bring a backdrop, and draws its opaque background until
-    // they do ([`crate::surface::Surface::transparent`]).
+    // which only a window being made can drop. The app's `<Window
+    // id="main" backdrop>` comes after the window is made (a development
+    // host's whole options do too): where the system draws backdrops the
+    // main window is composed in case one comes, and draws its opaque
+    // background until it does ([`crate::surface::Surface::transparent`]).
     let composed = options.transparent
         || held
-        || launch
-            .attributes
-            .backdrop
-            .is_some_and(|b| b != Backdrop::None);
+        || crate::shell::system_backdrop(Backdrop::Window) != Backdrop::None;
     // `restoreBounds`: where its last run left it (the engine keeps it
     // as it changes), fitted on the displays there are.
     let kept = match app {
@@ -775,7 +876,23 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
     crate::linking::launch(view.surface());
     match source {
         AppSource::Rust(root) => view.load(App::Rust(root)),
-        AppSource::Bundle(bundle) => view.load(App::Js(bundle)),
+        AppSource::Bundle(bundle) => {
+            // A bundle that fails to load runs no JS, so nothing opens the
+            // app's windows: say so and quit, rather than leave a process
+            // with no window (a bundle that calls a runtime it was not
+            // built for: an export of `nsh:rt` this runner does not have).
+            let title = options.title.clone();
+            view.surface().set_load_failed(Box::new(move |message| {
+                fatal_error(&format!(
+                    "{title} could not start.
+
+{message}"
+                ));
+                // SAFETY: a plain call on this, the UI thread.
+                unsafe { PostQuitMessage(1) };
+            }));
+            view.load(App::Js(bundle))
+        }
         #[cfg(feature = "dev")]
         AppSource::DevServer(url) => crate::dev::start(&view, url),
     }
@@ -799,7 +916,7 @@ fn run_on_this_thread(source: AppSource, options: AppOptions) -> std::process::E
     // restart starts it again.
     nsh_core::restart::run_at_exit();
     if RESTART.take() {
-        if cfg!(feature = "dev") {
+        if dev_host {
             // `nsh run` ends with its host and stops the dev server: a host
             // started again would be cut off from both, so it only quits.
             log::warn!("a development host quits on restart; restarting runs in a packaged app");
@@ -844,10 +961,15 @@ fn content_size(hwnd: HWND) -> Option<Size<nsh_core::Points>> {
 }
 
 /// The standalone app's window shortcuts: F11 toggles full screen, as in
-/// Windows' own apps (Alt+F4, which closes the window, is the system's).
-fn install_shortcuts(view: &AppView) {
+/// Windows' own apps (Alt+F4, which closes the window, is the system's),
+/// on the window that got the key
+/// ([`full_screen_target`](crate::app_window::full_screen_target)). In a
+/// window that cannot go full screen (a dialog, a panel) F11 goes on to
+/// the app.
+pub(crate) fn install_shortcuts(view: &AppView) {
     const VK_F11: u16 = 0x7A;
-    let hwnd = view.hwnd();
+    let host = view.hwnd();
+    let surface = Rc::downgrade(view.surface());
     view.surface()
         .shortcuts
         .borrow_mut()
@@ -856,6 +978,12 @@ fn install_shortcuts(view: &AppView) {
             if event.vk != VK_F11 || m.ctrl || m.alt || m.shift || m.meta {
                 return false;
             }
+            let Some(hwnd) = surface
+                .upgrade()
+                .and_then(|surface| crate::app_window::full_screen_target(&surface, host))
+            else {
+                return false;
+            };
             // A key held down toggles once.
             if !event.repeat {
                 crate::window::toggle_full_screen(hwnd);
@@ -902,6 +1030,37 @@ mod tests {
                 GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
                 GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
             )
+        }
+    }
+
+    /// The embedding app's appearance stands in for the system's, and the
+    /// app's own still wins over it.
+    #[test]
+    fn host_appearance_stands_in_for_the_system_under_the_apps_own() {
+        use nsh_core::platform::ColorScheme;
+        let view = AppView::new(None, AppOptions::default()).unwrap();
+        let surface = view.surface().clone();
+        let scheme = || surface.environment.get().color_scheme;
+        view.set_appearance(Appearance::Dark);
+        assert_eq!(scheme(), ColorScheme::Dark);
+        view.set_appearance(Appearance::Light);
+        assert_eq!(scheme(), ColorScheme::Light);
+        // The app's own appearance wins over the host's.
+        crate::system::set_appearance(&surface, Appearance::Dark);
+        assert_eq!(scheme(), ColorScheme::Dark);
+        view.set_appearance(Appearance::Light);
+        assert_eq!(scheme(), ColorScheme::Dark);
+        // Under "system" the host's again.
+        crate::system::set_appearance(&surface, Appearance::System);
+        assert_eq!(scheme(), ColorScheme::Light);
+        view.set_appearance(Appearance::Dark);
+        assert_eq!(scheme(), ColorScheme::Dark);
+        assert_eq!(surface.host_dark.get(), Some(true));
+        view.set_appearance(Appearance::System);
+        assert_eq!(surface.host_dark.get(), None);
+        // SAFETY: the view's own window.
+        unsafe {
+            let _ = DestroyWindow(view.hwnd());
         }
     }
 
@@ -963,7 +1122,7 @@ mod tests {
 
     /// A development host's window is made before its app's options come
     /// (#2177): composed, with its frame, opaque until a backdrop comes,
-    /// see-through while it has one.
+    /// see-through while the system draws one.
     #[test]
     fn a_composed_window_takes_a_backdrop_that_comes_later() {
         let view = AppView::make(
@@ -982,20 +1141,23 @@ mod tests {
         assert_ne!(ex & WS_EX_NOREDIRECTIONBITMAP.0, 0, "no redirection bitmap");
         let surface = view.surface();
         assert!(!surface.transparent());
-        assert_ne!(
-            crate::system::window_background(surface),
-            nsh_core::Color::TRANSPARENT
-        );
+        let background = crate::system::window_background(surface);
+        assert_ne!(background, nsh_core::Color::TRANSPARENT);
         let backdrop = |b| {
             let mut attrs = nsh_core::desktop::WindowAttributes::default();
             attrs.backdrop = Some(b);
             attrs
         };
         crate::shell::apply(surface, hwnd, &backdrop(Backdrop::Popover));
-        assert!(surface.transparent());
+        let shows_backdrop = crate::shell::system_backdrop(Backdrop::Popover) != Backdrop::None;
+        assert_eq!(surface.transparent(), shows_backdrop);
         assert_eq!(
             crate::system::window_background(surface),
-            nsh_core::Color::TRANSPARENT
+            if shows_backdrop {
+                nsh_core::Color::TRANSPARENT
+            } else {
+                background
+            }
         );
         crate::shell::apply(surface, hwnd, &backdrop(Backdrop::None));
         assert!(!surface.transparent());
@@ -1092,7 +1254,8 @@ mod tests {
         };
         assert_eq!(rendering(), Some(true), "framed");
         zoom(true);
-        assert_eq!(rendering(), Some(false), "zoomed");
+        let shows_backdrop = crate::shell::system_backdrop(Backdrop::Window) != Backdrop::None;
+        assert_eq!(rendering(), Some(!shows_backdrop), "zoomed");
         zoom(false);
         assert_eq!(rendering(), Some(true), "restored");
         // SAFETY: the test's own window.
@@ -1126,5 +1289,12 @@ mod tests {
         assert!(!unregistering(
             args(&["-ToastActivated", "--nsh-unregister=1"]).into_iter()
         ));
+    }
+
+    #[test]
+    fn only_dev_server_sources_count_as_dev_hosts() {
+        assert!(!AppSource::Bundle(Bundle::source(String::new())).is_dev_server());
+        #[cfg(feature = "dev")]
+        assert!(AppSource::DevServer("ws://127.0.0.1:0/ws".into()).is_dev_server());
     }
 }

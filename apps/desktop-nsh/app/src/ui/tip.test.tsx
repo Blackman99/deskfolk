@@ -95,7 +95,7 @@ test("a long tooltip stays inside a narrow viewport smaller than maxWidth", asyn
   expect(narrowSize!.w).toBeLessThanOrEqual(224);
 });
 
-test("Tip supports controlled open, onOpenChange, Escape cancel, and disabled suppression", async () => {
+test("Tip supports controlled open, onOpenChange, Escape left to the app, and disabled suppression", async () => {
   const app = await openHarness(900, 720);
   await app.waitFor("id:anchor-controlled");
   expect(app.shows("id:tip-controlled")).toBe(false);
@@ -105,10 +105,14 @@ test("Tip supports controlled open, onOpenChange, Escape cancel, and disabled su
   await app.waitFor("id:tip-controlled");
   expect(app.shows("id:tip-controlled")).toBe(true);
 
-  // Escape asks to close with reason "cancel".
+  // Escape is not the tooltip's: since NSH 0.10 a tooltip binds no key, as a native one (upstream
+  // #4163), so it stays and asks nothing, and the app closes it.
   await app.keyboard.press("escape");
+  await app.clock!.runFor(50);
+  expect(app.shows("id:tip-controlled")).toBe(true);
+  expect(app.texts().find((t) => t.startsWith("events:"))).not.toContain("close:cancel");
+  await app.press("id:toggle-controlled");
   await app.waitFor("id:tip-controlled", { state: "gone" });
-  expect(app.texts().find((t) => t.startsWith("events:"))).toContain("close:cancel");
 
   // Hover opens through onOpenChange.
   await app.hover("id:anchor-controlled");
@@ -174,9 +178,10 @@ test("ProjectCommandMenu shows a controlled tooltip for long skill descriptions 
   await app.waitFor("id:command-tip-run-workflow");
   expect(app.shows("id:command-tip-run-workflow")).toBe(true);
 
-  // Escape dismisses the tooltip.
+  // Escape is not the tooltip's (NSH 0.10, upstream #4163): it stays until the pointer leaves.
   await app.keyboard.press("escape");
-  await app.waitFor("id:command-tip-run-workflow", { state: "gone" });
+  await app.clock!.runFor(50);
+  expect(app.shows("id:command-tip-run-workflow")).toBe(true);
 
   // Empty description opens no blank tooltip.
   await app.hover("id:command-empty");

@@ -328,7 +328,7 @@ mod tests {
         let doc = parser.markdown(
             "See [**Docs** `v2`](https://example.com/docs \"Guide\"), [top](#top), [mail](mailto:a@b.com), [![badge](https://x.dev/b.png)](https://x.dev).",
         );
-        let Some(Block::Paragraph { content }) = doc.blocks.first() else {
+        let Some(Block::Paragraph { content, .. }) = doc.blocks.first() else {
             panic!("expected paragraph");
         };
         let customs: Vec<_> = content

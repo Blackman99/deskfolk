@@ -1,6 +1,6 @@
---- a/src/text/raster.rs	2026-12-06 22:23:41
-+++ b/src/text/raster.rs	2026-12-06 22:23:41
-@@ -378,11 +378,15 @@
+--- a/src/text/raster.rs
++++ b/src/text/raster.rs
+@@ -1230,11 +1230,15 @@
  static POOL: Pool = Pool::new();
  
  /// At most this many surfaces of one size are kept to be reused.
@@ -16,5 +16,5 @@
 +// in a window that showed 15 MB of text (ADR 0107 addendum 84).
 +const POOL_BYTES: usize = 2 << 20;
  
- struct Pool(std::sync::Mutex<PoolState>);
- 
+ /// How long no batch comes before the pool marks the surfaces nothing shows
+ /// volatile: time for the main thread to apply the last batch and for the

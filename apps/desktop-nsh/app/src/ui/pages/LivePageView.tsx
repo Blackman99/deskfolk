@@ -217,7 +217,7 @@ export function LivePageView(props: {
   const parseError = signal<{ unsupportedVersion?: number; problems: LivePageProblem[] } | null>(null);
   const staleNotice = signal(false);
 
-  const arrangement = computed<PageArrangement>(() => {
+  const arrangement = computed((): PageArrangement => {
     const page = lastValid();
     return page ? pageArrangement(page.layout) : { mode: "document", main: -1, wide: false };
   });

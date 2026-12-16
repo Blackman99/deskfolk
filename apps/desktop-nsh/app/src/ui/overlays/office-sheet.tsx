@@ -15,7 +15,7 @@ const ROW_COLUMN = "row";
 export function SheetView(props: { book: Spreadsheet; index: number; onIndex: (index: number) => void }) {
   const labels = () => copy().stream.office;
   const sheet = computed(() => props.book.sheets[props.index]);
-  const columns = computed<DataTableColumn[]>(() => {
+  const columns = computed((): DataTableColumn[] => {
     const current = sheet();
     if (!current) return [];
     return [

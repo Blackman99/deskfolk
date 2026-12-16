@@ -44,6 +44,7 @@ mod fps;
 mod geom;
 mod gfx;
 mod global_shortcut;
+mod gpu_view;
 mod image;
 mod input;
 mod keyboard;
@@ -55,6 +56,7 @@ mod native;
 mod navigation;
 mod notifications;
 mod picker;
+mod popup;
 mod presence;
 mod presenting;
 mod quit_request;
@@ -79,7 +81,7 @@ mod window_close;
 mod window_state;
 
 pub use nsh_core::{
-    Cursor, file_type,
+    Cursor, FocusDirection, file_type,
     platform::{Appearance, Locale},
 };
 pub use nsh_engine::{
@@ -87,6 +89,8 @@ pub use nsh_engine::{
 };
 pub use windows;
 
+#[cfg(feature = "js")]
+pub use crate::app::host_profile;
 #[cfg(feature = "dev")]
 pub use crate::app::set_root;
 pub use crate::{

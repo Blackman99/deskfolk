@@ -34,7 +34,7 @@ export type TipOptions = {
   open?: boolean | null;
   /** Initial open state when uncontrolled. */
   defaultOpen?: boolean;
-  /** Called when hover, keyboard focus, or Escape asks to open or close the tooltip. */
+  /** Called when hover or keyboard focus asks to open or close the tooltip (since NSH 0.10 a tooltip takes no key, Escape included). */
   onOpenChange?: (event: { open: boolean; reason: OpenChangeReason }) => void;
   /** Called once the tooltip opens. */
   onOpen?: () => void;

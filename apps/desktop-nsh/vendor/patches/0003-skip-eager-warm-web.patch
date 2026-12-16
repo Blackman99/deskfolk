@@ -1,6 +1,6 @@
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -497,7 +497,8 @@
+@@ -526,7 +526,8 @@
              .native
              .set_asset_base(options.asset_base.clone());
          self.surface.native.set_app(&config.app);

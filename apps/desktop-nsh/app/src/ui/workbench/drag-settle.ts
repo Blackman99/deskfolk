@@ -26,7 +26,7 @@ export const paneResize = {
 
 /** `read()`, kept at what it was while a pane is resized by hand, and followed again when it ends. */
 export function settled<T>(read: () => T): () => T {
-  return computed<T>((previous) => {
+  return computed((previous: T | undefined): T => {
     const now = read();
     return resizing() > 0 && previous !== undefined ? previous : now;
   });

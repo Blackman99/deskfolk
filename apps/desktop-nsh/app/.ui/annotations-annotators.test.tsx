@@ -70,7 +70,9 @@ test("with annotating off nothing can be drawn on the picture, but its marks sta
 test("outside annotate mode a press on the picture enlarges it from where it sits; in annotate mode it does not", async () => {
   const app = await show("image", "id:image-annotator-picture");
   await app.waitFor("id:image-annotator-layer");
-  await app.press("id:image-annotator-picture");
+  // In annotate mode the layer lies over the picture and takes a press there (since NSH 0.9 a test's
+  // press on a covered view fails instead of reaching the cover, #5072).
+  await app.press("id:image-annotator-layer");
   expect(last(app)).toBe("—");
   await app.press("id:story-annotating");
   await app.press("id:image-annotator-picture");
