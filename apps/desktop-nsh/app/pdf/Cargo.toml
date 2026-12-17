@@ -11,7 +11,7 @@ nsh-core.workspace = true
 base64 = "0.23"
 # `embed-fonts`: the standard 14 fonts for a file that does not embed its own. With `hayro-cmap`'s
 # `brotli` it is most of this crate's weight on the web (about 4.5 MB of wasm, 1.3 MB as brotli).
-hayro = { version = "0.9", features = ["embed-fonts"] }
+hayro = { version = "0.10", features = ["embed-fonts"] }
 serde.workspace = true
 serde_json.workspace = true
 

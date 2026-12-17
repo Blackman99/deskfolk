@@ -38,7 +38,7 @@ giallo = { version = "=0.6.0", features = ["dump"] }
 # requires) turns on `getrandom` 0.4's `wasm_js`, and under the `getrandom_backend="custom"` cfg
 # NSH adds to every web build `getrandom` 0.4 does not compile. The web gets `src/office_web.rs`.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-calamine = { version = "0.38", features = ["dates"] }
+calamine = { version = "0.40", features = ["dates"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 memmap2 = "0.9"
 deskfolk-vt-shm = { path = "../../vt-shm" }
@@ -47,7 +47,7 @@ libghostty-vt = { version = "=0.2.2", optional = true }
 
 # `AssocIsDangerous` (`src/files.rs`): a file Windows rates dangerous to open is shown instead.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_UI_Shell"] }
+windows = { version = "0.101", features = ["Win32_UI_Shell"] }
 
 [features]
 # Ghostty's terminal emulator for `RuntimeTerminals` on the desktops (`src/ghostty.rs`), in place of
