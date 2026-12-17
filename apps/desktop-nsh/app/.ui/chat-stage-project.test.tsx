@@ -671,16 +671,16 @@ test("on a phone width a project user line's BottomSheet menu offers Edit and sa
   expect(app.texts()).toContain("再看一下测试（手机改）");
 });
 
-test("in a narrow desktop pane the project composer splits into a config row and an action row; wide panes stay single-row", async () => {
-  // Wide desktop pane (> 680): classic single toolbar row, no separate config row.
+test("in a narrow desktop pane the project composer keeps one toolbar row by moving context usage top-right and hiding Plan/Consult labels", async () => {
+  // Wide desktop pane (> 680): full Plan/Consult labels and context pill stay on the single tool row.
   const wide = await project();
-  await wide.waitFor("id:project-composer-tool-row", { timeout: 5_000 });
-  expect(wide.shows("id:project-composer-config-row")).toBe(false);
-  expect(wide.shows("id:project-composer-tool-row >> id:project-plan")).toBe(true);
-  expect(wide.shows("id:project-composer-tool-row >> id:project-consult")).toBe(true);
-  expect(wide.shows("id:project-composer-tool-row >> id:project-tune")).toBe(true);
+  await wide.press("id:story-context-normal");
+  await wide.waitFor("id:project-composer-tool-row >> id:project-context", { timeout: 5_000 });
+  expect(wide.shows("id:project-composer-context-top")).toBe(false);
+  expect(wide.shows("id:project-plan >> text:计划")).toBe(true);
+  expect(wide.shows("id:project-consult >> text:参谋")).toBe(true);
 
-  // Narrow desktop pane (520 wide inside an 1100 desktop window): config controls sit on their own row above attach/context/actions.
+  // Narrow desktop pane (520 wide inside an 1100 desktop window): context moves to top-right, Plan/Consult drop their words, all controls stay on one row.
   const narrow = await openStory("chat-stage", { width: 1100, height: 760 }, { paneWidth: 520 });
   await narrow.waitFor("id:show-project", { timeout: 15_000 });
   await narrow.press("id:show-project");
@@ -688,19 +688,19 @@ test("in a narrow desktop pane the project composer splits into a config row and
   await narrow.press("id:story-consult-members");
   await narrow.press("id:story-context-normal");
   await narrow.press("id:story-run");
-  await narrow.waitFor("id:project-composer-config-row", { timeout: 5_000 });
+  await narrow.waitFor("id:project-composer-context-top >> id:project-context-text", { timeout: 5_000 });
 
-  expect(narrow.shows("id:project-composer-config-row >> id:project-plan")).toBe(true);
-  expect(narrow.shows("id:project-composer-config-row >> id:project-consult")).toBe(true);
-  expect(narrow.shows("id:project-composer-config-row >> id:project-tune")).toBe(true);
+  expect(narrow.shows("id:project-composer-tool-row >> id:project-context")).toBe(false);
   expect(narrow.shows("id:project-composer-tool-row >> id:project-attach")).toBe(true);
-  expect(narrow.shows("id:project-composer-tool-row >> id:project-context-text")).toBe(true);
+  expect(narrow.shows("id:project-composer-tool-row >> id:project-plan")).toBe(true);
+  expect(narrow.shows("id:project-composer-tool-row >> id:project-consult >> id:consult-logos")).toBe(true);
+  expect(narrow.shows("id:project-composer-tool-row >> id:project-tune")).toBe(true);
   expect(narrow.shows("id:project-composer-tool-row >> id:stop-menu")).toBe(true);
   expect(narrow.shows("id:project-composer-tool-row >> id:send-button")).toBe(true);
-  expect(narrow.shows("id:project-composer-tool-row >> id:project-plan")).toBe(false);
-  expect(narrow.shows("id:project-composer-tool-row >> id:project-tune")).toBe(false);
+  expect(narrow.shows("id:project-plan >> text:计划")).toBe(false);
+  expect(narrow.shows("id:project-consult >> text:参谋")).toBe(false);
 
-  // Controls on the stacked config row remain directly interactive.
+  // Icon-only Plan and Consult controls remain directly interactive.
   await narrow.press("id:project-plan");
   await narrow.waitUntil(() => narrow.texts().includes("plan-mode:on"), { timeout: 5_000 });
   await narrow.press("id:project-consult");
@@ -708,13 +708,14 @@ test("in a narrow desktop pane the project composer splits into a config row and
   await narrow.keyboard.press("escape");
   await narrow.waitFor("id:consult-menu", { state: "gone", timeout: 5_000 });
 
-  // Ultra-narrow desktop split pane (360 wide inside an 1100 window): stays stacked and compacts context to ring-only.
+  // Ultra-narrow desktop split pane (360 wide inside an 1100 window): consultant logos collapse to count while context stays top-right with full text.
   const tight = await openStory("chat-stage", { width: 1100, height: 760 }, { paneWidth: 360 });
   await tight.waitFor("id:show-project", { timeout: 15_000 });
   await tight.press("id:show-project");
   await tight.waitFor("id:project-chat", { timeout: 15_000 });
+  await tight.press("id:story-consult-members");
   await tight.press("id:story-context-normal");
-  await tight.waitFor("id:project-composer-config-row", { timeout: 5_000 });
-  await tight.waitFor("id:project-context-ring", { timeout: 5_000 });
-  expect(tight.shows("id:project-context-text")).toBe(false);
+  await tight.waitFor("id:project-composer-context-top >> id:project-context-text", { timeout: 5_000 });
+  await tight.waitFor("id:project-consult >> id:consult-count", { timeout: 5_000 });
+  expect(tight.shows("id:project-consult >> id:consult-logos")).toBe(false);
 });

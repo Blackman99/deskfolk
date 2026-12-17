@@ -203,17 +203,16 @@ export function ProjectComposer(props: {
   cleanup(off);
 
   const docked = settled(() => width() > 0 && width() <= 480);
-  const compact = settled(() => width() > 0 && width() <= 380);
   const edge = () => (width() <= 680 ? 12 : 24);
   const phone = () => narrowWindow();
   /**
    * Narrow desktop pane (e.g. half-screen with the sidebar open, or a split workbench pane):
-   * still desktop (`!phone()`), so popovers and full labels stay, but one toolbar row has too
-   * little width for all 8–9 controls and crushes the model picker. Stack session config
-   * (Plan, Consult, Model) above the action row (attach on the left; context, voice, suggest,
-   * stop, send on the right).
+   * keep a single toolbar row by moving context usage to the composer's top-right and hiding
+   * the Plan / Consult text labels so the model picker keeps room to stay readable.
    */
-  const stacked = settled(() => !phone() && width() > 0 && width() <= 680);
+  const compactBar = settled(() => !phone() && width() > 0 && width() <= 680);
+  /** In very narrow split panes, replace consultant logos with their count so three consultants still leave room for the model picker. */
+  const consultCount = settled(() => !phone() && width() > 0 && width() <= 440);
   /** Active mode chips shown on the phone row (`plan` / `consult`): when on, the editor sits above the chips inside one unified rounded card. */
   const phoneHasChips = () => Boolean((s().caps().plan && s().planning()) || s().consulting());
   /** On a docked phone with no active chips, keep the editor inline beside `+` and Send inside a rounded pill. */
@@ -332,7 +331,7 @@ export function ProjectComposer(props: {
       accessibilityState={{ selected: s().planning(), disabled: !connected() }}
       disabled={!connected()}
       onPress={s().togglePlan}
-      class={`cursor-pointer select-none disabled:cursor-default group shrink-0 flex-row items-center gap-1 ${phone() ? "h-[36px]" : "h-[28px]"} ${words ? "pl-[7px] pr-[9px]" : "px-[7px]"} rounded-full border disabled:opacity-[0.4] ${s().planning() ? "bg-accent-tint border-accent-border" : "border-transparent hover:bg-line-subtle"}`}
+      class={`cursor-pointer select-none disabled:cursor-default group shrink-0 flex-row items-center gap-1 ${phone() ? "h-[36px]" : "h-[28px]"} ${words ? "pl-[7px] pr-[9px]" : phone() ? "px-[7px]" : "w-[28px] justify-center"} rounded-full border disabled:opacity-[0.4] ${s().planning() ? "bg-accent-tint border-accent-border" : "border-transparent hover:bg-line-subtle"}`}
     >
       <Icon name="list" size={16} class={s().planning() ? "tint-brand" : "tint-ink-muted group-hover:tint-ink"} />
       <If when={words}>
@@ -379,26 +378,6 @@ export function ProjectComposer(props: {
       />
     );
   };
-
-  /** Desktop session config controls: Plan mode, Consult switch, and Model/Account/Effort picker. */
-  const desktopConfigControls = () => (
-    <>
-      <If when={s().caps().plan}>{planPill()}</If>
-      {/* The consultant switch (ADR 0116), the session's own: on, every line goes to the chosen consultants first. Every agent has it. */}
-      <ConsultPill
-        setting={props.selected.project_consult}
-        agentName={s().agentName()}
-        disabled={!connected()}
-        agents={agentsStatus()}
-        claude={claudeStatus()}
-        client={runtime.client}
-        onOpen={s().askConsultOptions}
-        onChange={(next) => void s().setConsult(next)}
-      />
-      {/* An account changes for the next run: Claude Code keeps the session under the account it ran on. */}
-      <View class="shrink min-w-0 flex-row">{agentTune(false)}</View>
-    </>
-  );
 
   /** One editor per conversation, as in `Composer`: undo history, IME state and any late revision stay with the session. */
   const editorNode = () => (
@@ -477,11 +456,13 @@ export function ProjectComposer(props: {
             />
           </If>
           <If when={!inlinePhone()}>
-            <View class={framedPhoneCard() ? "w-full min-w-0 px-[6px]" : "w-full min-w-0"}>{editorNode()}</View>
-          </If>
-          <If when={stacked()}>
-            <View testID="project-composer-config-row" class="flex-row w-full min-w-0 items-center gap-[6px] pt-[2px] pb-[6px]">
-              {desktopConfigControls()}
+            <View class={framedPhoneCard() ? "w-full min-w-0 px-[6px]" : "flex-row items-start w-full min-w-0 gap-[4px]"}>
+              <View class="flex-1 min-w-0">{editorNode()}</View>
+              <If when={compactBar() && props.selected.project_context}>
+                <View testID="project-composer-context-top" class="shrink-0 pt-[3px]">
+                  <ProjectContextPill context={props.selected.project_context} />
+                </View>
+              </If>
             </View>
           </If>
           <View
@@ -504,7 +485,21 @@ export function ProjectComposer(props: {
                   >
                     <Icon name="paperclip" size={20} class="tint-ink-muted group-hover:tint-ink" />
                   </View>
-                  <If when={!stacked()}>{desktopConfigControls()}</If>
+                  <If when={s().caps().plan}>{planPill(!compactBar())}</If>
+                  {/* The consultant switch (ADR 0116), the session's own: on, every line goes to the chosen consultants first. Every agent has it. */}
+                  <ConsultPill
+                    setting={props.selected.project_consult}
+                    agentName={s().agentName()}
+                    disabled={!connected()}
+                    agents={agentsStatus()}
+                    claude={claudeStatus()}
+                    client={runtime.client}
+                    look={compactBar() ? (consultCount() ? "count" : "logos") : undefined}
+                    onOpen={s().askConsultOptions}
+                    onChange={(next) => void s().setConsult(next)}
+                  />
+                  {/* An account changes for the next run: Claude Code keeps the session under the account it ran on. */}
+                  <View class="shrink min-w-0 flex-row">{agentTune(false)}</View>
                 </>
               }
             >
@@ -585,9 +580,9 @@ export function ProjectComposer(props: {
             </If>
             {/* Right of the spring, measured as one: what the phone's chips leave room for. */}
             <View class="shrink-0 flex-row items-center gap-[6px]" onLayout={(e) => rightWidth.set(e.bounds.size.width)}>
-              {/* On a phone the header shows it, where a press opens its figures (`ProjectContextTop`). */}
-              <If when={!phone()}>
-                <ProjectContextPill context={props.selected.project_context} compact={compact()} />
+              {/* On a phone the header shows it (`ProjectContextTop`); on a narrow desktop pane it sits at the composer's top-right. */}
+              <If when={!phone() && !compactBar()}>
+                <ProjectContextPill context={props.selected.project_context} />
               </If>
               <If when={voiceOffered() || voice.busy}>
                 <VoiceButton voice={voice} disabled={!connected()} filled={phonePillButtons()} />

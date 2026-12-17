@@ -81,7 +81,7 @@ export function ConsultChip(props: {
       accessibilityState={{ selected: on(), expanded: Boolean(props.expanded), disabled: props.disabled }}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`cursor-pointer select-none disabled:cursor-default group shrink-0 flex-row items-center gap-1 ${narrowWindow() ? "h-[36px]" : "h-[28px]"} ${props.look ? "px-[7px]" : "pl-[7px] pr-[9px]"} rounded-full border disabled:opacity-[0.4] ${on() ? "bg-accent-tint border-accent-border" : "border-transparent hover:bg-line-subtle"}`}
+      class={`cursor-pointer select-none disabled:cursor-default group shrink-0 flex-row items-center gap-1 ${narrowWindow() ? "h-[36px]" : "h-[28px]"} ${props.look ? (!narrowWindow() && !on() ? "w-[28px] justify-center" : "px-[7px]") : "pl-[7px] pr-[9px]"} rounded-full border disabled:opacity-[0.4] ${on() ? "bg-accent-tint border-accent-border" : "border-transparent hover:bg-line-subtle"}`}
     >
       <Icon name="users" size={16} class={on() ? "tint-brand" : "tint-ink-muted group-hover:tint-ink"} />
       <If when={!props.look}>
@@ -114,6 +114,8 @@ export function ConsultPill(props: {
   /** Called as the menu opens, to ask again for the agents and models the picker lists. */
   onOpen?: () => void;
   onChange: (next: ProjectConsultSetting) => void;
+  /** Compact desktop/phone trigger without the label: logos or count while on, icon alone while off. */
+  look?: "logos" | "count";
   /** False: no pill of its own, only the phone's sheet, which `onHandle`'s opener opens. */
   pill?: boolean;
   onHandle?: (handle: ConsultHandle | null) => void;
@@ -183,6 +185,7 @@ export function ConsultPill(props: {
       agentName={props.agentName}
       disabled={props.disabled}
       expanded={open()}
+      look={props.look}
       onPress={() => (open() ? open.set(false) : openMenu())}
     />
   );
