@@ -249,7 +249,7 @@ export default function ChatHeaderStory() {
                   ...over,
                 });
                 const seeds: readonly [string, string, GitRepoSummary][] = [
-                  ["bar-git-seed-status", "git ⇡8 ⇣2 *3", base({ ahead: 8, behind: 2, dirty_count: 3, unstaged_count: 3, signature: "s1" })],
+                  ["bar-git-seed-status", "git ⇡8 ⇣2 +2 *3", base({ ahead: 8, behind: 2, staged_count: 2, unstaged_count: 3, dirty_count: 5, signature: "s1" })],
                   ["bar-git-seed-conflict", "git conflict", base({ branch: null, detached: true, head_oid: "9f8e7d6c5b4a", dirty_count: 2, conflicted_count: 1, operation: "rebase", signature: "s2" })],
                   [
                     "bar-git-seed-multi",

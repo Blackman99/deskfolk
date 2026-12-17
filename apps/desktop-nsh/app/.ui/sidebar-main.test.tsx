@@ -123,15 +123,22 @@ test("a project directory is one row with its sessions under it: fold, unfold, i
     await app.waitFor(gitBadge);
     expect(app.shows(`${gitBadge} >> text:main`)).toBe(true);
     expect(app.shows(`${gitBadge} >> text:⇡6`)).toBe(true);
+    expect(app.shows(`${gitBadge} >> text:+2`)).toBe(true);
     expect(app.shows(`${gitBadge} >> text:*1`)).toBe(true);
+    expect(app.shows(`${gitBadge} >> id:project-dir-git-staged`)).toBe(true);
     await app.press(gitBadge);
     await app.waitUntil(() => logged(app, `git:${dir}:changes`));
     expect(app.shows(`id:session-${id}`)).toBe(true);
-    // Hovering the directory floats the pill carrying both git status and +.
+    // Hovering the directory floats the pill carrying both git status (including staged) and +.
     await app.hover(dirHead);
     await app.waitFor(`id:project-dir-actions:${dir}`);
     expect(app.shows(`id:project-dir-actions:${dir} >> ${gitBadge}`)).toBe(true);
+    expect(app.shows(`id:project-dir-actions:${dir} >> ${gitBadge} >> text:+2`)).toBe(true);
     expect(app.shows(`id:project-dir-actions:${dir} >> id:project-dir-add:${dir}`)).toBe(true);
+    // Staged-only repo shows +N without a redundant *N dirty badge.
+    await app.press("id:seed-git-staged-only");
+    await app.waitFor(`${gitBadge} >> id:project-dir-git-dirty`, { state: "gone" });
+    expect(app.shows(`${gitBadge} >> text:+2`)).toBe(true);
     // Multi-repo parent folder opens the repo/worktree picker instead.
     await app.press("id:seed-git-multi");
     await app.waitFor(`${gitBadge} >> text:${t.git.reposCount(2)}`);

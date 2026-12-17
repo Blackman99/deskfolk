@@ -240,11 +240,11 @@ export default function SidebarMainStory() {
               upstream: "origin/main",
               ahead: 6,
               behind: 0,
-              staged_count: 0,
+              staged_count: 2,
               unstaged_count: 1,
               untracked_count: 0,
               conflicted_count: 0,
-              dirty_count: 1,
+              dirty_count: 3,
               operation: null,
               other_dirty_worktrees: 0,
               signature: "seed-1",
@@ -252,6 +252,44 @@ export default function SidebarMainStory() {
             };
             projectGitStore.seed(dir, summary);
             say(`git-seeded:${dir}`);
+          }}
+        />
+        <StoryButton
+          id="seed-git-staged-only"
+          label="seed git staged"
+          onPress={() => {
+            const dir = lastProject()?.project_dir;
+            if (!dir) return;
+            const summary: GitRepoSummary = {
+              is_repo: true,
+              git_available: true,
+              git_error: null,
+              repo_id: ".",
+              repo_root: dir,
+              common_root: `${dir}/.git`,
+              worktree_root: dir,
+              project_boundary: dir,
+              default_worktree: dir,
+              relative_prefix: "",
+              repos: [{ id: ".", path: dir, name: "repo" }],
+              branch: "main",
+              head_oid: "abc1234567890",
+              detached: false,
+              upstream: "origin/main",
+              ahead: 0,
+              behind: 0,
+              staged_count: 2,
+              unstaged_count: 0,
+              untracked_count: 0,
+              conflicted_count: 0,
+              dirty_count: 2,
+              operation: null,
+              other_dirty_worktrees: 0,
+              signature: "seed-staged",
+              checked_at: new Date().toISOString(),
+            };
+            projectGitStore.seed(dir, summary);
+            say(`git-seeded-staged:${dir}`);
           }}
         />
         <StoryButton

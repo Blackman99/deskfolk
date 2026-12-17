@@ -1,10 +1,10 @@
 /**
- * Inline Git status badge (`main ⇡6 *1`) shown on the right side of a sidebar project directory
+ * Inline Git status badge (`main ⇡6 +2 *1`) shown on the right side of a sidebar project directory
  * row (and carried into its hover pill on desktop), plus shared content/tone primitives reused by
  * `PaneChatBar` so both locations stay visually in sync. Colors stay within Deskfolk's soft tonal
- * palette: quiet muted/secondary branch name, brand-teal dirty count (`*N`), soft sage ahead
- * (`⇡N`), warm amber behind (`⇣N`), and danger red on conflicts. Clicking opens that project's Git
- * view (or repo/worktree picker for multi-repo folders).
+ * palette: quiet muted/secondary branch name, soft sage ahead (`⇡N`) and staged (`+N`), warm amber
+ * behind (`⇣N`), brand-teal unstaged/untracked count (`*N`), and danger red on conflicts. Clicking
+ * opens that project's Git view (or repo/worktree picker for multi-repo folders).
  */
 import { computed, Text, View } from "nsh";
 import type { GitPaneView } from "@real-bot/protocol";
@@ -59,6 +59,13 @@ export function DirGitBadgeContent(props: {
         {(behind) => (
           <Text testID={`${props.testIdPrefix}-behind`} class={`shrink-0 font-mono ${props.sizeClass} font-medium text-av-2-text`}>
             {behind()}
+          </Text>
+        )}
+      </If>
+      <If when={b().staged}>
+        {(staged) => (
+          <Text testID={`${props.testIdPrefix}-staged`} class={`shrink-0 font-mono ${props.sizeClass} font-semibold text-av-4-text`}>
+            {staged()}
           </Text>
         )}
       </If>

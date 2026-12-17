@@ -43,6 +43,8 @@ export const zh = {
   sessionsCount: (n: number) => `${n} 个会话`,
   ahead: (n: number) => `领先 ${n}`,
   behind: (n: number) => `落后 ${n}`,
+  staged: (n: number) => `已暂存 ${n}`,
+  unstaged: (n: number) => `未暂存 ${n}`,
   dirtyBadge: (n: number) => `${n} 处改动`,
   clean: "工作树干净",
   operation: {
@@ -205,6 +207,8 @@ export const en: CopyShape<typeof zh> = {
   sessionsCount: (n: number) => (n === 1 ? "1 session" : `${n} sessions`),
   ahead: (n: number) => `${n} ahead`,
   behind: (n: number) => `${n} behind`,
+  staged: (n: number) => `${n} staged`,
+  unstaged: (n: number) => `${n} unstaged`,
   dirtyBadge: (n: number) => (n === 1 ? "1 change" : `${n} changes`),
   clean: "Working tree clean",
   operation: {

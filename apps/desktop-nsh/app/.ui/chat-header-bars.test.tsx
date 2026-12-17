@@ -172,10 +172,12 @@ test("a project session's bar git pill mirrors the sidebar git status badge", as
   expect(app.shows(`${pill} >> text:main`)).toBe(true);
   expect(app.shows(`${pill} >> text:⇡8`)).toBe(true);
   expect(app.shows(`${pill} >> text:⇣2`)).toBe(true);
+  expect(app.shows(`${pill} >> text:+2`)).toBe(true);
   expect(app.shows(`${pill} >> text:*3`)).toBe(true);
   expect(app.shows(`${pill} >> id:bar-git-status-branch`)).toBe(true);
   expect(app.shows(`${pill} >> id:bar-git-status-ahead`)).toBe(true);
   expect(app.shows(`${pill} >> id:bar-git-status-behind`)).toBe(true);
+  expect(app.shows(`${pill} >> id:bar-git-status-staged`)).toBe(true);
   expect(app.shows(`${pill} >> id:bar-git-status-dirty`)).toBe(true);
   const normalBranchColor = app.spanStyle(`${pill} >> text:main`).color;
   const normalDirtyColor = app.spanStyle(`${pill} >> text:*3`).color;
@@ -185,6 +187,7 @@ test("a project session's bar git pill mirrors the sidebar git status badge", as
   expect(app.shows(`${pill} >> text:*2`)).toBe(true);
   expect(app.count(`${pill} >> id:bar-git-status-ahead`)).toBe(0);
   expect(app.count(`${pill} >> id:bar-git-status-behind`)).toBe(0);
+  expect(app.count(`${pill} >> id:bar-git-status-staged`)).toBe(0);
   expect(app.spanStyle(`${pill} >> text:9f8e7d6`).color).not.toBe(normalBranchColor);
   expect(app.spanStyle(`${pill} >> text:*2`).color).not.toBe(normalDirtyColor);
 
