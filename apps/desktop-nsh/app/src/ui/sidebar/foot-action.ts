@@ -7,8 +7,8 @@ export function footActionClass(opts: { active?: boolean; tight?: boolean; icons
   const pad = opts.iconsOnly ? "px-2" : opts.tight ? "px-1 gap-1" : "px-[7px] gap-[6px]";
   const look = opts.active
     ? "border-accent-border bg-accent-tint"
-    : "border-transparent hover:border-line hover:bg-btn-secondary-hover focus-visible:border-brand";
-  return `relative flex-row items-center justify-center shrink-0 h-[36px] border rounded-(--radius-sm) disabled:opacity-[0.35] ${pad} ${look}`;
+    : "border-transparent hover:bg-row-hover focus-visible:border-brand";
+  return `relative flex-row items-center justify-center shrink-0 h-[36px] border rounded-(--radius-sm) active:scale-[0.985] disabled:opacity-[0.35] ${pad} ${look}`;
 }
 
 /** The label's and icon's colours for the same states. */

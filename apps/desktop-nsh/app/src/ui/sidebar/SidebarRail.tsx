@@ -230,8 +230,9 @@ export function SidebarRail(props: {
    */
   const mac = () => WINDOW_CHROME === "mac";
 
-  const ACTION = "group w-[40px] h-[36px] items-center justify-center border border-transparent rounded-(--radius-sm) hover:border-line";
-  const action = (active: boolean | undefined, margin = "mx-[12px]") => `${ACTION} ${margin} ${active ? "bg-accent-tint border-accent-border" : ""}`;
+  const ACTION = "group w-[40px] h-[36px] items-center justify-center border rounded-(--radius-sm) active:scale-[0.985]";
+  const action = (active: boolean | undefined, margin = "mx-[12px]") =>
+    `${ACTION} ${margin} ${active ? "bg-accent-tint border-accent-border" : "border-transparent hover:bg-row-hover"}`;
   /** The way to Settings is one of the floor (ADR 0108): marked once, its button handed over by the tooltip. */
   const settingsFloor = floor("settings-entry", () => settingsEntryColours(runtime.settingsOpen));
   const glyph = (name: IconName, active: boolean | undefined) => <Icon name={name} class={active ? "tint-brand" : `${SIDE_MUTED_TINT} group-hover:tint-ink`} />;

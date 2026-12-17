@@ -6,7 +6,6 @@
 import { cleanup, effect, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { copy } from "../../runtime";
 import { Icon } from "../Icon";
-import { shadow } from "../styles";
 import { tip } from "../tip";
 import { footActionClass, footActionInk } from "./foot-action";
 import { foldMotion } from "./fold-motion";
@@ -57,7 +56,6 @@ export function ToolsToggle(props: {
       onBlur={() => focused.set(false)}
       onLayout={(e) => props.onWidth?.(e.bounds.size.width)}
       onPress={() => props.onOpenChange(!open())}
-      hoverStyle={props.phone ? undefined : { boxShadow: shadow("xs") }}
       class={`cursor-pointer select-none group ${
         props.phone
           ? `w-[38px] h-[38px] items-center justify-center rounded-(--radius-md) border ${open() ? "bg-row-hover border-line-hover" : "bg-pane border-line active:bg-row-hover"}`

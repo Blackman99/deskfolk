@@ -256,3 +256,19 @@ test("settings press reaches the caller", async () => {
   await app.waitUntil(() => log(app).includes("rail-settings"));
   await app.waitUntil(() => state(app).includes("settings:on"));
 });
+
+test("rail footer buttons share the rail item hover style (same row-hover wash, transparent border, no hover shadow)", async () => {
+  const app = await open();
+  const row = rail(seeded.group);
+  await app.hover(row);
+  const rowHover = app.viewStyle(row);
+  expect(rowHover?.backgroundColor).toBeTruthy();
+
+  for (const id of ["id:rail-workspace", "id:rail-tools", "id:rail-settings"]) {
+    await app.hover(id);
+    const style = app.viewStyle(id);
+    expect(style?.backgroundColor).toBe(rowHover?.backgroundColor);
+    expect(style?.borderColors ?? null).toEqual(rowHover?.borderColors ?? null);
+    expect(style?.boxShadow ?? null).toBeNull();
+  }
+});

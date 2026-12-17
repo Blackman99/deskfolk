@@ -10,7 +10,6 @@ import { formatShortcut } from "../../m/keymap";
 import { unreadBadge } from "../../m/sidebar/unread";
 import { updateChecker } from "../../m/update-checker.svelte";
 import { Icon } from "../Icon";
-import { shadow } from "../styles";
 import { tip } from "../tip";
 import { floor } from "../interface/floor";
 import { SEAM_BORDER } from "../glass";
@@ -93,7 +92,6 @@ export function SidebarFoot(props: {
         disabled={!props.workspacePath}
         onLayout={(e) => workspaceWidth.set(e.bounds.size.width)}
         onPress={() => props.onToggleWorkspace()}
-        hoverStyle={{ boxShadow: shadow("xs") }}
         class={`cursor-pointer select-none disabled:cursor-default group ${footActionClass({ active: props.workspaceOpen, tight: tight(), iconsOnly: iconsOnly() })}`}
       >
         <Icon name="folder" class={workspaceInk().tint} />
@@ -116,7 +114,6 @@ export function SidebarFoot(props: {
                 ? (e) => props.onFileDropContextMenu?.({ x: e.pagePosition.x, y: e.pagePosition.y })
                 : undefined
             }
-            hoverStyle={{ boxShadow: shadow("xs") }}
             class={`cursor-pointer select-none group ${footActionClass({ active: props.fileDropActive, tight: tight(), iconsOnly: iconsOnly() })}`}
           >
             <Icon name="file-down" class={fileDropInk().tint} />
@@ -154,7 +151,6 @@ export function SidebarFoot(props: {
         accessibilityState={{ selected: runtime.settingsOpen }}
         onLayout={(e) => settingsWidth.set(e.bounds.size.width)}
         onPress={() => props.onOpenSettings()}
-        hoverStyle={{ boxShadow: shadow("xs") }}
         class={`cursor-pointer select-none group ml-auto ${footActionClass({ active: runtime.settingsOpen, tight: tight(), iconsOnly: iconsOnly() })}`}
       >
         <Icon name="settings" class={settingsInk().tint} />

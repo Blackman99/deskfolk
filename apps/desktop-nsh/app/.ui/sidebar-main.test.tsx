@@ -257,6 +257,22 @@ test("the footer's workspace, file drop and the focus switch act", async () => {
   await app.press("id:focus-toggle");
 });
 
+test("footer buttons share the list row hover style (same row-hover wash, transparent border, no hover shadow)", async () => {
+  const app = await open();
+  const row = `id:session-${seeded.group}`;
+  await app.hover(row);
+  const rowHover = app.viewStyle(row);
+  expect(rowHover?.backgroundColor).toBeTruthy();
+
+  for (const id of ["id:foot-workspace", "id:foot-file-drop", "id:tools-toggle", "id:foot-settings"]) {
+    await app.hover(id);
+    const style = app.viewStyle(id);
+    expect(style?.backgroundColor).toBe(rowHover?.backgroundColor);
+    expect(style?.borderColors ?? null).toEqual(rowHover?.borderColors ?? null);
+    expect(style?.boxShadow ?? null).toBeNull();
+  }
+});
+
 test("live strip mirrors working sessions without moving them, collapses cleanly, and top-level sections fold and unfold", async () => {
   const app = await open();
   try {
