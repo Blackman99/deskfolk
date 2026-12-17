@@ -41,6 +41,7 @@ import {
   chatDragSource,
   dropDuplicateBoundTabs,
   existingTarget,
+  findBound,
   findKind,
   openContent,
   stampProjectPreviews,
@@ -218,13 +219,13 @@ export class ShellWorkbench {
         }
         return ids;
       };
-      runtime.paneOpener = (content) => {
+      runtime.paneOpener = (content, sourceLeafId) => {
         untrack(() => {
           // A pane opens under a Bot↔Bot direct's popup, so the popup steps aside for it (ADR 0091).
           runtime.closeBotDm();
           // "The terminal", asked for without naming one, is the one you have if there is one.
           if (content.kind === "terminal" && !content.terminalId) void this.showTerminal();
-          else this.openGuarded(this.ownSettings(this.underBotDirect(content)));
+          else this.openGuarded(this.ownSettings(this.underBotDirect(content)), sourceLeafId);
         });
       };
       runtime.livePageAutoOpener = (record) => {
@@ -236,12 +237,14 @@ export class ShellWorkbench {
           const content: PaneContent = { kind: "livepage", sessionId: record.session_id, path: record.path };
           const placement = mode === "tab" ? "tab" : mode === "side" ? "side-right" : "tab-background";
           const keepFocus = mode !== "tab";
+          const sourceLeafId = findBound(this.layout, "chat", record.session_id)?.leafId ?? null;
           this.commitLayout(
             openContent(this.layout, content, {
               id: this.freshPaneId,
               placement,
               place: this.placeContext(),
               keepFocus,
+              ...(sourceLeafId ? { sourceLeafId } : {}),
             }),
           );
         });
@@ -428,9 +431,9 @@ export class ShellWorkbench {
    * from a file with an unsaved edit. That preview is its conversation's only one, so "open
    * beside it instead" is not on offer; its own save / discard / cancel question decides.
    */
-  openGuarded = (content: PaneContent): void => {
+  openGuarded = (content: PaneContent, sourceLeafId?: string | null): void => {
     this.reviveLivePage(content);
-    const open = () => this.commitLayout(openContent(this.layout, content, this.openOptions(content)));
+    const open = () => this.commitLayout(openContent(this.layout, content, this.openOptions(content, sourceLeafId)));
     const at = existingTarget(this.layout, content);
     const pane = at ? this.previewPanes.get(at.tab.id) : undefined;
     const current = at ? contentOfTab(at.tab) : null;
@@ -473,10 +476,11 @@ export class ShellWorkbench {
    * How a new tab for this content is placed: its kind's choice in the settings, against the
    * workbench as it is on screen.
    */
-  openOptions = (content: PaneContent): OpenOptions => ({
+  openOptions = (content: PaneContent, sourceLeafId?: string | null): OpenOptions => ({
     id: this.freshPaneId,
     placement: openPlacements.get(this.openKind(content)),
     place: this.placeContext(),
+    ...(sourceLeafId ? { sourceLeafId } : {}),
   });
 
   private openKind = (content: PaneContent) => openKindOf(content);

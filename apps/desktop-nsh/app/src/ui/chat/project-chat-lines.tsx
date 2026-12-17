@@ -330,7 +330,7 @@ export function ProjectLine(props: {
           </If>
           <LivePageChip
             pages={s().placedLivePages().byLine.get(msg().id) ?? []}
-            onOpen={(page) => props.onOpenArtifact(page.path, undefined, msg().id)}
+            onOpen={(page) => props.onOpenArtifact(page.path)}
           />
         </View>
       </If>

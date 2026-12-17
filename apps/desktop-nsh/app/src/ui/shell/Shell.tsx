@@ -525,14 +525,14 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
     const session = s.sessionsById().get(content.sessionId);
     if (session?.kind === "project") {
       const actions: PaneBarAction[] = [
-        { id: "map", label: t().taskmap.open, icon: "minimap", run: () => workbench.openGuarded({ kind: "map", sessionId: session.id }) },
+        { id: "map", label: t().taskmap.open, icon: "minimap", run: () => workbench.openGuarded({ kind: "map", sessionId: session.id }, leafId) },
       ];
       if (session.project_dir) {
         actions.unshift({
           id: "git",
           label: t().git.title,
           icon: "git-branch",
-          run: () => workbench.openGuarded({ kind: "git", sessionId: session.id, projectDir: session.project_dir! }),
+          run: () => workbench.openGuarded({ kind: "git", sessionId: session.id, projectDir: session.project_dir! }, leafId),
         });
       }
       return actions;
@@ -545,9 +545,9 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
         id: "trace",
         label: t().plan.segmentTrace,
         icon: "hierarchy",
-        run: () => workbench.openGuarded({ kind: "trace", sessionId: session.id, taskId: null, focus: null, focusNonce: null }),
+        run: () => workbench.openGuarded({ kind: "trace", sessionId: session.id, taskId: null, focus: null, focusNonce: null }, leafId),
       },
-      { id: "map", label: t().taskmap.open, icon: "minimap", run: () => workbench.openGuarded({ kind: "map", sessionId: session.id }) },
+      { id: "map", label: t().taskmap.open, icon: "minimap", run: () => workbench.openGuarded({ kind: "map", sessionId: session.id }, leafId) },
       {
         id: "settings",
         label: classifySession(session) === "group" ? t().top.groupSettings : t().top.botSettings,
@@ -590,11 +590,13 @@ function ShellWorkbench(props: { s: ShellState; onApi: (api: WorkbenchApi) => vo
           tab={tab}
           leafId={leafId}
           onOpenProfile={s.openProfile}
-          onOpenArtifact={s.artifact.openArtifactPath}
+          onOpenArtifact={(relpath, att, messageId, forceTree, taskId, siblings, sessionId) =>
+            s.artifact.openArtifactPath(relpath, att, messageId, forceTree, taskId, siblings, sessionId, leafId)
+          }
           onRemoveTab={workbench.onPaneCloseTab}
           onBindTerminal={workbench.bindTerminalTab}
           onUpdateContent={(content) => workbench.commitLayout(replaceTabParams(workbench.layout, leafId, tab.id, contentToParams(content)))}
-          onOpenContent={workbench.openGuarded}
+          onOpenContent={(content) => workbench.openGuarded(content, leafId)}
           sessionName={workbench.sessionName}
           onEndLivePage={workbench.endLivePage}
           onOpenWebTab={(url, opts) => workbench.openWebTabInLeaf(leafId, url, opts)}

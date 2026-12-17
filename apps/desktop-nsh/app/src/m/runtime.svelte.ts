@@ -630,8 +630,8 @@ export class MessengerRuntime {
   openCreateGroup(): void { this.overlayState.openCreateGroup(); }
   openCreateProject(mode: "new" | "import" = "new", agent: ProjectAgent = "claude_code"): void { this.overlayState.openCreateProject(mode, agent); }
   openSessionSettings(): void { this.overlayState.openSessionSettings(); }
-  get paneOpener(): ((content: PaneContent) => void) | null { return this.overlayState.paneOpener; }
-  set paneOpener(value: ((content: PaneContent) => void) | null) { this.overlayState.paneOpener = value; }
+  get paneOpener(): ((content: PaneContent, sourceLeafId?: string | null) => void) | null { return this.overlayState.paneOpener; }
+  set paneOpener(value: ((content: PaneContent, sourceLeafId?: string | null) => void) | null) { this.overlayState.paneOpener = value; }
   /** Registered by the wide workbench to open incoming live pages without stealing keyboard focus. */
   livePageAutoOpener: ((record: import("@real-bot/protocol").LivePageRecord) => void) | null = null;
   /** True when the phone/narrow preview sheet was opened specifically from an `.html` live-page chip. */

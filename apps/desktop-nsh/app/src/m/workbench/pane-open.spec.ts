@@ -774,3 +774,34 @@ test("default livepage open (tab without keepFocus) opens a new tab in the curre
   expect(leafById(fromB, "a")!.tabs).toHaveLength(2);
   assertInvariants(fromB);
 });
+
+test("sourceLeafId anchors a new livepage tab to the clicked/owning pane even when another pane is focused", () => {
+  const layout = layoutOf(makeBranch("r", "row", [
+    makeLeaf("a", [tabFor(chat("s1"), "t-left")]),
+    makeLeaf("b", [tabFor(chat("s2"), "t-right")]),
+  ]), "b");
+
+  // Explicit click / focused auto-open from left pane a while right pane b holds focus: opens in a and focuses a.
+  const opened = openContent(
+    layout,
+    { kind: "livepage", sessionId: "s1", path: "reports/left.page.json" },
+    { ...placed("tab"), keepFocus: false, sourceLeafId: "a" },
+  );
+  expect(opened.focus.leafId).toBe("a");
+  expect(leafById(opened, "a")!.tabs.map((t) => t.kind)).toEqual(["chat", "livepage"]);
+  expect(leafById(opened, "a")!.activeTabId).toBe(leafById(opened, "a")!.tabs[1]!.id);
+  expect(leafById(opened, "b")!.tabs.map((t) => t.kind)).toEqual(["chat"]);
+  assertInvariants(opened);
+
+  // Background auto-open from left pane a while right pane b holds focus: adds behind t-left in a, keeps focus on b.
+  const bg = openContent(
+    layout,
+    { kind: "livepage", sessionId: "s1", path: "reports/bg.page.json" },
+    { ...placed("tab-background"), keepFocus: true, sourceLeafId: "a" },
+  );
+  expect(bg.focus.leafId).toBe("b");
+  expect(leafById(bg, "a")!.tabs.map((t) => t.kind)).toEqual(["chat", "livepage"]);
+  expect(leafById(bg, "a")!.activeTabId).toBe("t-left");
+  expect(leafById(bg, "b")!.tabs.map((t) => t.kind)).toEqual(["chat"]);
+  assertInvariants(bg);
+});

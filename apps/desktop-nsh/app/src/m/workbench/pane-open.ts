@@ -60,12 +60,16 @@ function replaceTabContent(
   return replaceTabParams(layout, leafId, tabId, contentToParams(content));
 }
 
-function focusedFirst(layout: WorkbenchLayout) {
+function leavesFirst(layout: WorkbenchLayout, firstId: NodeId) {
   const leaves = leavesOf(layout);
   return [
-    ...leaves.filter((leaf) => leaf.id === layout.focus.leafId),
-    ...leaves.filter((leaf) => leaf.id !== layout.focus.leafId),
+    ...leaves.filter((leaf) => leaf.id === firstId),
+    ...leaves.filter((leaf) => leaf.id !== firstId),
   ];
+}
+
+function focusedFirst(layout: WorkbenchLayout) {
+  return leavesFirst(layout, layout.focus.leafId);
 }
 
 /** Where this content is already open, preferring the focused pane when it is in more than one. */
@@ -119,6 +123,8 @@ export type OpenOptions = {
   place?: PlaceContext;
   /** Keep keyboard focus and the current pane's active tab unchanged (used by agent-initiated auto-open). */
   keepFocus?: boolean;
+  /** Pane where the open originated (e.g. clicked output or owning chat pane); falls back to the focused pane. */
+  sourceLeafId?: NodeId | null;
 };
 
 const OPPOSITE: Readonly<Record<Direction, Direction>> = { up: "down", down: "up", left: "right", right: "left" };
@@ -300,7 +306,7 @@ function keepsJob(existing: Located, content: PaneContent): boolean {
  * that kind in front — falls back to a new tab in the focused pane, so asking always shows it.
  */
 function placeNew(layout: WorkbenchLayout, content: PaneContent, opts: OpenOptions): WorkbenchLayout {
-  const focusId = layout.focus.leafId;
+  const focusId = opts.sourceLeafId && leafById(layout, opts.sourceLeafId) ? opts.sourceLeafId : layout.focus.leafId;
   if (!leafById(layout, focusId)) return layout;
   const place = opts.place ?? NO_PLACE;
   const tab = tabFor(content, opts.id());
@@ -319,7 +325,7 @@ function placeNew(layout: WorkbenchLayout, content: PaneContent, opts: OpenOptio
     case "tab-background":
       return addTab(layout, focusId, tab, undefined, false);
     case "replace":
-      return replaceSameKind(layout, content, tab, place, opts) ?? inPane(focusId);
+      return replaceSameKind(layout, content, tab, place, opts, focusId) ?? inPane(focusId);
     case "float": {
       const id = opts.id();
       const floating = [...layout.floating, { leaf: makeLeaf(id, [tab]), frame: place.floatFrame(layout, content) }];
@@ -358,9 +364,10 @@ function replaceSameKind(
   tab: WorkbenchTab,
   place: PlaceContext,
   opts: OpenOptions,
+  anchorId: NodeId,
 ): WorkbenchLayout | null {
   const kind = place.kindOf(content);
-  for (const leaf of focusedFirst(layout)) {
+  for (const leaf of leavesFirst(layout, anchorId)) {
     const index = leaf.tabs.findIndex((candidate) => candidate.id === leaf.activeTabId);
     const current = leaf.tabs[index];
     const currentContent = current ? contentOfTab(current) : null;

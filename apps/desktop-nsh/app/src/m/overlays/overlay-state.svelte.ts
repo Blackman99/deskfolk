@@ -242,12 +242,12 @@ export class OverlayState {
    * The desktop shell sets this while the workbench is on. Openers use panes rather than narrow
    * overlays; Spend also mirrors its active pane into the URL so history can restore it.
    */
-  paneOpener: ((content: PaneContent) => void) | null = null;
+  paneOpener: ((content: PaneContent, sourceLeafId?: string | null) => void) | null = null;
 
-  toPane(content: PaneContent): boolean {
+  toPane(content: PaneContent, sourceLeafId?: string | null): boolean {
     const open = this.paneOpener;
     if (!open) return false;
-    open(content);
+    open(content, sourceLeafId);
     return true;
   }
 

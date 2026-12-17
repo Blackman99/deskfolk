@@ -120,10 +120,12 @@ export class ShellArtifact {
     taskId?: string | null,
     siblings?: Attachment[] | null,
     sessionId?: string | null,
+    sourceLeafId?: string | null,
   ): void => {
     const runtime = this.getRuntime();
     const snapshot = runtime.snapshot;
     const selected = this.getSelected();
+    const livePages = snapshot.livePages ?? [];
     if (runtime.paneOpener) {
       const sourceMessageId = messageId ?? att?.message_id ?? null;
       const owner = snapshot.messages.find((row) => row.id === sourceMessageId);
@@ -137,9 +139,9 @@ export class ShellArtifact {
         !att &&
         !messageId &&
         isLivePageHtmlFilename(path) &&
-        snapshot.livePages.some((lp) => lp.session_id === owningSession && lp.path === path);
+        livePages.some((lp) => lp.session_id === owningSession && sanitizeCitedPreviewPath(lp.path) === path);
       if (path && (artifactKind(att?.original_filename ?? path) === "livepage" || isHtmlLivePage)) {
-        runtime.paneOpener({ kind: "livepage", sessionId: owningSession, path });
+        runtime.paneOpener({ kind: "livepage", sessionId: owningSession, path }, sourceLeafId);
         return;
       }
       const projectDir = projectDirOf(snapshot.sessions, owningSession);
@@ -155,7 +157,7 @@ export class ShellArtifact {
         // Opened afresh, the path pressed stays in the tree while you walk from it. A job's tree
         // lists what the job cited; a row of this message's there would be marked as handed over.
         siblings: siblings || taskId ? rows : withOpenedPath(rows, path, sourceMessageId, owner?.created_at),
-      });
+      }, sourceLeafId);
       return;
     }
     const owningSession = sessionId ?? selected?.id ?? null;
@@ -165,7 +167,7 @@ export class ShellArtifact {
       !att &&
       !messageId &&
       isLivePageHtmlFilename(cleanTarget) &&
-      snapshot.livePages.some((lp) => lp.session_id === owningSession && lp.path === cleanTarget);
+      livePages.some((lp) => lp.session_id === owningSession && sanitizeCitedPreviewPath(lp.path) === cleanTarget);
     if (runtime.hosted) {
       // A remote URL never carries a file path, so the preview goes by attachment id. A path no
       // attachment backs — a link, or a file elsewhere on the Mac — goes by the row the tree

@@ -147,3 +147,30 @@ test("on the phone a handed-over file still opens by its own attachment", () => 
   shell().openArtifactPath("../secret.md", undefined, "m1");
   expect(runtime.previewAttachmentId).toBeNull();
 });
+
+test("in the workbench opening a livepage forwards sourceLeafId and treats registered HTML live pages as livepage", () => {
+  const opened: Array<{ content: PaneContent; sourceLeafId?: string | null }> = [];
+  const runtime = {
+    hosted: false,
+    paneOpener: (content: PaneContent, sourceLeafId?: string | null) => {
+      opened.push({ content, sourceLeafId });
+    },
+    snapshot: {
+      messages: [],
+      sessions: [{ id: "p1", kind: "project", project_dir: "/work/app" }] as SessionSummary[],
+      livePages: [{ id: "lp1", session_id: "p1", path: "reports/demo.html", title: "Demo", turn_id: null, created_at: "", shown_at: "" }],
+    },
+    selectedId: "p1",
+    previewSiblings: null,
+  };
+  const shell = new ShellArtifact({
+    runtime: () => runtime as never, selected: () => null, wide: () => true,
+    shellEl: () => null, shellWidth: () => 1440, workspacePane: () => null, previewPane: () => null,
+  });
+  shell.openArtifactPath("reports/board.page.json", undefined, undefined, false, null, null, "p1", "leaf-left");
+  shell.openArtifactPath("reports/demo.html", undefined, undefined, false, null, null, "p1", "leaf-left");
+  expect(opened).toEqual([
+    { content: { kind: "livepage", sessionId: "p1", path: "reports/board.page.json" }, sourceLeafId: "leaf-left" },
+    { content: { kind: "livepage", sessionId: "p1", path: "reports/demo.html" }, sourceLeafId: "leaf-left" },
+  ]);
+});
