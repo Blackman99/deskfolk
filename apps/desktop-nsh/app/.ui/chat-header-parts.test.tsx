@@ -51,6 +51,13 @@ test("the editor shows why a save did not land", async () => {
   await app.waitFor("id:msg-editor-error");
 });
 
+test("the line editor opens focused with the caret at the end", async () => {
+  const app = await open();
+  expect(app.value("id:msg-editor-field")).toBe("片长 30 秒");
+  await app.keyboard.press("a");
+  expect(app.value("id:msg-editor-field")).toBe("片长 30 秒a");
+});
+
 test("the message index jumps to a line, loads earlier ones and names a tick on focus", async () => {
   const app = await open();
   expect(app.count("id:index-stage >> id:message-index")).toBe(1);

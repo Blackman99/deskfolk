@@ -4,7 +4,7 @@
  * an input method's candidate is not a save. The words are plain text: a name you mention is its
  * `@Name`, as the line itself stores it.
  */
-import { keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, keymap, platform, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   COMPOSER_IME_IDLE,
@@ -33,8 +33,13 @@ export function MessageEditor(props: {
   onCancel: () => void;
 }) {
   let ime: ComposerImeState = COMPOSER_IME_IDLE;
+  let alive = true;
   const content = signal(0);
   const height = () => Math.min(MAX_HEIGHT, Math.max(content() + PAD, 38));
+
+  cleanup(() => {
+    alive = false;
+  });
 
   // Before the window's own Escape chain: this one closes the editor, nothing behind it.
   keymap.bind("escape", () => props.onCancel(), { when: "always" });
@@ -49,7 +54,13 @@ export function MessageEditor(props: {
         submitBehavior="submit"
         value={props.value}
         disabled={props.saving}
-        selectedRange={{ start: props.value.length }}
+        ref={(node) => {
+          // Place the caret at the end once on open; a controlled `selectedRange` would pull it back on every edit.
+          queueMicrotask(() => {
+            if (!alive) return;
+            node.setSelection(props.value.length);
+          });
+        }}
         onChange={(e) => props.onInput(e.value)}
         onContentSizeChange={(e) => content.set(e.size.height)}
         onCompositionChange={(e) => {
