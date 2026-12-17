@@ -312,7 +312,7 @@ export function Composer(props: {
       linesInOrder: snapshot().linesInOrder,
       t: copy(),
     });
-  const tool = () => (docked() && !platform.desktop ? "w-[40px] h-[40px]" : "w-[34px] h-[34px]");
+  const tool = () => (narrowWindow() ? "w-[40px] h-[40px]" : "w-[34px] h-[34px]");
   const edge = () => (width() <= PHONE ? 12 : 24);
   const dockedInsets = dockedComposerInsets(width);
   const footerStyle = () => {

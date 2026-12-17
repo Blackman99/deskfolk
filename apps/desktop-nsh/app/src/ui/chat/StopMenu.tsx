@@ -97,7 +97,7 @@ export function StopMenu<Item extends { key: string; label: string } = StopMenuI
           open.set(!open());
         }
       }}
-      class={`cursor-pointer select-none disabled:cursor-default flex-row items-center justify-center disabled:opacity-[0.5] ${box()} ${small() ? "h-[26px] min-w-[26px]" : "h-[34px] min-w-[34px]"}`}
+      class={`cursor-pointer select-none disabled:cursor-default flex-row items-center justify-center disabled:opacity-[0.5] ${box()} ${small() ? "h-[26px] min-w-[26px]" : phoneSheet() && composer() ? "h-[40px] min-w-[40px]" : "h-[34px] min-w-[34px]"}`}
     >
       <Icon name="stop" size={composer() ? 16 : 12} class={composer() ? SECONDARY_LOOK.tint : "tint-ink-secondary"} />
       <If when={props.label}>{(label) => <Text class="text-[12px] font-medium text-ink-secondary">{label()}</Text>}</If>

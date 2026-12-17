@@ -203,9 +203,17 @@ export function ProjectComposer(props: {
   cleanup(off);
 
   const docked = settled(() => width() > 0 && width() <= 480);
-  const compact = settled(() => width() > 0 && width() <= 440);
+  const compact = settled(() => width() > 0 && width() <= 380);
   const edge = () => (width() <= 680 ? 12 : 24);
   const phone = () => narrowWindow();
+  /**
+   * Narrow desktop pane (e.g. half-screen with the sidebar open, or a split workbench pane):
+   * still desktop (`!phone()`), so popovers and full labels stay, but one toolbar row has too
+   * little width for all 8–9 controls and crushes the model picker. Stack session config
+   * (Plan, Consult, Model) above the action row (attach on the left; context, voice, suggest,
+   * stop, send on the right).
+   */
+  const stacked = settled(() => !phone() && width() > 0 && width() <= 680);
   /** Active mode chips shown on the phone row (`plan` / `consult`): when on, the editor sits above the chips inside one unified rounded card. */
   const phoneHasChips = () => Boolean((s().caps().plan && s().planning()) || s().consulting());
   /** On a docked phone with no active chips, keep the editor inline beside `+` and Send inside a rounded pill. */
@@ -250,7 +258,7 @@ export function ProjectComposer(props: {
   const suggestionsShown = () => view().composerSuggestions.length > 0 || Boolean(view().suggestionsEmpty);
   const suggestWaiting = () => s().live();
   const suggestBlocked = () => !view().suggestionsLoading && !suggestionsShown() && (!connected() || suggestWaiting() || Boolean(view().sending));
-  const suggestSize = () => (docked() && !platform.desktop ? "w-[40px] h-[40px]" : "w-[34px] h-[34px]");
+  const suggestSize = () => (phone() ? "w-[40px] h-[40px]" : "w-[34px] h-[34px]");
   /** Send greyed with nothing to send steps aside on a phone row for ✨ or Stop (matches `Composer`). */
   const sendStepsAside = () => docked() && !sendable() && !view().sending && (s().live() || s().stopItems().length > 0 || !suggestBlocked());
 
@@ -372,6 +380,26 @@ export function ProjectComposer(props: {
     );
   };
 
+  /** Desktop session config controls: Plan mode, Consult switch, and Model/Account/Effort picker. */
+  const desktopConfigControls = () => (
+    <>
+      <If when={s().caps().plan}>{planPill()}</If>
+      {/* The consultant switch (ADR 0116), the session's own: on, every line goes to the chosen consultants first. Every agent has it. */}
+      <ConsultPill
+        setting={props.selected.project_consult}
+        agentName={s().agentName()}
+        disabled={!connected()}
+        agents={agentsStatus()}
+        claude={claudeStatus()}
+        client={runtime.client}
+        onOpen={s().askConsultOptions}
+        onChange={(next) => void s().setConsult(next)}
+      />
+      {/* An account changes for the next run: Claude Code keeps the session under the account it ran on. */}
+      <View class="shrink min-w-0 flex-row">{agentTune(false)}</View>
+    </>
+  );
+
   /** One editor per conversation, as in `Composer`: undo history, IME state and any late revision stay with the session. */
   const editorNode = () => (
     <Each of={[props.selected.id]} key={(id: string) => id}>
@@ -451,6 +479,11 @@ export function ProjectComposer(props: {
           <If when={!inlinePhone()}>
             <View class={framedPhoneCard() ? "w-full min-w-0 px-[6px]" : "w-full min-w-0"}>{editorNode()}</View>
           </If>
+          <If when={stacked()}>
+            <View testID="project-composer-config-row" class="flex-row w-full min-w-0 items-center gap-[6px] pt-[2px] pb-[6px]">
+              {desktopConfigControls()}
+            </View>
+          </If>
           <View
             testID="project-composer-tool-row"
             class={`flex-row w-full gap-[6px] ${inlinePhone() ? "items-end" : "items-center"}`}
@@ -471,20 +504,7 @@ export function ProjectComposer(props: {
                   >
                     <Icon name="paperclip" size={20} class="tint-ink-muted group-hover:tint-ink" />
                   </View>
-                  <If when={s().caps().plan}>{planPill()}</If>
-                  {/* The consultant switch (ADR 0116), the session's own: on, every line goes to the chosen consultants first. Every agent has it. */}
-                  <ConsultPill
-                    setting={props.selected.project_consult}
-                    agentName={s().agentName()}
-                    disabled={!connected()}
-                    agents={agentsStatus()}
-                    claude={claudeStatus()}
-                    client={runtime.client}
-                    onOpen={s().askConsultOptions}
-                    onChange={(next) => void s().setConsult(next)}
-                  />
-                  {/* An account changes for the next run: Claude Code keeps the session under the account it ran on. */}
-                  <View class="shrink min-w-0 flex-row">{agentTune(false)}</View>
+                  <If when={!stacked()}>{desktopConfigControls()}</If>
                 </>
               }
             >

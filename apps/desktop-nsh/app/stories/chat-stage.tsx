@@ -642,11 +642,16 @@ export default function ChatStageStory() {
           readFiles={fakeReadFiles}
         />
       }>
-        {(session: () => SessionSummary) => (
-          <PaneMenu.Provider value={() => said.set("pane-menu")}>
-            <ProjectChat selected={session()} onOpenArtifact={(path) => said.set(`artifact:${path}`)} readFiles={fakeReadFiles} />
-          </PaneMenu.Provider>
-        )}
+        {(session: () => SessionSummary) => {
+          const paneWidth = Number((host.params as Record<string, unknown>).paneWidth ?? 0) || null;
+          return (
+            <View class="flex-1 min-h-0" style={paneWidth ? { width: paneWidth } : undefined}>
+              <PaneMenu.Provider value={() => said.set("pane-menu")}>
+                <ProjectChat selected={session()} onOpenArtifact={(path) => said.set(`artifact:${path}`)} readFiles={fakeReadFiles} />
+              </PaneMenu.Provider>
+            </View>
+          );
+        }}
       </If>
       <If when={popup() ? (runtime.snapshot.sessions as SessionSummary[]).find((s) => s.id === BOTDM_ID) : null}>
         {(session: () => SessionSummary) => (
