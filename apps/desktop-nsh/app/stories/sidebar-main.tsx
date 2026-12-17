@@ -35,6 +35,7 @@ if (installedParam !== undefined) {
   } satisfies AgentsStatusResponse);
 }
 
+const hideEndpoint = installedParam !== undefined && !installedParam.includes("endpoint");
 /** The runtime's snapshot with the story's overlay: a running turn in the group, a running project, unread counts, and a hold to lift. */
 const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(runtime), "snapshot")!;
 const real = descriptor.get!;
@@ -44,7 +45,7 @@ Object.defineProperty(runtime, "snapshot", {
   get() {
     const snap = real.call(runtime);
     const group = snap.sessions.find((s: SessionSummary) => classifySession(s) === "group");
-    if (!group) return snap;
+    if (!group) return hideEndpoint ? { ...snap, providers: [] } : snap;
     const project = snap.sessions.find((s: SessionSummary) => s.kind === "project");
     const baseTurns = snap.turns.filter((t: Turn) => t.id !== "turn-main");
     const turns = working()
@@ -91,7 +92,7 @@ Object.defineProperty(runtime, "snapshot", {
     const holds = hold()
       ? [{ id: "hold-main", scope: "bot", scope_id: snap.bots[0]?.id ?? "bot", action: "cancel", cascade: false, source: "user_button", source_message_id: null, created_at: "2026-11-01T02:10:00.000Z" } as unknown as Hold]
       : snap.holds;
-    return { ...snap, sessions, turns, agentRuns, holds, holdsOn: hold() ? true : snap.holdsOn };
+    return { ...snap, ...(hideEndpoint ? { providers: [] } : {}), sessions, turns, agentRuns, holds, holdsOn: hold() ? true : snap.holdsOn };
   },
 });
 

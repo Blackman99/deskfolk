@@ -44,6 +44,18 @@ if (installedParam !== undefined) {
     custom_agents: [],
   } satisfies AgentsStatusResponse);
 }
+if (installedParam !== undefined && !installedParam.includes("endpoint")) {
+  const snapDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(runtime), "snapshot")!;
+  const realSnap = snapDesc.get!;
+  Object.defineProperty(runtime, "snapshot", {
+    configurable: true,
+    set: snapDesc.set,
+    get() {
+      const snap = realSnap.call(runtime);
+      return { ...snap, providers: [] };
+    },
+  });
+}
 
 const botsById = (): ReadonlyMap<string, Bot> => new Map(runtime.snapshot.bots.map((b) => [b.id, b] as const));
 const statusLabels = () => ({ ...statusLabelsOf(copy()), background: copy().sidebar.statusBackground });

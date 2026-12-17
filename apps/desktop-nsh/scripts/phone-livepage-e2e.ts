@@ -100,7 +100,17 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
     return tag === "INPUT" || tag === "TEXTAREA" ? box : box.locator("input, textarea").first();
   };
   await nativeChip.waitFor({ timeout: 15_000 });
+  await nativeChip.scrollIntoViewIfNeeded();
   await nativeChip.tap();
+  try {
+    await until("native live page reopened over the conversation", 3_000, () => onTop(page, "preview-sheet"));
+  } catch {
+    // On a slow runner the first tap right after reopening the conversation can land while the
+    // virtual list is still settling at the bottom; retry once now that the list has settled.
+    await nativeChip.scrollIntoViewIfNeeded();
+    await nativeChip.tap();
+    await until("native live page reopened over the conversation", 15_000, () => onTop(page, "preview-sheet"));
+  }
   await testid(page, "livepage-view").waitFor({ timeout: 15_000 });
   const note = await inputOf("livepage-field-ask-note-input");
   await note.scrollIntoViewIfNeeded();
