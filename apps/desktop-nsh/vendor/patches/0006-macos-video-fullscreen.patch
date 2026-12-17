@@ -1,0 +1,99 @@
+diff --git a/src/native.rs b/src/native.rs
+index fc8f7c14..fc2210e8 100644
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -1644,8 +1644,13 @@ struct Status {
+     loaded: Cell<bool>,
+     failed: Cell<bool>,
+     buffering: Cell<bool>,
++    /// The item has visual video frames (not audio-only).
++    has_video: Cell<bool>,
+     /// The poster layer, until the video's first frame is ready.
+     poster: RefCell<Option<Retained<objc2_quartz_core::CALayer>>>,
++    /// The `AVPlayerView` when `controls` is on, so `report` can turn on its
++    /// native full-screen button once the item proves to have video frames.
++    player_view: RefCell<Option<objc2::rc::Weak<AnyObject>>>,
+ }
+ 
+ /// A video: its player and the view showing it.
+@@ -1933,6 +1938,7 @@ impl VideoHost {
+             self.view.remove_native(&old);
+         }
+         self.layer = None;
++        *self.status.player_view.borrow_mut() = None;
+         let Some(player) = &self.player else { return };
+         let mtm = MainThreadMarker::new().expect("main thread");
+         // SAFETY: AVFoundation / AVKit's documented API, sent dynamically;
+@@ -1947,6 +1953,12 @@ impl VideoHost {
+                 let _: () = msg_send![&view, setPlayer: &**player];
+                 // AVPlayerViewControlsStyleInline.
+                 let _: () = msg_send![&view, setControlsStyle: 1isize];
++                // Deskfolk: expose AVKit's native full-screen button for videos
++                // (`vendor/patches/0006-macos-video-fullscreen.patch`).
++                if self.status.has_video.get() {
++                    enable_fullscreen(&view);
++                }
++                *self.status.player_view.borrow_mut() = Some(objc2::rc::Weak::from_retained(&view));
+                 Retained::from(as_view(&view))
+             } else if let Some(cls) = class(c"AVPlayerLayer") {
+                 let layer: Retained<AnyObject> = msg_send![cls, playerLayerWithPlayer: &**player];
+@@ -2088,6 +2100,16 @@ fn item_duration(player: &AnyObject) -> f64 {
+     }
+ }
+ 
++/// Enables `AVPlayerView`'s native full-screen toggle button (off by default in AVKit).
++unsafe fn enable_fullscreen(view: &AnyObject) {
++    // SAFETY: `AVPlayerView`'s documented `showsFullScreenToggleButton` property (macOS 10.9+).
++    let responds: Bool =
++        unsafe { msg_send![view, respondsToSelector: objc2::sel!(setShowsFullScreenToggleButton:)] };
++    if responds.as_bool() {
++        let _: () = unsafe { msg_send![view, setShowsFullScreenToggleButton: Bool::YES] };
++    }
++}
++
+ /// Reports a finished load (once), a failure (once) and buffering changes.
+ fn report(player: &AnyObject, emitter: &Emitter, status: &Status) {
+     // SAFETY: AVPlayer / AVPlayerItem getters.
+@@ -2096,18 +2118,31 @@ fn report(player: &AnyObject, emitter: &Emitter, status: &Status) {
+         let Some(item) = item else { return };
+         // AVPlayerItemStatus: 1 ready to play, 2 failed.
+         let state: isize = msg_send![&item, status];
+-        if state == 1 && !status.loaded.replace(true) {
+-            if let Some(poster) = status.poster.take() {
+-                poster.removeFromSuperlayer();
++        if state == 1 {
++            let first_load = !status.loaded.replace(true);
++            let need_video = !status.has_video.get();
++            if first_load || need_video {
++                let size: CGSize = msg_send![&item, presentationSize];
++                if need_video && size.width > 0.0 && size.height > 0.0 {
++                    status.has_video.set(true);
++                    let view = status.player_view.borrow().as_ref().and_then(|w| w.load());
++                    if let Some(view) = view {
++                        enable_fullscreen(&view);
++                    }
++                }
++                if first_load {
++                    if let Some(poster) = status.poster.take() {
++                        poster.removeFromSuperlayer();
++                    }
++                    emitter.emit(EventKind::Load, || {
++                        EventPayload::Map(vec![
++                            ("duration", PayloadValue::Number(item_duration(player))),
++                            ("width", PayloadValue::Number(size.width)),
++                            ("height", PayloadValue::Number(size.height)),
++                        ])
++                    });
++                }
+             }
+-            let size: CGSize = msg_send![&item, presentationSize];
+-            emitter.emit(EventKind::Load, || {
+-                EventPayload::Map(vec![
+-                    ("duration", PayloadValue::Number(item_duration(player))),
+-                    ("width", PayloadValue::Number(size.width)),
+-                    ("height", PayloadValue::Number(size.height)),
+-                ])
+-            });
+         }
+         if state == 2 && !status.failed.replace(true) {
+             let err: Option<Retained<AnyObject>> = msg_send![&item, error];
