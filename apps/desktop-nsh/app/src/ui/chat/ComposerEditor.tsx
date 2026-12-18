@@ -19,7 +19,7 @@
  */
 import { cleanup, computed, effect, Overlay, platform, signal, untracked, View, type ViewRef } from "nsh";
 import { viewportSize } from "../../platform/viewport";
-import { baseKeymap, command, createRichEditor, defineSchema, deleteRange, history, insertContentAt, keymap as editorKeymap, RichEditor, RichEditorPlugin, setTextSelection, withMention } from "nsh/base";
+import { baseKeymap, command, createRichEditor, defineSchema, deleteRange, history, insertContentAt, keymap as editorKeymap, redo, RichEditor, RichEditorPlugin, setTextSelection, undo, withMention } from "nsh/base";
 import type { RichEditorRef, RichEditorSession, RichNodeJSON } from "nsh/base";
 import type { PasteEvent } from "nsh/types";
 import type { Bot, ClaudeCodeCommand } from "@real-bot/protocol";
@@ -115,8 +115,18 @@ export function ComposerEditor(props: {
   const session: RichEditorSession = createRichEditor({
     schema: SCHEMA,
     doc: { type: "doc", content: asDoc(props.value) },
-    // Shift+Enter breaks the line (Enter does too, unless the keymap below takes it to send).
-    plugins: [history(), editorKeymap({ "Shift-Enter": command("splitBlock") }), ...Object.values(keyPlugins).map((k) => k.plugin), baseKeymap()],
+    // History records edits; its keys sit beside Shift+Enter (Enter sends unless `mod_enter` is on, so Shift+Enter always breaks a line).
+    plugins: [
+      history(),
+      editorKeymap({
+        "Mod-z": undo(),
+        "Shift-Mod-z": redo(),
+        "Mod-y": redo(),
+        "Shift-Enter": command("splitBlock"),
+      }),
+      ...Object.values(keyPlugins).map((k) => k.plugin),
+      baseKeymap(),
+    ],
     editable: props.editable,
   });
   /**
@@ -196,13 +206,20 @@ export function ComposerEditor(props: {
     if (!disposed) follow();
   });
 
+  /** Ends the open typing group so a discrete change (a chip, deleting one, a draft set from outside) undoes on its own. */
+  const closeHistory = (): void => {
+    session.dispatch({ steps: [], meta: { closeHistory$: true } });
+  };
+
   // The owner to the editor: a draft the editor did not make (a quote, a suggestion, a send that cleared it) replaces the document.
   effect(() => {
     const text = props.value;
     untracked(() => {
       if (text === known) return;
       known = text;
+      closeHistory();
       session.setContent(asDoc(text) as unknown as RichNodeJSON[]);
+      closeHistory();
       session.run(setTextSelection(offsetToPos(docOf(), Number.MAX_SAFE_INTEGER)));
       tick.set(tick() + 1);
     });
@@ -251,7 +268,9 @@ export function ComposerEditor(props: {
     const doc = docOf();
     // `@Name ` where `@query` was, as `applyMentionCandidate` makes the draft: the chip reads as `@Name`, the space is text.
     const range = { from: offsetToPos(doc, t.anchor), to: offsetToPos(doc, at()) };
+    closeHistory();
     session.run(insertContentAt(range, [chipNode({ id: candidate.id, label: candidate.name }), { type: "text", text: " " }]));
+    closeHistory();
     session.focus();
   }
 
@@ -401,7 +420,10 @@ export function ComposerEditor(props: {
     return sel.anchor === undefined || sel.anchor === sel.head;
   };
   const take = (range: { from: number; to: number } | null) => {
-    if (range) session.run(deleteRange(range));
+    if (!range) return;
+    closeHistory();
+    session.run(deleteRange(range));
+    closeHistory();
   };
   capture(keyPlugins.back, () => take(backspaceRange(docOf(), caretNow())), () => {
     tick();

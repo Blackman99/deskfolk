@@ -266,3 +266,46 @@ test("on a phone the picker and the stop menu open as sheets", async () => {
   await app.press("id:stop-item-bot");
   await app.waitUntil(() => app.texts().includes("stopped:bot"));
 });
+
+test("Mod+Z undoes typing, chips, deletions and external draft changes; Shift+Mod+Z and Mod+Y redo them", async () => {
+  const app = await open();
+  await app.type("id:composer-input", "first");
+  await app.waitUntil(() => draft(app) === "first");
+  // Past the history's grouping delay: the second edit is its own undo step.
+  await app.wait(600);
+  await app.type("id:composer-input", " second");
+  await app.waitUntil(() => draft(app) === "first second");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => draft(app) === "first");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => draft(app) === "");
+  await app.keyboard.press("mod+shift+z");
+  await app.waitUntil(() => draft(app) === "first");
+  await app.keyboard.press("mod+y");
+  await app.waitUntil(() => draft(app) === "first second");
+
+  // External draft replacement (e.g. a suggestion) undoes back to what was typed before it.
+  await app.press("text:换个语气");
+  await app.waitUntil(() => draft(app) === "换个更轻松的语气");
+  await app.type("id:composer-input", "");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => draft(app) === "first second");
+  await app.keyboard.press("mod+shift+z");
+  await app.waitUntil(() => draft(app) === "换个更轻松的语气");
+});
+
+test("Mod+Z undoes picking and deleting a mention chip with its id intact", async () => {
+  const app = await open();
+  await pickEditor(app);
+  // Deleting the chip is its own step: Mod+Z brings the chip back.
+  await app.keyboard.press("backspace");
+  await app.waitUntil(() => draft(app) === "请 ");
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => draft(app) === "请 @Editor ");
+  // Another Mod+Z undoes picking the mention, back to the typed @Edi.
+  await app.keyboard.press("mod+z");
+  await app.waitUntil(() => draft(app) === "请 @Edi");
+  await app.keyboard.press("mod+shift+z");
+  await app.waitUntil(() => draft(app) === "请 @Editor ");
+  expect(await chipsOf(app)).toBe("bot-editor=Editor");
+});
