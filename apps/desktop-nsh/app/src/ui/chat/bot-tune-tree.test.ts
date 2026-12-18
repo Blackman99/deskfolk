@@ -250,8 +250,31 @@ test("an agent with multiple accounts (Codex) puts its account level under the r
   const tree = botTuneTree(source);
   const onCodex = walk(tree, [[RUNNER_LEVEL, "codex"], ["account", "/Users/me/.codex-work"], ["model", "gpt-5.6"], ["effort", "high"]]);
   expect(keys(tree, onCodex)).toEqual([RUNNER_LEVEL, "account", "model", "effort"]);
+  // While the Bot runs on endpoints, nothing under Codex (account, model, or effort) is checked before clicking.
+  expect(tree.rows("account", onCodex).some((row) => row.value === tree.checked("account", onCodex))).toBe(false);
+  expect(tree.rows("model", onCodex).some((row) => row.value === tree.checked("model", onCodex))).toBe(false);
+  expect(tree.rows("effort", onCodex).some((row) => row.value === tree.checked("effort", onCodex))).toBe(false);
   tree.commit("effort", onCodex);
   expect(picks).toEqual([
     { runner: "codex", agent_model: "gpt-5.6", agent_effort: "high", agent_config_dir: "/Users/me/.codex-work" },
   ]);
+
+  // When already running on Codex default account with gpt-5.6/high, previewing the same model on another account leaves model and effort unchecked.
+  const onBot = botTuneTree({
+    t,
+    bot: aBot({ runner: "codex", agent_config_dir: null, agent_model: "gpt-5.6", agent_effort: "high" }),
+    providers,
+    agents: multiCodex,
+    claude: null,
+    client: null,
+    onpick: () => {},
+  });
+  const start = onBot.start();
+  expect(onBot.checked("account", start)).toBe("");
+  expect(onBot.checked("model", start)).toBe("gpt-5.6");
+  expect(onBot.checked("effort", start)).toBe("high");
+  const otherAccount = walk(onBot, [["account", "/Users/me/.codex-work"], ["model", "gpt-5.6"]]);
+  expect(onBot.checked("account", otherAccount)).toBe("");
+  expect(onBot.rows("model", otherAccount).some((row) => row.value === onBot.checked("model", otherAccount))).toBe(false);
+  expect(onBot.rows("effort", otherAccount).some((row) => row.value === onBot.checked("effort", otherAccount))).toBe(false);
 });

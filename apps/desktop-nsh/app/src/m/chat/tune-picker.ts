@@ -41,7 +41,7 @@ export type TuneTree = {
   /** Every level that may open from the path the picker opens on, for the room the columns keep. */
   room(focus: TuneFocus): TuneLevel[];
   rows(level: string, focus: TuneFocus): TuneRow[];
-  /** The checked row of a level: what the conversation would have after taking the path up to it. */
+  /** The checked row of a level: what the conversation currently runs on along this path (or a value matching no row when an earlier level differs). */
   checked(level: string, focus: TuneFocus): string;
   /** Whether a row has a level beside it. */
   opensMore(level: string, value: string, focus: TuneFocus): boolean;

@@ -106,6 +106,7 @@ function agentNameOf(t: Copy, value: string, agents: AgentsStatusResponse | null
 }
 
 const BLANK = { account: "", model: "", effort: "" };
+const NONE = "__none__";
 
 /**
  * What the agent levels under one runner read: the Bot's own model, level and account on the agent
@@ -188,7 +189,12 @@ export function botTuneTree(source: BotTuneSource): TuneTree {
       return [runnerLevel(), ...widest];
     },
     rows: (level, focus) => (level === RUNNER_LEVEL ? runnerRows(source.t, source.agents, current()) : under(runnerOf(focus)).rows(level, focus)),
-    checked: (level, focus) => (level === RUNNER_LEVEL ? current() : under(runnerOf(focus)).checked(level, focus)),
+    checked: (level, focus) => {
+      if (level === RUNNER_LEVEL) return current();
+      const value = runnerOf(focus);
+      if (value && value !== current()) return NONE;
+      return under(value).checked(level, focus);
+    },
     // Every runner has a level under it: the endpoints, or the agent's models.
     opensMore: (level, value, focus) => (level === RUNNER_LEVEL ? true : under(runnerOf(focus)).opensMore(level, value, focus)),
     focusAt: (level, value, focus) => {

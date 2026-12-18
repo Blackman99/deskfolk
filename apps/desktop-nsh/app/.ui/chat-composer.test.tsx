@@ -225,6 +225,46 @@ test("the agent picker cascades: a model with levels opens them, a pick commits"
   await app.waitUntil(() => app.texts().some((t) => t.startsWith("picked:") && t.includes("gpt-5.6-mini")));
 });
 
+test("switching to the same model under another account keeps the new option unchecked until clicked", async () => {
+  const app = await open();
+  await app.press("id:agent-tune-multi");
+  await app.waitFor("id:tune-column-account");
+  expect(app.accessibility("id:tune-row-account-default")?.selected).toBe(true);
+  expect(app.accessibility("id:tune-row-account-/work")?.selected).toBe(false);
+
+  // On the active account, the active model and effort are selected.
+  await app.press("id:tune-row-account-default");
+  await app.waitFor("id:tune-column-model");
+  expect(app.accessibility("id:tune-row-model-gpt-5.6")?.selected).toBe(true);
+  await app.press("id:tune-row-model-gpt-5.6");
+  await app.waitFor("id:tune-column-effort");
+  expect(app.accessibility("id:tune-row-effort-high")?.selected).toBe(true);
+
+  // Moving to another account: neither the same model nor its effort is selected before clicking.
+  await app.press("id:tune-row-account-/work");
+  await app.waitFor("id:tune-column-model");
+  expect(app.accessibility("id:tune-row-model-gpt-5.6")?.selected).toBe(false);
+  await app.press("id:tune-row-model-gpt-5.6");
+  await app.waitFor("id:tune-column-effort");
+  expect(app.accessibility("id:tune-row-effort-high")?.selected).toBe(false);
+
+  // Clicking commits the account switch; reopening now marks the new account's path as selected.
+  await app.press("id:tune-row-effort-high");
+  await app.waitFor("id:tune-panel", { state: "gone" });
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("picked:") && t.includes('"/work"')));
+
+  await app.press("id:agent-tune-multi");
+  await app.waitFor("id:tune-column-account");
+  expect(app.accessibility("id:tune-row-account-/work")?.selected).toBe(true);
+  expect(app.accessibility("id:tune-row-account-default")?.selected).toBe(false);
+  await app.press("id:tune-row-account-/work");
+  await app.waitFor("id:tune-column-model");
+  expect(app.accessibility("id:tune-row-model-gpt-5.6")?.selected).toBe(true);
+  await app.press("id:tune-row-account-default");
+  await app.waitFor("id:tune-column-model");
+  expect(app.accessibility("id:tune-row-model-gpt-5.6")?.selected).toBe(false);
+});
+
 test("a direct's Bot picker opens on what runs the Bot; a pick under another runner moves the Bot there", async () => {
   const app = await open();
   await app.press("id:bot-tune");

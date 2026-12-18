@@ -106,7 +106,7 @@ export function endpointProjectTuneTree(source: EndpointProjectTuneSource): Tune
     checked: (level, focus) => {
       if (level === "endpoint") return currentEndpoint();
       if (level === "model") return focus.endpoint === currentEndpoint() ? currentModel() : "";
-      return keptLevel(focus.endpoint ?? "", focus.model ?? "");
+      return focus.endpoint === currentEndpoint() && focus.model === currentModel() ? source.current.effort : "";
     },
     opensMore: (level, value, focus) => {
       if (level === "endpoint") return Boolean(value);

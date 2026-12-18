@@ -27,6 +27,8 @@ export type AgentTuneSource = {
   onPick(change: PatchProjectSessionRequest): void;
 };
 
+const NONE = "__none__";
+
 export function agentTuneTree(source: AgentTuneSource): TuneTree {
   const p = () => source.t.project;
   /** Each column's width, so the field can keep room for every column that may open beside the first. */
@@ -36,6 +38,8 @@ export function agentTuneTree(source: AgentTuneSource): TuneTree {
 
   /** The models an account lists. */
   const listOf = (acct: string | undefined) => source.models ?? claudeModelsOf(acct || null);
+  /** Whether focus is on the conversation's own account (always true when there is no account column). */
+  const sameAccount = (focus: TuneFocus) => !source.accounts || (focus.account ?? "") === source.tune.account;
   /** The level the session keeps on a model: its own on its own model, else its own only if that model takes it. */
   const keptOn = (list: ClaudeCodeModel[] | null, modelId: string) => (modelId === source.tune.model ? source.tune.effort : effortOn(list, modelId, source.tune.effort));
 
@@ -62,7 +66,12 @@ export function agentTuneTree(source: AgentTuneSource): TuneTree {
       const modelId = focus.model ?? "";
       return effortRows(list, modelId, keptOn(list, modelId), p().effortDefault, source.t.sidebar.thinkingLevels);
     },
-    checked: (level, focus) => (level === "account" ? source.tune.account : level === "model" ? source.tune.model : keptOn(listOf(focus.account), focus.model ?? "")),
+    checked: (level, focus) => {
+      if (level === "account") return source.tune.account;
+      if (!sameAccount(focus)) return NONE;
+      if (level === "model") return source.tune.model;
+      return (focus.model ?? "") === source.tune.model ? source.tune.effort : NONE;
+    },
     // Every account has its models; a model the levels it takes.
     opensMore: (level, value, focus) => level === "account" || (level === "model" && takesLevels(focus, value)),
     focusAt: (level, value, focus) => {

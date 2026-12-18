@@ -3,7 +3,7 @@ import { expect, test } from "nsh/test";
 import type { AgentStatus } from "@real-bot/protocol";
 import { copyFor } from "../copy.ts";
 import { aProvider } from "../test-fixtures.ts";
-import { agentBotPatch, agentTuneModels, endpointPatch, endpointTuneLabels, pinnedEndpoint } from "./bot-tune.ts";
+import { agentBotPatch, agentTuneModels, endpointPatch, endpointTuneLabels, endpointTuneTree, pinnedEndpoint } from "./bot-tune.ts";
 
 const t = copyFor("zh");
 const providers = [
@@ -89,4 +89,25 @@ test("an agent's models carry the levels it takes, and none falls back to Claude
 test("an agent pick goes into the Bot's own fields", () => {
   expect(agentBotPatch({ config_dir: "/a", model: null, effort: "high" })).toEqual({ agent_config_dir: "/a", agent_model: null, agent_effort: "high" });
   expect(agentBotPatch({ model: "grok-5" })).toEqual({ agent_model: "grok-5" });
+});
+
+test("endpointTuneTree leaves same model and thinking level unchecked under a different endpoint", () => {
+  const tree = endpointTuneTree({
+    t,
+    bot: { model: "grok-4.6", provider_id: "p1", thinking_level: "high" },
+    providers,
+    onpick: () => {},
+  });
+  const start = tree.start();
+  expect(tree.checked("endpoint", start)).toBe("p1");
+  expect(tree.checked("model", start)).toBe("grok-4.6");
+  expect(tree.checked("thinking", start)).toBe("high");
+
+  const otherEndpoint = tree.focusAt("model", "grok-4.6", tree.focusAt("endpoint", "p2", start));
+  expect(tree.checked("endpoint", otherEndpoint)).toBe("p1");
+  expect(tree.checked("model", otherEndpoint)).toBe("");
+  expect(tree.checked("thinking", otherEndpoint)).toBe("");
+
+  const otherModel = tree.focusAt("model", "gemini-3.8-flash", start);
+  expect(tree.checked("thinking", otherModel)).toBe("");
 });

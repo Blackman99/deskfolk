@@ -33,6 +33,11 @@ const MODELS: ClaudeCodeModel[] = [
   { value: "gpt-5.6-mini", display_name: "GPT-5.6 mini", description: "Quick", resolved_model: null, efforts: [] },
 ];
 
+const ACCOUNTS = [
+  { value: "", label: "personal@a.com" },
+  { value: "/work", label: "work@b.com" },
+];
+
 const QUOTED = { id: "m1", author: USER_MEMBER, body: "把周报第二段再收一收" } as unknown as Message;
 
 export default function ChatComposer() {
@@ -46,6 +51,7 @@ export default function ChatComposer() {
   const picked = signal("—");
   const stopped = signal("—");
   const tune = signal({ account: "", model: "", effort: "" });
+  const multiTune = signal({ account: "", model: "gpt-5.6", effort: "high" });
   const shown = signal(false);
   const jumped = signal("—");
   const sendKind = signal<ComposerAction>({ kind: "send", disabled: false });
@@ -153,6 +159,25 @@ export default function ChatComposer() {
             onPick={(change) => {
               picked.set(JSON.stringify(change));
               tune.set({ account: "", model: change.model ?? tune().model, effort: change.effort ?? tune().effort });
+            }}
+          />
+          <AgentTune
+            testID="agent-tune-multi"
+            agent="codex"
+            agentName="Codex"
+            tune={multiTune()}
+            models={MODELS}
+            accounts={ACCOUNTS}
+            accountLocked={false}
+            disabled={false}
+            client={null}
+            onPick={(change) => {
+              picked.set(JSON.stringify(change));
+              multiTune.set({
+                account: change.config_dir === undefined ? multiTune().account : (change.config_dir ?? ""),
+                model: change.model === undefined ? multiTune().model : (change.model ?? ""),
+                effort: change.effort === undefined ? multiTune().effort : (change.effort ?? ""),
+              });
             }}
           />
           <Text testID="picked" class="text-[12px] text-ink-muted">{`picked:${picked()}`}</Text>

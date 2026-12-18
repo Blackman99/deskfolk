@@ -67,6 +67,14 @@ describe("endpoint project sessions frontend helpers", () => {
 
     const start = tree.start();
     expect(start).toEqual({ endpoint: "prov_ds", model: "deepseek-reasoner", thinking: "high" });
+    expect(tree.checked("endpoint", start)).toBe("prov_ds");
+    expect(tree.checked("model", start)).toBe("deepseek-reasoner");
+    expect(tree.checked("thinking", start)).toBe("high");
+    const otherModel = tree.focusAt("model", "deepseek-chat", start);
+    expect(tree.checked("thinking", otherModel)).toBe("");
+    const otherEndpoint = tree.focusAt("model", "gpt-5", tree.focusAt("endpoint", "prov_custom", start));
+    expect(tree.checked("model", otherEndpoint)).toBe("");
+    expect(tree.checked("thinking", otherEndpoint)).toBe("");
     expect(tree.rows("endpoint", start).map((r) => r.value)).toEqual(["prov_ds", "prov_custom"]);
     expect(tree.rows("model", start).map((r) => r.value)).toEqual(["deepseek-reasoner", "deepseek-chat"]);
     expect(tree.rows("thinking", start).map((r) => r.value)).toEqual(["none", "low", "high"]);

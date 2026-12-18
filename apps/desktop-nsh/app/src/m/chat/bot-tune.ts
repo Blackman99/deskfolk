@@ -96,7 +96,7 @@ export function endpointTuneTree(source: EndpointTuneSource): TuneTree {
     checked: (level, focus) => {
       if (level === "endpoint") return pin();
       if (level === "model") return focus.endpoint === pin() ? pinnedModel() : "";
-      return kept(focus.endpoint ?? "", focus.model ?? "");
+      return focus.endpoint === pin() && focus.model === pinnedModel() ? (source.bot.thinking_level ?? "") : "";
     },
     // Automatic is a pick; an endpoint opens its models, a model its levels.
     opensMore: (level, value, focus) =>

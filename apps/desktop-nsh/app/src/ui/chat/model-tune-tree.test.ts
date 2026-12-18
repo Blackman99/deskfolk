@@ -240,7 +240,10 @@ test("singleModelTree picks a model in one column", () => {
     });
     expect(tree.levels(tree.start()).map((level) => level.key)).toEqual(["account", "model"]);
     expect(labels().aside).toBe("me@example.com");
+    expect(tree.checked("account", tree.start())).toBe("");
+    expect(tree.checked("model", tree.start())).toBe("sonnet");
     let focus = tree.focusAt("account", "/Users/me/.claude-b", tree.start());
+    expect(tree.rows("model", focus).some((row) => row.value === tree.checked("model", focus))).toBe(false);
     focus = tree.focusAt("model", "opus", focus);
     tree.commit("model", focus);
     expect(picks).toEqual([{ model: "opus", configDir: "/Users/me/.claude-b" }]);
