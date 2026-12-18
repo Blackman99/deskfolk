@@ -20,6 +20,14 @@ import { copy } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
 import { tip } from "../tip";
+import { LivePagePaneHead } from "./LivePagePaneHead";
+
+export type LivePageHeadActions = {
+  sessionName: string;
+  canEnd: boolean;
+  onOpenSession: () => void;
+  onEnd: () => void;
+};
 
 const POLL_MS = 3000;
 
@@ -31,6 +39,8 @@ export function LivePageHtmlView(props: {
   enabled: boolean;
   /** True when mounted as a full-screen phone/narrow sheet (draws a Back button in the header). */
   sheet?: boolean;
+  /** Source session & End bar for an agent-presented page when hosted in a phone/narrow sheet. */
+  livePageHead?: LivePageHeadActions | null;
   onClose?: () => void;
 }) {
   const lp = () => copy().livepage;
@@ -183,6 +193,16 @@ export function LivePageHtmlView(props: {
           </Button>
         </If>
       </View>
+      <If when={props.sheet ? props.livePageHead : null}>
+        {(head) => (
+          <LivePagePaneHead
+            sessionName={head().sessionName}
+            canEnd={head().canEnd}
+            onOpenSession={head().onOpenSession}
+            onEnd={head().onEnd}
+          />
+        )}
+      </If>
 
       <If
         when={props.enabled}

@@ -33,9 +33,19 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
 
   // 1. Native *.page.json live page chip -> full-screen native live page -> Back twice
   const nativeChip = testid(page, `livepage-chip-${nativeId}`);
-  await nativeChip.waitFor({ timeout: 15_000 });
-  await nativeChip.tap();
-  await until("native live page over the conversation", 15_000, () => onTop(page, "preview-sheet"));
+  const openNativeChip = async (label: string) => {
+    await nativeChip.waitFor({ timeout: 15_000 });
+    await nativeChip.scrollIntoViewIfNeeded();
+    await nativeChip.tap();
+    try {
+      await until(label, 3_000, () => onTop(page, "preview-sheet"));
+    } catch {
+      await nativeChip.scrollIntoViewIfNeeded();
+      await nativeChip.tap();
+      await until(label, 15_000, () => onTop(page, "preview-sheet"));
+    }
+  };
+  await openNativeChip("native live page over the conversation");
   await testid(page, "livepage-view").waitFor({ timeout: 15_000 });
   await until("native live page content", 15_000, () => shownIn(page, "livepage-view", "多币种结算"));
   await page.screenshot({ path: shot("3c-livepage-native") });
@@ -156,4 +166,68 @@ export async function verifyPhoneLivePages(d: PhoneLivePageE2eDeps): Promise<voi
     (await testid(page, "preview-sheet").count()) === 0 && (await testid(page, "conversation").count()) > 0,
   );
   step("HTML live page chip degrades cleanly on phone without mounting WebView and Back returns to conversation");
+
+  // 3. Tools › 活页 list page on phone (ADR 0120, addendum 4): browse, open, end, reopen, remove, jump to source.
+  await back();
+  await until("Back from conversation to roster before opening Tools › 活页", 10_000, async () =>
+    (await testid(page, "conversation").count()) === 0 && (await testid(page, `session-${writerDirect}`).count()) > 0,
+  );
+  await testid(page, "tools-toggle").tap();
+  await testid(page, "tools-livepage").waitFor({ timeout: 10_000 });
+  await testid(page, "tools-livepage").tap();
+  await testid(page, "livepages-page").waitFor({ timeout: 10_000 });
+  await testid(page, `livepages-row-${nativeId}`).waitFor({ timeout: 10_000 });
+  await testid(page, `livepages-row-${htmlId}`).waitFor({ timeout: 10_000 });
+  await page.screenshot({ path: shot("3e-livepages-list") });
+
+  // Open native live page from the list, verify Back returns to the list.
+  await testid(page, `livepages-row-${nativeId}`).tap();
+  await until("native live page opened from list", 15_000, () => onTop(page, "preview-sheet"));
+  await testid(page, "livepage-view").waitFor({ timeout: 15_000 });
+  await testid(page, "livepage-head").waitFor({ timeout: 10_000 });
+  await back();
+  await until("Back from list-opened live page returns to livepages list", 10_000, async () =>
+    (await testid(page, "preview-sheet").count()) === 0 && (await testid(page, "livepages-page").count()) > 0,
+  );
+
+  // Open again and tap 结束 -> closes sheet and moves page to 已关闭 on the phone's list.
+  await testid(page, `livepages-row-${nativeId}`).tap();
+  await until("native live page reopened from list", 15_000, () => onTop(page, "preview-sheet"));
+  await testid(page, "livepage-end").waitFor({ timeout: 10_000 });
+  await testid(page, "livepage-end").tap();
+  await until("ending live page closes sheet and moves it to closed section", 15_000, async () =>
+    (await testid(page, "preview-sheet").count()) === 0 &&
+    (await testid(page, "livepages-closed-section").count()) > 0 &&
+    (await testid(page, `livepages-row-${nativeId}`).count()) > 0,
+  );
+
+  // Remove the HTML live page from the list over the remote route.
+  await testid(page, `livepages-remove-${htmlId}`).tap();
+  await until("removing HTML live page drops it from the list", 15_000, async () =>
+    (await testid(page, `livepages-row-${htmlId}`).count()) === 0,
+  );
+
+  // Reopen the closed native live page and jump to its source conversation via 来自「…」.
+  await testid(page, `livepages-row-${nativeId}`).tap();
+  await until("reopened closed live page from phone list", 15_000, () => onTop(page, "preview-sheet"));
+  await testid(page, "livepage-head-source").waitFor({ timeout: 10_000 });
+  await testid(page, "livepage-head-source").tap();
+  await until("source link opens the live page's conversation", 15_000, async () =>
+    (await testid(page, "preview-sheet").count()) === 0 &&
+    (await testid(page, "livepages-page").count()) === 0 &&
+    (await testid(page, "conversation").count()) > 0,
+  );
+  // Back walks back to the livepages list, then to the roster; reopen Writer from the roster so
+  // subsequent conversation tests find the roster directly under the conversation.
+  await back();
+  await until("Back from jumped conversation returns to livepages list", 10_000, async () =>
+    (await testid(page, "conversation").count()) === 0 && (await testid(page, "livepages-page").count()) > 0,
+  );
+  await back();
+  await until("Back from livepages list returns to roster", 10_000, async () =>
+    (await testid(page, "livepages-page").count()) === 0 && (await testid(page, `session-${writerDirect}`).count()) > 0,
+  );
+  await row.click();
+  await testid(page, "conversation").waitFor({ timeout: 10_000 });
+  step("Tools › 活页 on phone lists live pages, opens/ends/removes them over remote, and jumps back to their conversation");
 }

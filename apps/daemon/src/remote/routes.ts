@@ -1,4 +1,4 @@
-import { CONSULT_MEMBERS_MAX, ANNOTATION_REMOTE_CROP_BASE64_MAX, BOT_RUNNERS, BUILTIN_MODEL_ROLES, BUILTIN_PLAYBOOK_IDS, PLAYBOOK_DIFF_MAX, CLAUDE_EFFORTS, CLIENT_ONLY_CONTROL_OFFERS, CONTROL_NOTE_MAX, CONTROL_OFFERS, FILE_DROP_SESSION_ID, GIT_DIFF_BASES, GITHUB_LIST_FILTERS, PERMISSION_MODES, PROJECT_AGENTS, SPEECH_AUDIO_BASE64_MAX, SPEECH_FORMATS, SPEECH_PRESET_IDS, TRANSLATE_TEXT_MAX } from "@real-bot/protocol";
+import { CONSULT_MEMBERS_MAX, ANNOTATION_REMOTE_CROP_BASE64_MAX, BOT_RUNNERS, BUILTIN_MODEL_ROLES, BUILTIN_PLAYBOOK_IDS, PLAYBOOK_DIFF_MAX, CLAUDE_EFFORTS, CLIENT_ONLY_CONTROL_OFFERS, CONTROL_NOTE_MAX, CONTROL_OFFERS, FILE_DROP_SESSION_ID, GIT_DIFF_BASES, GITHUB_LIST_FILTERS, LIVE_PAGE_STATES, PERMISSION_MODES, PROJECT_AGENTS, SPEECH_AUDIO_BASE64_MAX, SPEECH_FORMATS, SPEECH_PRESET_IDS, TRANSLATE_TEXT_MAX } from "@real-bot/protocol";
 import type { RemoteRequest } from "@real-bot/remote";
 import { HttpError } from "../errors";
 import { isUlid } from "../ids";
@@ -376,6 +376,8 @@ add("DELETE", "terminals/:id");
 const streamId: Check = v => typeof v === "string" && /^[0-9A-HJKMNP-TV-Z]{26}:[A-Za-z0-9_-]{1,128}$/.test(v);
 add("POST", "streams/watch", { id: streamId, from: offset }, ["id"]);
 add("POST", "streams/unwatch", { id: streamId }, ["id"]);
+// Live pages (ADR 0120): moving pages between open, closed and removed from the phone's list too.
+add("POST", "live-pages/state", { ids: v => Array.isArray(v) && v.length >= 1 && v.length <= 500 && v.every(id), state: one(...LIVE_PAGE_STATES) }, ["ids", "state"]);
 
 export function validateBusiness(request: RemoteRequest): void {
   try {

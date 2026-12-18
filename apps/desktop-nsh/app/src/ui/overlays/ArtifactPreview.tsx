@@ -49,7 +49,8 @@ import { mediaFilePath } from "./media-source";
 import { officeSourceOf } from "./office-source";
 import { pdfSourceOf } from "./pdf-source";
 import type { ArtifactPane } from "./ShellPreview";
-import { LivePageHtmlView } from "../pages/LivePageHtmlView";
+import { LivePageHtmlView, type LivePageHeadActions } from "../pages/LivePageHtmlView";
+import { LivePagePaneHead } from "../pages/LivePagePaneHead";
 import { onGlassCard } from "../glass";
 
 type PendingNav = null | { kind: "close"; afterClose?: () => void } | { kind: "node"; node: ArtifactTreeNode } | { kind: "leave"; after: () => void };
@@ -89,6 +90,10 @@ export type ArtifactPreviewComponentProps = {
   /** Tab id and title callback when hosting a standalone livepage tab (ADR 0120). */
   livePageTabId?: string | null;
   onLivePageTitle?: (title: string | null) => void;
+  /** Agent-presented live page head actions (source session link & End) when shown in a phone/narrow sheet. */
+  livePageHead?: LivePageHeadActions | null;
+  /** Known record title for a native live page while its file is still loading in a phone/narrow sheet. */
+  livePageTitle?: string | null;
   /** The pane's handle, once it is up (null when it goes). */
   ref?: (pane: ArtifactPane | null) => void;
 };
@@ -132,6 +137,7 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
   const wrap = signal(true);
   const showSource = signal(false);
   const lastSourcePath = signal("");
+  const parsedLivePageTitle = signal<string | null>(null);
   const editor = signal<ArtifactEditorHandle | null>(null);
   const pdfViewer = signal<ArtifactPdfHandle | null>(null);
   /** The source editor's word on its buffer, which it compares with `diskText`. */
@@ -324,6 +330,7 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
     if (path === untracked(lastSourcePath)) return;
     lastSourcePath.set(path);
     showSource.set(false);
+    parsedLivePageTitle.set(null);
   });
 
   /**
@@ -570,7 +577,8 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
         <LivePageHtmlView
           path={relpath()}
           sessionId={props.viewedSessionId ?? null}
-          sessionName={htmlLivePageSessionName()}
+          sessionName={props.livePageHead ? null : htmlLivePageSessionName()}
+          livePageHead={props.livePageHead ?? null}
           api={api()}
           enabled={runtime.snapshot.settings.live_page_html_enabled === true}
           sheet
@@ -600,7 +608,7 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
           </View>
           <View class="flex-1 min-w-0 flex-row items-center self-center">
             <Text testID="artifact-title" class="shrink text-[16px] line-clamp-1 font-semibold text-ink">
-              {titleName()}
+              {kind() === "livepage" ? (parsedLivePageTitle() || props.livePageTitle || titleName()) : titleName()}
             </Text>
             <If when={dirty()}>
               <Text testID="artifact-dirty-dot" class="ml-[6px] text-[16px] text-brand">
@@ -654,6 +662,16 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
             </Each>
           </If>
         </View>
+      </If>
+      <If when={headerShown() && kind() === "livepage" ? props.livePageHead : null}>
+        {(head) => (
+          <LivePagePaneHead
+            sessionName={head().sessionName}
+            canEnd={head().canEnd}
+            onOpenSession={head().onOpenSession}
+            onEnd={head().onEnd}
+          />
+        )}
       </If>
       <If when={saveError()}>
         <Text testID="artifact-save-error" class="px-8 pb-3 text-[13px] text-ink-muted">
@@ -761,10 +779,19 @@ export function ArtifactPreview(hosted: ArtifactPreviewComponentProps) {
           writable={writable()}
           livePageTabId={props.livePageTabId ?? null}
           livePageSessionId={props.viewedSessionId ?? null}
-          onLivePageTitle={props.onLivePageTitle}
+          onLivePageTitle={(title) => {
+            parsedLivePageTitle.set(title);
+            props.onLivePageTitle?.(title);
+          }}
           onLivePageQuoted={() => {
             // On a phone (or a sheet) the page lies over the conversation: put it away so the composer shows.
-            if (stacked() || props.sheet === true) requestClose();
+            // If opened from the phone's live pages list (no conversation selected, or a different one), jump to its session.
+            if (stacked() || props.sheet === true) {
+              const sid = props.viewedSessionId ?? null;
+              requestClose(() => {
+                if (sid && runtime.selectedId !== sid) void runtime.selectSession(sid);
+              });
+            }
           }}
         />
       </View>

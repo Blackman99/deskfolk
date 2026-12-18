@@ -7,10 +7,9 @@ import type { RouteCtx } from "../route-ctx";
 const IDS_MAX = 500;
 
 /**
- * Local API route for a live page's place on the desktop's lists (ADR 0120, addendum 1): 结束
+ * Local & remote API route for a live page's place on the lists (ADR 0120, addendum 1 & 4): 结束
  * closes it, 移除 takes it off the lists, opening it again makes it open. The list itself rides on
- * the runtime snapshot (`livePageList`) and `live_page.upsert`. Not open to the phone, which has
- * no lists of its own.
+ * the runtime snapshot (`livePageList`) and `live_page.upsert`.
  */
 export function livePageRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
   const { store, method, path, input } = ctx;

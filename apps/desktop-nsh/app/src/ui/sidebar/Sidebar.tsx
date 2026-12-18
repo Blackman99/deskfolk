@@ -16,7 +16,7 @@
  * space dragging the window (the list asks for `windowDrag`, its rows keep their presses).
  */
 import { cleanup, computed, effect, safeArea, signal, Text, untracked, View, type ViewRef } from "nsh";
-import { PROJECT_AGENT_CAPS, type GitPaneView, type Hold, type SessionSummary } from "@real-bot/protocol";
+import { PROJECT_AGENT_CAPS, type GitPaneView, type Hold, type LivePageRecord, type SessionSummary } from "@real-bot/protocol";
 import { formatShortcut } from "../../m/keymap";
 import { focusMode } from "../../m/chat/focus-mode.svelte";
 import { agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus, projectAgentsChecking } from "../../m/chat/project-agent-options.svelte";
@@ -42,6 +42,7 @@ import { copy, runtime } from "../../runtime";
 import { BrandMark } from "../BrandMark";
 import { Icon } from "../Icon";
 import { narrowWindow } from "../Modal";
+import { LivePagesPage } from "../pages/LivePagesPage";
 import { RolesPage } from "../settings/RolesPage";
 import { tip } from "../tip";
 import { UsagePage } from "../usage/UsagePage";
@@ -111,6 +112,8 @@ export function Sidebar(props: {
   onReattachTerminal?: (id: string) => void;
   /** The tools' 活页 level (`ToolsLivePageMenu`, ADR 0120 addendum 1); the workbench's only. */
   livePages?: ToolsLivePages | null;
+  /** Opens a live page selected from the phone/narrow live pages list page (`LivePagesPage`). */
+  onOpenLivePage?: (record: LivePageRecord) => void;
   onOpenSettings: () => void;
   onCreateBot: () => void;
   onCreateGroup: () => void;
@@ -275,10 +278,12 @@ export function Sidebar(props: {
   const viewingUsage = () => phone() && runtime.listPage === "usage";
   /** Roles (ADR 0083) where there is no workbench to hold its tab: a page in place of the list. */
   const viewingRoles = () => runtime.listPage === "roles";
+  /** Live pages list (ADR 0120) where there is no workbench to hold its cascading menu. */
+  const viewingLivePages = () => runtime.listPage === "livepages";
 
   useSidebarGitSync({
     groups: projectGroups,
-    active: () => showProjects() && !viewingArchived() && !viewingUsage() && !viewingRoles(),
+    active: () => showProjects() && !viewingArchived() && !viewingUsage() && !viewingRoles() && !viewingLivePages(),
     selectedId: () => runtime.selectedId,
   });
 
@@ -564,6 +569,7 @@ export function Sidebar(props: {
     !viewingArchived() &&
     !viewingUsage() &&
     !viewingRoles() &&
+    !viewingLivePages() &&
     !props.workspaceOpen &&
     !runtime.settingsOpen &&
     !runtime.routinesOpen &&
@@ -629,8 +635,11 @@ export function Sidebar(props: {
             when={viewingRoles()}
             else={
               <If
-                when={phone() && viewingUsage()}
+                when={viewingLivePages()}
                 else={
+                  <If
+                    when={phone() && viewingUsage()}
+                    else={
                   <>
                     <If
                       when={phone() && viewingArchived()}
@@ -837,6 +846,17 @@ export function Sidebar(props: {
               >
                 <UsagePage onBack={() => runtime.closeListPage()} />
               </If>
+                }
+              >
+                <LivePagesPage
+                  sessionName={(sid) => {
+                    const row = sessionsById().get(sid);
+                    return row ? titleOf(row) : t().top.deleted;
+                  }}
+                  onOpen={(record) => props.onOpenLivePage?.(record)}
+                  onBack={() => runtime.closeListPage()}
+                />
+              </If>
             }
           >
             <RolesPage host="page" onBack={() => runtime.closeListPage()} />
@@ -914,6 +934,7 @@ export function Sidebar(props: {
             usage: phone() ? viewingUsage() : !props.workbench && usageWidget.open,
             roles: viewingRoles(),
             terminal: !props.workbench && runtime.terminalOpen,
+            livepages: viewingLivePages(),
             web: !props.workbench && runtime.webOpen,
             screen: runtime.screenOpen,
             workspace: phone() && runtime.workspaceOpen,
@@ -931,6 +952,7 @@ export function Sidebar(props: {
           reattachTerminals={props.reattachTerminals}
           onReattachTerminal={props.onReattachTerminal}
           livePages={props.livePages ?? null}
+          onOpenLivePages={!props.workbench ? () => runtime.openListPage("livepages") : null}
           onOpenScreen={runtime.screenOffered ? () => runtime.openRemoteScreen() : null}
           onOpenWorkspace={phone() ? props.onToggleWorkspace : null}
           screenHost={runtime.screenHost}

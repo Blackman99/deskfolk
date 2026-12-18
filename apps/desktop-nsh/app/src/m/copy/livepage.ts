@@ -76,6 +76,7 @@ export const zh = {
   settingsHtmlSaveFailed: "保存失败，请重试。",
   // The lists (ADR 0120, addendum 1): 工具 › 活页, each pane's +, and a page's own head.
   listsTitle: "活页",
+  openHeading: "当前",
   noReattachable: "没有可接回的活页",
   noneYet: "Agent 用 show_page 推出的活页会列在这里",
   closedHeading: "已关闭",
@@ -168,6 +169,7 @@ export const en: CopyShape<typeof zh> = {
   settingsHtmlOldDaemon: "The running daemon is older than this setting; restart the runtime and try again.",
   settingsHtmlSaveFailed: "Could not save setting; please try again.",
   listsTitle: "Live pages",
+  openHeading: "Open",
   noReattachable: "No live pages to reattach",
   noneYet: "Pages an agent presents with show_page are listed here",
   closedHeading: "Closed",

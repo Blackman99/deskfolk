@@ -2,7 +2,7 @@ import { state } from "../../lib/reactive";
 import type { Attachment, BuiltinModelRole, GitPaneView, ProjectAgent } from "@real-bot/protocol";
 import type { MessengerApi } from "../messenger-api.ts";
 import type { SessionView } from "../session-view.svelte.ts";
-import type { UrlOverlay } from "../session-url.ts";
+import type { ListPageKind, UrlOverlay } from "../session-url.ts";
 import type { PromptTarget } from "../settings/prompts-view.ts";
 import { youBotSession } from "../sidebar/session-groups.ts";
 import type { Snapshot } from "../snapshot.ts";
@@ -90,6 +90,10 @@ export class OverlayState {
   #previewSiblings$s = state<Attachment[] | null>(null);
 	get previewSiblings(): Attachment[] | null { return this.#previewSiblings$s.get(); }
 	set previewSiblings(value: Attachment[] | null) { this.#previewSiblings$s.set(value); }
+  /** Session that owns the preview sheet (e.g. a live page opened from the phone's list page). */
+  #previewSessionId$s = state<string | null>(null);
+	get previewSessionId(): string | null { return this.#previewSessionId$s.get(); }
+	set previewSessionId(value: string | null) { this.#previewSessionId$s.set(value); }
   #settingsOpen$s = state(false);
 	get settingsOpen() { return this.#settingsOpen$s.get(); }
 	set settingsOpen(value) { this.#settingsOpen$s.set(value); }
@@ -275,6 +279,7 @@ export class OverlayState {
     this.threadOpen = false;
     this.previewRelpath = null;
     this.previewAttachmentId = null;
+    this.previewSessionId = null;
     this.previewTaskId = null;
     this.previewSiblings = null;
     void this.host.refreshTerminals();
@@ -311,6 +316,7 @@ export class OverlayState {
     this.threadOpen = false;
     this.previewRelpath = null;
     this.previewAttachmentId = null;
+    this.previewSessionId = null;
     this.previewTaskId = null;
     this.previewSiblings = null;
     this.listPage = null;
@@ -322,14 +328,14 @@ export class OverlayState {
   }
 
   /**
-   * A phone's page in place of the conversation list — usage or the archived conversations. A page
-   * in the URL like the remote screen, so the phone's Back walks out of it to the list.
+   * A phone's page in place of the conversation list — usage, archived conversations, roles, or
+   * live pages. A page in the URL like the remote screen, so the phone's Back walks out of it to the list.
    */
-  #listPage$s = state<"usage" | "archived" | "roles" | null>(null);
-	get listPage(): "usage" | "archived" | "roles" | null { return this.#listPage$s.get(); }
-	set listPage(value: "usage" | "archived" | "roles" | null) { this.#listPage$s.set(value); }
+  #listPage$s = state<ListPageKind | null>(null);
+	get listPage(): ListPageKind | null { return this.#listPage$s.get(); }
+	set listPage(value: ListPageKind | null) { this.#listPage$s.set(value); }
 
-  openListPage(page: "usage" | "archived" | "roles"): void {
+  openListPage(page: ListPageKind): void {
     this.settingsOpen = false;
     this.createBotOpen = false;
     this.createProjectOpen = false;
@@ -677,6 +683,7 @@ export class OverlayState {
     this.threadOpen = false;
     this.previewRelpath = null;
     this.previewAttachmentId = null;
+    this.previewSessionId = null;
     this.previewTaskId = null;
     this.previewSiblings = null;
     this.routinesOpen = true;
@@ -703,6 +710,7 @@ export class OverlayState {
     this.threadOpen = false;
     this.previewRelpath = null;
     this.previewAttachmentId = null;
+    this.previewSessionId = null;
     this.previewTaskId = null;
     this.previewSiblings = null;
     this.spendOpen = true;
@@ -899,7 +907,7 @@ export class OverlayState {
       this.host.openRemoteScreen();
       return;
     }
-    if (overlay.kind === "usage" || overlay.kind === "archived" || overlay.kind === "roles") {
+    if (overlay.kind === "usage" || overlay.kind === "archived" || overlay.kind === "roles" || overlay.kind === "livepages") {
       this.openListPage(overlay.kind);
       return;
     }

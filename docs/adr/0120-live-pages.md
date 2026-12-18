@@ -222,3 +222,11 @@ type Action =
 
 - **独立窗口打开方式**：`livepage` 加入 `INTERFACE_OPEN_KINDS` 与 `OPEN_KINDS`，不再借用 `preview` 的 `side-right`，默认值为 `tab`（在当前窗格新开标签页并聚焦），可在「设置 › 行为 › 窗口打开方式」单独调整。
 - **自动打开默认聚焦**：桌面收到原生 `*.page.json` 活页的自动打开模式新增 `"tab"`（新标签页，当前窗格新开并聚焦，`keepFocus: false`）并设为默认值；`"background"`（后台标签）、`"side"`（右侧分栏）继续保留 `keepFocus: true`，`"off"` 与 HTML 活页永不自动打开的规则不变。
+
+## 补记四 2026-12-17：手机与无工作台视图的活页列表 / Addendum 4 2026-12-17: live pages list on phones and non-workbench views
+
+补记一曾将「工具 › 活页」与 `POST /v1/live-pages/state` 限定在桌面工作台，导致手机端只能回到原回复点入口芯片才能打开活页。
+
+- **工具 › 活页列表页（`LivePagesPage`）**：手机、窄屏与无工作台的远程平板在「工具」菜单中同样提供「活页」入口，以 `listPage = "livepages"`（地址 `?o=livepages`）打开列表页，展示所有会话的「当前」与「已关闭」活页，支持搜索、单条移除（×）与「清空已关闭」。
+- **远程白名单**：`POST /v1/live-pages/state` 加入 `apps/daemon/src/remote/routes.ts`（校验 1–500 个 ULID 与 `LIVE_PAGE_STATES`），使手机端也能结束、重新打开和移除活页；`live_page_html_enabled` 仍严格禁止远程修改。
+- **整屏活页归属与页头**：非工作台路径记录 `previewSessionId`，从活页列表打开某会话的活页（含 `.html` 降级页）时正确保留来源会话并在整屏页头下展示 `LivePagePaneHead`（「来自「会话名」」跳转该对话、「结束」移至已关闭）；在活页内「引用到输入框」时关闭整屏页并切到对应会话。从列表打开活页压入 `?o=livepages&a=file`，返回键先回到活页列表、再回到名册。

@@ -30,7 +30,7 @@ import { ToolsTerminalMenu, type TerminalToReattach } from "./ToolsTerminalMenu"
 export type { TerminalToReattach, ToolsLivePages };
 /** The rows that open a level of their own. */
 type Parent = "terminal" | "livepage";
-export type ToolsCurrent = { routines?: boolean; spend?: boolean; usage?: boolean; roles?: boolean; terminal?: boolean; web?: boolean; screen?: boolean; workspace?: boolean; archived?: boolean };
+export type ToolsCurrent = { routines?: boolean; spend?: boolean; usage?: boolean; roles?: boolean; terminal?: boolean; livepages?: boolean; web?: boolean; screen?: boolean; workspace?: boolean; archived?: boolean };
 /** How long the pointer rests on a row before its level opens, or another's closes. */
 const HOVER_INTENT = 90;
 
@@ -74,6 +74,8 @@ export function ToolsMenu(props: {
   onReattachTerminal?: ((id: string) => void) | null;
   /** The 活页 level's pages and what its rows do; only on the desktop's workbench (`pages` false). */
   livePages?: ToolsLivePages | null;
+  /** Opens the live pages list page on phones, narrow windows, and hosted tablets (`pages` true). */
+  onOpenLivePages?: (() => void) | null;
   /** The remote screen; null where this is not a phone on a Mac that offers it. */
   onOpenScreen?: (() => void) | null;
   /** The workspace, as a page among the tools on a phone, whose bottom bar no longer has it; null elsewhere. */
@@ -87,6 +89,8 @@ export function ToolsMenu(props: {
   const cascade = () => !props.phone && !props.pages && Boolean(props.onReattachTerminal);
   /** So is 活页, there and only there. */
   const livePageCascade = () => !props.phone && !props.pages && Boolean(props.livePages);
+  /** Everywhere else without the workbench, 活页 opens its own list page (`LivePagesPage`). */
+  const livePagePage = () => !livePageCascade() && Boolean(props.onOpenLivePages);
   /** The level open, if any: opened by the pointer (the keyboard stays on this menu), or holding the keyboard. */
   const sub = signal<null | { of: Parent; by: "pointer" | "keys" }>(null);
   const terminalRow = signal<ViewRef | null>(null);
@@ -105,7 +109,7 @@ export function ToolsMenu(props: {
     "spend",
     ...(props.onOpenUsage ? ["usage"] : []),
     "terminal",
-    ...(livePageCascade() ? ["livepage"] : []),
+    ...(livePageCascade() || livePagePage() ? ["livepage"] : []),
     ...(props.onOpenWeb ? ["web"] : []),
     ...(props.onOpenScreen ? ["screen"] : []),
     ...(props.onOpenRoles ? ["roles"] : []),
@@ -231,6 +235,9 @@ export function ToolsMenu(props: {
           () => <Icon name="chevron-right" size={12} class="tint-ink-muted shrink-0" />,
           "livepage",
         )}
+      </If>
+      <If when={livePagePage() ? props.onOpenLivePages : null}>
+        {(open) => entry("livepage", "layout", () => copy().livepage.listsTitle, () => current().livepages, () => open()())}
       </If>
       <If when={props.onOpenWeb}>
         {(open) => entry("web", "globe", () => (props.pages ? copy().pane.web : copy().pane.newWeb), () => current().web, () => open()())}

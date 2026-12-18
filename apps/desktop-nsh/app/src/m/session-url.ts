@@ -32,6 +32,11 @@ export const OVERLAY_USAGE = "usage";
 export const OVERLAY_ARCHIVED = "archived";
 /** Roles (ADR 0083) as a page where there is no workbench to hold its tab. */
 export const OVERLAY_ROLES = "roles";
+/** Live pages list (ADR 0120) as a page where there is no workbench to hold its cascading menu. */
+export const OVERLAY_LIVEPAGES = "livepages";
+
+/** Pages that replace the conversation list on phones and non-workbench layouts. */
+export type ListPageKind = "usage" | "archived" | "roles" | "livepages";
 
 export type UrlOverlay =
   | { kind: "none" }
@@ -47,7 +52,8 @@ export type UrlOverlay =
   | { kind: "screen" }
   | { kind: "usage" }
   | { kind: "archived" }
-  | { kind: "roles" };
+  | { kind: "roles" }
+  | { kind: "livepages" };
 
 export type UrlView = {
   selectedId: string | null;
@@ -106,6 +112,7 @@ export function overlayFromUrl(url: URL, remote = false): UrlOverlay {
   if (raw === OVERLAY_USAGE) return { kind: "usage" };
   if (raw === OVERLAY_ARCHIVED) return { kind: "archived" };
   if (raw === OVERLAY_ROLES) return { kind: "roles" };
+  if (raw === OVERLAY_LIVEPAGES) return { kind: "livepages" };
   return { kind: "none" };
 }
 
@@ -136,7 +143,7 @@ export function overlayFromFlags(flags: {
   /** Optional for the same reason. Absent means the remote screen page is closed. */
   screenOpen?: boolean;
   /** Optional for the same reason. Absent means no phone page is over the conversation list. */
-  listPage?: "usage" | "archived" | "roles" | null;
+  listPage?: ListPageKind | null;
 }): UrlOverlay {
   if (flags.settingsOpen) return { kind: "settings" };
   if (flags.sessionSettingsOpen) {
@@ -217,7 +224,7 @@ export function sessionUrl(current: URL, view: UrlView, remote = false): string 
 
   // The calendar, the ledger, the phone's terminal and the remote screen each replace the main column. A
   // preview beside one, or over it on a phone, would cover that page, so it does not carry a file.
-  const roster = view.overlay.kind === "routines" || view.overlay.kind === "spend" || view.overlay.kind === "terminal" || view.overlay.kind === "screen" || view.overlay.kind === "usage" || view.overlay.kind === "archived" || view.overlay.kind === "roles";
+  const roster = view.overlay.kind === "routines" || view.overlay.kind === "spend" || view.overlay.kind === "terminal" || view.overlay.kind === "screen" || view.overlay.kind === "usage" || view.overlay.kind === "archived" || view.overlay.kind === "roles" || view.overlay.kind === "livepages";
   if (remote) {
     next.searchParams.delete(PREVIEW_PARAM);
     next.searchParams.delete(WORKSPACE_FILE_PARAM);
@@ -303,6 +310,9 @@ function writeOverlay(url: URL, overlay: UrlOverlay): void {
   if (overlay.kind === "roles") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_ROLES);
   }
+  if (overlay.kind === "livepages") {
+    url.searchParams.set(OVERLAY_PARAM, OVERLAY_LIVEPAGES);
+  }
 }
 
 function sameSearch(a: URL, b: URL): boolean {
@@ -361,7 +371,7 @@ export function overlayApply(
 }
 
 function resolveOverlay(wanted: UrlOverlay, ctx: OverlayContext): UrlOverlay | "wait" {
-  if (wanted.kind === "none" || wanted.kind === "settings" || wanted.kind === "routines" || wanted.kind === "spend" || wanted.kind === "terminal" || wanted.kind === "screen" || wanted.kind === "usage" || wanted.kind === "archived" || wanted.kind === "roles") return wanted;
+  if (wanted.kind === "none" || wanted.kind === "settings" || wanted.kind === "routines" || wanted.kind === "spend" || wanted.kind === "terminal" || wanted.kind === "screen" || wanted.kind === "usage" || wanted.kind === "archived" || wanted.kind === "roles" || wanted.kind === "livepages") return wanted;
   if (wanted.kind === "workspace") {
     if (!ctx.snapshotReady) return "wait";
     if (!ctx.hasWorkspacePath) return { kind: "none" };

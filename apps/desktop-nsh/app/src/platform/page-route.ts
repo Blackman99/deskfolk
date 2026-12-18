@@ -29,7 +29,7 @@
  * Back and stayed open would have NSH push its entry again with no press, and Chromium's history
  * intervention then passes over every entry of the page: the next Back on a phone left the app.
  */
-import { ATTACHMENT_UNNAMED, attachmentFromUrl, overlayApply, overlayFromFlags, overlayFromUrl, selectionFromUrl, sessionFromUrl, sessionUrl, viewFromUrl, type UrlOverlay, type UrlView } from "../m/session-url.ts";
+import { ATTACHMENT_UNNAMED, attachmentFromUrl, overlayApply, overlayFromFlags, overlayFromUrl, selectionFromUrl, sessionFromUrl, sessionUrl, viewFromUrl, type ListPageKind, type UrlOverlay, type UrlView } from "../m/session-url.ts";
 import { planUrlNavigation, routeStep, stackAfter } from "../m/mobile-route.ts";
 
 /** Where the floor's entry is: the first entry's address with this fragment. */
@@ -89,7 +89,7 @@ export interface RouteRuntime {
   readonly spendOpen: boolean;
   readonly terminalOpen: boolean;
   readonly screenOpen: boolean;
-  readonly listPage: "usage" | "archived" | "roles" | null;
+  readonly listPage: ListPageKind | null;
   readonly connection: string;
   readonly snapshot: { sessions: readonly { id: string }[]; bots: readonly { id: string }[]; settings: { workspace_path?: string | null } };
   applyOverlay(overlay: UrlOverlay): void;
@@ -187,7 +187,7 @@ function sameQuery(a: URL, b: URL): boolean {
 const DIALOG_OVERLAYS = new Set(["settings", "session", "bot"]);
 
 /** The overlays that need nothing from the snapshot to be applied (`+page.svelte`). */
-const PLAIN_OVERLAYS = new Set(["none", "routines", "spend", "terminal", "screen", "usage", "archived"]);
+const PLAIN_OVERLAYS = new Set(["none", "routines", "spend", "terminal", "screen", "usage", "archived", "roles", "livepages"]);
 
 export function overlayOf(rt: RouteRuntime): UrlOverlay {
   return overlayFromFlags({

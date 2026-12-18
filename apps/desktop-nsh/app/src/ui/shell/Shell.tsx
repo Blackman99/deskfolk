@@ -63,6 +63,8 @@ import { Sidebar } from "../sidebar/Sidebar";
 import { SidebarRail } from "../sidebar/SidebarRail";
 import type { LivePageToList, ToolsLivePages } from "../sidebar/ToolsLivePageMenu";
 import { livePageName } from "../../m/pages/livepage-lists.ts";
+import { setLivePagesState } from "../../m/pages/livepage-state-actions.ts";
+import { showToast } from "../../m/toast.svelte.ts";
 import { LoopsHeld } from "../interface/motion";
 import { FoldMotionHere } from "../sidebar/fold-motion";
 import { SpendOverlay } from "../spend/SpendOverlay";
@@ -139,6 +141,29 @@ function ShellBody(props: { s: ShellState }) {
       onRemove: (ids) => void workbench.removeLivePages(find(ids)),
       onClearClosed: () => void workbench.removeLivePages(workbench.closedLivePages),
     };
+  };
+  /** Opening a live page from the phone/narrow list page (`LivePagesPage`). */
+  const openLivePageSheet = (record: LivePageRecord) => {
+    artifact.openArtifactPath(record.path, undefined, null, false, null, null, record.session_id);
+  };
+  /** Ending a live page from its phone/narrow sheet header: close it and move it to 已关闭. */
+  const endLivePageSheet = (records: readonly LivePageRecord[]) => {
+    artifact.closeArtifactPreview();
+    void setLivePagesState(
+      {
+        api: runtime.client,
+        listOn: snapshot().livePageListOn,
+        t: t().livepage,
+        say: (text) => showToast(text, { tone: "error" }),
+      },
+      records,
+      "closed",
+    );
+  };
+  /** Opening a live page's source conversation from its phone/narrow sheet header. */
+  const openLivePageSession = (sessionId: string) => {
+    artifact.closeArtifactPreview();
+    void runtime.selectSession(sessionId);
   };
   /** A page covers the roster on a phone while one is open. */
   const pageOpen = () => Boolean(runtime.routinesOpen || runtime.spendOpen || runtime.terminalOpen || runtime.screenOpen || runtime.gitOpen || runtime.webOpen || s.selected());
@@ -234,6 +259,7 @@ function ShellBody(props: { s: ShellState }) {
                     reattachTerminals={reattachTerminals()}
                     onReattachTerminal={workbench.reattachTerminal}
                     livePages={s.wide() ? toolsLivePages() : null}
+                    onOpenLivePage={openLivePageSheet}
                     onOpenSettings={() => runtime.openSettings()}
                     onCreateBot={s.openCreateBot}
                     onCreateGroup={s.openCreateGroup}
@@ -268,6 +294,7 @@ function ShellBody(props: { s: ShellState }) {
                   reattachTerminals={reattachTerminals()}
                   onReattachTerminal={workbench.reattachTerminal}
                   livePages={s.wide() ? toolsLivePages() : null}
+                  onOpenLivePages={s.openLivePagesFromRail}
                   onOpenArchived={s.openArchivedFromRail}
                   onOpenSettings={() => runtime.openSettings()}
                   onDragSession={s.wide() ? sessionDrag.drag : undefined}
@@ -310,7 +337,17 @@ function ShellBody(props: { s: ShellState }) {
             </If>
           </View>
         </If>
-        <ShellPreview wide={s.wide()} locale={snapshot().settings.locale === "en" ? "en" : "zh"} botsById={s.botsById()} artifact={artifact} onPane={(pane) => s.setPreviewPane(pane)} shellWidth={() => s.shellWidth()}>
+        <ShellPreview
+          wide={s.wide()}
+          locale={snapshot().settings.locale === "en" ? "en" : "zh"}
+          botsById={s.botsById()}
+          artifact={artifact}
+          onPane={(pane) => s.setPreviewPane(pane)}
+          shellWidth={() => s.shellWidth()}
+          sessionName={workbench.sessionName}
+          onOpenSession={openLivePageSession}
+          onEndLivePage={endLivePageSheet}
+        >
           {(p) => (
             <ArtifactPreview
               attachment={p.attachment}
@@ -319,10 +356,13 @@ function ShellBody(props: { s: ShellState }) {
               api={p.api}
               workspacePath={p.workspacePath}
               forceTree={p.forceTree}
+              noTree={p.noTree}
               taskId={p.taskId}
               projectDir={p.projectDir}
               target={p.target}
               sheet={p.sheet}
+              livePageHead={p.livePageHead}
+              livePageTitle={p.livePageTitle}
               annotations={p.annotations}
               annotationFocusId={p.annotationFocusId}
               annotationFileKey={p.annotationFileKey}

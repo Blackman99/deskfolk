@@ -8,8 +8,9 @@ import { derived, state } from "../../lib/reactive";
  * from that Shell instance, and never snapshots them. The actions are arrow fields because the
  * shell hands them to components as callbacks.
  */
-import { isLivePageHtmlFilename, type Attachment, type SessionSummary } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, livePageStateOf, type Attachment, type SessionSummary } from "@real-bot/protocol";
 import { targetFor } from "../annotations/model.ts";
+import { knownLivePages, livePageRecordsFor } from "../pages/livepage-lists.ts";
 import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { sanitizeCitedPreviewPath, sanitizePreviewPath } from "../session-url.ts";
 import { findAttachmentById, findAttachmentByPath, projectDirOf, siblingsForPath, withOpenedPath } from "./artifact-lookup.ts";
@@ -125,7 +126,7 @@ export class ShellArtifact {
     const runtime = this.getRuntime();
     const snapshot = runtime.snapshot;
     const selected = this.getSelected();
-    const livePages = snapshot.livePages ?? [];
+    const livePages = knownLivePages(snapshot.livePageList ?? [], snapshot.livePages ?? []);
     if (runtime.paneOpener) {
       const sourceMessageId = messageId ?? att?.message_id ?? null;
       const owner = snapshot.messages.find((row) => row.id === sourceMessageId);
@@ -160,14 +161,25 @@ export class ShellArtifact {
       }, sourceLeafId);
       return;
     }
-    const owningSession = sessionId ?? selected?.id ?? null;
+    const sourceMessageId = messageId ?? att?.message_id ?? null;
+    const owner = snapshot.messages.find((row) => row.id === sourceMessageId);
+    const owningSession = sessionId ?? owner?.session_id ?? selected?.id ?? null;
     const cleanTarget = sanitizeCitedPreviewPath(relpath);
-    runtime.previewLivePageHtml =
+    const isHtmlLivePage =
       typeof cleanTarget === "string" &&
       !att &&
       !messageId &&
       isLivePageHtmlFilename(cleanTarget) &&
       livePages.some((lp) => lp.session_id === owningSession && sanitizeCitedPreviewPath(lp.path) === cleanTarget);
+    runtime.previewLivePageHtml = isHtmlLivePage;
+    runtime.previewSessionId = owningSession;
+    // Opening a closed or removed live page from a chip or the phone's list makes it open again, as on the workbench.
+    if (cleanTarget && snapshot.livePageListOn && runtime.client && (artifactKind(att?.original_filename ?? cleanTarget) === "livepage" || isHtmlLivePage)) {
+      const reviveIds = livePageRecordsFor(livePages, owningSession, cleanTarget)
+        .filter((row) => livePageStateOf(row) !== "open")
+        .map((row) => row.id);
+      if (reviveIds.length > 0) void runtime.client.setLivePageState(reviveIds, "open").catch(() => undefined);
+    }
     if (runtime.hosted) {
       // A remote URL never carries a file path, so the preview goes by attachment id. A path no
       // attachment backs — a link, or a file elsewhere on the Mac — goes by the row the tree
@@ -217,6 +229,7 @@ export class ShellArtifact {
   closeArtifactPreview = (): void => {
     const runtime = this.getRuntime();
     runtime.previewLivePageHtml = false;
+    runtime.previewSessionId = null;
     runtime.previewRelpath = null;
     runtime.previewAttachmentId = null;
     runtime.previewMessageId = null;

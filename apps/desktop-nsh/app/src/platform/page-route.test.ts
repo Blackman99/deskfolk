@@ -111,7 +111,7 @@ function fakeRuntime(): FakeRuntime {
     spendOpen: false,
     terminalOpen: false,
     screenOpen: false,
-    listPage: null as "usage" | "archived" | "roles" | null,
+    listPage: null as "usage" | "archived" | "roles" | "livepages" | null,
     connection: "connected",
     snapshot: { sessions: [{ id: A }, { id: B }], bots: [], settings: { workspace_path: "/w" } },
     applyOverlay(overlay: UrlOverlay) {
@@ -120,7 +120,7 @@ function fakeRuntime(): FakeRuntime {
       rt.profileBotId = overlay.kind === "bot" ? overlay.botId : null;
       rt.traceOpen = overlay.kind === "trace";
       rt.gitOpen = overlay.kind === "git";
-      rt.listPage = overlay.kind === "usage" || overlay.kind === "archived" || overlay.kind === "roles" ? overlay.kind : null;
+      rt.listPage = overlay.kind === "usage" || overlay.kind === "archived" || overlay.kind === "roles" || overlay.kind === "livepages" ? overlay.kind : null;
     },
     async selectSession(id: string) {
       rt.selected.push(id);
@@ -747,4 +747,25 @@ test("Git page drill-down: leaving directly steps back over its level, and Back 
   expect(path(route.address())).toBe(`/?s=${A}`);
   expect(rt.gitOpen).toBe(false);
   expect(rt.selectedId).toBe(A);
+});
+
+test("livepages list page: opening a live page pushes `a=file`, Back returns to the list, next Back to the roster", () => {
+  const { page, rt, route, write } = setup();
+  rt.listPage = "livepages";
+  write();
+  expect(page.entries.map(path)).toEqual([`/${FLOOR}`, "/", "/?o=livepages"]);
+
+  rt.previewAttachmentId = "virtual-preview-reports/board.page.json";
+  write();
+  expect(page.entries.map(path)).toEqual([`/${FLOOR}`, "/", "/?o=livepages", "/?o=livepages&a=file"]);
+
+  page.press();
+  expect(rt.previewAttachmentId).toBe(null);
+  expect(rt.listPage).toBe("livepages");
+  write();
+  expect(path(route.address())).toBe("/?o=livepages");
+
+  page.press();
+  expect(rt.listPage).toBe(null);
+  expect(path(route.address())).toBe("/");
 });

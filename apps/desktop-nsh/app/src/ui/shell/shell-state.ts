@@ -203,6 +203,10 @@ export function createShellState() {
     toggleSidebar();
     setTimeout(() => sidebarHandle?.showArchived(), 0);
   }
+  function openLivePagesFromRail(): void {
+    if (sidebarCollapsed()) toggleSidebar();
+    runtime.openListPage("livepages");
+  }
   function resizeSidebar(originWidth: number, dx: number): void {
     sidebarPreferred.set(clampSidebarWidth(originWidth + dx, shellWidth()));
   }
@@ -659,6 +663,15 @@ export function createShellState() {
           return true;
         }
         return false;
+      case "list-page":
+        if (artifact.artifactPreview) {
+          if (previewPane?.closeFind()) return true;
+          if (previewPane?.blocksClose()) {
+            previewPane.requestCloseFromParent();
+            return true;
+          }
+        }
+        return false;
       case "trace":
         if (artifact.artifactPreview) {
           if (!previewPane?.closeFind()) {
@@ -698,12 +711,12 @@ export function createShellState() {
     else if (runtime.sessionSettingsOpen) runtime.closeSessionSettings();
     else if (runtime.terminalOpen) runtime.closeTerminal();
     else if (runtime.screenOpen) runtime.closeRemoteScreen();
+    else if (artifact.artifactPreview) artifact.closeArtifactPreview();
     else if (runtime.listPage) runtime.listPage = null;
     else if (runtime.traceOpen) runtime.closeTrace();
     else if (runtime.routinesOpen) runtime.closeRoutines();
     else if (runtime.spendOpen) runtime.closeSpend();
     else if (runtime.workspaceOpen) runtime.closeWorkspace();
-    else if (artifact.artifactPreview) artifact.closeArtifactPreview();
     else if (runtime.gitOpen) runtime.closeGit();
     else if (runtime.selectedId) runtime.selectedId = null;
     else return false;
@@ -741,6 +754,8 @@ export function createShellState() {
       if (previewPane?.closeFind()) return true;
       if (previewPane) previewPane.requestCloseFromParent();
       else artifact.closeArtifactPreview();
+    } else if (runtime.listPage) {
+      runtime.closeListPage();
     } else return false;
     return true;
   }
@@ -807,6 +822,7 @@ export function createShellState() {
     setSidebarHandle: (h: { showArchived(): void } | null) => (sidebarHandle = h),
     toggleSidebar,
     openArchivedFromRail,
+    openLivePagesFromRail,
     resizeSidebar,
     endSidebarResize,
     selected,

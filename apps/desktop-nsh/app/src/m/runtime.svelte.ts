@@ -55,7 +55,7 @@ import { SessionView, type SessionDraftStore } from "./session-view.svelte.ts";
 import type { TraceFocus } from "./overlays/task-trace.ts";
 import type { PaneContent } from "./workbench/pane-content.ts";
 import { isLiveStatus } from "./chat/transcript.ts";
-import type { UrlOverlay } from "./session-url.ts";
+import type { ListPageKind, UrlOverlay } from "./session-url.ts";
 import type { PromptTarget } from "./settings/prompts-view.ts";
 import { HOSTED_MESSENGER } from "./remote/mode.ts";
 import type { MessengerApi } from "./messenger-api.ts";
@@ -626,6 +626,8 @@ export class MessengerRuntime {
   set threadOpen(value: boolean) { this.overlayState.threadOpen = value; }
   get previewAttachmentId(): string | null { return this.overlayState.previewAttachmentId; }
   set previewAttachmentId(value: string | null) { this.overlayState.previewAttachmentId = value; }
+  get previewSessionId(): string | null { return this.overlayState.previewSessionId; }
+  set previewSessionId(value: string | null) { this.overlayState.previewSessionId = value; }
   openCreateBot(): void { this.overlayState.openCreateBot(); }
   openCreateGroup(): void { this.overlayState.openCreateGroup(); }
   openCreateProject(mode: "new" | "import" = "new", agent: ProjectAgent = "claude_code"): void { this.overlayState.openCreateProject(mode, agent); }
@@ -650,9 +652,9 @@ export class MessengerRuntime {
   set screenOpen(value: boolean) { this.overlayState.screenOpen = value; }
   openRemoteScreen(): void { this.overlayState.openRemoteScreen(); }
   closeRemoteScreen(): void { this.overlayState.closeRemoteScreen(); }
-  get listPage(): "usage" | "archived" | "roles" | null { return this.overlayState.listPage; }
-  set listPage(value: "usage" | "archived" | "roles" | null) { this.overlayState.listPage = value; }
-  openListPage(page: "usage" | "archived" | "roles"): void { this.overlayState.openListPage(page); }
+  get listPage(): ListPageKind | null { return this.overlayState.listPage; }
+  set listPage(value: ListPageKind | null) { this.overlayState.listPage = value; }
+  openListPage(page: ListPageKind): void { this.overlayState.openListPage(page); }
   closeListPage(): void { this.overlayState.closeListPage(); }
   get gitOpen(): boolean { return this.overlayState.gitOpen; }
   get gitSessionId(): string | null { return this.overlayState.gitSessionId; }

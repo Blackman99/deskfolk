@@ -62,6 +62,8 @@ export function SidebarRail(props: {
   onReattachTerminal?: (id: string) => void;
   /** The tools' 活页 level (`ToolsLivePageMenu`, ADR 0120 addendum 1); the workbench's only. */
   livePages?: ToolsLivePages | null;
+  /** Expands the rail and opens the live pages list when there is no workbench (e.g. hosted tablet). */
+  onOpenLivePages?: (() => void) | null;
   /** The archived list is a view of the full list; this opens the list already on it. */
   onOpenArchived: () => void;
   onOpenSettings: () => void;
@@ -449,6 +451,7 @@ export function SidebarRail(props: {
           spend: !props.workbench && runtime.spendOpen,
           usage: !props.workbench && usageWidget.open,
           terminal: !props.workbench && runtime.terminalOpen,
+          livepages: !props.workbench && runtime.listPage === "livepages",
           web: !props.workbench && runtime.webOpen,
         }}
         onOpenRoutines={props.onOpenRoutines}
@@ -460,6 +463,7 @@ export function SidebarRail(props: {
         reattachTerminals={props.reattachTerminals}
         onReattachTerminal={props.onReattachTerminal}
         livePages={props.livePages ?? null}
+        onOpenLivePages={!props.workbench ? (props.onOpenLivePages ?? null) : null}
         onOpenArchived={props.onOpenArchived}
       />
     </>

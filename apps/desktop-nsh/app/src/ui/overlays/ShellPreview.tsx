@@ -14,13 +14,15 @@
  */
 import { Overlay, PanResponder, safeArea, View, type JSX } from "nsh";
 import { viewportSize } from "../../platform/viewport";
-import type { Attachment, SessionSummary } from "@real-bot/protocol";
-import type { Annotation } from "@real-bot/protocol";
+import { isLivePageHtmlFilename, type Annotation, type Attachment, type LivePageRecord, type SessionSummary } from "@real-bot/protocol";
 import { projectDirOf } from "../../m/overlays/artifact-lookup.ts";
+import { artifactKind } from "../../m/overlays/artifacts.ts";
 import { clampPreviewWidth, savePreviewWidth } from "../../m/overlays/preview-width.ts";
+import { knownLivePages, livePageName, livePageRecordsFor } from "../../m/pages/livepage-lists.ts";
 import { revealOnEntry } from "../../platform/reveal-on-entry";
 import type { ShellArtifact } from "../../m/overlays/shell-artifact.svelte.ts";
 import { copy, runtime } from "../../runtime";
+import type { LivePageHeadActions } from "../pages/LivePageHtmlView";
 import { tip } from "../tip";
 
 /** What the shell asks of an open preview before it leaves: both panes can ask first. */
@@ -41,11 +43,14 @@ export type ArtifactPreviewProps = {
   api: typeof runtime.client;
   workspacePath: string | null | undefined;
   forceTree: boolean;
+  noTree: boolean;
   taskId: string | null;
   projectDir: string | null;
   target: Preview["target"];
   /** A sheet over the conversation (not the workbench's column). */
   sheet: boolean;
+  livePageHead: LivePageHeadActions | null;
+  livePageTitle: string | null;
   annotations: Annotation[];
   annotationFocusId: string | null;
   annotationFileKey: string | null;
@@ -78,6 +83,12 @@ export function ShellPreview(props: {
   onPane?: (pane: ArtifactPane | null) => void;
   /** The shell's width, for clamping the column (default: the window's). */
   shellWidth?: () => number;
+  /** Session title resolver for live page heads on phones and narrow sheets. */
+  sessionName?: (sessionId: string) => string;
+  /** Opens a live page's source conversation from its sheet header. */
+  onOpenSession?: (sessionId: string) => void;
+  /** Ends a live page (closes the sheet and moves its records to 已关闭). */
+  onEndLivePage?: (records: readonly LivePageRecord[]) => void;
 }) {
   const artifact = () => props.artifact;
   const snapshot = () => runtime.snapshot;
@@ -103,8 +114,20 @@ export function ShellPreview(props: {
     onPanResponderTerminationRequest: () => false,
   });
 
+  const previewSessionId = () => runtime.previewSessionId ?? runtime.selectedId;
   const open = (path: string) =>
-    artifact().openArtifactPath(path, undefined, runtime.previewMessageId, runtime.forceArtifactTree, runtime.previewTaskId, runtime.previewSiblings);
+    artifact().openArtifactPath(path, undefined, runtime.previewMessageId, runtime.forceArtifactTree, runtime.previewTaskId, runtime.previewSiblings, previewSessionId());
+
+  const isLivePagePreview = (preview: Preview): boolean => {
+    const kind = artifactKind(preview.attachment?.original_filename ?? preview.relpath);
+    return kind === "livepage" || (runtime.previewLivePageHtml && isLivePageHtmlFilename(preview.relpath));
+  };
+
+  const livePageRecordsOf = (preview: Preview): LivePageRecord[] => {
+    if (!isLivePagePreview(preview)) return [];
+    const snap = snapshot();
+    return livePageRecordsFor(knownLivePages(snap.livePageList, snap.livePages), previewSessionId(), preview.relpath);
+  };
 
   /** Every prop of the preview, read from the runtime where it is used. */
   const previewProps = (preview: () => Preview): ArtifactPreviewProps => ({
@@ -126,17 +149,41 @@ export function ShellPreview(props: {
     get forceTree() {
       return preview().forceTree;
     },
+    get noTree() {
+      const p = preview();
+      return !p.forceTree && isLivePagePreview(p);
+    },
     get taskId() {
       return preview().taskId;
     },
     get projectDir() {
-      return projectDirOf(snapshot().sessions, runtime.selectedId);
+      return projectDirOf(snapshot().sessions, previewSessionId());
     },
     get target() {
       return preview().target;
     },
     get sheet() {
       return !props.wide;
+    },
+    get livePageHead(): LivePageHeadActions | null {
+      const p = preview();
+      const records = livePageRecordsOf(p);
+      const first = records[0];
+      if (!first) return null;
+      const sid = first.session_id;
+      const name = props.sessionName?.(sid) ?? snapshot().sessions.find((row) => row.id === sid)?.name ?? "";
+      return {
+        sessionName: name,
+        canEnd: snapshot().livePageListOn && Boolean(props.onEndLivePage),
+        onOpenSession: () => props.onOpenSession?.(sid),
+        onEnd: () => props.onEndLivePage?.(records),
+      };
+    },
+    get livePageTitle(): string | null {
+      const p = preview();
+      const first = livePageRecordsOf(p)[0];
+      if (!first || isLivePageHtmlFilename(first.path)) return null;
+      return livePageName(first, copy().livepage.title);
     },
     get annotations() {
       return snapshot().annotations;
@@ -157,7 +204,7 @@ export function ShellPreview(props: {
       return snapshot().sessions;
     },
     get viewedSessionId() {
-      return runtime.selectedId;
+      return previewSessionId();
     },
     onLoadAnnotations: (path) => void runtime.loadAnnotations({ relpath: path }),
     onCreateAnnotation: (input) => runtime.createAnnotation(input),

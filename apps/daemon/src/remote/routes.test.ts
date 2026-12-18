@@ -474,3 +474,22 @@ test("live_page_html_enabled cannot be toggled over remote access (ADR 0120)", (
     }),
   ).toThrow();
 });
+
+test("live page state updates are whitelisted remotely with strict bounds (ADR 0120)", () => {
+  const ok = (body: Record<string, unknown>) =>
+    expect(() => validateBusiness({ v: 1, id, method: "POST", path: "/v1/live-pages/state", body })).not.toThrow();
+  const bad = (body: Record<string, unknown>) =>
+    expect(() => validateBusiness({ v: 1, id, method: "POST", path: "/v1/live-pages/state", body })).toThrow();
+
+  ok({ ids: [id], state: "open" });
+  ok({ ids: [id], state: "closed" });
+  ok({ ids: [id], state: "removed" });
+  ok({ ids: Array.from({ length: 500 }, () => id), state: "removed" });
+  bad({ ids: [], state: "closed" });
+  bad({ ids: Array.from({ length: 501 }, () => id), state: "removed" });
+  bad({ ids: ["not-a-ulid"], state: "closed" });
+  bad({ ids: [id], state: "archived" });
+  bad({ ids: [id] });
+  bad({ state: "closed" });
+  bad({ ids: [id], state: "closed", extra: 1 });
+});

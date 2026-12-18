@@ -98,3 +98,64 @@ test("a removed page opens again from its chip; its tab's close lists it under �
   await app.keyboard.press("escape");
   expect(app.shows(CHIP)).toBe(true);
 });
+
+test("on a phone, Tools › 活页 lists live pages, opens them full screen, supports 结束, 来自 and ×", async () => {
+  const app = await openApp({ width: 390, height: 844 });
+  await app.waitFor(`id:session-${seeded.writerDirect}`, { timeout: 15_000 });
+
+  // Seeded removed: Tools › 活页 opens the list page and shows the empty hint.
+  await app.press("id:tools-toggle");
+  await app.waitFor("id:tools-livepage", { timeout: 10_000 });
+  await app.press("id:tools-livepage");
+  await app.waitFor("id:livepages-page", { timeout: 10_000 });
+  expect(app.shows("id:livepages-empty")).toBe(true);
+  expect(app.shows("id:create-fab")).toBe(false);
+  await app.press("id:livepages-page-back");
+  await app.waitFor("id:livepages-page", { state: "gone", timeout: 10_000 });
+
+  // Open the chip from Writer's conversation: revives it to open and shows its full-screen sheet with head.
+  await app.press(`id:session-${seeded.writerDirect}`);
+  await app.waitFor(CHIP, { timeout: 15_000 });
+  await app.press(CHIP);
+  await app.waitFor("id:livepage-view", { timeout: 10_000 });
+  await app.waitFor("id:livepage-head", { timeout: 10_000 });
+  await app.waitFor("text:来自「Writer」", { timeout: 10_000 });
+  expect(app.shows("id:livepage-end")).toBe(true);
+  await app.press("id:artifact-back");
+  await app.waitFor("id:livepage-view", { state: "gone", timeout: 10_000 });
+
+  // Return to roster and open Tools › 活页: Fixture board is now listed under open pages.
+  await app.press("id:top-back");
+  await app.waitFor(`id:session-${seeded.writerDirect}`, { timeout: 10_000 });
+  await app.press("id:tools-toggle");
+  await app.waitFor("id:tools-livepage", { timeout: 10_000 });
+  await app.press("id:tools-livepage");
+  await app.waitFor(`id:livepages-row-${seeded.livePage}`, { timeout: 10_000 });
+  expect(app.texts()).toContain("Fixture board");
+
+  // Open from the list, tap 结束 -> closes sheet and moves to 已关闭 on the list.
+  await app.press(`id:livepages-row-${seeded.livePage}`);
+  await app.waitFor("id:livepage-head", { timeout: 10_000 });
+  await app.press("id:livepage-end");
+  await app.waitFor("id:livepage-head", { state: "gone", timeout: 10_000 });
+  await app.waitFor("id:livepages-closed-section", { timeout: 10_000 });
+  await app.waitFor("text:已关闭 · Writer", { timeout: 10_000 });
+
+  // Reopen from 已关闭 and tap 来自「Writer」 -> jumps straight to Writer's conversation.
+  await app.press(`id:livepages-row-${seeded.livePage}`);
+  await app.waitFor("id:livepage-head-source", { timeout: 10_000 });
+  await app.press("id:livepage-head-source");
+  await app.waitFor("id:livepage-head", { state: "gone", timeout: 10_000 });
+  await app.waitFor("id:livepages-page", { state: "gone", timeout: 10_000 });
+  await app.waitFor(CHIP, { timeout: 10_000 });
+
+  // Return to Tools › 活页 and remove it with × so the fixture ends clean.
+  await app.press("id:top-back");
+  await app.waitFor(`id:session-${seeded.writerDirect}`, { timeout: 10_000 });
+  await app.press("id:tools-toggle");
+  await app.waitFor("id:tools-livepage", { timeout: 10_000 });
+  await app.press("id:tools-livepage");
+  await app.waitFor(`id:livepages-remove-${seeded.livePage}`, { timeout: 10_000 });
+  await app.press(`id:livepages-remove-${seeded.livePage}`);
+  await app.waitFor("id:livepages-empty", { timeout: 10_000 });
+});

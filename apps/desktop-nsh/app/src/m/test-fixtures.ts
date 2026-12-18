@@ -569,11 +569,11 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
     openGit: record("openGit"),
     updateGitPageParams: record("updateGitPageParams"),
     // Written through `this`, so a `reactive()` copy (called through its proxy) re-renders.
-    openListPage(this: { listPage: "usage" | "archived" | "roles" | null }, page: "usage" | "archived" | "roles") {
+    openListPage(this: { listPage: "usage" | "archived" | "roles" | "livepages" | null }, page: "usage" | "archived" | "roles" | "livepages") {
       calls.push({ name: "openListPage", args: [page] });
       this.listPage = page;
     },
-    closeListPage(this: { listPage: "usage" | "archived" | "roles" | null }) {
+    closeListPage(this: { listPage: "usage" | "archived" | "roles" | "livepages" | null }) {
       calls.push({ name: "closeListPage", args: [] });
       this.listPage = null;
     },

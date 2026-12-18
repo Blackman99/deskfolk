@@ -10,14 +10,17 @@ import { ShellArtifact } from "./shell-artifact.svelte.ts";
 type HostedRuntime = {
   hosted: true;
   paneOpener: null;
-  snapshot: { messages: Message[] };
-  selectedId: string;
+  snapshot: { messages: Message[]; livePages?: unknown[]; livePageList?: unknown[]; livePageListOn?: boolean };
+  selectedId: string | null;
   previewRelpath: string | null;
   previewAttachmentId: string | null;
+  previewSessionId: string | null;
+  previewLivePageHtml: boolean;
   previewMessageId: string | null;
   forceArtifactTree: boolean;
   previewTaskId: string | null;
   previewSiblings: Attachment[] | null;
+  client?: { setLivePageState: (ids: string[], state: string) => Promise<unknown> } | null;
 };
 
 const message = (over: Partial<Message>): Message => ({
@@ -29,7 +32,7 @@ const message = (over: Partial<Message>): Message => ({
 function phone(messages: Message[]) {
   const runtime: HostedRuntime = {
     hosted: true, paneOpener: null, snapshot: { messages }, selectedId: "s1",
-    previewRelpath: null, previewAttachmentId: null, previewMessageId: null,
+    previewRelpath: null, previewAttachmentId: null, previewSessionId: null, previewLivePageHtml: false, previewMessageId: null,
     forceArtifactTree: false, previewTaskId: null, previewSiblings: null,
   };
   const shell = () => new ShellArtifact({
@@ -173,4 +176,35 @@ test("in the workbench opening a livepage forwards sourceLeafId and treats regis
     { content: { kind: "livepage", sessionId: "p1", path: "reports/board.page.json" }, sourceLeafId: "leaf-left" },
     { content: { kind: "livepage", sessionId: "p1", path: "reports/demo.html" }, sourceLeafId: "leaf-left" },
   ]);
+});
+
+test("on the phone opening a live page from livePageList records previewSessionId, detects HTML, and revives closed pages", () => {
+  const revived: Array<{ ids: string[]; state: string }> = [];
+  const { runtime, shell } = phone([]);
+  runtime.selectedId = null;
+  runtime.snapshot.livePageListOn = true;
+  runtime.snapshot.livePageList = [
+    { id: "lp-native", session_id: "s-other", path: "reports/board.page.json", title: "Board", turn_id: null, run_id: null, shown_at: "2026-12-07T00:00:00.000Z", updated_at: "2026-12-07T00:00:00.000Z", state: "closed", state_at: "2026-12-07T01:00:00.000Z" },
+    { id: "lp-html", session_id: "s-other", path: "reports/calc.html", title: "Calc", turn_id: null, run_id: null, shown_at: "2026-12-07T00:00:00.000Z", updated_at: "2026-12-07T00:00:00.000Z", state: "open", state_at: null },
+  ];
+  runtime.client = {
+    setLivePageState: async (ids, state) => {
+      revived.push({ ids, state });
+      return [];
+    },
+  };
+
+  shell().openArtifactPath("reports/board.page.json", undefined, null, false, null, null, "s-other");
+  expect(runtime.previewSessionId).toBe("s-other");
+  expect(runtime.previewLivePageHtml).toBe(false);
+  expect(runtime.previewAttachmentId).toBe("virtual-opened-reports/board.page.json");
+  expect(revived).toEqual([{ ids: ["lp-native"], state: "open" }]);
+
+  shell().openArtifactPath("reports/calc.html", undefined, null, false, null, null, "s-other");
+  expect(runtime.previewSessionId).toBe("s-other");
+  expect(runtime.previewLivePageHtml).toBe(true);
+
+  shell().closeArtifactPreview();
+  expect(runtime.previewSessionId).toBeNull();
+  expect(runtime.previewLivePageHtml).toBe(false);
 });

@@ -413,8 +413,8 @@ test("remote URLs keep session and overlay ids and drop file paths", () => {
   expect(attachmentFromUrl(at("?s=abc&p=secret.txt"))).toBeNull();
 });
 
-test("a phone's usage page and archived list are pages in the URL, like the calendar", () => {
-  for (const kind of ["usage", "archived"] as const) {
+test("a phone's usage, archived, roles and livepages pages are pages in the URL, like the calendar", () => {
+  for (const kind of ["usage", "archived", "roles", "livepages"] as const) {
     const url = new URL(`http://x/?o=${kind}`);
     expect(overlayFromUrl(url)).toEqual({ kind });
     expect(overlayFromUrl(url, true)).toEqual({ kind });
@@ -423,6 +423,14 @@ test("a phone's usage page and archived list are pages in the URL, like the cale
     expect(back).not.toBeNull();
     expect(new URL(back!, "http://x/").searchParams.get("o")).toBe(kind);
   }
+  // A live page opened from the phone's livepages list keeps `?o=livepages` and appends `&a=file`.
+  expect(
+    sessionUrl(
+      at("?o=livepages"),
+      view({ selectedId: null, previewAttachmentId: "virtual-preview-board.page.json", overlay: { kind: "livepages" } }),
+      true,
+    ),
+  ).toBe("/?o=livepages&a=file");
 });
 
 test("a file no attachment backs is `a=file` on a remote page: an entry of its own, no path", () => {
