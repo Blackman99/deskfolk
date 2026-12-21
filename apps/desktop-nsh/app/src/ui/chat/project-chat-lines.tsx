@@ -44,6 +44,7 @@ import { EditedButton, MessageVersionsCard } from "./transcript-user-parts";
 import type { PressedPicture } from "./image-origin";
 
 export type ProjectRow =
+  | { id: "history-loading"; kind: "history-loading" }
   | { id: "earlier"; kind: "earlier" }
   | { id: string; kind: "line"; message: Message; date: string | null; fresh?: boolean }
   /** Questions one call asked, the run waiting on none of them now: one card, a step at a time. */

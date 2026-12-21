@@ -83,7 +83,8 @@ export function ChatStage(props: {
   const fileOver = signal(false);
 
   const hasOlder = () => Boolean(view()?.hasOlderMessages);
-  const rows = () => stageRows(ctx.groups(), { earlier: hasOlder(), delegations: ctx.delegationsShown(), newMarkId: ctx.newMarkId() });
+  const loadingHistory = () => Boolean(view()?.historyLoading);
+  const rows = () => stageRows(ctx.groups(), { earlier: hasOlder(), loadingHistory: loadingHistory(), delegations: ctx.delegationsShown(), newMarkId: ctx.newMarkId() });
   /** Newest first, each row the object it was while it shows the same (the list rebuilds a new one). */
   const keepRows = createRowKeeper();
   const inverted = computed(() => keepRows(invertedRows(rows())));
@@ -142,7 +143,7 @@ export function ChatStage(props: {
   /** What the body shows: the list, the skeleton of a history on its way, or the welcome of an empty conversation. */
   const mode = (): "none" | "loading" | "welcome" | "list" => {
     if (!selected()) return "none";
-    if (empty() && view()?.historyLoading) return "loading";
+    if (empty() && loadingHistory()) return "loading";
     if (empty() && ctx.delegations().length === 0) return "welcome";
     return "list";
   };

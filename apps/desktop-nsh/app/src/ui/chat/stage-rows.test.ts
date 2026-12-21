@@ -85,3 +85,16 @@ test("the run's first row is made anew when the run starts or stops streaming (i
   const streaming = keep(rowsOf([group("g1", [{ type: "message", message: a }, { type: "message", message: b }, { type: "streaming", turn }])]));
   expect(streaming[1]).not.toBe(quiet[1]);
 });
+
+test("loadingHistory places a history-loading row above seeded groups and keeps its identity until history lands", () => {
+  const keep = createRowKeeper();
+  const a = message("m1", "latest preview");
+  const loading = keep(stageRows([group("g1", [{ type: "message", message: a }])], { earlier: false, loadingHistory: true, delegations: false, newMarkId: null }));
+  expect(loading.map((row) => row.id)).toEqual(["history-loading", "g1"]);
+  const stillLoading = keep(stageRows([group("g1", [{ type: "message", message: a }])], { earlier: true, loadingHistory: true, delegations: false, newMarkId: null }));
+  expect(stillLoading.map((row) => row.id)).toEqual(["history-loading", "g1"]);
+  expect(stillLoading[0]).toBe(loading[0]);
+  const loaded = keep(stageRows([group("g1", [{ type: "message", message: a }])], { earlier: true, loadingHistory: false, delegations: false, newMarkId: null }));
+  expect(loaded.map((row) => row.id)).toEqual(["earlier", "g1"]);
+  expect(loaded[1]).toBe(loading[1]);
+});

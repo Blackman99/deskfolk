@@ -105,3 +105,13 @@ test("a group of questions keeps its row while its questions say the same, and i
   expect(keep([group(false)])[0]).toBe(first[0]);
   expect(keep([group(true)])[0]).not.toBe(first[0]);
 });
+
+test("history-loading row keeps its identity across rebuilds while loading", () => {
+  const keep = createProjectRowKeeper();
+  const a = message("m1", "latest preview");
+  const first = keep([{ id: "history-loading", kind: "history-loading" }, line(a)]);
+  const again = keep([{ id: "history-loading", kind: "history-loading" }, line(a)]);
+  expect(again[0]).toBe(first[0]);
+  expect(again[1]).toBe(first[1]);
+  expect(sameRows(first, again)).toBe(true);
+});

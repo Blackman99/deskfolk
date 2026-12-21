@@ -622,6 +622,12 @@ export default function ChatStageStory() {
             {button("show-popup", "popup", () => popup.set(true))}
             {button("story-cleanup", "clean up", () => void cleanup())}
             {button("story-draft-switch", "draft and switch", () => draftAndSwitch())}
+            {button("story-history-loading", "toggle history loading", () => {
+              const s = here();
+              if (!s) return;
+              const v = runtime.sessionView(s.id);
+              v.historyLoading = !v.historyLoading;
+            })}
           </View>
           <Text testID="said" class="text-[12px] text-ink-muted">{said()}</Text>
           <Text testID="story-session" class="text-[12px] text-ink-muted">{`session:${which()}`}</Text>

@@ -138,3 +138,15 @@ test("nothing selected is the invitation to pick a conversation or add a Bot", a
   await app.press(`text:${t.sidebar.addBot}`);
   await app.waitUntil(() => app.texts().includes("create-bot"));
 });
+
+test("while history is loading for a conversation that already shows its seeded message, the loading indicator renders above it", async () => {
+  const app = await open();
+  await app.waitFor("text:好的，这是摘要：", { timeout: 15_000 });
+  expect(app.shows("id:history-loading")).toBe(false);
+  await app.press("id:story-history-loading");
+  await app.waitFor("id:history-loading", { timeout: 5_000 });
+  expect(app.texts()).toContain(t.stream.loadingHistory);
+  expect(app.texts()).toContain("好的，这是摘要：");
+  await app.press("id:story-history-loading");
+  await app.waitFor("id:history-loading", { state: "gone", timeout: 5_000 });
+});

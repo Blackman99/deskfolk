@@ -19,6 +19,8 @@ import type { Waiting } from "../../m/chat/waiting.ts";
 export type StageRow =
   /** The delegations of a Bot↔Bot direct, above everything. */
   | { id: "delegations"; kind: "delegations" }
+  /** Shimmering skeleton above seeded line(s) while the conversation's initial history page is still on its way. */
+  | { id: "history-loading"; kind: "history-loading" }
   /** The line above the first message while an earlier page may still come. */
   | { id: "earlier"; kind: "earlier" }
   /**
@@ -61,11 +63,12 @@ function groupRows(group: TranscriptGroup, date: string | null, fresh: boolean):
 /** The rows oldest first, as the Svelte stage laid them from top to bottom. */
 export function stageRows(
   groups: readonly TranscriptGroup[],
-  opts: { earlier: boolean; delegations: boolean; newMarkId: string | null },
+  opts: { earlier: boolean; loadingHistory?: boolean; delegations: boolean; newMarkId: string | null },
 ): StageRow[] {
   const rows: StageRow[] = [];
   if (opts.delegations) rows.push({ id: "delegations", kind: "delegations" });
-  if (opts.earlier) rows.push({ id: "earlier", kind: "earlier" });
+  if (opts.loadingHistory) rows.push({ id: "history-loading", kind: "history-loading" });
+  else if (opts.earlier) rows.push({ id: "earlier", kind: "earlier" });
   groups.forEach((group, index) => {
     const previous = index > 0 ? groups[index - 1]! : null;
     const date = !previous || isDifferentDay(previous.created_at, group.created_at) ? group.created_at : null;

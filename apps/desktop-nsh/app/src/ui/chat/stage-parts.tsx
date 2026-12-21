@@ -138,6 +138,9 @@ export function StageRowView(props: {
       <If when={row().kind === "delegations" ? props.stage.selected : null}>
         {(session: () => SessionSummary) => <DelegationBlock ctx={props.ctx} session={session()} onOpenArtifact={props.onOpenArtifact} />}
       </If>
+      <If when={row().kind === "history-loading"}>
+        <HistoryLoading />
+      </If>
       <If when={row().kind === "earlier"}>
         <EarlierLine loading={props.loadingEarlier} />
       </If>

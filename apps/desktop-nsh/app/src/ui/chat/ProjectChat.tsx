@@ -166,7 +166,8 @@ export function ProjectChat(props: {
    */
   const rows = (): ProjectRow[] => {
     const out: ProjectRow[] = [];
-    if (hasOlder()) out.push({ id: "earlier", kind: "earlier" });
+    if (view().historyLoading) out.push({ id: "history-loading", kind: "history-loading" });
+    else if (hasOlder()) out.push({ id: "earlier", kind: "earlier" });
     out.push(...lineRows(state.shownLines(), newMarkId()));
     if ((state.placed().end.length > 0 && !focusMode.on) || state.placedLivePages().end.length > 0) out.push({ id: "tasks", kind: "tasks" });
     if (state.run() && state.live()) out.push({ id: "working", kind: "working" });
@@ -317,6 +318,9 @@ export function ProjectChat(props: {
                   >
                     {(row) => (
                       <View class="w-full self-center" style={chatColumnStyle(800)}>
+                        <If when={row().kind === "history-loading"}>
+                          <HistoryLoading />
+                        </If>
                         <If when={row().kind === "earlier"}>
                           <EarlierLine loading={Boolean(view().olderLoading)} />
                         </If>

@@ -719,3 +719,15 @@ test("in a narrow desktop pane the project composer keeps one toolbar row by mov
   await tight.waitFor("id:project-consult >> id:consult-count", { timeout: 5_000 });
   expect(tight.shows("id:project-consult >> id:consult-logos")).toBe(false);
 });
+
+test("while history is loading for a project session that already has seeded lines, the loading indicator renders above them", async () => {
+  const app = await project();
+  await app.waitFor("text:把 README 的安装一节改短", { timeout: 10_000 });
+  expect(app.shows("id:history-loading")).toBe(false);
+  await app.press("id:story-history-loading");
+  await app.waitFor("id:history-loading", { timeout: 5_000 });
+  expect(app.texts()).toContain(t.stream.loadingHistory);
+  expect(app.texts()).toContain("把 README 的安装一节改短");
+  await app.press("id:story-history-loading");
+  await app.waitFor("id:history-loading", { state: "gone", timeout: 5_000 });
+});
