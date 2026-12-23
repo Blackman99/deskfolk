@@ -39,6 +39,14 @@ const SOURCE = [
   "图表见 `charts/trend.png`。",
 ].join("\n");
 
+/** A table whose second column is narrower than the chip in it: a column shrinks to about half its text. */
+const TABLE = [
+  "| 块 | 处理函数 | 要做什么 |",
+  "|---|---|---|",
+  "| 对手方 | [srv/api/v1/address_neighbors_of_an_account.go:33](file:///ws/srv/neighbors.go) | 新增一个接口，请求体和原来的一样，只读，按账号隔离 |",
+  "| 标签 | [a.go](file:///ws/srv/a.go) | 不变 |",
+].join("\n");
+
 const BOTS = [{ id: "bot-editor", name: "Editor" }];
 const PIXEL = new Uint8Array([
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13,
@@ -83,6 +91,9 @@ export default function Shared() {
         </View>
         <View class="p-4 rounded-(--radius-md) bg-brand self-end max-w-[420px]">
           <MarkdownBody testID="md-inverted" inverted source={"我的消息，带 `code` 和 `notes/weekly.md`"} copyLabel="复制" />
+        </View>
+        <View class="p-4 rounded-(--radius-md) bg-pane border border-line w-[420px]">
+          <MarkdownBody testID="md-table" source={TABLE} copyLabel="复制" onOpenArtifact={(path) => opened.set(`artifact:${path}`)} />
         </View>
         <Text testID="opened" class="text-[12px] text-ink-muted">{opened() || "—"}</Text>
       </View>

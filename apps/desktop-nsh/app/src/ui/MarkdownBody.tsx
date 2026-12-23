@@ -15,7 +15,7 @@
  * which also brings its surface. On the web they are plain until the colours are read, and in NSH's
  * own colours if they never are. Your own bubble draws code in `you-text` over a `you-text` wash.
  */
-import { cleanup, computed, effect, Image, openUrl, signal, Text, View, type JSX, type Point, type ViewRef } from "nsh";
+import { cleanup, computed, effect, Image, openUrl, signal, Text, View, type Bounds, type JSX, type Point, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { CodeColors, WebLinks } from "deskfolk/native";
 import { artifactKind, parseFileHref, svgDisplayBlob } from "../m/overlays/artifacts.ts";
@@ -261,6 +261,32 @@ export function MarkdownBody(props: {
   );
 }
 
+/**
+ * A chip's name, made again when the chip takes another width. A chip is one piece that cannot wrap,
+ * and a table's column shrinks to about half its text, so a chip is at most as wide as its line
+ * (`max-w-full`) and a long name is cut, or the chip would lie over the next column. NSH 0.10 lays a
+ * chip out at its own width first, then in its line's, and forgets to draw the name again for the
+ * second: it stayed cut without its ellipsis, or blank. Fixed in NSH 0.11 (longbridge/nsh #7439):
+ * drop this when moving there. A name that fits keeps its first width and is made once.
+ */
+function Refitted(props: { children: (onLayout: (e: { bounds: Bounds }) => void) => JSX.Element }) {
+  const made = signal(0);
+  let width: number | null = null;
+  const onLayout = (e: { bounds: Bounds }) => {
+    if (width === null || width === e.bounds.size.width) {
+      width = e.bounds.size.width;
+      return;
+    }
+    width = null;
+    made.set(made() + 1);
+  };
+  return (
+    <Each of={[made()]} key={(n) => n}>
+      {() => props.children(onLayout)}
+    </Each>
+  );
+}
+
 /** A file the text names (`a.md-artifact-link`), or a picture's card (`a.md-artifact-image`). */
 function ArtifactChip(props: {
   path: string;
@@ -292,6 +318,8 @@ function ArtifactChip(props: {
     if (unquoted === props.path || parseFileHref(unquoted) === props.path) return baseName(props.path);
     return unquoted || props.label;
   };
+  /** Where a name too long for its line is cut: a path at its folders, a bare name in its middle, so the file's name, extension and line number stay. NSH 0.10 on the web cuts at the end whatever this says; 0.11 follows it. */
+  const cut = () => (name().includes("/") ? "ellipsis-start" : "ellipsis-middle");
   if (picture()) {
     void props.load!(props.path, props.signal)
       .then((blob) => (artifactKind(props.path) === "svg" ? svgDisplayBlob(blob) : blob))
@@ -311,10 +339,21 @@ function ArtifactChip(props: {
           onPress={() => props.onPress(props.path)}
           onContextMenu={onContextMenu}
           style={{ verticalAlign: "middle" }}
-          class={`cursor-pointer flex-row items-center gap-1 px-[7px] py-[1px] mx-[1px] rounded-(--radius-sm) border ${props.inverted ? "bg-you-text/18 border-you-text/35 hover:bg-you-text/28" : "bg-brand/7 border-brand/17 hover:bg-accent-tint hover:border-accent-border"}`}
+          class={`cursor-pointer flex-row items-center gap-1 max-w-full px-[7px] py-[1px] mx-[1px] rounded-(--radius-sm) border ${props.inverted ? "bg-you-text/18 border-you-text/35 hover:bg-you-text/28" : "bg-brand/7 border-brand/17 hover:bg-accent-tint hover:border-accent-border"}`}
         >
           <FileIcon icon={fileIconFor(props.path)} size={12} />
-          <Text onContextMenu={onContextMenu} class={`cursor-pointer text-[13px] leading-[1.2] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}>{name()}</Text>
+          <Refitted>
+            {(onLayout) => (
+              <Text
+                onLayout={onLayout}
+                onContextMenu={onContextMenu}
+                style={{ textOverflow: cut() }}
+                class={`cursor-pointer min-w-0 shrink line-clamp-1 text-[13px] leading-[1.2] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}
+              >
+                {name()}
+              </Text>
+            )}
+          </Refitted>
         </View>
       }
     >
@@ -359,14 +398,14 @@ function MentionChip(props: { id: string; label: string; inverted: boolean; unre
         accessibilityLabel={`@${name()}`}
         onPress={everyone() ? undefined : () => props.onPress(props.id)}
         style={{ verticalAlign: "middle" }}
-        class={`${everyone() ? "" : "cursor-pointer "}flex-row items-center gap-1 pl-[3px] pr-[7px] py-[1px] mx-[1px] rounded-full border ${props.inverted ? "bg-you-text/12 border-you-text/35 hover:bg-you-text/20" : "bg-accent-tint border-accent-border hover:bg-accent-border"}`}
+        class={`${everyone() ? "" : "cursor-pointer "}flex-row items-center gap-1 max-w-full pl-[3px] pr-[7px] py-[1px] mx-[1px] rounded-full border ${props.inverted ? "bg-you-text/12 border-you-text/35 hover:bg-you-text/20" : "bg-accent-tint border-accent-border hover:bg-accent-border"}`}
       >
         <If
           when={!everyone()}
           else={<Text class="text-[12px] leading-none">👥</Text>}
         >
           <View
-            class="w-[16px] h-[16px] rounded-full items-center justify-center border"
+            class="w-[16px] h-[16px] shrink-0 rounded-full items-center justify-center border"
             style={{ backgroundColor: cssColor(palette().bg), borderColor: cssColor(palette().border) }}
           >
             <Text class="cursor-pointer text-[10px] font-bold leading-none" style={{ color: cssColor(palette().text) }}>
@@ -374,7 +413,11 @@ function MentionChip(props: { id: string; label: string; inverted: boolean; unre
             </Text>
           </View>
         </If>
-        <Text class={`${everyone() ? "" : "cursor-pointer "}text-[13px] font-semibold leading-[1.2] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}>{`@${name()}`}</Text>
+        <Refitted>
+          {(onLayout) => (
+            <Text onLayout={onLayout} class={`${everyone() ? "" : "cursor-pointer "}min-w-0 shrink line-clamp-1 text-[13px] font-semibold leading-[1.2] ${props.inverted ? "text-you-text" : "text-accent-hover"}`}>{`@${name()}`}</Text>
+          )}
+        </Refitted>
       </View>
     </If>
   );

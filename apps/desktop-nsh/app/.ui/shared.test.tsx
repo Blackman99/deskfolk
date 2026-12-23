@@ -38,6 +38,22 @@ test("Markdown names a file, a picture and Bots as chips that open them", async 
   await app.waitFor("id:msg-image-lightbox", { state: "gone" });
 });
 
+test("a file's chip wider than its table column stays in it, its name cut", async () => {
+  const app = await openStory("shared");
+  await app.waitFor("id:md-table", { timeout: 10_000 });
+  const long = "id:md-table >> text:srv/api/v1/address_neighbors_of_an_account.go:33";
+  await app.waitFor(long);
+  const name = app.layout(long)!;
+  const next = app.layout("id:md-table >> text:新增一个接口，请求体和原来的一样，只读，按账号隔离")!;
+  expect(name.width).toBeGreaterThan(60);
+  // The chip's own padding and border, then the cell's, are between the two.
+  expect(name.x + name.width).toBeLessThan(next.x - 20);
+  // One line, as the short one's.
+  expect(name.height).toBe(app.layout("id:md-table >> text:a.go")!.height);
+  await app.press(long);
+  await app.waitUntil(() => app.texts().some((line) => line.startsWith("artifact:") && line.endsWith("srv/neighbors.go")));
+});
+
 test("a right click on a file's chip opens its menu, which shows the file in Finder or opens it", async () => {
   const app = await openStory("shared");
   await app.waitFor("id:md", { timeout: 10_000 });
