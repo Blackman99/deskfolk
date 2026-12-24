@@ -48,6 +48,8 @@ test("a file's chip wider than its table column stays in it, its name cut", asyn
   expect(name.width).toBeGreaterThan(60);
   // The chip's own padding and border, then the cell's, are between the two.
   expect(name.x + name.width).toBeLessThan(next.x - 20);
+  // A bubble as wide as the chip in it leaves the name its whole width.
+  expect(app.layout("id:md-own >> text:weekly.md")!.width).toBe(app.layout("id:md >> text:weekly.md")!.width);
   // One line, as the short one's.
   expect(name.height).toBe(app.layout("id:md-table >> text:a.go")!.height);
   await app.press(long);

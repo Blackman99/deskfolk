@@ -195,6 +195,13 @@ describe("what the phone's first screen downloads", () => {
     ).not.toThrow();
   });
 
+  test("passes the small controls NSH 0.11 keeps in parts of their own, not a heavy one", () => {
+    const with_ = (gate: string) => page({ chunks, sides, chunkSides: { "Main.js": ["nsh_part_core", gate] } });
+    expect(() => checkFirstScreen(with_("nsh_part_switch"))).not.toThrow();
+    expect(() => checkFirstScreen(with_("nsh_part_tabs"))).not.toThrow();
+    expect(() => checkFirstScreen(with_("nsh_part_editor"))).toThrow("nsh_part_editor");
+  });
+
   test("passes the image size reader, and the app's Rust as NSH 0.10 splits it, one side module per component", () => {
     const split = {
       [`${APP_NATIVE_GATE}__WebLinks`]: { url: "nsh-app-deskfolk-native--WebLinks.0123456789.wasm", gate: `${APP_NATIVE_GATE}__WebLinks` },

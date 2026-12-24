@@ -140,6 +140,7 @@ export function PdfToolbar(props: { labels: PdfViewerLabels; pages: PdfPages; fi
       <View testID="pdf-find" role="search" class="flex-row items-center gap-1 px-2 py-1 bg-pane border-b border-line">
         <Input
           testID="pdf-find-input"
+          autoCorrect={false}
           ref={(node: InputRef) => {
             findBox = node;
           }}

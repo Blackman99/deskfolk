@@ -132,6 +132,7 @@ export function PlaybookList(props: {
     <View testID={`playbook-naming-${kind}`} class={`gap-[2px] px-[10px] py-2 my-px border border-transparent rounded-(--radius-md) ${kind === "rename" && naming()?.kind === "rename" && (naming() as { id: string }).id === props.shown ? "bg-accent-tint" : ""}`}>
       <Input
         testID="playbook-name"
+        autoCorrect={false}
         autoFocus
         maxLength={40}
         placeholder={c().newName}

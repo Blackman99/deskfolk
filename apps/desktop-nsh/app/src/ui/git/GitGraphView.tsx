@@ -398,6 +398,7 @@ export function GitGraphView(props: {
         </View>
         <Input
           testID="git-graph-search"
+          autoCorrect={false}
           value={query()}
           placeholder={t().git.graph.searchPlaceholder}
           accessibilityLabel={t().git.graph.searchPlaceholder}

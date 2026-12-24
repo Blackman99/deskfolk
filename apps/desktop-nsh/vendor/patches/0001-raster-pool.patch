@@ -1,6 +1,6 @@
 --- a/src/text/raster.rs
 +++ b/src/text/raster.rs
-@@ -1230,11 +1230,15 @@
+@@ -1354,11 +1354,15 @@
  static POOL: Pool = Pool::new();
  
  /// At most this many surfaces of one size are kept to be reused.

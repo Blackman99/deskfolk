@@ -90,6 +90,10 @@ export default function Shared() {
           />
         </View>
         <View class="p-4 rounded-(--radius-md) bg-brand self-end max-w-[420px]">
+          {/* Its own width is the chip's: the cap on a chip must not cut a name that fits. */}
+          <MarkdownBody testID="md-own" inverted source="`notes/weekly.md`" copyLabel="复制" />
+        </View>
+        <View class="p-4 rounded-(--radius-md) bg-brand self-end max-w-[420px]">
           <MarkdownBody testID="md-inverted" inverted source={"我的消息，带 `code` 和 `notes/weekly.md`"} copyLabel="复制" />
         </View>
         <View class="p-4 rounded-(--radius-md) bg-pane border border-line w-[420px]">

@@ -177,6 +177,7 @@ export function PlaybookHeader(props: {
             <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
               <Input
                 testID="playbook-name"
+                autoCorrect={false}
                 autoFocus
                 maxLength={40}
                 placeholder={c().newName}

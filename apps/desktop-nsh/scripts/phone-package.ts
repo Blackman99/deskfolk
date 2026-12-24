@@ -142,11 +142,12 @@ export const FIRST_CHUNK = "Main.js";
 /**
  * The parts of `nsh/base` the first screen may load beside the engine: small, and on most screens.
  * And `nsh_feature_imagesize` (about 10 KB compressed), which reads an image's size for `Image`:
- * from NSH 0.10 the engine leaves it out unless the entry shows images, and the roster does. Every
+ * from NSH 0.10 the engine leaves it out unless the entry shows images, and the roster does. From
+ * 0.11 each control is a part of its own: a switch and the tabs, about 6 KB compressed each. Every
  * other part, the filesystem (`nsh_std_fs`) and the app's own Rust is a side module a later chunk
  * loads (`src/ui/lazy-views.ts`).
  */
-export const FIRST_SCREEN_SIDES = ["nsh_part_core", "nsh_part_menu", "nsh_part_overlays", "nsh_part_select", "nsh_part_combobox", "nsh_feature_imagesize"] as const;
+export const FIRST_SCREEN_SIDES = ["nsh_part_core", "nsh_part_menu", "nsh_part_overlays", "nsh_part_select", "nsh_part_combobox", "nsh_part_switch", "nsh_part_tabs", "nsh_feature_imagesize"] as const;
 
 /** The app's own Rust (`app/native`), which must stay a side module, out of the engine every page downloads first. */
 export const APP_NATIVE_GATE = "nsh_ui_set_deskfolk_native";

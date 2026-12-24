@@ -324,6 +324,7 @@ export function ArtifactCodeEditor(props: {
         <View testID="artifact-find-bar" class="flex-row items-center gap-1 px-2 py-1 border-b border-line bg-pane">
           <Input
             testID="artifact-find-input"
+            autoCorrect={false}
             autoFocus
             accessibilityLabel={copy().stream.artifactFind}
             value={query()}

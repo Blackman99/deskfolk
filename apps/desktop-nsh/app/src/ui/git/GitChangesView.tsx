@@ -303,6 +303,7 @@ export function GitChangesView(props: {
 
         <Input
           testID="git-changes-filter"
+          autoCorrect={false}
           value={query()}
           placeholder={t().git.changes.filterPlaceholder}
           accessibilityLabel={t().git.changes.filterPlaceholder}

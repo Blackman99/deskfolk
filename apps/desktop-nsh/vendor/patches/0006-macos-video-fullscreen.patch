@@ -1,8 +1,6 @@
-diff --git a/src/native.rs b/src/native.rs
-index fc8f7c14..fc2210e8 100644
 --- a/src/native.rs
 +++ b/src/native.rs
-@@ -1644,8 +1644,13 @@ struct Status {
+@@ -1657,8 +1657,13 @@
      loaded: Cell<bool>,
      failed: Cell<bool>,
      buffering: Cell<bool>,
@@ -16,7 +14,7 @@ index fc8f7c14..fc2210e8 100644
  }
  
  /// A video: its player and the view showing it.
-@@ -1933,6 +1938,7 @@ impl VideoHost {
+@@ -1946,6 +1951,7 @@
              self.view.remove_native(&old);
          }
          self.layer = None;
@@ -24,7 +22,7 @@ index fc8f7c14..fc2210e8 100644
          let Some(player) = &self.player else { return };
          let mtm = MainThreadMarker::new().expect("main thread");
          // SAFETY: AVFoundation / AVKit's documented API, sent dynamically;
-@@ -1947,6 +1953,12 @@ impl VideoHost {
+@@ -1960,6 +1966,12 @@
                  let _: () = msg_send![&view, setPlayer: &**player];
                  // AVPlayerViewControlsStyleInline.
                  let _: () = msg_send![&view, setControlsStyle: 1isize];
@@ -37,10 +35,13 @@ index fc8f7c14..fc2210e8 100644
                  Retained::from(as_view(&view))
              } else if let Some(cls) = class(c"AVPlayerLayer") {
                  let layer: Retained<AnyObject> = msg_send![cls, playerLayerWithPlayer: &**player];
-@@ -2088,6 +2100,16 @@ fn item_duration(player: &AnyObject) -> f64 {
-     }
- }
- 
+@@ -2098,6 +2110,16 @@
+             let duration: CMTime = msg_send![&item, duration];
+             duration.seconds()
+         })
++    }
++}
++
 +/// Enables `AVPlayerView`'s native full-screen toggle button (off by default in AVKit).
 +unsafe fn enable_fullscreen(view: &AnyObject) {
 +    // SAFETY: `AVPlayerView`'s documented `showsFullScreenToggleButton` property (macOS 10.9+).
@@ -48,13 +49,10 @@ index fc8f7c14..fc2210e8 100644
 +        unsafe { msg_send![view, respondsToSelector: objc2::sel!(setShowsFullScreenToggleButton:)] };
 +    if responds.as_bool() {
 +        let _: () = unsafe { msg_send![view, setShowsFullScreenToggleButton: Bool::YES] };
-+    }
-+}
-+
- /// Reports a finished load (once), a failure (once) and buffering changes.
- fn report(player: &AnyObject, emitter: &Emitter, status: &Status) {
-     // SAFETY: AVPlayer / AVPlayerItem getters.
-@@ -2096,18 +2118,31 @@ fn report(player: &AnyObject, emitter: &Emitter, status: &Status) {
+     }
+ }
+ 
+@@ -2109,18 +2131,31 @@
          let Some(item) = item else { return };
          // AVPlayerItemStatus: 1 ready to play, 2 failed.
          let state: isize = msg_send![&item, status];

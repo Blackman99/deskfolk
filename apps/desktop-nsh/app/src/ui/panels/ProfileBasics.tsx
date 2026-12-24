@@ -216,6 +216,7 @@ export function ProfileBasics(props: {
           <Label>{t().sidebar.botName}</Label>
           <Input
             testID="profile-name"
+            autoCorrect={false}
             accessibilityLabel={t().sidebar.botName}
             value={draft().name}
             placeholder={t().sidebar.botName}

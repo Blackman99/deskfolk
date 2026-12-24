@@ -285,6 +285,7 @@ export function CustomStepDetail(props: {
       submitBehavior="newline"
       accessibilityLabel={label}
       maxLength={opts.maxLength}
+      autoCorrect={!opts.mono}
       value={value()}
       onChange={(e) => onChange(e.value)}
       class={`${FIELD} leading-[1.5] ${opts.mono ? "font-mono" : ""}`}
@@ -293,7 +294,7 @@ export function CustomStepDetail(props: {
   );
 
   const line = (testID: string, label: string, value: () => string, onChange: (value: string) => void, opts: { mono?: boolean; maxLength?: number } = {}) => (
-    <Input testID={testID} accessibilityLabel={label} maxLength={opts.maxLength} value={value()} onChange={(e) => onChange(e.value)} class={`${FIELD} ${opts.mono ? "font-mono" : ""}`} />
+    <Input testID={testID} accessibilityLabel={label} maxLength={opts.maxLength} autoCorrect={!opts.mono} value={value()} onChange={(e) => onChange(e.value)} class={`${FIELD} ${opts.mono ? "font-mono" : ""}`} />
   );
 
   return (

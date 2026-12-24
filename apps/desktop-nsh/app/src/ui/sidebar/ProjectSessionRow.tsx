@@ -309,6 +309,7 @@ export function ProjectSessionRow(props: {
         <View class="flex-1 min-w-0">
           <Input
             testID="project-rename-field"
+            autoCorrect={false}
             ref={(node: InputRef | null) => {
               field = node;
             }}

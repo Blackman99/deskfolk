@@ -1,6 +1,6 @@
 --- a/src/surface.rs
 +++ b/src/surface.rs
-@@ -1754,6 +1754,16 @@
+@@ -2061,6 +2061,16 @@
      pub(crate) fn live_resize(&self, on: bool) {
          if let Ok(mut mounter) = self.mounter.try_borrow_mut() {
              mounter.set_live_resize(on);

@@ -81,4 +81,6 @@
 - NSH 0.10 起，一段里的行内文字和它所在的段落连成一条，`app.texts()` 里读到的是整段；要看其中一段的样式，用 `app.spanStyle("text:…")`。
 - NSH 0.10 的网页版在应用的节点后面留着一个隐藏的量字元素，装着最后量过的那段字。Playwright 的 `getByText(…).last()` 会选中它，要先 `.filter({ visible: true })`。
 - NSH 0.10 起，窗口里只要显示着一个监听 `onPressOutside` 的 `Overlay`，别处的右键就只用来关它，不再弹任何菜单。常驻的浮层（比如用量小球）只在展开时监听。网页版上监听 `onCancel` 的浮层还会多占一条历史记录：手机页上自己写了记录的层（`holdLevels`）就不要再听 `onCancel`。
+- NSH 0.11 起，桌面平台的无头测试里 `app.back()` 先当作按 Esc：绑了 Esc 的地方会先把它吃掉，对话框收不到。外壳一直绑着 Esc，所以自己画的浮层打开时也要绑一个（后绑的优先，见 `BottomSheet.tsx`）。同一版起，视图的 `hitSlop` 也算遮挡。
+- 行内视图（`renderCustom` 画的胶囊）要能缩：根上写 `max-w-full`，里面的文字写 `min-w-0 shrink line-clamp-1`，少一样都会伸出所在的行；根上不要写左右外边距（会被多减一次，名字放得下也被截）。无头测试只量得到盒子，字画没画对要看真窗口。
 - Antigravity 作为 Deskfolk 的项目会话运行时，碰到别的 Agent 的登录或设置文件、钥匙串里 Agent 和应用的条目，命令会被应用停下。上面这些验证都用不到它们。

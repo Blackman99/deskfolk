@@ -1,6 +1,6 @@
 //! The folder dialog and the file manager where the shell does not answer them itself (Windows,
 //! Linux; the macOS shell has `host/src/system.rs`): the messenger's `pick_workspace_folder` and
-//! `open_workspace_path` commands, through NSH's own `pick_paths`, `open_path` and `reveal_path` (the shell's
+//! `open_workspace_path` commands, through NSH's own `file_dialog`, `open_path` and `reveal_path` (the shell's
 //! `IFileOpenDialog`, `ShellExecuteW` and `SHOpenFolderAndSelectItems` on Windows; GTK's file dialog
 //! and file launcher on Linux). `app/src/platform/shell-bridge.ts` answers the two commands with
 //! them, so the messenger's calls stay as they were.
@@ -13,7 +13,6 @@
 
 use std::path::{Path, PathBuf};
 
-use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
 /// What TSX imports as `Files` from `deskfolk/native`.
@@ -26,12 +25,11 @@ impl Files {
     /// dialog starts in `current` (`~` expanded), or in its parent when `current` is not there yet.
     pub async fn pick_folder(title: String, current: String) -> Result<Option<String>, String> {
         let title = if title.trim().is_empty() { "Choose folder".to_owned() } else { title };
-        let mut dialog = OpenDialog::folders().title(title);
+        let mut dialog = file_dialog().title(title);
         if let Some(start) = starting_directory(&current) {
             dialog = dialog.directory(start);
         }
-        let picked = pick_paths(dialog).await?;
-        Ok(picked.and_then(|paths| paths.into_iter().next()).map(|path| path.to_string_lossy().into_owned()))
+        Ok(dialog.open_folder().await?.map(|path| path.to_string_lossy().into_owned()))
     }
 
     /// `openPath(path, reveal)`: opens the file or folder in its default app, or shows it selected in

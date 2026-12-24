@@ -1,7 +1,7 @@
 --- a/src/image.rs
 +++ b/src/image.rs
-@@ -1188,6 +1188,19 @@
-         scale: surface.scale(),
+@@ -1403,6 +1403,19 @@
+         scale,
          mode,
      }
 +}
@@ -19,8 +19,8 @@
 +        .size
  }
  
- /// An image view's source changed.
-@@ -1233,7 +1246,7 @@
+ /// The longest-side pixel target `picture` was decoded for (from its cache key
+@@ -1487,7 +1500,7 @@
      }
      view.changed();
      let laid_out = {
@@ -29,8 +29,8 @@
          frame.width.0 > 0.0 || frame.height.0 > 0.0
      };
      if laid_out {
-@@ -1274,7 +1287,7 @@
- fn start(surface: &Rc<Surface>, view: &NshView) {
+@@ -1529,7 +1542,7 @@
+     let scale = crate::app_window::window_showing(surface, view).1;
      let (generation, events, owner, source, frame, mode) = {
          let s = view.state();
 -        let (events, frame) = (s.events, s.frame.size);
@@ -38,16 +38,16 @@
          let Some(image) = s.image.as_ref() else {
              return;
          };
-@@ -1416,7 +1429,7 @@
- pub(crate) fn resized(surface: &Rc<Surface>, view: &NshView) {
-     let (generation, owner, source, want) = {
-         let s = view.state();
+@@ -1690,7 +1703,7 @@
+ fn reload_for_scale(surface: &Rc<Surface>, view: &NshView, scale: f32, scale_changed: bool) {
+     let (main_reload, placeholder_reload) = {
+         let mut s = view.state_mut();
 -        let frame = s.frame.size;
 +        let frame = target_frame(&s);
-         let Some(image) = s.image.as_ref() else {
+         let Some(image) = s.image.as_mut() else {
              return;
          };
-@@ -2414,7 +2427,86 @@
+@@ -3484,7 +3497,86 @@
              assert_eq!(small.natural, picture.natural);
              let (w, h) = small.frame.size();
              assert!(w.max(h) <= 8);
@@ -136,9 +136,9 @@
      // Without `webp` a WebP is WIC's: one frame where Windows has a codec
 --- a/src/transition.rs
 +++ b/src/transition.rs
-@@ -331,6 +331,11 @@
-         // the one it had when the layout animation started (#2517).
-         crate::native::resized(view);
+@@ -394,6 +394,11 @@
+         // without mid-animation hit testing.
+         crate::input::content_moved(surface, None);
      }
 +    if step.finished && view.kind() == ViewKind::Image {
 +        // Deskfolk: catch an image whose earlier decode was still in flight

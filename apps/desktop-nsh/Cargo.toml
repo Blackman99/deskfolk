@@ -17,12 +17,12 @@ publish = false
 # of NSH's repository), with the upstream fixes in `scripts/nsh-patches/<tag>/` (CI does too). To
 # move to a newer release, change the `version` of all of them at once, `cargo update -p nsh-core`,
 # drop or move the patches, and rebuild.
-nsh-platform-macos = "=0.10.0"
-nsh-platform-windows = "=0.10.0"
-nsh-platform-linux = "=0.10.0"
-nsh-engine = { version = "=0.10.0", default-features = false }
-nsh-core = "=0.10.0"
-nsh-base = { version = "=0.10.0", default-features = false }
+nsh-platform-macos = "=0.11.0"
+nsh-platform-windows = "=0.11.0"
+nsh-platform-linux = "=0.11.0"
+nsh-engine = { version = "=0.11.0", default-features = false }
+nsh-core = "=0.11.0"
+nsh-base = { version = "=0.11.0", default-features = false }
 # NSH's own objc2 line; Cargo unifies the features. In a debug build objc2 looks every message's
 # method up and checks its encoding before sending it (`class_getInstanceMethod` on each send):
 # the top of the main thread's samples during a live resize. The feature turns the check off (a

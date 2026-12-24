@@ -8,8 +8,12 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 ### Conversations
 
-- A long file path in a table's narrow column no longer lies over the next column: the file's chip stays in its column and its name is cut at the folders (`…_neighbors.go:33`), so the file's name and line number stay readable; the tooltip still has the whole path (the phone page cuts at the end for now). Chips naming a file or a Bot in a narrow message are held to its width too.
+- A long file path in a table's narrow column no longer lies over the next column: the file's chip stays in its column and its name is cut at the folders (`…_neighbors.go:33`), so the file's name and line number stay readable; the tooltip still has the whole path. Chips naming a file or a Bot in a narrow message are held to its width too.
 - In a narrow desktop window, Escape closes a menu that opens as a sheet from the bottom; it used to stay open.
+
+### NSH 0.11.0
+
+- The desktop app and the phone's page now build on NSH's 0.11.0 release (from 0.10.0). In a dropdown on a desktop, the list grows to fit its widest option; on Windows, text fields now correct misspelled words, except in search, name and command fields.
 
 ## 0.10.0 — 2026-12-17
 

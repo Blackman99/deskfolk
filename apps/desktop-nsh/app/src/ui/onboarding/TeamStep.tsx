@@ -247,6 +247,7 @@ export function TeamStep(props: {
                       <Labelled label={copy().sidebar.botName}>
                         <Input
                           testID={`team-name-${pick().id}`}
+                          autoCorrect={false}
                           accessibilityLabel={copy().sidebar.botName}
                           value={pick().name}
                           onChange={(e) => {

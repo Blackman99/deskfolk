@@ -592,6 +592,7 @@ export function GitHubView(props: {
 
                   <Input
                     testID="git-gh-search"
+                    autoCorrect={false}
                     value={search()}
                     placeholder={t().git.github.searchPlaceholder}
                     accessibilityLabel={t().git.github.searchPlaceholder}
