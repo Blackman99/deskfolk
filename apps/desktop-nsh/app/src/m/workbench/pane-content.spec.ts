@@ -51,6 +51,9 @@ const samples: PaneContent[] = [
   { kind: "filedrop", sessionId: "filedrop" },
   { kind: "livepage", sessionId: "s1", path: "reports/audit.page.json" },
   { kind: "livepage", sessionId: null, path: "/work/app/staging.page.json" },
+  { kind: "mail", view: "unified:inbox" },
+  { kind: "mail", accountId: "acc-1", view: "unified:vip", threadId: "thr_abc" },
+  { kind: "mail-compose", draftId: "draft-1" },
 ];
 
 test("every kind round trips through a tab", () => {

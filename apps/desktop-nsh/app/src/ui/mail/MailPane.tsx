@@ -1,0 +1,553 @@
+/**
+ * Main three-column Mail Workbench Pane (ADR 0125).
+ * Aligns with Apple Mail's core layout and workflows:
+ * - Left rail: Unified views (Inbox, VIP, 7-color Flags, Reminders, Scheduled, Drafts, Sent, Junk, Trash),
+ *   Smart Mailboxes, and collapsible per-account folder trees.
+ * - Middle list: Search bar (with structured operators), unread/flagged/attachment filters,
+ *   thread rows with VIP/flag/S/MIME/attachment badges, and undo-send banner.
+ * - Right reading pane: Thread conversation view with isolated `MailHtmlFrame`, Reply/Reply-All/Forward,
+ *   Archive/Trash/Flag/Remind Me/VIP/Quote-to-Chat actions, and S/MIME verification status.
+ */
+import { effect, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { MAIL_FLAG_COLORS, type MailFlagColor, type MailMessageDetail } from "@real-bot/protocol";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
+import { showToast } from "../../m/toast.svelte.ts";
+import { copy, runtime } from "../../runtime";
+import { Button } from "../Button";
+import { EmptyState } from "../EmptyState";
+import { Icon } from "../Icon";
+import { MailHtmlFrame } from "./MailHtmlFrame";
+import { MailRulesModal } from "./MailRulesModal";
+
+const FLAG_DOT_CLASS: Record<MailFlagColor, string> = {
+  red: "bg-[#ef4444]",
+  orange: "bg-[#f97316]",
+  yellow: "bg-[#eab308]",
+  green: "bg-[#22c55e]",
+  blue: "bg-[#3b82f6]",
+  purple: "bg-[#a855f7]",
+  gray: "bg-[#6b7280]",
+};
+
+function formatMailDate(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+export function MailPane(props: {
+  onOpenCompose?: (draftId: string) => void;
+  onQuoteToChat?: (markdown: string) => void;
+  onOpenSettings?: () => void;
+}) {
+  const m = () => copy().mail;
+  const rulesModal = signal<null | "rules" | "smart">(null);
+  const flagPickerOpen = signal(false);
+
+  effect(() => {
+    void mailStore.ensureLoaded(runtime.client);
+  });
+
+  async function openNewCompose(init?: {
+    replyMode?: "new" | "reply" | "reply_all" | "forward";
+    source?: MailMessageDetail;
+  }): Promise<void> {
+    const api = runtime.client;
+    const accounts = mailStore.accounts();
+    if (!api || accounts.length === 0) {
+      props.onOpenSettings?.();
+      return;
+    }
+    const src = init?.source;
+    const acc = (src ? accounts.find((a) => a.id === src.account_id) : null) ?? accounts[0]!;
+    const mode = init?.replyMode ?? "new";
+    const to =
+      mode === "reply" || mode === "reply_all"
+        ? (src?.reply_to.length ? src.reply_to : src?.from ?? [])
+        : [];
+    const cc = mode === "reply_all" ? (src?.cc ?? []) : [];
+    const subjPrefix = mode === "forward" ? "Fwd: " : mode === "new" ? "" : "Re: ";
+    const subject = src ? (src.subject.startsWith(subjPrefix) ? src.subject : `${subjPrefix}${src.subject}`) : "";
+    const quoted = src
+      ? `\n\n--- ${src.from[0]?.name || src.from[0]?.address || ""} (${new Date(src.date_ms).toLocaleString()}) ---\n${src.text_body}`
+      : "";
+    const draft = await api.createMailDraft({
+      account_id: acc.id,
+      to,
+      cc,
+      subject,
+      text_body: quoted,
+      in_reply_to: src?.message_id ?? null,
+      reply_mode: mode,
+      source_message_id: src?.id ?? null,
+    });
+    props.onOpenCompose?.(draft.id);
+  }
+
+  function quoteMessageIntoChat(msg: MailMessageDetail): void {
+    const fromLabel = msg.from[0] ? `${msg.from[0].name ? `${msg.from[0].name} ` : ""}<${msg.from[0].address}>` : "Unknown";
+    const excerpt = msg.text_body.trim().slice(0, 1800);
+    const md = [
+      `> **Email**: ${msg.subject || "(No subject)"}`,
+      `> **From**: ${fromLabel}`,
+      `> **Date**: ${new Date(msg.date_ms).toISOString()}`,
+      `>`,
+      ...excerpt.split("\n").slice(0, 30).map((line) => `> ${line}`),
+    ].join("\n");
+    if (props.onQuoteToChat) {
+      props.onQuoteToChat(md);
+    }
+    showToast(m().quotedToast);
+  }
+
+  async function addRemindLater(msg: MailMessageDetail, hours = 3): Promise<void> {
+    const api = runtime.client;
+    if (!api) return;
+    const remindAt = new Date(Date.now() + hours * 3_600_000).toISOString();
+    await api.createMailReminder({
+      account_id: msg.account_id,
+      message_id: msg.id,
+      thread_id: msg.thread_id,
+      subject: msg.subject,
+      from_label: msg.from[0]?.name || msg.from[0]?.address || "",
+      remind_at: remindAt,
+    });
+    showToast(`${m().remindMe} (+${hours}h)`);
+  }
+
+  const pendingUndo = () => mailStore.outbox().filter((o) => o.state === "undo_wait");
+  const latestActiveMessage = () => {
+    const list = mailStore.activeMessages();
+    return list.length ? list[list.length - 1]! : null;
+  };
+
+  const unifiedRows: Array<{ view: string; label: () => string; icon: "mail" | "star" | "flag" | "clock" | "send" | "archive" | "trash" | "shield" }> = [
+    { view: "unified:inbox", label: () => m().viewInbox, icon: "mail" },
+    { view: "unified:vip", label: () => m().viewVip, icon: "star" },
+    { view: "unified:flagged", label: () => m().viewFlagged, icon: "flag" },
+    { view: "unified:reminders", label: () => m().viewReminders, icon: "clock" },
+    { view: "unified:scheduled", label: () => m().viewScheduled, icon: "clock" },
+    { view: "unified:drafts", label: () => m().viewDrafts, icon: "mail" },
+    { view: "unified:sent", label: () => m().viewSent, icon: "send" },
+    { view: "unified:junk", label: () => m().viewJunk, icon: "shield" },
+    { view: "unified:trash", label: () => m().viewTrash, icon: "trash" },
+    { view: "unified:all", label: () => m().viewAll, icon: "archive" },
+  ];
+
+  return (
+    <View testID="mail-pane" class="flex-1 min-h-0 flex-col bg-pane">
+      {/* Top toolbar */}
+      <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-b border-line">
+        <View class="flex-row items-center gap-2">
+          <Button testID="mail-compose-btn" size="sm" variant="primary" onPress={() => void openNewCompose()}>
+            {m().newMail}
+          </Button>
+          <Button
+            testID="mail-sync-btn"
+            size="sm"
+            variant="secondary"
+            disabled={mailStore.syncing()}
+            onPress={() => void mailStore.syncAll(runtime.client)}
+          >
+            {mailStore.syncing() ? m().syncing : m().syncNow}
+          </Button>
+          <Button testID="mail-rules-btn" size="sm" variant="ghost" onPress={() => rulesModal.set("rules")}>
+            {m().rulesTitle}
+          </Button>
+          <Button testID="mail-smartbox-btn" size="sm" variant="ghost" onPress={() => rulesModal.set("smart")}>
+            {m().smartBoxTitle}
+          </Button>
+        </View>
+        <View class="flex-row items-center gap-2 flex-1 max-w-[360px]">
+          <Input
+            testID="mail-search-input"
+            value={mailStore.searchQuery()}
+            onChange={(e) => {
+              mailStore.searchQuery.set(e.value);
+              void mailStore.refreshThreads(runtime.client);
+            }}
+            placeholder={m().searchPlaceholder}
+            class="flex-1 h-7 px-2.5 text-[12px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+          />
+        </View>
+      </View>
+
+      {/* Undo-send banner */}
+      <If when={pendingUndo().length > 0}>
+        <Each of={pendingUndo()} key={(item) => item.id}>
+          {(item) => (
+            <View testID="mail-undo-banner" class="flex-row items-center justify-between px-4 py-2 bg-accent-tint border-b border-line">
+              <Text class="text-[12px] font-medium text-brand">
+                {m().undoSendBanner}: {item().subject || "(No subject)"}
+              </Text>
+              <Button
+                testID="mail-undo-send-btn"
+                size="sm"
+                variant="secondary"
+                onPress={() => void runtime.client?.undoMailSend(item().id)}
+              >
+                {m().undoSend}
+              </Button>
+            </View>
+          )}
+        </Each>
+      </If>
+
+      {/* Empty state if no accounts configured */}
+      <If
+        when={mailStore.accounts().length > 0}
+        else={
+          <View class="flex-1 items-center justify-center p-8">
+            <EmptyState
+              badge={<Icon name="mail" size={16} class="tint-brand" />}
+              title={m().emptyAccountsTitle}
+              hint={m().emptyAccountsDesc}
+            >
+              <If when={props.onOpenSettings}>
+                {(open) => (
+                  <Button testID="mail-empty-open-settings" variant="primary" onPress={() => open()()}>
+                    {m().openSettings}
+                  </Button>
+                )}
+              </If>
+            </EmptyState>
+          </View>
+        }
+      >
+        {/* Main 3-column split */}
+        <View class="flex-1 min-h-0 flex-row">
+          {/* Column 1: Mailboxes & Smart Mailboxes */}
+          <Scroll testID="mail-sidebar" class="w-[205px] shrink-0 border-r border-line px-2 py-2">
+            <View class="flex-col gap-0.5">
+              <Text class="px-2 py-1 text-[11px] font-semibold text-ink-muted uppercase">{m().viewUnified}</Text>
+              {unifiedRows.map((row) => {
+                const active = () =>
+                  mailStore.selection().kind === "unified" &&
+                  (mailStore.selection() as { kind: "unified"; view: string }).view === row.view;
+                return (
+                  <View
+                    role="button"
+                    testID={`mail-nav-${row.view}`}
+                    onPress={() => void mailStore.select(runtime.client, { kind: "unified", view: row.view })}
+                    class={`cursor-pointer flex-row items-center gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
+                      active() ? "bg-accent-tint" : "hover:bg-row-hover"
+                    }`}
+                  >
+                    <Icon name={row.icon} size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
+                    <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
+                      {row.label()}
+                    </Text>
+                  </View>
+                );
+              })}
+
+              {/* Smart Mailboxes */}
+              <If when={mailStore.smartMailboxes().length > 0}>
+                <Text class="px-2 pt-3 pb-1 text-[11px] font-semibold text-ink-muted uppercase">{m().smartMailboxes}</Text>
+                <Each of={mailStore.smartMailboxes()} key={(b) => b.id}>
+                  {(box) => {
+                    const active = () =>
+                      mailStore.selection().kind === "smart" &&
+                      (mailStore.selection() as { kind: "smart"; smartMailboxId: string }).smartMailboxId === box().id;
+                    return (
+                      <View
+                        role="button"
+                        onPress={() => void mailStore.select(runtime.client, { kind: "smart", smartMailboxId: box().id })}
+                        class={`cursor-pointer flex-row items-center gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
+                          active() ? "bg-accent-tint" : "hover:bg-row-hover"
+                        }`}
+                      >
+                        <Icon name="filter" size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
+                        <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
+                          {box().name}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </If>
+
+              {/* Accounts & Folders */}
+              <Text class="px-2 pt-3 pb-1 text-[11px] font-semibold text-ink-muted uppercase">{m().accountsSection}</Text>
+              <Each of={mailStore.accounts()} key={(a) => a.id}>
+                {(acc) => {
+                  const accFolders = () => mailStore.folders().filter((f) => f.account_id === acc().id);
+                  return (
+                    <View class="flex-col gap-0.5 mb-2">
+                      <View class="flex-row items-center justify-between px-2 py-1">
+                        <Text class="text-[12px] font-semibold text-ink-secondary line-clamp-1">{acc().label}</Text>
+                        <If when={acc().status === "auth_required" || acc().status === "error"}>
+                          <View class="w-2 h-2 rounded-full bg-danger shrink-0" />
+                        </If>
+                      </View>
+                      <Each of={accFolders()} key={(f) => f.id}>
+                        {(folder) => {
+                          const active = () =>
+                            mailStore.selection().kind === "folder" &&
+                            (mailStore.selection() as { kind: "folder"; folderId: string }).folderId === folder().id;
+                          return (
+                            <View
+                              role="button"
+                              onPress={() =>
+                                void mailStore.select(runtime.client, {
+                                  kind: "folder",
+                                  accountId: acc().id,
+                                  folderId: folder().id,
+                                })
+                              }
+                              class={`cursor-pointer flex-row items-center justify-between gap-2 pl-4 pr-2 py-1 rounded-(--radius-control-sm) ${
+                                active() ? "bg-accent-tint" : "hover:bg-row-hover"
+                              }`}
+                            >
+                              <Text class={`text-[12px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
+                                {folder().name}
+                              </Text>
+                              <If when={folder().unread_count > 0}>
+                                <Text class="text-[11px] font-semibold text-brand">{String(folder().unread_count)}</Text>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </Scroll>
+
+          {/* Column 2: Thread List */}
+          <View testID="mail-thread-list" class="w-[290px] shrink-0 border-r border-line flex-col min-h-0">
+            <View class="flex-row items-center gap-1.5 px-2.5 py-1.5 border-b border-line">
+              <Button
+                size="sm"
+                variant={mailStore.filterUnread() ? "primary" : "ghost"}
+                onPress={() => {
+                  mailStore.filterUnread.set(!mailStore.filterUnread());
+                  void mailStore.refreshThreads(runtime.client);
+                }}
+              >
+                {m().markUnread}
+              </Button>
+              <Button
+                size="sm"
+                variant={mailStore.filterFlagged() ? "primary" : "ghost"}
+                onPress={() => {
+                  mailStore.filterFlagged.set(!mailStore.filterFlagged());
+                  void mailStore.refreshThreads(runtime.client);
+                }}
+              >
+                {m().flag}
+              </Button>
+            </View>
+
+            <Scroll class="flex-1 min-h-0">
+              <If
+                when={mailStore.threads().length > 0}
+                else={
+                  <View class="p-6 items-center">
+                    <Text class="text-[13px] text-ink-muted">{m().emptyList}</Text>
+                  </View>
+                }
+              >
+                <Each of={mailStore.threads()} key={(t) => t.thread_id}>
+                  {(thread) => {
+                    const selected = () => mailStore.activeThreadId() === thread().thread_id;
+                    const sender = () => thread().participants[0]?.name || thread().participants[0]?.address || "Unknown";
+                    return (
+                      <View
+                        role="button"
+                        testID={`mail-thread-row-${thread().thread_id}`}
+                        onPress={() => void mailStore.openThread(runtime.client, thread().thread_id)}
+                        class={`cursor-pointer flex-col gap-0.5 px-3 py-2.5 border-b border-line ${
+                          selected() ? "bg-accent-tint" : "hover:bg-row-hover"
+                        }`}
+                      >
+                        <View class="flex-row items-center justify-between gap-2">
+                          <View class="flex-row items-center gap-1.5 min-w-0 shrink">
+                            <If when={thread().unread_count > 0}>
+                              <View class="w-2 h-2 rounded-full bg-brand shrink-0" />
+                            </If>
+                            <If when={thread().is_vip}>
+                              <Icon name="star" size={12} class="tint-warn-text shrink-0" />
+                            </If>
+                            <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${thread().unread_count > 0 ? "font-semibold text-ink" : "font-medium text-ink"}`}>
+                              {sender()}
+                            </Text>
+                          </View>
+                          <View class="flex-row items-center gap-1.5 shrink-0">
+                            <If when={thread().flag_color}>
+                              {(c) => <View class={`w-2 h-2 rounded-full ${FLAG_DOT_CLASS[c()]}`} />}
+                            </If>
+                            <Text class="text-[11px] text-ink-muted">{formatMailDate(thread().latest_date_ms)}</Text>
+                          </View>
+                        </View>
+                        <Text class="text-[12px] font-medium text-ink line-clamp-1">{thread().subject || "(No subject)"}</Text>
+                        <Text class="text-[12px] text-ink-muted line-clamp-2">{thread().snippet}</Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </If>
+            </Scroll>
+          </View>
+
+          {/* Column 3: Thread Detail Reader */}
+          <View testID="mail-reader" class="flex-1 min-w-0 min-h-0 flex-col">
+            <If
+              when={latestActiveMessage()}
+              else={
+                <View class="flex-1 items-center justify-center p-8">
+                  <Text class="text-[13px] text-ink-muted">{m().selectThread}</Text>
+                </View>
+              }
+            >
+              {(msg) => {
+                const threadMsgIds = () => mailStore.activeMessages().map((x) => x.id);
+                const senderEmail = () => msg().from[0]?.address ?? "";
+                const isVip = () => mailStore.vips().some((v) => v.email.toLowerCase() === senderEmail().toLowerCase());
+                return (
+                  <View class="flex-1 min-h-0 flex-col">
+                    {/* Reader Action Bar */}
+                    <View class="flex-row flex-wrap items-center gap-1.5 px-4 py-2 border-b border-line">
+                      <Button size="sm" variant="secondary" onPress={() => void openNewCompose({ replyMode: "reply", source: msg() })}>
+                        {m().reply}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => void openNewCompose({ replyMode: "reply_all", source: msg() })}>
+                        {m().replyAll}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => void openNewCompose({ replyMode: "forward", source: msg() })}>
+                        {m().forward}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "archive" })}>
+                        {m().archive}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "move_trash" })}>
+                        {m().trash}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => flagPickerOpen.set(!flagPickerOpen())}>
+                        {m().flag}
+                      </Button>
+                      <Button size="sm" variant="ghost" onPress={() => void addRemindLater(msg(), 3)}>
+                        {m().remindMe}
+                      </Button>
+                      <If when={senderEmail()}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => {
+                            if (isVip()) void runtime.client?.deleteMailVip(senderEmail());
+                            else void runtime.client?.addMailVip(senderEmail(), msg().from[0]?.name ?? "");
+                          }}
+                        >
+                          {isVip() ? m().removeVip : m().addVip}
+                        </Button>
+                      </If>
+                      <Button
+                        testID="mail-quote-to-chat-btn"
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => quoteMessageIntoChat(msg())}
+                      >
+                        {m().quoteToChat}
+                      </Button>
+                    </View>
+
+                    {/* 7-Color Apple Mail Flag Picker */}
+                    <If when={flagPickerOpen()}>
+                      <View class="flex-row items-center gap-2 px-4 py-1.5 bg-surface-subtle border-b border-line">
+                        {MAIL_FLAG_COLORS.map((color) => (
+                          <View
+                            role="button"
+                            onPress={() => {
+                              flagPickerOpen.set(false);
+                              void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "set_flag", color });
+                            }}
+                            class="cursor-pointer flex-row items-center gap-1 px-2 py-0.5 rounded-full hover:bg-row-hover"
+                          >
+                            <View class={`w-2.5 h-2.5 rounded-full ${FLAG_DOT_CLASS[color]}`} />
+                            <Text class="text-[11px] text-ink">{m().flagColors[color]}</Text>
+                          </View>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => {
+                            flagPickerOpen.set(false);
+                            void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "clear_flag" });
+                          }}
+                        >
+                          {m().clearFlag}
+                        </Button>
+                      </View>
+                    </If>
+
+                    {/* Subject & S/MIME Header */}
+                    <View class="px-4 py-3 border-b border-line flex-col gap-1">
+                      <View class="flex-row items-center justify-between gap-2">
+                        <Text class="text-[16px] font-semibold text-ink">{msg().subject || "(No subject)"}</Text>
+                        <If when={msg().smime_state !== "none"}>
+                          <View class="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-surface-subtle border border-line">
+                            <Icon
+                              name={msg().smime_state === "signed_valid" || msg().smime_state === "signed_and_encrypted" ? "shield-check" : "lock"}
+                              size={12}
+                              class="tint-brand"
+                            />
+                            <Text class="text-[11px] text-ink-secondary">{msg().smime_state}</Text>
+                          </View>
+                        </If>
+                      </View>
+                      <Text class="text-[12px] text-ink-secondary">
+                        {m().from}: {msg().from.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join(", ")}
+                      </Text>
+                      <Text class="text-[12px] text-ink-muted">
+                        {m().to}: {msg().to.map((a) => a.address).join(", ")} · {new Date(msg().date_ms).toLocaleString()}
+                      </Text>
+                    </View>
+
+                    {/* Isolated HTML / Plain Body */}
+                    <MailHtmlFrame
+                      message={msg()}
+                      onLoadRemoteImages={async () => {
+                        const res = await runtime.client?.mailLoadRemoteImages(msg().id);
+                        if (res?.html) {
+                          mailStore.activeMessages.set(
+                            mailStore.activeMessages().map((item) =>
+                              item.id === msg().id ? { ...item, html_body: res.html, remote_images_allowed: true } : item,
+                            ),
+                          );
+                        }
+                      }}
+                      onTrustSender={(email) => {
+                        void runtime.client?.addMailTrustedImageSender(email).then(async () => {
+                          const res = await runtime.client?.mailLoadRemoteImages(msg().id);
+                          if (res?.html) {
+                            mailStore.activeMessages.set(
+                              mailStore.activeMessages().map((item) =>
+                                item.id === msg().id ? { ...item, html_body: res.html, remote_images_allowed: true } : item,
+                              ),
+                            );
+                          }
+                        });
+                      }}
+                    />
+                  </View>
+                );
+              }}
+            </If>
+          </View>
+        </View>
+      </If>
+
+      <MailRulesModal
+        open={rulesModal() !== null}
+        mode={rulesModal() ?? "rules"}
+        onClose={() => rulesModal.set(null)}
+      />
+    </View>
+  );
+}

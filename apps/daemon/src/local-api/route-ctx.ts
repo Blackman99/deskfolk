@@ -3,6 +3,7 @@ import type { ClientEvent } from "@real-bot/protocol";
 import type { McpHost } from "../mcp-host";
 import { NotificationDeliveryScheduler, PresenceManager } from "../notifications";
 import type { GotifyPushService } from "../remote/gotify";
+import type { MailSupervisor } from "../mail/supervisor";
 import type { Store } from "../store";
 import type { RequestScope } from "../store/receipts";
 import type { TurnEngine } from "../turn-engine";
@@ -22,6 +23,7 @@ export type RouteCtx = {
   scope?: RequestScope;
   notificationScheduler?: NotificationDeliveryScheduler;
   gotify?: GotifyPushService;
+  mail: MailSupervisor;
   presence?: PresenceManager;
   store: Store;
   onQuit?: () => void;

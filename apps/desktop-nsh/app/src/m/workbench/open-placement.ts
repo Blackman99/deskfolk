@@ -31,7 +31,9 @@ export type OpenKind =
   | "map"
   | "git"
   | "web"
-  | "filedrop";
+  | "filedrop"
+  | "mail"
+  | "mail-compose";
 
 export const OPEN_KINDS: readonly OpenKind[] = [
   "chat",
@@ -48,6 +50,8 @@ export const OPEN_KINDS: readonly OpenKind[] = [
   "git",
   "web",
   "filedrop",
+  "mail",
+  "mail-compose",
 ];
 
 /**
@@ -118,6 +122,9 @@ export const OPEN_PLACEMENT_DEFAULTS: Readonly<Record<OpenKind, OpenPlacement>> 
   web: "side-right",
   // Categorized file-drop browser opens beside the file-drop chat.
   filedrop: "side-right",
+  // Integrated mail client opens as its own focused tab; compose drafts open beside or as a tab.
+  mail: "tab",
+  "mail-compose": "side-right",
 };
 
 export function isOpenPlacement(value: unknown): value is OpenPlacement {

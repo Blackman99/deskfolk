@@ -40,6 +40,10 @@ export const PANE_MINS = {
   filedrop: { width: 340, height: 240 },
   /** Agent-driven native dynamic live page (ADR 0120). */
   livepage: { width: 360, height: 280 },
+  /** Integrated three-column mail pane (ADR 0125). */
+  mail: { width: 520, height: 360 },
+  /** Mail compose draft pane (ADR 0125). */
+  "mail-compose": { width: 420, height: 320 },
 } as const satisfies Record<string, PaneMin>;
 
 export type PaneKind = keyof typeof PANE_MINS;

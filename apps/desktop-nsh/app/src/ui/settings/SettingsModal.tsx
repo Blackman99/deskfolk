@@ -56,6 +56,7 @@ import { IndependentConfirm } from "./IndependentConfirm";
 import { InterfaceTab, type InterfaceTabController } from "./InterfaceTab";
 import { LessonsSettings } from "./LessonsSettings";
 import { McpSettings } from "./McpSettings";
+import { MailSettingsTab } from "./MailSettingsTab";
 import { ModelsTab } from "./ModelsTab";
 import { createModelsState, modelsSectionLabel } from "./models-tab";
 import { NotificationSettings } from "./NotificationSettings";
@@ -350,6 +351,7 @@ export function SettingsModal(props: {
       models: s.tabModels,
       agents: s.tabAgents,
       mcp: s.tabMcp,
+      mail: t().mail.settingsTab,
       prompts: s.tabPrompts,
       notifications: s.tabNotifications,
       lessons: s.tabLessons,
@@ -597,6 +599,7 @@ export function SettingsModal(props: {
         />
       </If>
       <If when={activeTab() === "notifications"}>{page(() => <NotificationSettings />)}</If>
+      <If when={activeTab() === "mail"}>{page(() => <MailSettingsTab />)}</If>
       <If when={activeTab() === "lessons" && lessonsTabVisible()}>
         {page(() => (
           <LessonsSettings lessons={lessons()} onPatch={(id, patch) => runtime.client!.patchLesson(id, patch)} />

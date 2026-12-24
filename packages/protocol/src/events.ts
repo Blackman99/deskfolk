@@ -128,4 +128,12 @@ export type ClientEvent =
   | ({ event: "hold.upsert"; occurred_at: string } & Hold)
   // A live page presented in a session (ADR 0120).
   | ({ event: "live_page.upsert"; occurred_at: string } & import("./live-pages.ts").LivePageRecord)
-  | { event: "live_page.removed"; occurred_at: string; id: string; session_id: string | null };
+  | { event: "live_page.removed"; occurred_at: string; id: string; session_id: string | null }
+  // Integrated mail client (ADR 0125): coalesced account, folder, outbox, and sync events.
+  | ({ event: "mail.account.upsert"; occurred_at: string } & import("./mail.ts").MailAccount)
+  | { event: "mail.account.removed"; occurred_at: string; id: string }
+  | { event: "mail.folder.changed"; occurred_at: string; account_id: string; folder_ids: string[] }
+  | ({ event: "mail.outbox.upsert"; occurred_at: string } & import("./mail.ts").MailOutboxItem)
+  | { event: "mail.outbox.removed"; occurred_at: string; id: string }
+  | { event: "mail.sync.state"; occurred_at: string; state: import("./mail.ts").MailSyncAccountState }
+  | { event: "mail.meta.changed"; occurred_at: string; area: "rules" | "smart_mailboxes" | "vips" | "signatures" | "reminders" | "smime" | "blocked" | "preferences" };

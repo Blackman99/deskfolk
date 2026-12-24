@@ -28,6 +28,8 @@ const ICON_NAMES: Partial<Record<PaneKind, IconName>> = {
   web: "globe",
   filedrop: "file-down",
   livepage: "layout",
+  mail: "mail",
+  "mail-compose": "send",
 };
 
 export function PaneTabLabel(props: {

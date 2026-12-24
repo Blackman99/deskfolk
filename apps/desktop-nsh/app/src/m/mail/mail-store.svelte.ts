@@ -1,0 +1,230 @@
+/**
+ * Reactive mail state store for desktop workbench & mobile views (ADR 0125).
+ */
+import type {
+  ClientEvent,
+  MailAccount,
+  MailBatchOp,
+  MailFlagColor,
+  MailFolder,
+  MailGlobalPreferences,
+  MailMessageDetail,
+  MailOutboxItem,
+  MailProviderPreset,
+  MailReminder,
+  MailRule,
+  MailSignature,
+  MailSmartMailbox,
+  MailSmimeCert,
+  MailThreadSummary,
+  MailVip,
+} from "@real-bot/protocol";
+import { signal } from "nsh";
+import type { MessengerApi } from "../messenger-api.ts";
+
+export type MailSelection =
+  | { kind: "unified"; view: string; flagColor?: MailFlagColor }
+  | { kind: "folder"; accountId: string; folderId: string }
+  | { kind: "smart"; smartMailboxId: string };
+
+export class MailStore {
+  readonly presets = signal<MailProviderPreset[]>([]);
+  readonly accounts = signal<MailAccount[]>([]);
+  readonly folders = signal<MailFolder[]>([]);
+  readonly threads = signal<MailThreadSummary[]>([]);
+  readonly activeThreadId = signal<string | null>(null);
+  readonly activeMessages = signal<MailMessageDetail[]>([]);
+  readonly outbox = signal<MailOutboxItem[]>([]);
+  readonly rules = signal<MailRule[]>([]);
+  readonly smartMailboxes = signal<MailSmartMailbox[]>([]);
+  readonly vips = signal<MailVip[]>([]);
+  readonly signatures = signal<MailSignature[]>([]);
+  readonly reminders = signal<MailReminder[]>([]);
+  readonly smimeCerts = signal<MailSmimeCert[]>([]);
+  readonly preferences = signal<MailGlobalPreferences>({
+    undo_send_seconds: 10,
+    block_remote_images: true,
+    default_sync_days: 90,
+    attachment_cache_mb: 1024,
+    thread_sort: "newest_first",
+    flag_names: {},
+  });
+
+  readonly selection = signal<MailSelection>({ kind: "unified", view: "unified:inbox" });
+  readonly searchQuery = signal<string>("");
+  readonly filterUnread = signal<boolean>(false);
+  readonly filterFlagged = signal<boolean>(false);
+  readonly filterAttachment = signal<boolean>(false);
+  readonly loadingList = signal<boolean>(false);
+  readonly loadingThread = signal<boolean>(false);
+  readonly syncing = signal<boolean>(false);
+
+  private loaded = false;
+
+  async bootstrap(api: MessengerApi | null): Promise<void> {
+    if (!api) return;
+    const [presets, accounts, folders, outbox, rules, smarts, vips, sigs, rems, certs, prefs] = await Promise.all([
+      api.mailPresets().catch(() => ({ items: [] })),
+      api.mailAccounts().catch(() => ({ items: [] })),
+      api.mailFolders().catch(() => ({ items: [] })),
+      api.mailOutbox().catch(() => ({ items: [] })),
+      api.mailRules().catch(() => ({ items: [] })),
+      api.mailSmartMailboxes().catch(() => ({ items: [] })),
+      api.mailVips().catch(() => ({ items: [] })),
+      api.mailSignatures().catch(() => ({ items: [] })),
+      api.mailReminders().catch(() => ({ items: [] })),
+      api.mailSmimeCerts().catch(() => ({ items: [] })),
+      api.mailPreferences().catch(() => this.preferences()),
+    ]);
+    this.presets.set(presets.items);
+    this.accounts.set(accounts.items);
+    this.folders.set(folders.items);
+    this.outbox.set(outbox.items);
+    this.rules.set(rules.items);
+    this.smartMailboxes.set(smarts.items);
+    this.vips.set(vips.items);
+    this.signatures.set(sigs.items);
+    this.reminders.set(rems.items);
+    this.smimeCerts.set(certs.items);
+    this.preferences.set(prefs);
+    this.loaded = true;
+    await this.refreshThreads(api);
+  }
+
+  async ensureLoaded(api: MessengerApi | null): Promise<void> {
+    if (!this.loaded) await this.bootstrap(api);
+  }
+
+  async select(api: MessengerApi | null, next: MailSelection): Promise<void> {
+    this.selection.set(next);
+    this.activeThreadId.set(null);
+    this.activeMessages.set([]);
+    await this.refreshThreads(api);
+  }
+
+  async refreshThreads(api: MessengerApi | null): Promise<void> {
+    if (!api) return;
+    this.loadingList.set(true);
+    try {
+      const q = this.searchQuery().trim();
+      if (q) {
+        const res = await api.mailSearch(q);
+        this.threads.set(res.items);
+        return;
+      }
+      const sel = this.selection();
+      const common = {
+        unread: this.filterUnread(),
+        flagged: this.filterFlagged(),
+        hasAttachment: this.filterAttachment(),
+      };
+      if (sel.kind === "unified") {
+        const res = await api.mailThreads({ view: sel.view, flagColor: sel.flagColor, ...common });
+        this.threads.set(res.items);
+      } else if (sel.kind === "folder") {
+        const res = await api.mailThreads({ accountId: sel.accountId, folderId: sel.folderId, ...common });
+        this.threads.set(res.items);
+      } else {
+        const res = await api.mailThreads({ smartMailboxId: sel.smartMailboxId, ...common });
+        this.threads.set(res.items);
+      }
+    } finally {
+      this.loadingList.set(false);
+    }
+  }
+
+  async openThread(api: MessengerApi | null, threadId: string): Promise<void> {
+    this.activeThreadId.set(threadId);
+    if (!api) return;
+    this.loadingThread.set(true);
+    try {
+      const res = await api.mailThread(threadId);
+      this.activeMessages.set(res.messages);
+      // Automatically mark unread messages read on open.
+      const unreadIds = res.messages.filter((m) => m.is_unread).map((m) => m.id);
+      if (unreadIds.length) {
+        await api.mailBatchOp(unreadIds, { op: "mark_read" }).catch(() => undefined);
+        this.activeMessages.set(res.messages.map((m) => ({ ...m, is_unread: false })));
+        this.threads.set(this.threads().map((t) => (t.thread_id === threadId ? { ...t, unread_count: 0 } : t)));
+      }
+    } finally {
+      this.loadingThread.set(false);
+    }
+  }
+
+  async batchOp(api: MessengerApi | null, messageIds: string[], op: MailBatchOp): Promise<void> {
+    if (!api || !messageIds.length) return;
+    await api.mailBatchOp(messageIds, op);
+    await this.refreshThreads(api);
+    const tid = this.activeThreadId();
+    if (tid) {
+      const res = await api.mailThread(tid).catch(() => null);
+      if (res) this.activeMessages.set(res.messages);
+    }
+  }
+
+  async syncAll(api: MessengerApi | null): Promise<void> {
+    if (!api) return;
+    this.syncing.set(true);
+    try {
+      for (const acc of this.accounts()) {
+        if (!acc.enabled || !acc.has_credential) continue;
+        await api.syncMailAccount(acc.id).catch(() => undefined);
+      }
+      const folders = await api.mailFolders().catch(() => ({ items: this.folders() }));
+      this.folders.set(folders.items);
+      await this.refreshThreads(api);
+    } finally {
+      this.syncing.set(false);
+    }
+  }
+
+  handleEvent(api: MessengerApi | null, event: ClientEvent): void {
+    switch (event.event) {
+      case "mail.account.upsert": {
+        const list = this.accounts().filter((a) => a.id !== event.id);
+        this.accounts.set([...list, event]);
+        break;
+      }
+      case "mail.account.removed":
+        this.accounts.set(this.accounts().filter((a) => a.id !== event.id));
+        this.folders.set(this.folders().filter((f) => f.account_id !== event.id));
+        break;
+      case "mail.folder.changed":
+        if (api) {
+          void api.mailFolders().then((r) => this.folders.set(r.items)).catch(() => undefined);
+          void this.refreshThreads(api).catch(() => undefined);
+        }
+        break;
+      case "mail.outbox.upsert": {
+        const rest = this.outbox().filter((o) => o.id !== event.id);
+        this.outbox.set([event, ...rest]);
+        break;
+      }
+      case "mail.outbox.removed":
+        this.outbox.set(this.outbox().filter((o) => o.id !== event.id));
+        break;
+      case "mail.sync.state":
+        this.accounts.set(
+          this.accounts().map((a) =>
+            a.id === event.state.account_id
+              ? { ...a, status: event.state.status, last_sync_at: event.state.last_sync_at, last_error: event.state.last_error }
+              : a,
+          ),
+        );
+        break;
+      case "mail.meta.changed":
+        if (!api) break;
+        if (event.area === "rules") void api.mailRules().then((r) => this.rules.set(r.items)).catch(() => undefined);
+        else if (event.area === "smart_mailboxes") void api.mailSmartMailboxes().then((r) => this.smartMailboxes.set(r.items)).catch(() => undefined);
+        else if (event.area === "vips") void api.mailVips().then((r) => this.vips.set(r.items)).catch(() => undefined);
+        else if (event.area === "signatures") void api.mailSignatures().then((r) => this.signatures.set(r.items)).catch(() => undefined);
+        else if (event.area === "reminders") void api.mailReminders().then((r) => this.reminders.set(r.items)).catch(() => undefined);
+        else if (event.area === "smime") void api.mailSmimeCerts().then((r) => this.smimeCerts.set(r.items)).catch(() => undefined);
+        else if (event.area === "preferences") void api.mailPreferences().then((p) => this.preferences.set(p)).catch(() => undefined);
+        break;
+    }
+  }
+}
+
+export const mailStore = new MailStore();

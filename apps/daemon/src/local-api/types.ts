@@ -13,6 +13,7 @@ import type { McpHost } from "../mcp-host";
 import { PresenceManager } from "../notifications";
 import { Quiesce, TurnAdmission } from "../quiesce";
 import type { GotifyFetch, GotifyPushService } from "../remote/gotify";
+import type { MailSupervisor } from "../mail/supervisor";
 import type { ScreenService } from "../remote/screen";
 import type { CanonicalEncoder } from "../request-digest";
 import type { Scheduler } from "../scheduler";
@@ -176,4 +177,5 @@ export type LocalApi = {
   subscribeTools: (listener: (frame: ToolFrame) => void) => () => void;
   presence: PresenceManager;
   gotify: GotifyPushService;
+  mail: MailSupervisor;
 };

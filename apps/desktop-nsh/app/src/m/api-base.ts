@@ -4,6 +4,23 @@ import type {
   LivePageState,
   LivePageStateRequest,
   LivePageStateResponse,
+  MailAccount,
+  MailAddress,
+  MailBatchOp,
+  MailBlockedSender,
+  MailFlagColor,
+  MailFolder,
+  MailGlobalPreferences,
+  MailMessageDetail,
+  MailOutboxItem,
+  MailProviderPreset,
+  MailReminder,
+  MailRule,
+  MailSignature,
+  MailSmartMailbox,
+  MailSmimeCert,
+  MailThreadSummary,
+  MailVip,
   InterfaceCatalog,
   InterfacePatch,
   InterfaceResponse,
@@ -1057,5 +1074,179 @@ export abstract class ApiBase<Row extends PendingRow> {
 
   answerWorkQuestion(id: string, body: string): Promise<WorkAnswerResult> {
     return this.post<WorkAnswerResult>(`/v1/messages/${encodeURIComponent(id)}/work-answer`, { body });
+  }
+
+  // Integrated mail client (ADR 0125) -------------------------------------------------------
+  mailPresets(): Promise<{ items: MailProviderPreset[] }> {
+    return this.get<{ items: MailProviderPreset[] }>("/v1/mail/presets");
+  }
+  mailPreferences(): Promise<MailGlobalPreferences> {
+    return this.get<MailGlobalPreferences>("/v1/mail/preferences");
+  }
+  patchMailPreferences(patch: Partial<MailGlobalPreferences>): Promise<MailGlobalPreferences> {
+    return this.patch<MailGlobalPreferences>("/v1/mail/preferences", patch);
+  }
+  mailAccounts(): Promise<{ items: MailAccount[] }> {
+    return this.get<{ items: MailAccount[] }>("/v1/mail/accounts");
+  }
+  createMailAccount(body: Record<string, unknown>): Promise<MailAccount> {
+    return this.post<MailAccount>("/v1/mail/accounts", body);
+  }
+  patchMailAccount(id: string, body: Record<string, unknown>): Promise<MailAccount> {
+    return this.patch<MailAccount>(`/v1/mail/accounts/${encodeURIComponent(id)}`, body);
+  }
+  deleteMailAccount(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/accounts/${encodeURIComponent(id)}`);
+  }
+  testMailAccount(id: string, credential?: string): Promise<{ ok: boolean; folderCount?: number; error?: string }> {
+    return this.post(`/v1/mail/accounts/${encodeURIComponent(id)}/test`, credential ? { credential } : {});
+  }
+  syncMailAccount(id: string): Promise<{ syncedFolders: number; newMessages: number }> {
+    return this.post(`/v1/mail/accounts/${encodeURIComponent(id)}/sync`, {});
+  }
+  startMailOAuth(body: { provider: "oauth_google" | "oauth_microsoft"; client_id?: string; client_secret?: string; login_hint?: string }): Promise<{ id: string; auth_url: string; status: string; expires_at: number }> {
+    return this.post("/v1/mail/oauth/start", body);
+  }
+  mailOAuthStatus(id: string): Promise<{ id: string; status: "pending" | "completed" | "failed"; email: string | null; error: string | null }> {
+    return this.get(`/v1/mail/oauth/status/${encodeURIComponent(id)}`);
+  }
+  mailFolders(accountId?: string): Promise<{ items: MailFolder[] }> {
+    const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+    return this.get(`/v1/mail/folders${qs}`);
+  }
+  createMailFolder(accountId: string, path: string): Promise<MailFolder> {
+    return this.post("/v1/mail/folders", { account_id: accountId, path });
+  }
+  mailThreads(params: { view?: string; accountId?: string; folderId?: string; smartMailboxId?: string; flagColor?: MailFlagColor; unread?: boolean; flagged?: boolean; hasAttachment?: boolean; limit?: number; offset?: number } = {}): Promise<{ items: MailThreadSummary[] }> {
+    const q = new URLSearchParams();
+    if (params.view) q.set("view", params.view);
+    if (params.accountId) q.set("account_id", params.accountId);
+    if (params.folderId) q.set("folder_id", params.folderId);
+    if (params.smartMailboxId) q.set("smart_mailbox_id", params.smartMailboxId);
+    if (params.flagColor) q.set("flag_color", params.flagColor);
+    if (params.unread) q.set("unread", "1");
+    if (params.flagged) q.set("flagged", "1");
+    if (params.hasAttachment) q.set("has_attachment", "1");
+    if (params.limit) q.set("limit", String(params.limit));
+    if (params.offset) q.set("offset", String(params.offset));
+    const qs = q.toString();
+    return this.get(`/v1/mail/threads${qs ? `?${qs}` : ""}`);
+  }
+  mailThread(threadId: string): Promise<{ thread_id: string; messages: MailMessageDetail[] }> {
+    return this.get(`/v1/mail/threads/${encodeURIComponent(threadId)}`);
+  }
+  mailBatchOp(messageIds: string[], op: MailBatchOp): Promise<{ ok: boolean; count: number }> {
+    return this.post("/v1/mail/messages/batch", { message_ids: messageIds, op });
+  }
+  mailLoadRemoteImages(messageId: string): Promise<{ html: string | null; loadedCount: number }> {
+    return this.post(`/v1/mail/messages/${encodeURIComponent(messageId)}/load-remote-images`, {});
+  }
+  mailSearch(q: string, accountId?: string): Promise<{ items: MailThreadSummary[] }> {
+    const p = new URLSearchParams({ q });
+    if (accountId) p.set("account_id", accountId);
+    return this.get(`/v1/mail/search?${p.toString()}`);
+  }
+  mailContacts(q = ""): Promise<{ items: MailAddress[] }> {
+    return this.get(`/v1/mail/contacts?q=${encodeURIComponent(q)}`);
+  }
+  mailOutbox(accountId?: string, states?: string[]): Promise<{ items: MailOutboxItem[] }> {
+    const p = new URLSearchParams();
+    if (accountId) p.set("account_id", accountId);
+    if (states?.length) p.set("states", states.join(","));
+    const qs = p.toString();
+    return this.get(`/v1/mail/outbox${qs ? `?${qs}` : ""}`);
+  }
+  createMailDraft(body: Record<string, unknown>): Promise<MailOutboxItem> {
+    return this.post("/v1/mail/drafts", body);
+  }
+  getMailDraft(id: string): Promise<MailOutboxItem> {
+    return this.get(`/v1/mail/drafts/${encodeURIComponent(id)}`);
+  }
+  patchMailDraft(id: string, body: Record<string, unknown>): Promise<MailOutboxItem> {
+    return this.patch(`/v1/mail/drafts/${encodeURIComponent(id)}`, body);
+  }
+  deleteMailDraft(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/drafts/${encodeURIComponent(id)}`);
+  }
+  sendMailDraft(id: string, opts: { scheduled_at?: string | null; skip_undo?: boolean } = {}): Promise<MailOutboxItem> {
+    return this.post(`/v1/mail/drafts/${encodeURIComponent(id)}/send`, opts);
+  }
+  undoMailSend(id: string): Promise<MailOutboxItem> {
+    return this.post(`/v1/mail/outbox/${encodeURIComponent(id)}/undo`, {});
+  }
+  retryMailOutbox(id: string): Promise<MailOutboxItem> {
+    return this.post(`/v1/mail/outbox/${encodeURIComponent(id)}/retry`, {});
+  }
+  mailRules(): Promise<{ items: MailRule[] }> {
+    return this.get("/v1/mail/rules");
+  }
+  saveMailRule(body: Record<string, unknown>): Promise<MailRule> {
+    return this.post("/v1/mail/rules", body);
+  }
+  deleteMailRule(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/rules/${encodeURIComponent(id)}`);
+  }
+  mailSmartMailboxes(): Promise<{ items: MailSmartMailbox[] }> {
+    return this.get("/v1/mail/smart-mailboxes");
+  }
+  saveMailSmartMailbox(body: Record<string, unknown>): Promise<MailSmartMailbox> {
+    return this.post("/v1/mail/smart-mailboxes", body);
+  }
+  deleteMailSmartMailbox(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/smart-mailboxes/${encodeURIComponent(id)}`);
+  }
+  mailVips(): Promise<{ items: MailVip[] }> {
+    return this.get("/v1/mail/vips");
+  }
+  addMailVip(email: string, name = ""): Promise<MailVip> {
+    return this.post("/v1/mail/vips", { email, name });
+  }
+  deleteMailVip(idOrEmail: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/vips/${encodeURIComponent(idOrEmail)}`);
+  }
+  mailSignatures(): Promise<{ items: MailSignature[] }> {
+    return this.get("/v1/mail/signatures");
+  }
+  saveMailSignature(body: Record<string, unknown>): Promise<MailSignature> {
+    return this.post("/v1/mail/signatures", body);
+  }
+  deleteMailSignature(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/signatures/${encodeURIComponent(id)}`);
+  }
+  mailReminders(): Promise<{ items: MailReminder[] }> {
+    return this.get("/v1/mail/reminders");
+  }
+  createMailReminder(body: Record<string, unknown>): Promise<MailReminder> {
+    return this.post("/v1/mail/reminders", body);
+  }
+  updateMailReminder(id: string, body: { status: MailReminder["status"]; remind_at?: string }): Promise<MailReminder> {
+    return this.patch(`/v1/mail/reminders/${encodeURIComponent(id)}`, body);
+  }
+  mailBlockedSenders(): Promise<{ items: MailBlockedSender[] }> {
+    return this.get("/v1/mail/blocked-senders");
+  }
+  addMailBlockedSender(pattern: string, action: "junk" | "trash" = "junk"): Promise<MailBlockedSender> {
+    return this.post("/v1/mail/blocked-senders", { pattern, action });
+  }
+  deleteMailBlockedSender(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/blocked-senders/${encodeURIComponent(id)}`);
+  }
+  addMailTrustedImageSender(pattern: string): Promise<{ ok: boolean }> {
+    return this.post("/v1/mail/trusted-image-senders", { pattern });
+  }
+  mailSmimeCerts(): Promise<{ items: MailSmimeCert[] }> {
+    return this.get("/v1/mail/smime/certs");
+  }
+  importMailSmimeCert(body: { kind: "identity" | "peer"; data_base64: string; passphrase?: string; email?: string }): Promise<MailSmimeCert> {
+    return this.post("/v1/mail/smime/certs", body);
+  }
+  deleteMailSmimeCert(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/smime/certs/${encodeURIComponent(id)}`);
+  }
+  checkMailSmimeRecipients(emails: string[]): Promise<{ ready: boolean; missing: string[] }> {
+    return this.post("/v1/mail/smime/check-recipients", { emails });
+  }
+  importMailFile(body: { account_id: string; folder_id?: string; format: "eml" | "mbox"; file_path: string }): Promise<{ imported: number }> {
+    return this.post("/v1/mail/import", body);
   }
 }

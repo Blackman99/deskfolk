@@ -30,7 +30,7 @@ import { ToolsTerminalMenu, type TerminalToReattach } from "./ToolsTerminalMenu"
 export type { TerminalToReattach, ToolsLivePages };
 /** The rows that open a level of their own. */
 type Parent = "terminal" | "livepage";
-export type ToolsCurrent = { routines?: boolean; spend?: boolean; usage?: boolean; roles?: boolean; terminal?: boolean; livepages?: boolean; web?: boolean; screen?: boolean; workspace?: boolean; archived?: boolean };
+export type ToolsCurrent = { routines?: boolean; mail?: boolean; spend?: boolean; usage?: boolean; roles?: boolean; terminal?: boolean; livepages?: boolean; web?: boolean; screen?: boolean; workspace?: boolean; archived?: boolean };
 /** How long the pointer rests on a row before its level opens, or another's closes. */
 const HOVER_INTENT = 90;
 
@@ -56,6 +56,7 @@ export function ToolsMenu(props: {
   /** What is on screen now, for the phone's pages. */
   current?: ToolsCurrent;
   onOpenRoutines: () => void;
+  onOpenMail?: (() => void) | null;
   onOpenSpend: () => void;
   /** Every agent's usage (ADR 0080): the floating widget's panel, or a phone's page. */
   onOpenUsage?: (() => void) | null;
@@ -106,6 +107,7 @@ export function ToolsMenu(props: {
   const keys = () => [
     ...(props.onOpenWorkspace ? ["workspace"] : []),
     "routines",
+    ...(props.onOpenMail ? ["mail"] : []),
     "spend",
     ...(props.onOpenUsage ? ["usage"] : []),
     "terminal",
@@ -207,6 +209,9 @@ export function ToolsMenu(props: {
         {(open) => entry("workspace", "folder", () => copy().sidebar.workspace, () => current().workspace, () => open()())}
       </If>
       {entry("routines", "calendar", () => (props.pages ? copy().calendar.open : copy().routines.title), () => current().routines, props.onOpenRoutines)}
+      <If when={props.onOpenMail}>
+        {(open) => entry("mail", "mail", () => copy().mail.title, () => current().mail, () => open()())}
+      </If>
       {entry("spend", "dollar", () => spendCopyFor(props.locale).open, () => current().spend, props.onOpenSpend)}
       <If when={props.onOpenUsage}>
         {(open) => entry("usage", "gauge", () => copy().usage.open, () => current().usage, () => open()())}

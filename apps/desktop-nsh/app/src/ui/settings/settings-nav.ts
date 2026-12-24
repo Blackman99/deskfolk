@@ -5,7 +5,7 @@
 import type { IconName } from "../Icon";
 import type { Copy } from "../../m/copy.ts";
 
-export type SettingsTab = "general" | "behavior" | "interface" | "models" | "agents" | "mcp" | "prompts" | "notifications" | "lessons" | "remote" | "about";
+export type SettingsTab = "general" | "behavior" | "interface" | "models" | "agents" | "mcp" | "mail" | "prompts" | "notifications" | "lessons" | "remote" | "about";
 
 /** What rides on a tab's right: an error mark, a number (`warn` in the warning colour), or the update dot. */
 export type TabBadge = { kind: "error" } | { kind: "count"; value: number; warn?: boolean } | { kind: "dot" };
@@ -34,6 +34,7 @@ export function navTabs(t: Copy, f: NavFacts): NavTab[] {
     { id: "models", icon: "box", label: t.settings.tabModels, badge: f.modelsHasError ? { kind: "error" } : count(f.providers) },
     { id: "agents", icon: "terminal-square", label: t.settings.tabAgents, badge: null },
     { id: "mcp", icon: "server", label: t.settings.tabMcp, badge: count(f.mcpServers) },
+    { id: "mail", icon: "mail", label: t.mail.settingsTab, badge: null },
     { id: "prompts", icon: "type", label: t.settings.tabPrompts, badge: count(f.promptCounts.edited, f.promptCounts.conflict) },
     { id: "notifications", icon: "bell", label: t.settings.tabNotifications, badge: null },
     f.lessonsTabVisible ? { id: "lessons", icon: "book-open", label: t.settings.tabLessons, badge: null } : null,

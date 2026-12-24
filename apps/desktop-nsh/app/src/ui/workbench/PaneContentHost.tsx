@@ -41,6 +41,8 @@ import { WebPane } from "./WebPane";
 import { FileDropArchiveView } from "../filedrop/FileDropArchiveView";
 import { FileDropPane } from "../filedrop/FileDropPane";
 import { LivePageHtmlView } from "../pages/LivePageHtmlView";
+import { MailPane } from "../mail/MailPane";
+import { MailComposePane } from "../mail/MailComposePane";
 import { LivePagePaneHead } from "../pages/LivePagePaneHead";
 import { knownLivePages, livePageRecordsFor } from "../../m/pages/livepage-lists.ts";
 
@@ -552,9 +554,32 @@ export function PaneContentHost(props: {
           );
         }}
       </If>
+      <If when={kind() === "mail"}>
+        <MailPane
+          onOpenCompose={(draftId) => props.onOpenContent?.({ kind: "mail-compose", draftId })}
+          onOpenSettings={() => runtime.openSettings()}
+          onQuoteToChat={(md) => {
+            if (runtime.selectedId) {
+              const cur = runtime.draft;
+              runtime.draft = cur ? `${cur}\n\n${md}` : md;
+            }
+          }}
+        />
+      </If>
+      <If when={kind() === "mail-compose" ? content() : null}>
+        {(c) => {
+          const mc = () => c() as Extract<PaneContent, { kind: "mail-compose" }>;
+          return (
+            <MailComposePane
+              draftId={mc().draftId}
+              onClose={() => props.onRemoveTab(props.leafId, props.tab.id)}
+            />
+          );
+        }}
+      </If>
       <If when={kind() !== null && !KNOWN.has(kind()!)}>{gone(t().pane.emptyHint)}</If>
     </View>
   );
 }
 
-const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "filedrop", "livepage", "terminal", "workspace", "trace", "preview"]);
+const KNOWN = new Set(["chat", "routines", "spend", "usage", "roles", "map", "git", "web", "filedrop", "livepage", "mail", "mail-compose", "terminal", "workspace", "trace", "preview"]);

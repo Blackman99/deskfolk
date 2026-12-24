@@ -29,6 +29,12 @@ if (process.argv.includes("--query-data")) {
   process.exit(0);
 }
 
+// Integrated mail sync & MIME/S/MIME worker (ADR 0125): isolated child process with NDJSON IPC on stdin/stdout.
+if (process.argv.includes("--mail-sync")) {
+  await (await import("./mail/worker")).runMailSyncWorker();
+  process.exit(0);
+}
+
 const dataDir = process.env.REAL_BOT_DATA_DIR ?? defaultDataDir();
 
 const already = await probeHealth();

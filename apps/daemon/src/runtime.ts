@@ -198,6 +198,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
         unsubIdleGc = undefined;
         remote?.stop();
         api?.gotify.close();
+        void api?.mail.close().catch(() => undefined);
         screen?.close();
         api?.quiesce.close();
         api?.scheduler?.stop();

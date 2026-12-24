@@ -101,6 +101,7 @@ export function Sidebar(props: {
   onOpenProjectGit?: (session: SessionSummary, target: GitPaneView | "picker") => void;
   onToggleWorkspace: () => void;
   onOpenRoutines: () => void;
+  onOpenMail?: (() => void) | null;
   onOpenSpend: () => void;
   /** Whether the workbench is on screen, so the tools open as its tabs (a tablet on a remote connection has none). */
   workbench: boolean;
@@ -941,6 +942,7 @@ export function Sidebar(props: {
             archived: viewingArchived(),
           }}
           onOpenRoutines={props.onOpenRoutines}
+          onOpenMail={props.onOpenMail}
           onOpenSpend={props.onOpenSpend}
           onOpenUsage={() => {
             if (!phone()) return runtime.openUsage();

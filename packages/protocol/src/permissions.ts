@@ -28,13 +28,15 @@ export function isPermissionMode(value: unknown): value is PermissionMode {
 /**
  * What a call that a mode may stop does: `change` writes, moves or deletes files or runs a command
  * (a command can do anything a write can); `setup` changes the app's own configuration — MCP
- * servers, endpoints, built-in prompts.
+ * servers, endpoints, built-in prompts; `external_send` sends a message outside the machine (such
+ * as email, ADR 0125), which is refused in `read_only` and always asks in every other mode.
  */
-export type PermissionClass = "change" | "setup";
+export type PermissionClass = "change" | "setup" | "external_send";
 
 export type PermissionVerdict = "allow" | "ask" | "refuse";
 
 export function permissionVerdict(mode: PermissionMode, kind: PermissionClass): PermissionVerdict {
+  if (kind === "external_send") return mode === "read_only" ? "refuse" : "ask";
   if (mode === "allow_all") return "allow";
   if (mode === "read_only") return "refuse";
   if (mode === "ask_first") return "ask";
@@ -44,14 +46,18 @@ export function permissionVerdict(mode: PermissionMode, kind: PermissionClass): 
 /** Approval kinds about the app's own setup; every other kind is a `change`. */
 export const SETUP_APPROVAL_KINDS = ["mcp-add", "mcp-edit", "endpoint-add", "endpoint-edit", "prompt-edit", "playbook-edit"] as const;
 
+/** Approval kinds about outbound external communication (always asks, once-only). */
+export const EXTERNAL_SEND_APPROVAL_KINDS = ["mail-send"] as const;
+
 /** Approval kinds that only decide this one call and never offer "allow from now on" mode escalation. */
-export const ONCE_ONLY_APPROVAL_KINDS = ["step-approval"] as const;
+export const ONCE_ONLY_APPROVAL_KINDS = ["step-approval", "mail-send"] as const;
 
 export function allowsFromNow(kindKey: string | null | undefined): boolean {
   return kindKey == null || !(ONCE_ONLY_APPROVAL_KINDS as readonly string[]).includes(kindKey);
 }
 
 export function permissionClassOf(kindKey: string | null | undefined): PermissionClass {
+  if (kindKey != null && (EXTERNAL_SEND_APPROVAL_KINDS as readonly string[]).includes(kindKey)) return "external_send";
   return kindKey != null && (SETUP_APPROVAL_KINDS as readonly string[]).includes(kindKey) ? "setup" : "change";
 }
 

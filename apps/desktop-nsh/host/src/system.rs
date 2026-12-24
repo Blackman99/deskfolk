@@ -10,8 +10,8 @@ use std::path::Path;
 use block2::RcBlock;
 use nsh_engine::HostCall;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
-use objc2_foundation::{NSString, NSURL};
+use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWorkspace};
+use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
 use serde_json::{Value, json};
 
 /// The folder to start in: the current workspace if it is a folder, else its nearest existing
@@ -90,6 +90,37 @@ pub fn open_path(call: HostCall) {
             Err(why) => call.reject(why.to_string()),
         }
     });
+}
+
+/// Checks whether this app bundle is currently the macOS default handler for `mailto:` URLs (ADR 0125).
+pub fn mail_default_status() -> bool {
+    let Some(mailto) = NSURL::URLWithString(&NSString::from_str("mailto:check@deskfolk.local")) else {
+        return false;
+    };
+    let ws = NSWorkspace::sharedWorkspace();
+    let Some(handler) = ws.URLForApplicationToOpenURL(&mailto) else {
+        return false;
+    };
+    let current = NSBundle::mainBundle().bundleURL();
+    handler.path() == current.path()
+}
+
+/// Registers this app bundle as the macOS default handler for `mailto:` URLs (ADR 0125).
+pub fn set_default_mail_app(call: HostCall) {
+    let app_url = NSBundle::mainBundle().bundleURL();
+    let scheme = NSString::from_str("mailto");
+    let call = Cell::new(Some(call));
+    let done = RcBlock::new(move |err: *mut NSError| {
+        let Some(call) = call.take() else { return };
+        if err.is_null() {
+            call.resolve(json!({ "is_default": true }));
+        } else {
+            let msg = unsafe { (&*err).localizedDescription().to_string() };
+            call.reject(msg);
+        }
+    });
+    let ws = NSWorkspace::sharedWorkspace();
+    ws.setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(&app_url, &scheme, Some(&done));
 }
 
 #[cfg(test)]

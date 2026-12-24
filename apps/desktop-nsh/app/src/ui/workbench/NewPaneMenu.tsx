@@ -82,6 +82,7 @@ export function NewPaneMenu(props: {
         onPress={open({ kind: "workspace", selected: null })}
       />
       <NewPaneRow testID="wb-new-pane-routines" icon="calendar" quiet name={t().routines.title} onPress={open({ kind: "routines" })} />
+      <NewPaneRow testID="wb-new-pane-mail" icon="mail" quiet name={t().mail.title} onPress={open({ kind: "mail" })} />
       <NewPaneRow
         testID="wb-new-pane-spend"
         icon="dollar"

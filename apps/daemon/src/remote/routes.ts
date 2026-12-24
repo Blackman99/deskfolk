@@ -378,6 +378,23 @@ add("POST", "streams/watch", { id: streamId, from: offset }, ["id"]);
 add("POST", "streams/unwatch", { id: streamId }, ["id"]);
 // Live pages (ADR 0120): moving pages between open, closed and removed from the phone's list too.
 add("POST", "live-pages/state", { ids: v => Array.isArray(v) && v.length >= 1 && v.length <= 500 && v.every(id), state: one(...LIVE_PAGE_STATES) }, ["ids", "state"]);
+// Integrated mail client (ADR 0125): mobile read, triage, search, and draft/reply routes (account setup & S/MIME remain desktop-only).
+get("mail/accounts");
+get("mail/folders", { account_id: id });
+get("mail/threads", { view: boundedStr(64), account_id: id, folder_id: id, smart_mailbox_id: id, flag_color: boundedStr(16), unread: one("1"), flagged: one("1"), has_attachment: one("1"), limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v), offset: v => typeof v === "string" && /^(0|[1-9][0-9]{0,4})$/.test(v) });
+get("mail/threads/thr_[0-9a-f]{16,32}");
+get("mail/messages/:id");
+get("mail/search", { q: boundedStr(512), account_id: id, limit: v => typeof v === "string" && /^[1-9][0-9]{0,2}$/.test(v) });
+get("mail/outbox", { account_id: id, states: boundedStr(128) });
+get("mail/vips");
+get("mail/smart-mailboxes");
+get("mail/reminders");
+const mailAddr = object({ name: string, address: string }, ["address"]);
+add("POST", "mail/messages/batch", { message_ids: list(string), op: object({ op: one("mark_read", "mark_unread", "set_flag", "clear_flag", "archive", "mark_junk", "move_trash", "move_folder", "mute_thread"), color: boundedStr(16), target_folder_id: id, muted: bool }, ["op"]) }, ["message_ids", "op"]);
+add("POST", "mail/drafts", { account_id: id, to: list(mailAddr), cc: list(mailAddr), bcc: list(mailAddr), subject: boundedStr(1000), text_body: boundedStr(200_000), in_reply_to: nullable(string), reply_mode: one("new", "reply", "reply_all", "forward"), source_message_id: nullable(id) }, ["account_id"]);
+add("PATCH", "mail/drafts/:id", { to: list(mailAddr), cc: list(mailAddr), bcc: list(mailAddr), subject: boundedStr(1000), text_body: boundedStr(200_000) });
+add("POST", "mail/drafts/:id/send", { scheduled_at: nullable(string), skip_undo: bool });
+add("POST", "mail/outbox/:id/undo", {});
 
 export function validateBusiness(request: RemoteRequest): void {
   try {

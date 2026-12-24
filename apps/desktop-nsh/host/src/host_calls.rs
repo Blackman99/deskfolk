@@ -81,6 +81,12 @@ pub fn install(host: &HostChannel, window_id: u32, identity: &Identity) {
         on_main(move |mtm| crate::system::pick_folder(mtm, call));
     });
     host.handle("shell.open_workspace_path", crate::system::open_path);
+    host.handle("shell.mail_default_status", |call: HostCall| {
+        on_main(move |_| call.resolve(json!({ "is_default": crate::system::mail_default_status() })));
+    });
+    host.handle("shell.mail_set_as_default", |call: HostCall| {
+        on_main(move |_| crate::system::set_default_mail_app(call));
+    });
     host.handle("shell.hide_main_window", move |call: HostCall| {
         call.resolve(Value::Null);
         on_main(move |_| crate::window::hide(window_id));

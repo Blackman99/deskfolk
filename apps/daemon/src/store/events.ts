@@ -200,6 +200,7 @@ export function committedEvents(ctx: StoreContext): ClientEvent[] {
           unique.set(`${entity}:${match[2]}`, { ...change, entity, id: match[2]! });
         }
       }
+      // `mail-auth:` / `mail-smime:` keys emit `credential_operations.changed` and are published via mail supervisor events.
     }
   }
   if (changes.some((change) => change.entity === "pending_keys")) {

@@ -30,6 +30,22 @@ export function mcpAuthKeychainName(id: string): string {
   return `${MCP_AUTH_KEYCHAIN_NAME}:${id}`;
 }
 
+/** Mail account credentials (password or OAuth refresh token) in Keychain (ADR 0125). */
+export const MAIL_AUTH_KEYCHAIN_NAME = "mail-auth" as const;
+
+export function mailAuthKeychainName(id: string): string {
+  return `${MAIL_AUTH_KEYCHAIN_NAME}:${id}`;
+}
+
+/** S/MIME PKCS#12 private key passphrases in Keychain (ADR 0125). */
+export const MAIL_SMIME_KEYCHAIN_NAME = "mail-smime" as const;
+
+export function mailSmimeKeychainName(id: string): string {
+  return `${MAIL_SMIME_KEYCHAIN_NAME}:${id}`;
+}
+
+export const MAIL_CACHE_DB_NAME = "mail.sqlite" as const;
+
 export type McpTransport = "stdio" | "http";
 
 export type McpHeader = {

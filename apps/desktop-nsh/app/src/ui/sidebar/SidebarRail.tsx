@@ -51,6 +51,7 @@ export function SidebarRail(props: {
   onExpand: () => void;
   onToggleWorkspace: () => void;
   onOpenRoutines: () => void;
+  onOpenMail?: (() => void) | null;
   onOpenSpend: () => void;
   /** Whether the workbench is on screen; a tablet on a remote connection folds its list without one. */
   workbench: boolean;
@@ -455,6 +456,7 @@ export function SidebarRail(props: {
           web: !props.workbench && runtime.webOpen,
         }}
         onOpenRoutines={props.onOpenRoutines}
+        onOpenMail={props.onOpenMail}
         onOpenSpend={props.onOpenSpend}
         onOpenUsage={() => runtime.openUsage()}
         onOpenRoles={() => runtime.openRoles()}

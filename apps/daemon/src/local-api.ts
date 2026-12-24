@@ -40,7 +40,9 @@ import { qualityAndPromptRoutes } from "./local-api/routes/quality-and-prompts";
 import { speechRoutes } from "./local-api/routes/speech";
 import { translateRoutes } from "./local-api/routes/translate";
 import { livePageRoutes } from "./local-api/routes/live-pages";
+import { mailRoutes } from "./local-api/routes/mail";
 import { systemRoutes } from "./local-api/routes/system";
+import { MailSupervisor } from "./mail/supervisor";
 import type { LocalApi, LocalApiOptions, SocketData } from "./local-api/types";
 import { createMcpHost, persistMcpInspect, type McpHost } from "./mcp-host";
 import { NotificationDeliveryScheduler, PresenceManager } from "./notifications";
@@ -238,6 +240,16 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     shmDir: options.dataDir ? join(options.dataDir, "vt-shm") : null,
     // Straight onto the sequenced ring: open / resize / exit / gone is a handful of frames, not
     // a firehose, and clients get ordering and catch-up for free. The bytes go elsewhere.
+    publish: (event) => {
+      events.publish(event);
+      publishLegacy(event);
+    },
+  });
+
+  const mail = new MailSupervisor({
+    store: options.store,
+    dataDir: options.dataDir ?? ":memory:",
+    schedule: options.schedule !== false,
     publish: (event) => {
       events.publish(event);
       publishLegacy(event);
@@ -442,9 +454,9 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
         return () => {
           checkRevision(options.store, request, url, parsed.body, scope);
           const plan: Array<{ name: string; value: string }> = [];
-          const result = options.store.planKeys(plan, () => dispatch(request, url, options, (event) => events.push(event), engine, projects, mcp, parsed, scope, notificationScheduler, presence, gotify));
+          const result = options.store.planKeys(plan, () => dispatch(request, url, options, (event) => events.push(event), engine, projects, mcp, parsed, scope, notificationScheduler, presence, gotify, mail));
           if (result instanceof Promise) throw new HttpError(422, "not_retryable", "this endpoint cannot use request receipts");
-          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : url.pathname === "/v1/notifications/gotify-config" ? "app_token" : "api_key" });
+          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : url.pathname === "/v1/notifications/gotify-config" ? "app_token" : url.pathname.startsWith("/v1/mail/accounts") ? "credential" : url.pathname.startsWith("/v1/mail/smime") ? "passphrase" : "api_key" });
           options.store.afterCommit(() => {
             committed = true;
             for (const event of events) publish(event);
@@ -711,7 +723,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       return terminalRoute(request, url, scope);
     }
     const withBody = request.method === "POST" || request.method === "PUT";
-    return dispatch(request, url, options, publish, engine, projects, mcp, { body: withBody ? await readJson(request) as Record<string, unknown> : {}, files: [], multipart: false }, scope, notificationScheduler, presence, gotify);
+    return dispatch(request, url, options, publish, engine, projects, mcp, { body: withBody ? await readJson(request) as Record<string, unknown> : {}, files: [], multipart: false }, scope, notificationScheduler, presence, gotify, mail);
   }
 
   /**
@@ -900,6 +912,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     projects,
     presence,
     gotify,
+    mail,
     websocket: {
       data: { authed: false },
       open(ws) {
@@ -958,11 +971,12 @@ function dispatch(
   notificationScheduler?: NotificationDeliveryScheduler,
   presence?: PresenceManager,
   gotify?: GotifyPushService,
+  mail?: MailSupervisor,
 ): Response | Promise<Response> {
   const { store, onQuit } = options;
   const method = request.method;
   const path = url.pathname;
-  const ctx: RouteCtx = { request, url, options, publish, engine, projects, mcp, input, scope, notificationScheduler, gotify, presence, store, onQuit, method, path };
+  const ctx: RouteCtx = { request, url, options, publish, engine, projects, mcp, input, scope, notificationScheduler, gotify, mail: mail!, presence, store, onQuit, method, path };
   // Each group answers only the paths it owns and returns null for the rest; the groups keep the
   // order their checks had when this was one function, so the first match still wins.
   const routed = systemRoutes(ctx)
@@ -979,7 +993,8 @@ function dispatch(
     ?? configRoutes(ctx)
     ?? speechRoutes(ctx)
     ?? translateRoutes(ctx)
-    ?? livePageRoutes(ctx);
+    ?? livePageRoutes(ctx)
+    ?? mailRoutes(ctx);
   if (routed !== null) return routed;
 
   return jsonResponse({ error: { code: "not_found", message: "not found" } }, 404, null);

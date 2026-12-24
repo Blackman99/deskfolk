@@ -1,6 +1,7 @@
 import { reconciledState, state } from "../lib/reactive";
 import { isLivePageHtmlFilename } from "@real-bot/protocol";
 import { livePageShownAnew } from "./pages/livepage-auto-open.ts";
+import { mailStore } from "./mail/mail-store.svelte.ts";
 import type {
   ApiFormat,
   Attachment,
@@ -1402,6 +1403,9 @@ export class MessengerRuntime {
     }
     if (event.event === "notification.removed" && typeof event.id === "string") {
       this.notificationCenter.applyNotificationRemoved(event.id);
+    }
+    if (event.event.startsWith("mail.")) {
+      mailStore.handleEvent(this.client, event);
     }
     if (event.event === "notification.summary") {
       this.notificationCenter.applyLiveNotificationSummary(event.summary);

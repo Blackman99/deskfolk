@@ -33,8 +33,8 @@ export const DENIED_TABLES: ReadonlySet<string> = new Set([
   "schema_steps",
 ]);
 
-/** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `sqlite_*` is SQLite's own; `messages_fts*` is internal search index state. */
-const DENIED_PREFIXES = ["remote_", "sqlite_", "messages_fts"];
+/** Every `remote_*` table is remote access's (device keys, push subscriptions, pairing); `mail_*` is integrated mail (ADR 0125); `sqlite_*` is SQLite's own; `messages_fts*` is internal search index state. */
+const DENIED_PREFIXES = ["remote_", "mail_", "sqlite_", "messages_fts"];
 
 export function deniedTable(name: string): boolean {
   const lower = name.toLowerCase();

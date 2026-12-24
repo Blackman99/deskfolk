@@ -268,6 +268,36 @@ export function infoPlist(p: { id: string; name: string; version: string; minimu
     `  <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Voice input records what you say for the speech service you chose.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Deskfolk connects your paired phone straight to this Mac's screen when both are on the same network.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>mailto</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>mailto</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Email Message</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.apple.mail.email</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Mailbox Archive</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.mbox</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>
 `

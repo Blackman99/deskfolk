@@ -21,6 +21,8 @@ import { FILE_DROP_SESSION_ID, type LivePageRecord, type SessionSummary } from "
 import { cleanup, computed, effect, PanResponder, platform, safeArea, Text, untracked, View } from "nsh";
 import { snapshot } from "../../lib/reactive";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions.ts";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
+import { registerInAppMailtoHandler } from "../../m/open-link.ts";
 import { updateChecker } from "../../m/update-checker.svelte.ts";
 import { activateTab, focusLeaf, replaceTabParams } from "../../m/workbench/layout-tree.ts";
 import { provideMenuCommands } from "../workbench/menu-commands";
@@ -111,6 +113,25 @@ function ShellBody(props: { s: ShellState }) {
   const workbench = s.workbench;
   // The pane menu's layout commands on Windows and Linux (`workbench/menu-commands.ts`).
   provideMenuCommands(workbench.runMenuCommand);
+  // Route `mailto:` links inside the app into our compose pane when mail accounts exist (ADR 0125).
+  registerInAppMailtoHandler(async (mailto) => {
+    const api = runtime.client;
+    if (!api) return false;
+    await mailStore.ensureLoaded(api);
+    const acc = mailStore.accounts()[0];
+    if (!acc) return false;
+    const draft = await api.createMailDraft({
+      account_id: acc.id,
+      to: mailto.to.map((address) => ({ name: "", address })),
+      cc: mailto.cc.map((address) => ({ name: "", address })),
+      bcc: mailto.bcc.map((address) => ({ name: "", address })),
+      subject: mailto.subject,
+      text_body: mailto.body,
+    });
+    workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+    return true;
+  });
+  cleanup(() => registerInAppMailtoHandler(null));
   /** A conversation pulled out of the roster onto the workbench: only where the workbench is. */
   const sessionDrag = createSessionDrag({ source: workbench.sessionDragSource, titleOf: s.titleOf });
   /**
@@ -252,6 +273,7 @@ function ShellBody(props: { s: ShellState }) {
                     onOpenProjectGit={(session, view) => s.sessionMenu.handleMenuShowGit(session, view)}
                     onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                     onOpenRoutines={artifact.openRoutinesFromUi}
+                    onOpenMail={s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : null}
                     onOpenSpend={artifact.openSpendFromUi}
                     workbench={s.wide()}
                     onNewTerminal={() => void workbench.openNewTerminal(null)}
@@ -287,6 +309,7 @@ function ShellBody(props: { s: ShellState }) {
                   onOpenSearch={s.openGlobalSearch}
                   onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                   onOpenRoutines={artifact.openRoutinesFromUi}
+                  onOpenMail={s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : null}
                   onOpenSpend={artifact.openSpendFromUi}
                   workbench={s.wide()}
                   onNewTerminal={() => void workbench.openNewTerminal(null)}

@@ -46,3 +46,6 @@ export * from "./speech.ts";
 export * from "./translate.ts";
 export * from "./text-diff.ts";
 export * from "./live-pages.ts";
+export * from "./mail.ts";
+export * from "./mail-providers.ts";
+export * from "./mail-rules.ts";

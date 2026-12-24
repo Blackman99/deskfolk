@@ -394,6 +394,10 @@ export class ShellWorkbench {
         return t.filedrop.sidePaneTitle;
       case "livepage":
         return livePageTabTitleOf(tab.id) || baseName(content.path) || t.livepage.title;
+      case "mail":
+        return t.mail.title;
+      case "mail-compose":
+        return t.mail.composeTitle;
     }
   };
 

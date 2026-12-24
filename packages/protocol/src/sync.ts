@@ -164,7 +164,15 @@ export function isNonReceiptPath(path: string): boolean {
     || withoutQuery === "/v1/runtime/custom-agents"
     || withoutQuery === "/v1/terminals"
     || withoutQuery.startsWith("/v1/terminals/")
-    || withoutQuery.startsWith("/v1/streams/");
+    || withoutQuery.startsWith("/v1/streams/")
+    || /^\/v1\/mail\/accounts\/[^/]+\/(test|sync)$/.test(withoutQuery)
+    || withoutQuery.startsWith("/v1/mail/oauth/")
+    || /^\/v1\/mail\/messages\/[^/]+\/(load-remote-images|fetch-body)$/.test(withoutQuery)
+    || withoutQuery === "/v1/mail/import"
+    || withoutQuery === "/v1/mail/folders"
+    || withoutQuery.startsWith("/v1/mail/folders/")
+    || withoutQuery === "/v1/mail/smime/certs"
+    || withoutQuery === "/v1/mail/rules/run";
 }
 
 /**

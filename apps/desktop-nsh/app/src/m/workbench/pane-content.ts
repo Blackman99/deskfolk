@@ -87,7 +87,11 @@ export type PaneContent =
   /** Categorized file-drop browser opened as a side pane beside the file-drop chat. */
   | { kind: "filedrop"; sessionId: string }
   /** Agent-driven native dynamic live page (ADR 0120). Multiple live pages can stay open side-by-side. */
-  | { kind: "livepage"; sessionId: string | null; path: string };
+  | { kind: "livepage"; sessionId: string | null; path: string }
+  /** Integrated mail client pane (ADR 0125): single instance, ids only (never subject/addresses). */
+  | { kind: "mail"; accountId?: string | null; view?: string | null; threadId?: string | null }
+  /** Mail compose draft pane (ADR 0125): multiple compose tabs allowed; stores draftId only. */
+  | { kind: "mail-compose"; draftId: string };
 
 export type PaneKind = PaneContent["kind"];
 export type ChatContent = Extract<PaneContent, { kind: "chat" }>;
@@ -108,6 +112,8 @@ export const PANE_KINDS: readonly PaneKind[] = [
   "web",
   "filedrop",
   "livepage",
+  "mail",
+  "mail-compose",
 ];
 
 export const PANE_KIND_SET: ReadonlySet<string> = new Set(PANE_KINDS);
@@ -187,6 +193,15 @@ export function contentToParams(content: PaneContent): Record<string, string> {
       if (content.sessionId) params.sessionId = content.sessionId;
       return params;
     }
+    case "mail": {
+      const params: Record<string, string> = {};
+      if (content.accountId) params.accountId = content.accountId;
+      if (content.view) params.view = content.view;
+      if (content.threadId) params.threadId = content.threadId;
+      return params;
+    }
+    case "mail-compose":
+      return { draftId: content.draftId };
   }
 }
 
@@ -247,6 +262,15 @@ export function contentOfTab(tab: WorkbenchTab): PaneContent | null {
       const path = sanitizeCitedPreviewPath(p.path);
       return path ? { kind: "livepage", sessionId: p.sessionId ?? null, path } : null;
     }
+    case "mail":
+      return {
+        kind: "mail",
+        ...(p.accountId ? { accountId: p.accountId } : {}),
+        ...(p.view ? { view: p.view } : {}),
+        ...(p.threadId ? { threadId: p.threadId } : {}),
+      };
+    case "mail-compose":
+      return p.draftId ? { kind: "mail-compose", draftId: p.draftId } : null;
     default:
       return null;
   }
