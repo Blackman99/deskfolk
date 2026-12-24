@@ -133,7 +133,7 @@ export type ClientEvent =
   | ({ event: "mail.account.upsert"; occurred_at: string } & import("./mail.ts").MailAccount)
   | { event: "mail.account.removed"; occurred_at: string; id: string }
   | { event: "mail.folder.changed"; occurred_at: string; account_id: string; folder_ids: string[] }
-  | ({ event: "mail.outbox.upsert"; occurred_at: string } & import("./mail.ts").MailOutboxItem)
+  | ({ event: "mail.outbox.upsert"; occurred_at: string } & import("./mail.ts").MailOutboxEventSummary)
   | { event: "mail.outbox.removed"; occurred_at: string; id: string }
   | { event: "mail.sync.state"; occurred_at: string; state: import("./mail.ts").MailSyncAccountState }
   | { event: "mail.meta.changed"; occurred_at: string; area: "rules" | "smart_mailboxes" | "vips" | "signatures" | "reminders" | "smime" | "blocked" | "preferences" };

@@ -2,7 +2,9 @@
 //! bundle watcher. A tray app: closing the last window keeps it running, like the 0.4.0 shell.
 
 use std::cell::OnceCell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use dispatch2::DispatchQueue;
@@ -14,9 +16,37 @@ use objc2_app_kit::{
     NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControlStateValueOn,
     NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSWorkspace,
 };
-use objc2_foundation::{NSBundle, NSNotification, NSString, NSURL};
+use objc2_foundation::{NSArray, NSBundle, NSNotification, NSString, NSURL};
 
 use crate::config::Config;
+
+static PENDING_MAIL_URLS: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+
+fn pending_mail_urls() -> &'static Mutex<VecDeque<String>> {
+    PENDING_MAIL_URLS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Drain any `mailto:` or `.eml` URLs handed to the app by macOS LaunchServices (covers cold start).
+pub fn take_pending_mail_urls() -> Vec<String> {
+    let Ok(mut q) = pending_mail_urls().lock() else { return Vec::new() };
+    q.drain(..).collect()
+}
+
+fn handle_incoming_mail_url(mtm: MainThreadMarker, url: String) {
+    let lower = url.to_ascii_lowercase();
+    let is_mail = lower.starts_with("mailto:") || (lower.starts_with("file://") && lower.ends_with(".eml"));
+    if !is_mail {
+        return;
+    }
+    if let Ok(mut q) = pending_mail_urls().lock() {
+        if q.len() >= 32 {
+            q.pop_front();
+        }
+        q.push_back(url.clone());
+    }
+    show(mtm);
+    crate::window::send_to_newest("shell.event.mail_open_url", serde_json::json!(url));
+}
 
 thread_local! {
     static CONFIG: OnceCell<Config> = const { OnceCell::new() };
@@ -120,6 +150,16 @@ define_class!(
                 show(self.mtm());
             }
             true
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            let mtm = self.mtm();
+            for url in urls.iter() {
+                if let Some(abs) = url.absoluteString() {
+                    handle_incoming_mail_url(mtm, abs.to_string());
+                }
+            }
         }
 
         #[unsafe(method(applicationWillTerminate:))]

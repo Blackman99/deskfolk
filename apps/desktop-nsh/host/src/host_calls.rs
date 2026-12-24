@@ -87,6 +87,9 @@ pub fn install(host: &HostChannel, window_id: u32, identity: &Identity) {
     host.handle("shell.mail_set_as_default", |call: HostCall| {
         on_main(move |_| crate::system::set_default_mail_app(call));
     });
+    host.handle("shell.take_mail_open_urls", |call: HostCall| {
+        call.resolve(json!(crate::app::take_pending_mail_urls()));
+    });
     host.handle("shell.hide_main_window", move |call: HostCall| {
         call.resolve(Value::Null);
         on_main(move |_| crate::window::hide(window_id));

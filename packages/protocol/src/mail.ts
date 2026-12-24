@@ -235,6 +235,25 @@ export type MailOutboxItem = {
   updated_at: string;
 };
 
+/** Metadata-only outbox event payload (no body/recipients/attachments on shared sync-v1 bus). */
+export type MailOutboxEventSummary = Pick<
+  MailOutboxItem,
+  "id" | "account_id" | "state" | "undo_until" | "scheduled_at" | "attempts" | "last_error" | "updated_at"
+>;
+
+export function toMailOutboxEventSummary(item: MailOutboxItem): MailOutboxEventSummary {
+  return {
+    id: item.id,
+    account_id: item.account_id,
+    state: item.state,
+    undo_until: item.undo_until,
+    scheduled_at: item.scheduled_at,
+    attempts: item.attempts,
+    last_error: item.last_error,
+    updated_at: item.updated_at,
+  };
+}
+
 export type MailSignature = {
   id: string;
   account_id: string | null;

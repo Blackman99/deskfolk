@@ -22,6 +22,7 @@ export type NavFacts = {
   remoteTabVisible: boolean;
   behaviorTabVisible: boolean;
   interfaceTabVisible: boolean;
+  mailTabVisible?: boolean;
   updateVisible: boolean;
 };
 
@@ -34,7 +35,7 @@ export function navTabs(t: Copy, f: NavFacts): NavTab[] {
     { id: "models", icon: "box", label: t.settings.tabModels, badge: f.modelsHasError ? { kind: "error" } : count(f.providers) },
     { id: "agents", icon: "terminal-square", label: t.settings.tabAgents, badge: null },
     { id: "mcp", icon: "server", label: t.settings.tabMcp, badge: count(f.mcpServers) },
-    { id: "mail", icon: "mail", label: t.mail.settingsTab, badge: null },
+    f.mailTabVisible ? { id: "mail", icon: "mail", label: t.mail.settingsTab, badge: null } : null,
     { id: "prompts", icon: "type", label: t.settings.tabPrompts, badge: count(f.promptCounts.edited, f.promptCounts.conflict) },
     { id: "notifications", icon: "bell", label: t.settings.tabNotifications, badge: null },
     f.lessonsTabVisible ? { id: "lessons", icon: "book-open", label: t.settings.tabLessons, badge: null } : null,

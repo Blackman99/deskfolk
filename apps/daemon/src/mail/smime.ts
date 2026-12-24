@@ -17,7 +17,8 @@ export function findOpensslBinary(): string | null {
     : ["openssl"];
   for (const bin of candidates) {
     try {
-      const res = Bun.spawnSync([bin, "version"], { stdout: "pipe", stderr: "pipe" });
+      const res = Bun.spawnSync([bin, "cms", "-help"], { stdout: "pipe", stderr: "pipe" });
+      // `openssl cms -help` exits 0 on OpenSSL 3 and LibreSSL 3.x when CMS is compiled in.
       if (res.exitCode === 0) {
         cachedOpensslBin = bin;
         return bin;
@@ -126,6 +127,20 @@ export function extractPkcs12(p12Bytes: Uint8Array, passphrase: string): { cert:
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Prepend outer RFC 5322 envelope headers (`Date`, `From`, `To`, `Cc`, `Subject`, `Message-ID`, …)
+ * onto an OpenSSL CMS output entity, stripping any duplicate `MIME-Version` header so the final
+ * message is compliant with RFC 5322 + RFC 8551 and readable by all mail servers and clients.
+ */
+export function wrapSmimeWithEnvelopeHeaders(envelopeHeaders: readonly string[], smimeEntityBytes: Uint8Array): Uint8Array {
+  const outerWithoutMimeVer = envelopeHeaders.filter((h) => !/^mime-version:/i.test(h));
+  const prefix = new TextEncoder().encode(`${outerWithoutMimeVer.join("\r\n")}\r\n`);
+  const out = new Uint8Array(prefix.byteLength + smimeEntityBytes.byteLength);
+  out.set(prefix, 0);
+  out.set(smimeEntityBytes, prefix.byteLength);
+  return out;
 }
 
 /** Sign a MIME entity into a standard S/MIME `multipart/signed` message. */

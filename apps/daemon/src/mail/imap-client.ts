@@ -70,6 +70,72 @@ export function encodeXoauth2(username: string, accessToken: string): string {
   return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
 }
 
+/** Decode RFC 3501 section 5.1.3 Modified UTF-7 mailbox names (e.g. `&XfJT0ZAB-` -> `已发送`). */
+export function decodeModifiedUtf7(input: string): string {
+  if (!input.includes("&")) return input;
+  let out = "";
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (ch !== "&") {
+      out += ch;
+      continue;
+    }
+    const dash = input.indexOf("-", i + 1);
+    if (dash === -1) {
+      out += input.slice(i);
+      break;
+    }
+    if (dash === i + 1) {
+      out += "&";
+      i = dash;
+      continue;
+    }
+    const encoded = input.slice(i + 1, dash).replace(/,/g, "/");
+    try {
+      const bytes = Buffer.from(encoded, "base64");
+      const codeUnits: number[] = [];
+      for (let j = 0; j + 1 < bytes.length; j += 2) {
+        codeUnits.push((bytes[j]! << 8) | bytes[j + 1]!);
+      }
+      out += String.fromCharCode(...codeUnits);
+    } catch {
+      out += input.slice(i, dash + 1);
+    }
+    i = dash;
+  }
+  return out;
+}
+
+/** Encode a Unicode mailbox name into RFC 3501 Modified UTF-7. */
+export function encodeModifiedUtf7(input: string): string {
+  let out = "";
+  let nonAscii: number[] = [];
+  const flush = () => {
+    if (!nonAscii.length) return;
+    const buf = Buffer.alloc(nonAscii.length * 2);
+    for (let j = 0; j < nonAscii.length; j++) {
+      buf[j * 2] = (nonAscii[j]! >> 8) & 0xff;
+      buf[j * 2 + 1] = nonAscii[j]! & 0xff;
+    }
+    out += `&${buf.toString("base64").replace(/=+$/, "").replace(/\//g, ",")}-`;
+    nonAscii = [];
+  };
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code === 0x26) {
+      flush();
+      out += "&-";
+    } else if (code >= 0x20 && code <= 0x7e) {
+      flush();
+      out += input[i]!;
+    } else {
+      nonAscii.push(code);
+    }
+  }
+  flush();
+  return out;
+}
+
 function quoteImapString(str: string): string {
   if (/[\r\n]/.test(str)) {
     const bytes = Buffer.from(str, "utf8");
@@ -108,20 +174,43 @@ export class ImapClient {
   private idleActive = false;
   private onDataWaiter: (() => void) | null = null;
   private closedError: Error | null = null;
+  private capabilities = new Set<string>();
 
   constructor(opts: ImapConnectionOptions) {
     this.opts = opts;
     this.timeoutMs = opts.timeoutMs ?? 25_000;
   }
 
+  hasCapability(cap: string): boolean {
+    return this.capabilities.has(cap.toUpperCase());
+  }
+
+  private absorbCapabilities(lines: string[]): void {
+    for (const line of lines) {
+      const bracket = /\[CAPABILITY\s+([^\]]+)\]/i.exec(line);
+      if (bracket) {
+        for (const tok of bracket[1]!.split(/\s+/)) {
+          if (tok) this.capabilities.add(tok.toUpperCase());
+        }
+      }
+      const untagged = /^\*\s+CAPABILITY\s+(.+)$/i.exec(line);
+      if (untagged) {
+        for (const tok of untagged[1]!.split(/\s+/)) {
+          if (tok) this.capabilities.add(tok.toUpperCase());
+        }
+      }
+    }
+  }
+
   async connect(): Promise<void> {
     const rejectUnauthorized = this.opts.rejectUnauthorized ?? true;
+    const servername = net.isIP(this.opts.host) ? undefined : this.opts.host;
     const sock =
       this.opts.tls === "tls"
         ? tls.connect({
             host: this.opts.host,
             port: this.opts.port,
-            servername: this.opts.host,
+            ...(servername ? { servername } : {}),
             rejectUnauthorized,
           })
         : net.connect({ host: this.opts.host, port: this.opts.port });
@@ -144,6 +233,7 @@ export class ImapClient {
     if (!greeting.startsWith("* OK") && !greeting.startsWith("* PREAUTH")) {
       throw new Error(`Unexpected IMAP greeting: ${greeting}`);
     }
+    this.absorbCapabilities([greeting]);
 
     if (this.opts.tls === "starttls") {
       const st = await this.command("STARTTLS");
@@ -152,9 +242,12 @@ export class ImapClient {
       raw.removeAllListeners("data");
       raw.removeAllListeners("error");
       raw.removeAllListeners("close");
+      // Discard any unencrypted buffered bytes before TLS upgrade (RFC 2595 response injection guard).
+      this.buf = Buffer.alloc(0);
+      this.capabilities.clear();
       const sec = tls.connect({
         socket: raw,
-        servername: this.opts.host,
+        ...(servername ? { servername } : {}),
         rejectUnauthorized,
       });
       this.attachSocket(sec);
@@ -169,10 +262,18 @@ export class ImapClient {
         const token = encodeXoauth2(this.opts.username, this.opts.secret);
         const res = await this.command(`AUTHENTICATE XOAUTH2 ${token}`);
         if (res.status !== "OK") throw new Error(`IMAP XOAUTH2 failed: ${res.text}`);
+        this.absorbCapabilities([...res.lines, res.text]);
       } else {
         const res = await this.command(`LOGIN ${quoteImapString(this.opts.username)} ${quoteImapString(this.opts.secret)}`);
         if (res.status !== "OK") throw new Error(`IMAP LOGIN failed: ${res.text}`);
+        this.absorbCapabilities([...res.lines, res.text]);
       }
+    }
+
+    // Fetch authoritative post-auth capabilities (MOVE, UIDPLUS, IDLE, UTF8=ACCEPT, etc.).
+    const capRes = await this.command("CAPABILITY").catch(() => null);
+    if (capRes?.status === "OK") {
+      this.absorbCapabilities([...capRes.lines, capRes.text]);
     }
 
     if (this.opts.requiresImapId) {
@@ -259,12 +360,18 @@ export class ImapClient {
       }
       const litMatch = /\{(\d+)\}$/.exec(line);
       if (litMatch) {
-        const len = Number(litMatch[1]);
-        lines.push(line);
-        literals.push(await this.readExactBytes(len));
-        // Consume trailing line after literal
-        const tail = await this.readLine();
-        if (tail) lines.push(tail);
+        // Combine literal prefix + trailing tokens (e.g. `UID 42)` arriving after literal body)
+        // into one logical response line so FETCH parsers see attributes before OR after literals.
+        let combined = line;
+        let curLitMatch: RegExpExecArray | null = litMatch;
+        while (curLitMatch) {
+          const len = Number(curLitMatch[1]);
+          literals.push(await this.readExactBytes(len));
+          const tail = await this.readLine();
+          combined = `${combined} ${tail}`;
+          curLitMatch = /\{(\d+)\}$/.exec(tail);
+        }
+        lines.push(combined);
         continue;
       }
       if (line.startsWith(`${tag} `)) {
@@ -288,9 +395,10 @@ export class ImapClient {
       const flags = m[1]!.split(/\s+/).filter(Boolean);
       if (flags.some((f) => f.toLowerCase() === "\\noselect")) continue;
       const delimiter = m[2] ?? "/";
-      const path = (m[3] ?? m[4] ?? "").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
-      const name = delimiter && path.includes(delimiter) ? path.split(delimiter).at(-1)! : path;
-      out.push({ path, delimiter, name, specialUse: inferSpecialUse(path, flags), flags });
+      const wirePath = (m[3] ?? m[4] ?? "").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      const decodedPath = decodeModifiedUtf7(wirePath);
+      const name = delimiter && decodedPath.includes(delimiter) ? decodedPath.split(delimiter).at(-1)! : decodedPath;
+      out.push({ path: wirePath, delimiter, name, specialUse: inferSpecialUse(decodedPath, flags), flags });
     }
     return out;
   }
@@ -318,7 +426,7 @@ export class ImapClient {
 
   async searchUids(criteria: string): Promise<number[]> {
     const res = await this.command(`UID SEARCH ${criteria}`);
-    if (res.status !== "OK") return [];
+    if (res.status !== "OK") throw new Error(`IMAP UID SEARCH failed: ${res.text}`);
     const uids: number[] = [];
     for (const line of res.lines) {
       if (line.toUpperCase().startsWith("* SEARCH")) {
@@ -332,6 +440,49 @@ export class ImapClient {
     return uids;
   }
 
+  /** Fetch UID + FLAGS for reconciliation of remote reads/flags/deletions. */
+  async fetchUidFlags(uidRange = "1:*"): Promise<
+    Array<{
+      uid: number;
+      flags: string[];
+      flagColor: MailFlagColor | null;
+      isUnread: boolean;
+      isFlagged: boolean;
+      isAnswered: boolean;
+      isForwarded: boolean;
+    }>
+  > {
+    const res = await this.command(`UID FETCH ${uidRange} (UID FLAGS)`);
+    if (res.status !== "OK") throw new Error(`IMAP UID FETCH FLAGS failed: ${res.text}`);
+    const out: Array<{
+      uid: number;
+      flags: string[];
+      flagColor: MailFlagColor | null;
+      isUnread: boolean;
+      isFlagged: boolean;
+      isAnswered: boolean;
+      isForwarded: boolean;
+    }> = [];
+    for (const line of res.lines) {
+      if (!/^\*\s+\d+\s+FETCH\s+\(/i.test(line)) continue;
+      const uid = Number(/\bUID\s+(\d+)/i.exec(line)?.[1] ?? 0);
+      if (!uid) continue;
+      const flagsStr = /\bFLAGS\s+\(([^)]*)\)/i.exec(line)?.[1] ?? "";
+      const flags = flagsStr.split(/\s+/).filter(Boolean);
+      const lowerFlags = new Set(flags.map((f) => f.toLowerCase()));
+      out.push({
+        uid,
+        flags,
+        flagColor: appleMailFlagColorFromKeywords(flags),
+        isUnread: !lowerFlags.has("\\seen"),
+        isFlagged: lowerFlags.has("\\flagged"),
+        isAnswered: lowerFlags.has("\\answered"),
+        isForwarded: lowerFlags.has("$forwarded"),
+      });
+    }
+    return out;
+  }
+
   async fetchMessagesByUids(uids: number[], headersOnly = false): Promise<ImapFetchedMessage[]> {
     if (!uids.length) return [];
     const set = uids.join(",");
@@ -343,6 +494,9 @@ export class ImapClient {
     let litIdx = 0;
     for (const line of res.lines) {
       if (!/^\*\s+\d+\s+FETCH\s+\(/i.test(line)) continue;
+      const litCount = (line.match(/\{\d+\}/g) ?? []).length;
+      const raw = litCount > 0 ? (res.literals[litIdx] ?? new Uint8Array(0)) : new Uint8Array(0);
+      litIdx += litCount;
       const uid = Number(/\bUID\s+(\d+)/i.exec(line)?.[1] ?? 0);
       if (!uid) continue;
       const flagsStr = /\bFLAGS\s+\(([^)]*)\)/i.exec(line)?.[1] ?? "";
@@ -351,8 +505,6 @@ export class ImapClient {
       const size = Number(/\bRFC822\.SIZE\s+(\d+)/i.exec(line)?.[1] ?? 0);
       const idateRaw = /\bINTERNALDATE\s+"([^"]+)"/i.exec(line)?.[1];
       const internalDateMs = idateRaw && Number.isFinite(Date.parse(idateRaw)) ? Date.parse(idateRaw) : null;
-      const hasLit = /\{\d+\}$/.test(line);
-      const raw = hasLit ? (res.literals[litIdx++] ?? new Uint8Array(0)) : new Uint8Array(0);
       results.push({
         uid,
         flags,
@@ -369,46 +521,77 @@ export class ImapClient {
     return results;
   }
 
-  async applyUidOp(uids: number[], op: MailBatchOp, targetFolderPath?: string): Promise<void> {
+  private async requireOk(cmd: string, label: string): Promise<TaggedResponse> {
+    const res = await this.command(cmd);
+    if (res.status !== "OK") throw new Error(`IMAP ${label} failed: ${res.text}`);
+    return res;
+  }
+
+  /** Expunge ONLY the specified UIDs: uses RFC 4315 UID EXPUNGE when supported, or verifies no unrelated \\Deleted UIDs exist before EXPUNGE. */
+  private async safeExpungeUids(uids: number[]): Promise<void> {
+    const set = uids.join(",");
+    if (this.hasCapability("UIDPLUS")) {
+      await this.requireOk(`UID EXPUNGE ${set}`, "UID EXPUNGE");
+      return;
+    }
+    // Without UIDPLUS, check whether any unrelated message is currently marked \Deleted.
+    const deleted = await this.searchUids("DELETED").catch(() => null);
+    const targetSet = new Set(uids);
+    if (deleted && deleted.every((u) => targetSet.has(u))) {
+      await this.requireOk("EXPUNGE", "EXPUNGE");
+    }
+    // If unrelated \Deleted messages exist on a non-UIDPLUS server, leave \Deleted marked rather than destroying unrelated user data.
+  }
+
+  async applyUidOp(uids: number[], op: MailBatchOp, targetFolderPath?: string, options?: { gmailArchiveRemoveFromInbox?: boolean }): Promise<void> {
     if (!uids.length) return;
     const set = uids.join(",");
     switch (op.op) {
       case "mark_read":
-        await this.command(`UID STORE ${set} +FLAGS.SILENT (\\Seen)`);
+        await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (\\Seen)`, "mark_read");
         break;
       case "mark_unread":
-        await this.command(`UID STORE ${set} -FLAGS.SILENT (\\Seen)`);
+        await this.requireOk(`UID STORE ${set} -FLAGS.SILENT (\\Seen)`, "mark_unread");
         break;
       case "set_flag": {
         const { add, remove } = appleMailKeywordsForFlagColor(op.color);
-        if (remove.length) await this.command(`UID STORE ${set} -FLAGS.SILENT (${remove.join(" ")})`);
-        await this.command(`UID STORE ${set} +FLAGS.SILENT (${add.join(" ")})`);
+        if (remove.length) await this.requireOk(`UID STORE ${set} -FLAGS.SILENT (${remove.join(" ")})`, "clear_flag_bits");
+        await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (${add.join(" ")})`, "set_flag");
         break;
       }
       case "clear_flag":
-        await this.command(`UID STORE ${set} -FLAGS.SILENT (\\Flagged $MailFlagBit0 $MailFlagBit1 $MailFlagBit2)`);
+        await this.requireOk(`UID STORE ${set} -FLAGS.SILENT (\\Flagged $MailFlagBit0 $MailFlagBit1 $MailFlagBit2)`, "clear_flag");
         break;
       case "move_folder":
       case "archive":
       case "mark_junk":
       case "move_trash": {
-        if (!targetFolderPath) return;
-        const moveRes = await this.command(`UID MOVE ${set} ${quoteImapString(targetFolderPath)}`);
-        if (moveRes.status !== "OK") {
-          // Fallback for servers without RFC 6851 MOVE: COPY + \Deleted + EXPUNGE.
-          const cp = await this.command(`UID COPY ${set} ${quoteImapString(targetFolderPath)}`);
-          if (cp.status !== "OK") throw new Error(`IMAP COPY fallback failed: ${cp.text}`);
-          await this.command(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`);
-          await this.command("EXPUNGE");
+        if (!targetFolderPath) {
+          if (op.op === "archive" && options?.gmailArchiveRemoveFromInbox) {
+            // Gmail archive semantics: remove from INBOX while keeping in [Gmail]/All Mail.
+            await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`, "gmail_archive_mark");
+            await this.safeExpungeUids(uids);
+            return;
+          }
+          throw new Error(`No target folder resolved for ${op.op}`);
         }
+        if (this.hasCapability("MOVE")) {
+          const moveRes = await this.command(`UID MOVE ${set} ${quoteImapString(targetFolderPath)}`);
+          if (moveRes.status === "OK") return;
+          // Fall back if server rejected MOVE despite advertising it
+        }
+        await this.requireOk(`UID COPY ${set} ${quoteImapString(targetFolderPath)}`, "UID COPY");
+        await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`, "mark_deleted");
+        await this.safeExpungeUids(uids);
         break;
       }
       case "copy_folder":
-        if (targetFolderPath) await this.command(`UID COPY ${set} ${quoteImapString(targetFolderPath)}`);
+        if (!targetFolderPath) throw new Error("No target folder resolved for copy_folder");
+        await this.requireOk(`UID COPY ${set} ${quoteImapString(targetFolderPath)}`, "UID COPY");
         break;
       case "delete_forever":
-        await this.command(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`);
-        await this.command("EXPUNGE");
+        await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (\\Deleted)`, "delete_forever_mark");
+        await this.safeExpungeUids(uids);
         break;
       case "mute_thread":
         // Local-only thread mute state; no IMAP command required.
@@ -437,13 +620,18 @@ export class ImapClient {
     }
   }
 
+  private encodeMailboxName(path: string): string {
+    if (this.hasCapability("UTF8=ACCEPT") || /^[\x20-\x7e]*$/.test(path)) return path;
+    return encodeModifiedUtf7(path);
+  }
+
   async createMailbox(path: string): Promise<void> {
-    const res = await this.command(`CREATE ${quoteImapString(path)}`);
+    const res = await this.command(`CREATE ${quoteImapString(this.encodeMailboxName(path))}`);
     if (res.status !== "OK") throw new Error(`IMAP CREATE failed: ${res.text}`);
   }
 
   async renameMailbox(oldPath: string, newPath: string): Promise<void> {
-    const res = await this.command(`RENAME ${quoteImapString(oldPath)} ${quoteImapString(newPath)}`);
+    const res = await this.command(`RENAME ${quoteImapString(oldPath)} ${quoteImapString(this.encodeMailboxName(newPath))}`);
     if (res.status !== "OK") throw new Error(`IMAP RENAME failed: ${res.text}`);
   }
 

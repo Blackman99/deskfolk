@@ -38,6 +38,7 @@ type OutboxRow = {
   state: MailOutboxState;
   undo_until: string | null;
   scheduled_at: string | null;
+  next_retry_at: string | null;
   attempts: number;
   last_error: string | null;
   created_by_bot_id: string | null;
@@ -48,10 +49,14 @@ type OutboxRow = {
 export type PendingMailOpRow = {
   id: string;
   account_id: string;
+  source_folder_path: string | null;
+  uid_validity: number | null;
+  uids: number[];
   message_ids: string[];
   op: MailBatchOp;
   status: "pending" | "running" | "failed";
   attempts: number;
+  next_retry_at: string | null;
   last_error: string | null;
   created_at: string;
   updated_at: string;
@@ -321,25 +326,43 @@ export function retryMailOutbox(ctx: StoreContext, id: string): MailOutboxItem {
     throw new HttpError(409, "conflict", `cannot retry in state ${row.state}`);
   }
   ctx.db.run(
-    "UPDATE mail_outbox SET state = 'queued', last_error = NULL, updated_at = ? WHERE id = ?",
+    "UPDATE mail_outbox SET state = 'queued', attempts = 0, next_retry_at = NULL, last_error = NULL, updated_at = ? WHERE id = ?",
     [isoNow(), id],
   );
   return getMailOutboxItem(ctx, id);
 }
 
-/** Called periodically by the mail supervisor to promote due `undo_wait` and `scheduled` items to `queued`. */
+/** Called periodically by the mail supervisor to promote due `undo_wait`, `scheduled`, and retryable items to `queued`. */
 export function promoteDueOutboxItems(ctx: StoreContext, nowIso = isoNow()): MailOutboxItem[] {
   const due = ctx.db
-    .query<OutboxRow, [string, string]>(
+    .query<OutboxRow, [string, string, string]>(
       `SELECT * FROM mail_outbox
        WHERE (state = 'undo_wait' AND undo_until IS NOT NULL AND undo_until <= ?)
-          OR (state = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ?)`,
+          OR (state = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ?)
+          OR (state = 'failed_retryable' AND attempts < 3 AND (next_retry_at IS NULL OR next_retry_at <= ?))`,
     )
-    .all(nowIso, nowIso);
+    .all(nowIso, nowIso, nowIso);
   for (const row of due) {
-    ctx.db.run("UPDATE mail_outbox SET state = 'queued', updated_at = ? WHERE id = ?", [nowIso, row.id]);
+    ctx.db.run("UPDATE mail_outbox SET state = 'queued', next_retry_at = NULL, updated_at = ? WHERE id = ?", [nowIso, row.id]);
   }
   return due.map((row) => getMailOutboxItem(ctx, row.id));
+}
+
+/**
+ * Atomically claim the next `queued` outbox item into `sending` (incrementing `attempts` once).
+ * Prevents duplicate concurrent sends even if multiple supervisor ticks overlap.
+ */
+export function claimNextQueuedOutboxItem(ctx: StoreContext): MailOutboxItem | null {
+  const now = isoNow();
+  const row = ctx.db
+    .query<OutboxRow, [string]>(
+      `UPDATE mail_outbox
+       SET state = 'sending', attempts = attempts + 1, next_retry_at = NULL, last_error = NULL, updated_at = ?
+       WHERE id = (SELECT id FROM mail_outbox WHERE state = 'queued' ORDER BY updated_at ASC LIMIT 1)
+       RETURNING *`,
+    )
+    .get(now);
+  return row ? toOutbox(row) : null;
 }
 
 /** Marks any `sending` items left behind by an unclean crash as `ambiguous_verify` (never auto-resend). */
@@ -360,64 +383,138 @@ export function transitionMailOutboxState(
   id: string,
   state: MailOutboxState,
   error?: string | null,
-  incrementAttempts = false,
+  incrementAttemptsOrOpts: boolean | { incrementAttempts?: boolean; nextRetryAt?: string | null } = false,
 ): MailOutboxItem | null {
   const row = ctx.db.query<OutboxRow, [string]>("SELECT * FROM mail_outbox WHERE id = ?").get(id);
   if (!row) return null;
+  const inc = typeof incrementAttemptsOrOpts === "boolean" ? incrementAttemptsOrOpts : Boolean(incrementAttemptsOrOpts.incrementAttempts);
+  const nextRetryAt = typeof incrementAttemptsOrOpts === "boolean" ? null : (incrementAttemptsOrOpts.nextRetryAt ?? null);
   ctx.db.run(
-    `UPDATE mail_outbox SET state = ?, last_error = ?, attempts = attempts + ?, updated_at = ? WHERE id = ?`,
-    [state, error ?? null, incrementAttempts ? 1 : 0, isoNow(), id],
+    `UPDATE mail_outbox SET state = ?, last_error = ?, attempts = attempts + ?, next_retry_at = ?, updated_at = ? WHERE id = ?`,
+    [state, error ?? null, inc ? 1 : 0, nextRetryAt, isoNow(), id],
   );
   return getMailOutboxItem(ctx, id);
 }
 
 // Offline / optimistic remote write ops ---------------------------------------------------
 
-export function enqueueMailPendingOp(ctx: StoreContext, accountId: string, messageIds: string[], op: MailBatchOp): PendingMailOpRow {
+export function enqueueMailPendingOp(
+  ctx: StoreContext,
+  accountId: string,
+  messageIds: string[],
+  op: MailBatchOp,
+  snapshot?: { source_folder_path?: string | null; uid_validity?: number | null; uids?: number[] },
+): PendingMailOpRow {
   getMailAccount(ctx, accountId);
   if (!messageIds.length) throw new HttpError(422, "invalid_args", "message_ids cannot be empty");
   const id = ulid();
   const now = isoNow();
+  const sourcePath = snapshot?.source_folder_path ?? null;
+  const uidValidity = snapshot?.uid_validity ?? null;
+  const uids = snapshot?.uids ?? [];
   ctx.db.run(
-    `INSERT INTO mail_pending_ops (id, account_id, message_ids_json, op_json, status, attempts, last_error, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'pending', 0, NULL, ?, ?)`,
-    [id, accountId, JSON.stringify(messageIds), JSON.stringify(op), now, now],
+    `INSERT INTO mail_pending_ops (
+      id, account_id, source_folder_path, uid_validity, uids_json,
+      message_ids_json, op_json, status, attempts, next_retry_at, last_error, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, NULL, ?, ?)`,
+    [id, accountId, sourcePath, uidValidity, JSON.stringify(uids), JSON.stringify(messageIds), JSON.stringify(op), now, now],
   );
-  return { id, account_id: accountId, message_ids: messageIds, op, status: "pending", attempts: 0, last_error: null, created_at: now, updated_at: now };
+  return {
+    id,
+    account_id: accountId,
+    source_folder_path: sourcePath,
+    uid_validity: uidValidity,
+    uids,
+    message_ids: messageIds,
+    op,
+    status: "pending",
+    attempts: 0,
+    next_retry_at: null,
+    last_error: null,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+type RawPendingOpRow = {
+  id: string;
+  account_id: string;
+  source_folder_path: string | null;
+  uid_validity: number | null;
+  uids_json: string;
+  message_ids_json: string;
+  op_json: string;
+  status: "pending" | "running" | "failed";
+  attempts: number;
+  next_retry_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function toPendingOp(r: RawPendingOpRow): PendingMailOpRow {
+  return {
+    id: r.id,
+    account_id: r.account_id,
+    source_folder_path: r.source_folder_path,
+    uid_validity: r.uid_validity,
+    uids: jsonColumnOr<number[]>(r.uids_json, []),
+    message_ids: jsonColumnOr<string[]>(r.message_ids_json, []),
+    op: jsonColumnOr<MailBatchOp>(r.op_json, { op: "mark_read" }),
+    status: r.status,
+    attempts: r.attempts,
+    next_retry_at: r.next_retry_at,
+    last_error: r.last_error,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
 }
 
 export function listMailPendingOps(ctx: StoreContext, accountId?: string): PendingMailOpRow[] {
   const rows = accountId
     ? ctx.db
-        .query<{ id: string; account_id: string; message_ids_json: string; op_json: string; status: "pending" | "running" | "failed"; attempts: number; last_error: string | null; created_at: string; updated_at: string }, [string]>(
-          "SELECT * FROM mail_pending_ops WHERE account_id = ? ORDER BY created_at ASC",
-        )
+        .query<RawPendingOpRow, [string]>("SELECT * FROM mail_pending_ops WHERE account_id = ? ORDER BY created_at ASC")
         .all(accountId)
     : ctx.db
-        .query<{ id: string; account_id: string; message_ids_json: string; op_json: string; status: "pending" | "running" | "failed"; attempts: number; last_error: string | null; created_at: string; updated_at: string }, []>(
-          "SELECT * FROM mail_pending_ops ORDER BY created_at ASC",
-        )
+        .query<RawPendingOpRow, []>("SELECT * FROM mail_pending_ops ORDER BY created_at ASC")
         .all();
-  return rows.map((r) => ({
-    id: r.id,
-    account_id: r.account_id,
-    message_ids: jsonColumnOr<string[]>(r.message_ids_json, []),
-    op: jsonColumnOr<MailBatchOp>(r.op_json, { op: "mark_read" }),
-    status: r.status,
-    attempts: r.attempts,
-    last_error: r.last_error,
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-  }));
+  return rows.map(toPendingOp);
+}
+
+export function listDueMailPendingOps(ctx: StoreContext, accountId?: string, nowIso = isoNow()): PendingMailOpRow[] {
+  const rows = accountId
+    ? ctx.db
+        .query<RawPendingOpRow, [string, string]>(
+          "SELECT * FROM mail_pending_ops WHERE account_id = ? AND status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY created_at ASC",
+        )
+        .all(accountId, nowIso)
+    : ctx.db
+        .query<RawPendingOpRow, [string]>(
+          "SELECT * FROM mail_pending_ops WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY created_at ASC",
+        )
+        .all(nowIso);
+  return rows.map(toPendingOp);
 }
 
 export function completeMailPendingOp(ctx: StoreContext, id: string): void {
   ctx.db.run("DELETE FROM mail_pending_ops WHERE id = ?", [id]);
 }
 
-export function failMailPendingOp(ctx: StoreContext, id: string, error: string): void {
+export function failMailPendingOp(ctx: StoreContext, id: string, error: string, permanent = false): void {
+  const row = ctx.db.query<{ attempts: number }, [string]>("SELECT attempts FROM mail_pending_ops WHERE id = ?").get(id);
+  const nextAttempts = (row?.attempts ?? 0) + 1;
+  const now = isoNow();
+  const maxAttempts = 5;
+  if (permanent || nextAttempts >= maxAttempts) {
+    ctx.db.run(
+      "UPDATE mail_pending_ops SET status = 'failed', attempts = ?, next_retry_at = NULL, last_error = ?, updated_at = ? WHERE id = ?",
+      [nextAttempts, error, now, id],
+    );
+    return;
+  }
+  const backoffMs = Math.min(10 * 60_000, 15_000 * 2 ** (nextAttempts - 1));
   ctx.db.run(
-    "UPDATE mail_pending_ops SET status = 'failed', attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?",
-    [error, isoNow(), id],
+    "UPDATE mail_pending_ops SET status = 'pending', attempts = ?, next_retry_at = ?, last_error = ?, updated_at = ? WHERE id = ?",
+    [nextAttempts, isoPlus(now, backoffMs), error, now, id],
   );
 }

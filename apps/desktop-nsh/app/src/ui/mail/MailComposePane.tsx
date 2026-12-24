@@ -82,14 +82,25 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
       missingCerts.set([]);
       return true;
     }
+    if (parseEmailsInput(bccText()).length > 0) {
+      missingCerts.set(["(Bcc cannot be used with S/MIME encryption)"]);
+      return false;
+    }
     const api = runtime.client;
     if (!api) return false;
-    const all = [...parseEmailsInput(toText()), ...parseEmailsInput(ccText()), ...parseEmailsInput(bccText())].map((a) => a.address);
+    const all = [...parseEmailsInput(toText()), ...parseEmailsInput(ccText())].map((a) => a.address);
     if (!all.length) return true;
     const res = await api.checkMailSmimeRecipients(all);
     missingCerts.set(res.missing);
     return res.ready;
   }
+
+  const hasIdentityCert = () => {
+    const fromAddr = (draft()?.from_address ?? "").toLowerCase();
+    return mailStore.smimeCerts().some(
+      (c) => c.kind === "identity" && c.has_private_key && (!fromAddr || c.email.toLowerCase() === fromAddr || c.id === draft()?.smime_cert_id),
+    );
+  };
 
   async function handleSend(scheduledAt?: string | null): Promise<void> {
     const api = runtime.client;
@@ -153,7 +164,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
       </View>
 
       <If when={showSchedule()}>
-        <View class="flex-row items-center gap-2 px-4 py-2 bg-surface-subtle border-b border-line">
+        <View class="flex-row items-center gap-2 px-4 py-2 bg-input-bg border-b border-line">
           <Text class="text-[12px] text-ink-secondary">{m().scheduleSend} (ISO, e.g. 2026-12-24T09:00:00Z):</Text>
           <Input
             testID="mail-compose-schedule-input"
@@ -210,7 +221,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               value={toText()}
               onChange={(e) => toText.set(e.value)}
               placeholder="alice@example.com, bob@example.com"
-              class="flex-1 h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -219,7 +230,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-cc"
               value={ccText()}
               onChange={(e) => ccText.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -228,7 +239,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-bcc"
               value={bccText()}
               onChange={(e) => bccText.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -237,14 +248,19 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-subject"
               value={subject()}
               onChange={(e) => subject.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
             />
           </View>
 
           {/* S/MIME Toggles */}
           <View class="flex-row items-center gap-5 py-1">
-            <Switch checked={smimeSign()} onChange={(v) => smimeSign.set(v)} size="sm">
-              <Text class="text-[12px] text-ink-secondary">{m().smimeSignToggle}</Text>
+            <Switch
+              checked={smimeSign() && hasIdentityCert()}
+              disabled={!hasIdentityCert()}
+              onChange={(v) => smimeSign.set(v)}
+              size="sm"
+            >
+              <Text class={`text-[12px] ${hasIdentityCert() ? "text-ink-secondary" : "text-ink-muted"}`}>{m().smimeSignToggle}</Text>
             </Switch>
             <Switch
               checked={smimeEncrypt()}
@@ -265,7 +281,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
             onChange={(e) => body.set(e.value)}
             placeholder={m().bodyPlaceholder}
             multiline
-            class="min-h-[280px] p-3 text-[14px] leading-[22px] bg-surface-subtle border border-line rounded-(--radius-card-sm) text-ink"
+            class="min-h-[280px] p-3 text-[14px] leading-[22px] bg-input-bg border border-line rounded-(--radius-card-sm) text-ink"
           />
         </View>
       </Scroll>

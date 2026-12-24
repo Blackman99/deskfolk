@@ -121,14 +121,14 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
     }
   });
 
-  test("remote route whitelist allows mobile mail read/triage but rejects account creation", () => {
+  test("remote route whitelist keeps mail desktop-only until mobile mail UI exists", () => {
     expect(() =>
       validateBusiness({
         method: "GET",
         path: "/v1/mail/threads",
         query: { view: "unified:inbox", unread: "1" },
       } as never),
-    ).not.toThrow();
+    ).toThrow();
 
     expect(() =>
       validateBusiness({

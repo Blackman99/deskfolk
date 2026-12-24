@@ -450,5 +450,5 @@ _Avoid_: 当成给你看的界面, 进主转录, 进远端白名单, 装好的�
 
 
 **邮箱（Mail）**：
-内置于工作台的本地优先邮件客户端（[ADR 0125](docs/adr/0125-integrated-mail-client.md)）：通过直连 IMAP/SMTP/OAuth2 同步多账号邮箱（iCloud、Gmail、Outlook/Microsoft 365、QQ、163、企业邮及自定义服务器），并可注册为系统默认邮件程序接管 `mailto:` 与 `.eml`，不桥接也不直接读取 Apple Mail 或申请完全磁盘访问权限。所有网络同步、MIME/HTML 清洗、S/MIME（OpenSSL CMS 签名与加密）与 FTS5 索引均在独立 `--mail-sync` 子进程及独立缓存库 `mail.sqlite` 中完成；主库仅存配置、规则、智能邮箱、VIP、签名、稍后提醒与发件箱（支持撤销发送、定时发送及提交后断网核对防重发）。HTML 邮件在无脚本、严格离线 CSP 且默认屏蔽远程图片的隔离视图中显示。Bot 默认不可访问任何邮箱；用户可先手动将邮件引用进对话，或按账号显式授权只读/写草稿，发信一律走 `external_send` 一次性批准卡，且同轮读信后自动收紧后续命令与写入权限。
+内置于桌面工作台的本地优先邮件客户端（[ADR 0125](docs/adr/0125-integrated-mail-client.md)，当前仅桌面端开放，不向手机远端暴露）：通过直连 IMAP/SMTP/OAuth2 同步多账号邮箱（iCloud、Gmail、Outlook/Microsoft 365、QQ、163、企业邮及自定义服务器），并可注册为系统默认邮件程序接管 `mailto:` 与 `.eml`，不桥接也不直接读取 Apple Mail 或申请完全磁盘访问权限。所有网络同步、MIME/HTML 清洗、S/MIME（OpenSSL CMS 签名与加密）与 FTS5 索引均在独立 `--mail-sync` 子进程及独立缓存库 `mail.sqlite` 中完成；主库仅存配置、规则、智能邮箱、VIP、签名、稍后提醒与发件箱（支持撤销发送、定时发送及提交后断网核对防重发）。HTML 邮件在无脚本、严格离线 CSP 且默认屏蔽远程图片的隔离视图中显示。当前支持手动将邮件引用进对话；Bot 邮件读写/草稿工具与 `external_send` 一次性批准原语已在后台就绪但尚未接入实时轮次，待下一阶段单独验证后再按账号开放。
 _Avoid_: 桥接 AppleScript 操作 Mail.app, 申请完全磁盘访问权限读 ~/Library/Mail, 用通用网页窗格显示 HTML 邮件, 把邮箱做成绕过批准的 MCP 工具

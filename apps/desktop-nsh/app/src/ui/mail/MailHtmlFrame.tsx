@@ -79,7 +79,7 @@ export function MailHtmlFrame(props: {
 
       <If when={blockedUrl()}>
         {(url) => (
-          <View testID="mail-blocked-link-bar" class="flex-row items-center justify-between gap-2 px-3 py-1.5 bg-surface-subtle border-b border-line">
+          <View testID="mail-blocked-link-bar" class="flex-row items-center justify-between gap-2 px-3 py-1.5 bg-sidebar-bg border-b border-line">
             <Text class="text-[12px] text-ink-secondary min-w-0 shrink line-clamp-1">{url()}</Text>
             <View class="flex-row items-center gap-2 shrink-0">
               <Button

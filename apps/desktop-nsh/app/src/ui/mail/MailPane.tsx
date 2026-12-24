@@ -120,9 +120,45 @@ export function MailPane(props: {
   }
 
   const pendingUndo = () => mailStore.outbox().filter((o) => o.state === "undo_wait");
+  const troubledOutbox = () =>
+    mailStore.outbox().filter((o) => o.state === "failed_retryable" || o.state === "failed_permanent" || o.state === "ambiguous_verify");
+  const isLocalDraftsView = () => {
+    const sel = mailStore.selection();
+    return sel.kind === "unified" && sel.view === "unified:drafts";
+  };
+  const isLocalScheduledView = () => {
+    const sel = mailStore.selection();
+    return sel.kind === "unified" && sel.view === "unified:scheduled";
+  };
+  const localOutboxRows = () => {
+    if (isLocalDraftsView()) {
+      return mailStore.outbox().filter((o) => o.state === "draft" || o.state === "failed_retryable" || o.state === "failed_permanent" || o.state === "ambiguous_verify");
+    }
+    if (isLocalScheduledView()) {
+      return mailStore.outbox().filter((o) => o.state === "scheduled" || o.state === "undo_wait");
+    }
+    return [];
+  };
   const latestActiveMessage = () => {
     const list = mailStore.activeMessages();
     return list.length ? list[list.length - 1]! : null;
+  };
+  /** Messages in the active thread that belong to the currently viewed folder/role (so Archive/Trash never touches Sent copies). */
+  const folderActionableMessageIds = (fallbackId: string): string[] => {
+    const msgs = mailStore.activeMessages();
+    const sel = mailStore.selection();
+    let filtered = msgs;
+    if (sel.kind === "folder") {
+      filtered = msgs.filter((x) => x.folder_id === sel.folderId);
+    } else if (sel.kind === "unified") {
+      if (sel.view === "unified:inbox") filtered = msgs.filter((x) => x.folder_role === "inbox");
+      else if (sel.view === "unified:junk") filtered = msgs.filter((x) => x.folder_role === "junk");
+      else if (sel.view === "unified:trash") filtered = msgs.filter((x) => x.folder_role === "trash");
+      else if (sel.view === "unified:sent") filtered = msgs.filter((x) => x.folder_role === "sent");
+      else filtered = msgs.filter((x) => x.folder_role !== "sent");
+    }
+    const ids = filtered.map((x) => x.id);
+    return ids.length ? ids : [fallbackId];
   };
 
   const unifiedRows: Array<{ view: string; label: () => string; icon: "mail" | "star" | "flag" | "clock" | "send" | "archive" | "trash" | "shield" }> = [
@@ -171,7 +207,7 @@ export function MailPane(props: {
               void mailStore.refreshThreads(runtime.client);
             }}
             placeholder={m().searchPlaceholder}
-            class="flex-1 h-7 px-2.5 text-[12px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+            class="flex-1 h-7 px-2.5 text-[12px] bg-sidebar-bg border border-line rounded-(--radius-control-sm) text-ink"
           />
         </View>
       </View>
@@ -192,6 +228,33 @@ export function MailPane(props: {
               >
                 {m().undoSend}
               </Button>
+            </View>
+          )}
+        </Each>
+      </If>
+
+      {/* Failed / Ambiguous send alert banner */}
+      <If when={troubledOutbox().length > 0}>
+        <Each of={troubledOutbox()} key={(item) => item.id}>
+          {(item) => (
+            <View testID={`mail-outbox-alert-${item().id}`} class="flex-row items-center justify-between gap-2 px-4 py-2 bg-warn-bg border-b border-warn-line">
+              <Text class="text-[12px] font-medium text-warn-text min-w-0 shrink line-clamp-1">
+                [{item().state}] {item().subject || "(No subject)"} — {item().last_error ?? ""}
+              </Text>
+              <View class="flex-row items-center gap-1.5 shrink-0">
+                <If when={item().state !== "ambiguous_verify"}>
+                  <Button size="sm" variant="ghost" onPress={() => props.onOpenCompose?.(item().id)}>
+                    {m().composeTitle}
+                  </Button>
+                </If>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => void runtime.client?.retryMailOutbox(item().id)}
+                >
+                  {m().send}
+                </Button>
+              </View>
             </View>
           )}
         </Each>
@@ -346,12 +409,62 @@ export function MailPane(props: {
             </View>
 
             <Scroll class="flex-1 min-h-0">
+              {/* Local Outbox rows for Drafts & Scheduled views */}
+              <If when={localOutboxRows().length > 0}>
+                <Each of={localOutboxRows()} key={(o) => o.id}>
+                  {(item) => (
+                    <View
+                      role="button"
+                      testID={`mail-outbox-row-${item().id}`}
+                      onPress={() => {
+                        if (item().state === "draft" || item().state === "failed_permanent" || item().state === "failed_retryable") {
+                          props.onOpenCompose?.(item().id);
+                        }
+                      }}
+                      class="cursor-pointer flex-col gap-1 px-3 py-2.5 border-b border-line hover:bg-row-hover"
+                    >
+                      <View class="flex-row items-center justify-between gap-2">
+                        <Text class="text-[12px] font-semibold text-brand">[{item().state}]</Text>
+                        <Text class="text-[11px] text-ink-muted">
+                          {item().scheduled_at ? new Date(item().scheduled_at!).toLocaleString() : new Date(item().updated_at).toLocaleTimeString()}
+                        </Text>
+                      </View>
+                      <Text class="text-[13px] font-medium text-ink line-clamp-1">{item().subject || "(No subject)"}</Text>
+                      <Text class="text-[12px] text-ink-muted line-clamp-1">
+                        {m().to}: {item().to.map((a) => a.address).join(", ") || "—"}
+                      </Text>
+                      <If when={item().last_error}>
+                        {(err) => <Text class="text-[11px] text-danger-text line-clamp-1">{err()}</Text>}
+                      </If>
+                      <View class="flex-row items-center gap-1.5 pt-0.5">
+                        <If when={item().state === "scheduled" || item().state === "undo_wait"}>
+                          <Button size="sm" variant="secondary" onPress={() => void runtime.client?.undoMailSend(item().id)}>
+                            {m().undoSend}
+                          </Button>
+                        </If>
+                        <If when={item().state === "failed_retryable" || item().state === "failed_permanent" || item().state === "ambiguous_verify"}>
+                          <Button size="sm" variant="secondary" onPress={() => void runtime.client?.retryMailOutbox(item().id)}>
+                            {m().send}
+                          </Button>
+                        </If>
+                        <If when={item().state === "draft" || item().state === "failed_permanent"}>
+                          <Button size="sm" variant="ghost" onPress={() => void runtime.client?.deleteMailDraft(item().id)}>
+                            {m().delete}
+                          </Button>
+                        </If>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </If>
               <If
                 when={mailStore.threads().length > 0}
                 else={
-                  <View class="p-6 items-center">
-                    <Text class="text-[13px] text-ink-muted">{m().emptyList}</Text>
-                  </View>
+                  <If when={localOutboxRows().length === 0}>
+                    <View class="p-6 items-center">
+                      <Text class="text-[13px] text-ink-muted">{m().emptyList}</Text>
+                    </View>
+                  </If>
                 }
               >
                 <Each of={mailStore.threads()} key={(t) => t.thread_id}>
@@ -423,10 +536,10 @@ export function MailPane(props: {
                       <Button size="sm" variant="ghost" onPress={() => void openNewCompose({ replyMode: "forward", source: msg() })}>
                         {m().forward}
                       </Button>
-                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "archive" })}>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, folderActionableMessageIds(msg().id), { op: "archive" })}>
                         {m().archive}
                       </Button>
-                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, threadMsgIds(), { op: "move_trash" })}>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, folderActionableMessageIds(msg().id), { op: "move_trash" })}>
                         {m().trash}
                       </Button>
                       <Button size="sm" variant="ghost" onPress={() => flagPickerOpen.set(!flagPickerOpen())}>
@@ -459,7 +572,7 @@ export function MailPane(props: {
 
                     {/* 7-Color Apple Mail Flag Picker */}
                     <If when={flagPickerOpen()}>
-                      <View class="flex-row items-center gap-2 px-4 py-1.5 bg-surface-subtle border-b border-line">
+                      <View class="flex-row items-center gap-2 px-4 py-1.5 bg-sidebar-bg border-b border-line">
                         {MAIL_FLAG_COLORS.map((color) => (
                           <View
                             role="button"
@@ -491,7 +604,7 @@ export function MailPane(props: {
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="text-[16px] font-semibold text-ink">{msg().subject || "(No subject)"}</Text>
                         <If when={msg().smime_state !== "none"}>
-                          <View class="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-surface-subtle border border-line">
+                          <View class="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-sidebar-bg border border-line">
                             <Icon
                               name={msg().smime_state === "signed_valid" || msg().smime_state === "signed_and_encrypted" ? "shield-check" : "lock"}
                               size={12}

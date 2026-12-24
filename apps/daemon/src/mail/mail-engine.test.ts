@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MailCacheDb } from "./cache-db";
 import { isPrivateOrReservedIp } from "./image-proxy";
-import { buildMimeMessage, decodeMimeWords, parseMimeMessage, splitMboxMessages } from "./mime";
+import { buildMimeMessage, buildMimeParts, decodeMimeWords, parseMimeMessage, splitMboxMessages } from "./mime";
+import { decodeModifiedUtf7, encodeModifiedUtf7 } from "./imap-client";
 import { evaluateMailRules } from "./rules-engine";
 import { sanitizeMailHtml } from "./sanitizer";
-import { extractPkcs12, findOpensslBinary, smimeDecryptMime, smimeEncryptMime, smimeSignMime, smimeVerifyMime } from "./smime";
+import { extractPkcs12, findOpensslBinary, smimeDecryptMime, smimeEncryptMime, smimeSignMime, smimeVerifyMime, wrapSmimeWithEnvelopeHeaders } from "./smime";
 import { computeThreadId, normalizeThreadSubject } from "./threader";
 import { Store } from "../store";
 import { memoryKeyStore } from "../secrets";
@@ -84,16 +85,38 @@ describe("mail MIME, sanitizer, and threading (ADR 0125)", () => {
     expect(res.hasRemoteImages).toBe(false);
   });
 
-  test("threads replies via References/In-Reply-To and normalized CJK/English subject", () => {
+  test("threads replies via References/In-Reply-To and scopes threads by account", () => {
     expect(normalizeThreadSubject("Re: 回复：Fwd:   Budget 2027")).toBe("budget 2027");
-    const t1 = computeThreadId({ messageId: "<root@x>", inReplyTo: null, references: [], subject: "Budget 2027" });
+    const t1 = computeThreadId({ accountId: "acc1", messageId: "<root@x>", inReplyTo: null, references: [], subject: "Budget 2027" });
     const t2 = computeThreadId({
+      accountId: "acc1",
       messageId: "<child@x>",
       inReplyTo: "<root@x>",
       references: ["<root@x>"],
       subject: "Re: Budget 2027",
     });
+    const tOtherAccount = computeThreadId({ accountId: "acc2", messageId: "<root@x>", inReplyTo: null, references: [], subject: "Budget 2027" });
     expect(t2).toBe(t1);
+    expect(tOtherAccount).not.toBe(t1);
+
+    // Non-reply generic subject without References must NOT merge via subject lookup
+    let subjectLookupCalled = false;
+    computeThreadId({
+      accountId: "acc1",
+      messageId: "<receipt-2@x>",
+      inReplyTo: null,
+      references: [],
+      subject: "Receipt",
+      lookupBySubject: () => {
+        subjectLookupCalled = true;
+        return "thr_wrong";
+      },
+    });
+    expect(subjectLookupCalled).toBe(false);
+
+    // Modified UTF-7 round-trip for Chinese IMAP folder names
+    expect(decodeModifiedUtf7(encodeModifiedUtf7("已发送"))).toBe("已发送");
+    expect(decodeModifiedUtf7(encodeModifiedUtf7("R&D/草稿箱"))).toBe("R&D/草稿箱");
   });
 
   test("blocks private and loopback IPs in remote image anti-SSRF guard", () => {
@@ -281,15 +304,21 @@ describe("S/MIME PKCS#12, signing, verification, encryption, and decryption", ()
       expect(cert.email).toBe("alice@example.com");
       expect(cert.fingerprint.length).toBeGreaterThan(20);
 
-      const mime = buildMimeMessage({
+      const { envelopeHeaders, mimeEntityBytes } = buildMimeParts({
         from: { name: "Alice", address: "alice@example.com" },
         to: [{ name: "Alice", address: "alice@example.com" }],
         subject: "Secret",
         textBody: "Top secret payload 机密内容",
         messageId: "<sec@example.com>",
       });
-      const signed = smimeSignMime(mime, cert.pemCert, keyPem);
-      const encrypted = smimeEncryptMime(signed, [cert.pemCert]);
+      const signed = smimeSignMime(mimeEntityBytes, cert.pemCert, keyPem);
+      const encrypted = wrapSmimeWithEnvelopeHeaders(envelopeHeaders, smimeEncryptMime(signed, [cert.pemCert]));
+      // Outer RFC 5322 headers remain readable outside S/MIME encryption
+      const outer = parseMimeMessage(encrypted);
+      expect(outer.subject).toBe("Secret");
+      expect(outer.from[0]?.address).toBe("alice@example.com");
+      expect(outer.isSmimeEncrypted).toBe(true);
+
       const decrypted = smimeDecryptMime(encrypted, cert.pemCert, keyPem);
       const verified = smimeVerifyMime(decrypted, [cert.pemCert]);
 

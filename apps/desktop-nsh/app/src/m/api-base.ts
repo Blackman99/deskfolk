@@ -1101,7 +1101,7 @@ export abstract class ApiBase<Row extends PendingRow> {
   testMailAccount(id: string, credential?: string): Promise<{ ok: boolean; folderCount?: number; error?: string }> {
     return this.post(`/v1/mail/accounts/${encodeURIComponent(id)}/test`, credential ? { credential } : {});
   }
-  syncMailAccount(id: string): Promise<{ syncedFolders: number; newMessages: number }> {
+  syncMailAccount(id: string): Promise<{ started?: boolean; syncedFolders?: number; newMessages?: number }> {
     return this.post(`/v1/mail/accounts/${encodeURIComponent(id)}/sync`, {});
   }
   startMailOAuth(body: { provider: "oauth_google" | "oauth_microsoft"; client_id?: string; client_secret?: string; login_hint?: string }): Promise<{ id: string; auth_url: string; status: string; expires_at: number }> {
@@ -1237,8 +1237,11 @@ export abstract class ApiBase<Row extends PendingRow> {
   mailSmimeCerts(): Promise<{ items: MailSmimeCert[] }> {
     return this.get("/v1/mail/smime/certs");
   }
-  importMailSmimeCert(body: { kind: "identity" | "peer"; data_base64: string; passphrase?: string; email?: string }): Promise<MailSmimeCert> {
+  importMailSmimeCert(body: { kind: "identity" | "peer"; data_base64?: string; file_path?: string; passphrase?: string; email?: string }): Promise<MailSmimeCert> {
     return this.post("/v1/mail/smime/certs", body);
+  }
+  setMailSmimeCertTrusted(id: string, trusted: boolean): Promise<MailSmimeCert> {
+    return this.patch(`/v1/mail/smime/certs/${encodeURIComponent(id)}/trust`, { trusted });
   }
   deleteMailSmimeCert(id: string): Promise<void> {
     return this.request<void>("DELETE", `/v1/mail/smime/certs/${encodeURIComponent(id)}`);

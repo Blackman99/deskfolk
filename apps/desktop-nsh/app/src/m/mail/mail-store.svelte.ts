@@ -58,8 +58,30 @@ export class MailStore {
   readonly loadingList = signal<boolean>(false);
   readonly loadingThread = signal<boolean>(false);
   readonly syncing = signal<boolean>(false);
+  /** True once the connected daemon responds to `/v1/mail/presets` (gates UI against older daemons). */
+  readonly supported = signal<boolean>(false);
 
   private loaded = false;
+  private probedClient: MessengerApi | null = null;
+
+  async probeSupport(api: MessengerApi | null): Promise<boolean> {
+    if (!api) {
+      this.supported.set(false);
+      this.probedClient = null;
+      return false;
+    }
+    if (this.probedClient === api) return this.supported();
+    this.probedClient = api;
+    try {
+      const presets = await api.mailPresets();
+      this.presets.set(presets.items);
+      this.supported.set(true);
+      return true;
+    } catch {
+      this.supported.set(false);
+      return false;
+    }
+  }
 
   async bootstrap(api: MessengerApi | null): Promise<void> {
     if (!api) return;
@@ -197,8 +219,22 @@ export class MailStore {
         }
         break;
       case "mail.outbox.upsert": {
-        const rest = this.outbox().filter((o) => o.id !== event.id);
-        this.outbox.set([event, ...rest]);
+        // Slim metadata event (no body/recipients/attachments); patch in place if known, refresh list to stay complete.
+        const existing = this.outbox().find((o) => o.id === event.id);
+        if (existing) {
+          const updated: MailOutboxItem = {
+            ...existing,
+            state: event.state,
+            undo_until: event.undo_until,
+            scheduled_at: event.scheduled_at,
+            attempts: event.attempts,
+            last_error: event.last_error,
+            updated_at: event.updated_at,
+          };
+          this.outbox.set([updated, ...this.outbox().filter((o) => o.id !== event.id)]);
+        } else if (api) {
+          void api.mailOutbox().then((r) => this.outbox.set(r.items)).catch(() => undefined);
+        }
         break;
       }
       case "mail.outbox.removed":

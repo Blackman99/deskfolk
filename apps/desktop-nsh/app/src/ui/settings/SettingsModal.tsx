@@ -57,6 +57,7 @@ import { InterfaceTab, type InterfaceTabController } from "./InterfaceTab";
 import { LessonsSettings } from "./LessonsSettings";
 import { McpSettings } from "./McpSettings";
 import { MailSettingsTab } from "./MailSettingsTab";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { ModelsTab } from "./ModelsTab";
 import { createModelsState, modelsSectionLabel } from "./models-tab";
 import { NotificationSettings } from "./NotificationSettings";
@@ -408,6 +409,11 @@ export function SettingsModal(props: {
   effect(() => {
     if (activeTab() === "interface" && !interfaceTabVisible()) activeTab.set("general");
   });
+  /** Mail settings are desktop-only (not phone/hosted) and gated on daemon mail support (ADR 0125). */
+  const mailTabVisible = () => !phone() && !runtime.hosted && mailStore.supported();
+  effect(() => {
+    if (activeTab() === "mail" && !mailTabVisible()) activeTab.set("general");
+  });
   const workspaceSavedTick = signal(0);
 
   const settingsSaving = () => workspaceSaving() || (providerEditorController.providerSaving && !providerEditor());
@@ -599,7 +605,7 @@ export function SettingsModal(props: {
         />
       </If>
       <If when={activeTab() === "notifications"}>{page(() => <NotificationSettings />)}</If>
-      <If when={activeTab() === "mail"}>{page(() => <MailSettingsTab />)}</If>
+      <If when={activeTab() === "mail" && mailTabVisible()}>{page(() => <MailSettingsTab />)}</If>
       <If when={activeTab() === "lessons" && lessonsTabVisible()}>
         {page(() => (
           <LessonsSettings lessons={lessons()} onPatch={(id, patch) => runtime.client!.patchLesson(id, patch)} />
@@ -654,6 +660,7 @@ export function SettingsModal(props: {
       remoteTabVisible={remoteTabVisible()}
       behaviorTabVisible={behaviorTabVisible()}
       interfaceTabVisible={interfaceTabVisible()}
+      mailTabVisible={mailTabVisible()}
       closeSettings={props.closeSettings}
       head={!props.mobileNavigation}
     />

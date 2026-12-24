@@ -401,20 +401,23 @@ export type BuildMimeInput = {
   includeBccHeader?: boolean;
 };
 
-/** Build a compliant RFC 5322 / MIME message ready for SMTP submission or IMAP APPEND. */
-export function buildMimeMessage(input: BuildMimeInput): Uint8Array {
-  const headers: string[] = [
+/**
+ * Build outer RFC 5322 envelope headers separately from the inner MIME entity so S/MIME
+ * signing/encryption only wraps the MIME entity while preserving From/To/Subject/Date/Message-ID outside.
+ */
+export function buildMimeParts(input: BuildMimeInput): { envelopeHeaders: string[]; mimeEntityBytes: Uint8Array } {
+  const envelopeHeaders: string[] = [
     `Date: ${(input.date ?? new Date()).toUTCString()}`,
     `From: ${formatAddress(input.from)}`,
     `Message-ID: ${input.messageId}`,
     `Subject: ${encodeHeaderWord(input.subject)}`,
     `MIME-Version: 1.0`,
   ];
-  if (input.to.length) headers.push(`To: ${input.to.map(formatAddress).join(", ")}`);
-  if (input.cc?.length) headers.push(`Cc: ${input.cc.map(formatAddress).join(", ")}`);
-  if (input.includeBccHeader && input.bcc?.length) headers.push(`Bcc: ${input.bcc.map(formatAddress).join(", ")}`);
-  if (input.inReplyTo) headers.push(`In-Reply-To: ${input.inReplyTo}`);
-  if (input.references?.length) headers.push(`References: ${input.references.join(" ")}`);
+  if (input.to.length) envelopeHeaders.push(`To: ${input.to.map(formatAddress).join(", ")}`);
+  if (input.cc?.length) envelopeHeaders.push(`Cc: ${input.cc.map(formatAddress).join(", ")}`);
+  if (input.includeBccHeader && input.bcc?.length) envelopeHeaders.push(`Bcc: ${input.bcc.map(formatAddress).join(", ")}`);
+  if (input.inReplyTo) envelopeHeaders.push(`In-Reply-To: ${input.inReplyTo}`);
+  if (input.references?.length) envelopeHeaders.push(`References: ${input.references.join(" ")}`);
 
   const hasHtml = Boolean(input.htmlBody && input.htmlBody.trim().length > 0);
   const hasAtt = Boolean(input.attachments && input.attachments.length > 0);
@@ -449,13 +452,12 @@ export function buildMimeMessage(input: BuildMimeInput): Uint8Array {
 
   const inner = renderBodyPart();
   if (!hasAtt) {
-    const raw = `${headers.join("\r\n")}\r\n${inner.header}\r\n\r\n${inner.body}\r\n`;
-    return new TextEncoder().encode(raw);
+    const raw = `${inner.header}\r\n\r\n${inner.body}\r\n`;
+    return { envelopeHeaders, mimeEntityBytes: new TextEncoder().encode(raw) };
   }
 
   const mixBoundary = `df_mix_${rand}`;
   const chunks: string[] = [
-    ...headers,
     `Content-Type: multipart/mixed; boundary="${mixBoundary}"`,
     "",
     `--${mixBoundary}`,
@@ -475,7 +477,17 @@ export function buildMimeMessage(input: BuildMimeInput): Uint8Array {
     );
   }
   chunks.push(`--${mixBoundary}--`, "");
-  return new TextEncoder().encode(chunks.join("\r\n"));
+  return { envelopeHeaders, mimeEntityBytes: new TextEncoder().encode(chunks.join("\r\n")) };
+}
+
+/** Build a compliant RFC 5322 / MIME message ready for SMTP submission or IMAP APPEND. */
+export function buildMimeMessage(input: BuildMimeInput): Uint8Array {
+  const { envelopeHeaders, mimeEntityBytes } = buildMimeParts(input);
+  const prefix = new TextEncoder().encode(`${envelopeHeaders.join("\r\n")}\r\n`);
+  const out = new Uint8Array(prefix.byteLength + mimeEntityBytes.byteLength);
+  out.set(prefix, 0);
+  out.set(mimeEntityBytes, prefix.byteLength);
+  return out;
 }
 
 /** Split an RFC 4155 `.mbox` stream into individual raw `.eml` messages. */

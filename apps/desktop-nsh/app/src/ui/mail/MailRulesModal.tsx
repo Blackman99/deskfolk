@@ -57,13 +57,13 @@ export function MailRulesModal(props: {
   return (
     <If when={props.open}>
       <Modal closeLabel={copy().common.close} onClose={props.onClose} title={props.mode === "smart" ? m().smartBoxTitle : m().rulesTitle}>
-      <Scroll class="max-h-[70vh] px-4 py-3">
+      <Scroll class="max-h-[540px] px-4 py-3">
         <View class="flex-col gap-3">
           {/* Existing items */}
           <If when={props.mode === "smart"}>
             <Each of={mailStore.smartMailboxes()} key={(b) => b.id}>
               {(box) => (
-                <View class="flex-row items-center justify-between px-3 py-2 rounded-(--radius-card-sm) bg-surface-subtle border border-line">
+                <View class="flex-row items-center justify-between px-3 py-2 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
                   <Text class="text-[13px] font-medium text-ink">{box().name}</Text>
                   <Button size="sm" variant="ghost" onPress={() => void runtime.client?.deleteMailSmartMailbox(box().id)}>
                     {m().delete}
@@ -75,7 +75,7 @@ export function MailRulesModal(props: {
           <If when={props.mode === "rules"}>
             <Each of={mailStore.rules()} key={(r) => r.id}>
               {(rule) => (
-                <View class="flex-row items-center justify-between px-3 py-2 rounded-(--radius-card-sm) bg-surface-subtle border border-line">
+                <View class="flex-row items-center justify-between px-3 py-2 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
                   <Text class="text-[13px] font-medium text-ink">{rule().name}</Text>
                   <Button size="sm" variant="ghost" onPress={() => void runtime.client?.deleteMailRule(rule().id)}>
                     {m().delete}
@@ -95,7 +95,7 @@ export function MailRulesModal(props: {
               value={name()}
               onChange={(e) => name.set(e.value)}
               placeholder="Name"
-              class="h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+              class="h-8 px-2.5 text-[13px] bg-sidebar-bg border border-line rounded-(--radius-control-sm) text-ink"
             />
             <Select
               value={match()}
@@ -139,7 +139,7 @@ export function MailRulesModal(props: {
                 value={value()}
                 onChange={(e) => value.set(e.value)}
                 placeholder="Match text…"
-                class="h-8 px-2.5 text-[13px] bg-surface-subtle border border-line rounded-(--radius-control-sm) text-ink"
+                class="h-8 px-2.5 text-[13px] bg-sidebar-bg border border-line rounded-(--radius-control-sm) text-ink"
               />
             </If>
             <If when={props.mode === "rules"}>

@@ -302,7 +302,10 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
     options.store.afterCommit(() => {
       if (!credentialEvents.has(event.event)) publishLegacy(event);
       // Persisted rows come from Store commits, never a delayed tool/API result.
-      if (event.event === "judgement.started" || event.event === "judgement.ended") events.publish(event);
+      // Mail events are coalesced metadata notifications (no body/recipients/attachments) emitted by routes/supervisor.
+      if (event.event === "judgement.started" || event.event === "judgement.ended" || event.event.startsWith("mail.")) {
+        events.publish(event);
+      }
       if (event.event === "turn.token") {
         const turn = options.store.getTurn(event.turn_id);
         options.store.setTurnPartial(turn.id, `${turn.partial_text ?? ""}${event.text}`);

@@ -140,6 +140,43 @@ export async function upsertMailSmimeCert(
   return keyMutation(ctx, () => upsertMailSmimeCertSync(ctx, input));
 }
 
+/**
+ * Insert-only caching for peer certificates discovered on incoming signed mail.
+ * Never overwrites an existing identity cert and defaults to `trusted = 0` until the user explicitly trusts it.
+ */
+export function upsertDiscoveredPeerCertSync(
+  ctx: StoreContext,
+  input: {
+    email: string;
+    subject: string;
+    issuer: string;
+    fingerprint: string;
+    pem_cert: string;
+    not_before: string;
+    not_after: string;
+  },
+): MailSmimeCert | null {
+  const email = normalizeMailAddress(requireNonEmpty("email", input.email));
+  const fp = requireNonEmpty("fingerprint", input.fingerprint).toUpperCase();
+  const existing = ctx.db.query<SmimeCertRow, [string]>("SELECT * FROM mail_smime_certs WHERE fingerprint = ?").get(fp);
+  if (existing) return null;
+  const id = ulid();
+  ctx.db.run(
+    `INSERT OR IGNORE INTO mail_smime_certs (id, kind, email, subject, issuer, fingerprint, pem_cert, p12_relpath, not_before, not_after, has_private_key, trusted, created_at)
+     VALUES (?, 'peer', ?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, ?)`,
+    [id, email, input.subject, input.issuer, fp, input.pem_cert, input.not_before, input.not_after, isoNow()],
+  );
+  const row = ctx.db.query<SmimeCertRow, [string]>("SELECT * FROM mail_smime_certs WHERE id = ?").get(id);
+  return row ? toSmimeCert(row) : null;
+}
+
+export function setMailSmimeCertTrusted(ctx: StoreContext, id: string, trusted: boolean): MailSmimeCert {
+  const row = getMailSmimeCertRow(ctx, id);
+  if (!row) throw new HttpError(404, "not_found", `S/MIME cert ${id} not found`);
+  ctx.db.run("UPDATE mail_smime_certs SET trusted = ? WHERE id = ?", [trusted ? 1 : 0, id]);
+  return toSmimeCert(getMailSmimeCertRow(ctx, id)!);
+}
+
 export async function getMailSmimePassphrase(ctx: StoreContext, id: string): Promise<string | null> {
   return ctx.keys.read(mailSmimeKeychainName(id));
 }

@@ -7,9 +7,9 @@
 import { join } from "node:path";
 import {
   MAIL_CACHE_DB_NAME,
+  toMailOutboxEventSummary,
   type ClientEvent,
   type MailAccount,
-  type MailBatchOp,
   type MailOutboxItem,
 } from "@real-bot/protocol";
 import { isoNow, isoPlus, ulid } from "../ids";
@@ -50,8 +50,12 @@ export class MailSupervisor {
   private localEngine: MailWorkerEngine | null = null;
   private child: ReturnType<typeof Bun.spawn> | null = null;
   private childReady: Promise<void> | null = null;
-  private readonly inflight = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private readonly inflight = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly syncInFlight = new Set<string>();
+  private readonly lastAutoSyncAt = new Map<string, number>();
+  private readonly lastAmbiguousCheckAt = new Map<string, number>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private tickRunning = false;
   private closed = false;
 
   constructor(opts: MailSupervisorOptions) {
@@ -64,7 +68,7 @@ export class MailSupervisor {
     // Recover any outbox items interrupted mid-send into `ambiguous_verify` (never blind resend).
     const recovered = this.store.recoverCrashedOutbox();
     for (const item of recovered) {
-      this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...item });
+      this.publishOutbox(item);
     }
 
     if (opts.schedule !== false) {
@@ -73,6 +77,10 @@ export class MailSupervisor {
       }, 2_000);
       this.tickTimer.unref();
     }
+  }
+
+  private publishOutbox(item: MailOutboxItem): void {
+    this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...toMailOutboxEventSummary(item) });
   }
 
   getCache(): MailCacheDb {
@@ -104,8 +112,8 @@ export class MailSupervisor {
         pemCert: string;
       };
       try {
-        this.store.upsertMailSmimeCertSync({
-          kind: "peer",
+        // Insert-only and untrusted by default until explicitly trusted by the user in Settings.
+        const inserted = this.store.upsertDiscoveredPeerCertSync({
           email: p.email,
           subject: p.subject,
           issuer: p.issuer,
@@ -113,12 +121,16 @@ export class MailSupervisor {
           pem_cert: p.pemCert,
           not_before: p.notBefore,
           not_after: p.notAfter,
-          has_private_key: false,
-          trusted: true,
         });
-        this.publish({ event: "mail.meta.changed", occurred_at: now, area: "smime" });
+        if (inserted) this.publish({ event: "mail.meta.changed", occurred_at: now, area: "smime" });
       } catch {
         // ignore duplicate/invalid cert
+      }
+    } else if (evt.type === "oauth_token_rotated") {
+      const accountId = String(evt.payload.account_id ?? "");
+      const credentialJson = String(evt.payload.credential_json ?? "");
+      if (accountId && credentialJson) {
+        void this.store.patchMailAccount(accountId, { credential: credentialJson }).catch(() => undefined);
       }
     } else if (evt.type === "rule_reminder") {
       const p = evt.payload as {
@@ -174,7 +186,10 @@ export class MailSupervisor {
         if (this.child === proc) {
           this.child = null;
           this.childReady = null;
-          for (const [, waiter] of this.inflight) waiter.reject(new Error("mail worker exited unexpectedly"));
+          for (const [, waiter] of this.inflight) {
+            clearTimeout(waiter.timer);
+            waiter.reject(new Error("mail worker exited unexpectedly"));
+          }
           this.inflight.clear();
         }
       });
@@ -209,6 +224,7 @@ export class MailSupervisor {
               else if (msg.kind === "res") {
                 const waiter = this.inflight.get(msg.reqId);
                 if (waiter) {
+                  clearTimeout(waiter.timer);
                   this.inflight.delete(msg.reqId);
                   if (msg.ok) waiter.resolve(msg.data);
                   else waiter.reject(new Error(msg.error ?? "mail worker error"));
@@ -226,12 +242,18 @@ export class MailSupervisor {
     }
   }
 
-  private callChildRaw(req: MailWorkerRequest): Promise<unknown> {
+  private callChildRaw(req: MailWorkerRequest, timeoutMs = 60_000): Promise<unknown> {
     if (!this.child || !this.child.stdin || typeof this.child.stdin === "number") {
       return Promise.reject(new Error("mail worker stdin unavailable"));
     }
     return new Promise((resolve, reject) => {
-      this.inflight.set(req.reqId, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.inflight.delete(req.reqId)) {
+          reject(new Error(`mail worker command ${req.cmd} timed out after ${timeoutMs}ms`));
+        }
+      }, timeoutMs);
+      timer.unref();
+      this.inflight.set(req.reqId, { resolve, reject, timer });
       (this.child!.stdin as { write: (s: string) => void }).write(`${JSON.stringify(req)}\n`);
     });
   }
@@ -242,7 +264,8 @@ export class MailSupervisor {
     if (this.inProcess) {
       return this.localEngine!.handle(full);
     }
-    return this.callChildRaw(full);
+    const timeoutMs = req.cmd === "sync_account" ? 180_000 : 60_000;
+    return this.callChildRaw(full, timeoutMs);
   }
 
   private async loadSmimeContext(): Promise<{ identities: WorkerSmimeIdentity[]; trustedCertPems: string[] }> {
@@ -273,10 +296,39 @@ export class MailSupervisor {
     return (await this.callWorker({ cmd: "test_connection", account, secret })) as { ok: boolean; folderCount: number };
   }
 
+  syncAccountInBackground(accountId: string): boolean {
+    if (this.syncInFlight.has(accountId)) return false;
+    void this.syncAccount(accountId).catch(() => undefined);
+    return true;
+  }
+
+  async fetchMessageBody(messageId: string): Promise<{ ok: boolean }> {
+    const rec = this.getCache().getMessageByIdRaw(messageId);
+    if (!rec) throw new Error("message not found");
+    const account = this.store.getMailAccount(rec.account_id);
+    const secret = await this.store.getMailAccountCredential(rec.account_id);
+    if (!secret) throw new Error("account credentials missing");
+    const { identities, trustedCertPems } = await this.loadSmimeContext();
+    return (await this.callWorker({
+      cmd: "fetch_body",
+      account,
+      secret,
+      messageId: rec.id,
+      smimeIdentities: identities,
+      trustedCertPems,
+    })) as { ok: boolean };
+  }
+
   async syncAccount(accountId: string): Promise<{ syncedFolders: number; newMessages: number }> {
+    if (this.syncInFlight.has(accountId)) {
+      return { syncedFolders: 0, newMessages: 0 };
+    }
+    this.syncInFlight.add(accountId);
+    this.lastAutoSyncAt.set(accountId, Date.now());
     const account = this.store.getMailAccount(accountId);
     const secret = await this.store.getMailAccountCredential(accountId);
     if (!secret) {
+      this.syncInFlight.delete(accountId);
       const updated = this.store.setMailAccountSyncState(accountId, { status: "auth_required", last_error: "Missing credentials" });
       if (updated) this.emitSyncState(updated);
       throw new Error("missing account credential");
@@ -308,14 +360,22 @@ export class MailSupervisor {
       });
       if (failed) this.emitSyncState(failed);
       throw err;
+    } finally {
+      this.syncInFlight.delete(accountId);
     }
   }
 
-  async processOutboxItem(item: MailOutboxItem): Promise<MailOutboxItem | null> {
+  /**
+   * Process an outbox item. When `alreadyClaimed` is true (dispatched via `claimNextQueuedOutboxItem`),
+   * the row is already atomically in `sending` state with `attempts` incremented once.
+   */
+  async processOutboxItem(item: MailOutboxItem, alreadyClaimed = false): Promise<MailOutboxItem | null> {
     const account = this.store.getMailAccount(item.account_id);
     const secret = await this.store.getMailAccountCredential(item.account_id);
     if (!secret) {
-      return this.store.transitionMailOutboxState(item.id, "failed_permanent", "Account credentials missing");
+      const failed = this.store.transitionMailOutboxState(item.id, "failed_permanent", "Account credentials missing");
+      if (failed) this.publishOutbox(failed);
+      return failed;
     }
 
     if (item.state === "ambiguous_verify") {
@@ -330,55 +390,79 @@ export class MailSupervisor {
         res.found ? "sent" : "ambiguous_verify",
         res.found ? null : "Could not confirm delivery in Sent folder; retry manually if needed",
       );
-      if (next) this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...next });
+      if (next) this.publishOutbox(next);
       return next;
     }
 
-    const sending = this.store.transitionMailOutboxState(item.id, "sending", null, true);
-    if (sending) this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...sending });
+    let current = item;
+    if (!alreadyClaimed) {
+      const sending = this.store.transitionMailOutboxState(item.id, "sending", null, { incrementAttempts: true });
+      if (sending) {
+        current = sending;
+        this.publishOutbox(sending);
+      }
+    } else {
+      this.publishOutbox(current);
+    }
 
     let signer: { pemCert: string; p12Path: string; passphrase: string } | null = null;
-    if (item.smime_sign && item.smime_cert_id) {
-      const certRow = this.store.getMailSmimeCertRow(item.smime_cert_id);
-      if (certRow && certRow.p12_relpath) {
-        signer = {
-          pemCert: certRow.pem_cert,
-          p12Path: join(this.dataDir, certRow.p12_relpath),
-          passphrase: (await this.store.getMailSmimePassphrase(certRow.id)) ?? "",
-        };
+    const certId = current.smime_cert_id ?? account.default_smime_cert_id;
+    let senderCertPem: string | null = null;
+    if (certId) {
+      const certRow = this.store.getMailSmimeCertRow(certId);
+      if (certRow) {
+        senderCertPem = certRow.pem_cert;
+        if (current.smime_sign && certRow.p12_relpath) {
+          signer = {
+            pemCert: certRow.pem_cert,
+            p12Path: join(this.dataDir, certRow.p12_relpath),
+            passphrase: (await this.store.getMailSmimePassphrase(certRow.id)) ?? "",
+          };
+        }
       }
     }
+
     let recipientCertPems: string[] | undefined;
-    if (item.smime_encrypt) {
-      const recipients = [...item.to, ...item.cc, ...item.bcc].map((a) => a.address);
+    if (current.smime_encrypt) {
+      if (current.bcc.length > 0) {
+        const failed = this.store.transitionMailOutboxState(current.id, "failed_permanent", "S/MIME encryption cannot be used with Bcc recipients");
+        if (failed) this.publishOutbox(failed);
+        return failed;
+      }
+      const recipients = [...current.to, ...current.cc].map((a) => a.address);
       const found = this.store.findPeerSmimeCertsByEmails(recipients);
       const missing = recipients.filter((addr) => !found.has(addr.toLowerCase()));
       if (missing.length) {
-        const failed = this.store.transitionMailOutboxState(item.id, "failed_permanent", `Missing S/MIME certificates for: ${missing.join(", ")}`);
-        if (failed) this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...failed });
+        const failed = this.store.transitionMailOutboxState(current.id, "failed_permanent", `Missing trusted S/MIME certificates for: ${missing.join(", ")}`);
+        if (failed) this.publishOutbox(failed);
         return failed;
       }
-      recipientCertPems = [...found.values()].map((r) => r.pem_cert);
+      const pems = new Set([...found.values()].map((r) => r.pem_cert));
+      // Include sender's own identity cert so sender can read their Sent copy.
+      if (senderCertPem) pems.add(senderCertPem);
+      recipientCertPems = [...pems];
     }
 
     const res = (await this.callWorker({
       cmd: "send_outbox",
       account,
       secret,
-      item,
+      item: current,
       signer,
       recipientCertPems,
     })) as { outcome: "sent" | "ambiguous_verify" | "failed_retryable" | "failed_permanent"; error?: string };
 
-    const finalState =
-      res.outcome === "failed_retryable" && item.attempts + 1 >= 3 ? "failed_permanent" : res.outcome;
-    const settled = this.store.transitionMailOutboxState(item.id, finalState, res.error ?? null);
-    if (settled) this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...settled });
+    const exhausted = res.outcome === "failed_retryable" && current.attempts >= 3;
+    const finalState = exhausted ? "failed_permanent" : res.outcome;
+    const nextRetryAt =
+      finalState === "failed_retryable" ? isoPlus(isoNow(), 30_000 * 2 ** Math.max(0, current.attempts - 1)) : null;
+    const settled = this.store.transitionMailOutboxState(current.id, finalState, res.error ?? null, { nextRetryAt });
+    if (settled) this.publishOutbox(settled);
     return settled;
   }
 
   async flushPendingOps(accountId?: string): Promise<void> {
-    const ops = this.store.listMailPendingOps(accountId).filter((op) => op.status === "pending");
+    const ops = this.store.listDueMailPendingOps(accountId);
     for (const pending of ops) {
       try {
         const account = this.store.getMailAccount(pending.account_id);
@@ -390,32 +474,62 @@ export class MailSupervisor {
           secret,
           messageIds: pending.message_ids,
           op: pending.op,
+          sourceFolderPath: pending.source_folder_path,
+          uidValidity: pending.uid_validity,
+          uids: pending.uids,
         });
         this.store.completeMailPendingOp(pending.id);
       } catch (err) {
-        this.store.failMailPendingOp(pending.id, err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        const permanent = msg.startsWith("UIDVALIDITY_CHANGED:");
+        this.store.failMailPendingOp(pending.id, msg, permanent);
       }
     }
   }
 
-  /** Periodic tick: promotes undo-wait / scheduled sends, dispatches queued outbox, triggers reminders. */
+  /** Periodic tick: promotes due outbox items, atomically claims & dispatches sends, checks ambiguous sends, triggers reminders, flushes ops, and runs periodic incremental sync. */
   async tick(): Promise<void> {
-    if (this.closed) return;
-    const promoted = this.store.promoteDueOutboxItems();
-    for (const item of promoted) {
-      this.publish({ event: "mail.outbox.upsert", occurred_at: isoNow(), ...item });
-    }
-    const queued = this.store.listMailOutbox({ states: ["queued"] });
-    for (const item of queued) {
-      await this.processOutboxItem(item).catch(() => undefined);
-    }
-    const dueReminders = this.store.triggerDueMailReminders();
-    if (dueReminders.length) {
-      this.publish({ event: "mail.meta.changed", occurred_at: isoNow(), area: "reminders" });
-    }
-    const pendingOps = this.store.listMailPendingOps();
-    if (pendingOps.some((p) => p.status === "pending")) {
-      await this.flushPendingOps().catch(() => undefined);
+    if (this.closed || this.tickRunning) return;
+    this.tickRunning = true;
+    try {
+      const promoted = this.store.promoteDueOutboxItems();
+      for (const item of promoted) {
+        this.publishOutbox(item);
+      }
+      // Atomically claim queued outbox items one by one so overlapping calls can never double-send.
+      for (;;) {
+        const claimed = this.store.claimNextQueuedOutboxItem();
+        if (!claimed) break;
+        await this.processOutboxItem(claimed, true).catch(() => undefined);
+      }
+      // Periodically verify `ambiguous_verify` items against Sent folder (at most once every 30s per item).
+      const ambiguous = this.store.listMailOutbox({ states: ["ambiguous_verify"] });
+      const nowMs = Date.now();
+      for (const item of ambiguous) {
+        const last = this.lastAmbiguousCheckAt.get(item.id) ?? 0;
+        if (nowMs - last < 30_000) continue;
+        this.lastAmbiguousCheckAt.set(item.id, nowMs);
+        await this.processOutboxItem(item, true).catch(() => undefined);
+      }
+      const dueReminders = this.store.triggerDueMailReminders();
+      if (dueReminders.length) {
+        this.publish({ event: "mail.meta.changed", occurred_at: isoNow(), area: "reminders" });
+      }
+      const dueOps = this.store.listDueMailPendingOps();
+      if (dueOps.length) {
+        await this.flushPendingOps().catch(() => undefined);
+      }
+      // Periodic background incremental sync for enabled accounts every 60s.
+      const accounts = this.store.listMailAccounts();
+      for (const acc of accounts) {
+        if (!acc.enabled || acc.status === "auth_required" || acc.status === "paused") continue;
+        const lastSync = this.lastAutoSyncAt.get(acc.id) ?? (acc.last_sync_at ? Date.parse(acc.last_sync_at) : 0);
+        if (nowMs - lastSync >= 60_000 && !this.syncInFlight.has(acc.id)) {
+          this.syncAccountInBackground(acc.id);
+        }
+      }
+    } finally {
+      this.tickRunning = false;
     }
   }
 

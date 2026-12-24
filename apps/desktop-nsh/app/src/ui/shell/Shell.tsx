@@ -17,8 +17,8 @@
  * restoring. A conversation dragged from the sidebar comes onto the workbench through
  * `session-drag.ts`; the interface profile is applied from `shell-state.ts` (ADR 0108).
  */
-import { FILE_DROP_SESSION_ID, type LivePageRecord, type SessionSummary } from "@real-bot/protocol";
-import { cleanup, computed, effect, PanResponder, platform, safeArea, Text, untracked, View } from "nsh";
+import { FILE_DROP_SESSION_ID, parseMailtoUrl, type LivePageRecord, type SessionSummary } from "@real-bot/protocol";
+import { cleanup, computed, effect, host, PanResponder, platform, safeArea, Text, untracked, View } from "nsh";
 import { snapshot } from "../../lib/reactive";
 import { isSessionPinned } from "../../m/sidebar/pinned-sessions.ts";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
@@ -113,13 +113,68 @@ function ShellBody(props: { s: ShellState }) {
   const workbench = s.workbench;
   // The pane menu's layout commands on Windows and Linux (`workbench/menu-commands.ts`).
   provideMenuCommands(workbench.runMenuCommand);
-  // Route `mailto:` links inside the app into our compose pane when mail accounts exist (ADR 0125).
-  registerInAppMailtoHandler(async (mailto) => {
+  // Probe whether the connected daemon supports integrated mail (ADR 0125) so UI stays gated against older daemons.
+  effect(() => {
+    const api = runtime.connection === "connected" && !runtime.hosted ? runtime.client : null;
+    untracked(() => void mailStore.probeSupport(api));
+  });
+
+  async function openIncomingMailUrl(rawUrl: string): Promise<boolean> {
+    const trimmed = rawUrl.trim();
     const api = runtime.client;
-    if (!api) return false;
+    if (!api || !mailStore.supported()) return false;
     await mailStore.ensureLoaded(api);
     const acc = mailStore.accounts()[0];
-    if (!acc) return false;
+    if (trimmed.toLowerCase().startsWith("mailto:")) {
+      const parsed = parseMailtoUrl(trimmed);
+      if (!parsed) return false;
+      if (!acc) {
+        runtime.openSettings();
+        showToast(t().mail.emptyAccountsDesc);
+        return true;
+      }
+      const draft = await api.createMailDraft({
+        account_id: acc.id,
+        to: parsed.to.map((address) => ({ name: "", address })),
+        cc: parsed.cc.map((address) => ({ name: "", address })),
+        bcc: parsed.bcc.map((address) => ({ name: "", address })),
+        subject: parsed.subject,
+        text_body: parsed.body,
+      });
+      workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+      return true;
+    }
+    if (trimmed.toLowerCase().startsWith("file://") && trimmed.toLowerCase().endsWith(".eml")) {
+      if (!acc) {
+        runtime.openSettings();
+        showToast(t().mail.emptyAccountsDesc);
+        return true;
+      }
+      const filePath = decodeURIComponent(trimmed.replace(/^file:\/\//i, ""));
+      try {
+        await api.importMailFile({ account_id: acc.id, format: "eml", file_path: filePath });
+        workbench.openGuarded({ kind: "mail" });
+        void mailStore.refreshThreads(api);
+        showToast(t().mail.importMbox);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), { tone: "error" });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Route `mailto:` links clicked inside the app into our compose pane (ADR 0125).
+  registerInAppMailtoHandler(async (mailto) => {
+    const api = runtime.client;
+    if (!api || !mailStore.supported()) return true;
+    await mailStore.ensureLoaded(api);
+    const acc = mailStore.accounts()[0];
+    if (!acc) {
+      runtime.openSettings();
+      showToast(t().mail.emptyAccountsDesc);
+      return true;
+    }
     const draft = await api.createMailDraft({
       account_id: acc.id,
       to: mailto.to.map((address) => ({ name: "", address })),
@@ -132,6 +187,24 @@ function ShellBody(props: { s: ShellState }) {
     return true;
   });
   cleanup(() => registerInAppMailtoHandler(null));
+
+  // Receive external `mailto:` and `.eml` launches forwarded by macOS `DeskfolkNshAppDelegate` (including cold start).
+  effect(() => {
+    if (platform.os !== "macos" || !host.available() || !mailStore.supported()) return;
+    const drain = () => {
+      void host
+        .call("shell.take_mail_open_urls", null)
+        .then(async (urls) => {
+          if (!Array.isArray(urls)) return;
+          for (const u of urls) {
+            if (typeof u === "string") await openIncomingMailUrl(u);
+          }
+        })
+        .catch(() => undefined);
+    };
+    drain();
+    return host.on("shell.event.mail_open_url", () => drain());
+  });
   /** A conversation pulled out of the roster onto the workbench: only where the workbench is. */
   const sessionDrag = createSessionDrag({ source: workbench.sessionDragSource, titleOf: s.titleOf });
   /**
@@ -273,7 +346,7 @@ function ShellBody(props: { s: ShellState }) {
                     onOpenProjectGit={(session, view) => s.sessionMenu.handleMenuShowGit(session, view)}
                     onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                     onOpenRoutines={artifact.openRoutinesFromUi}
-                    onOpenMail={s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : null}
+                    onOpenMail={s.wide() && !runtime.hosted && mailStore.supported() ? () => workbench.openGuarded({ kind: "mail" }) : null}
                     onOpenSpend={artifact.openSpendFromUi}
                     workbench={s.wide()}
                     onNewTerminal={() => void workbench.openNewTerminal(null)}
@@ -309,7 +382,7 @@ function ShellBody(props: { s: ShellState }) {
                   onOpenSearch={s.openGlobalSearch}
                   onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                   onOpenRoutines={artifact.openRoutinesFromUi}
-                  onOpenMail={s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : null}
+                  onOpenMail={s.wide() && !runtime.hosted && mailStore.supported() ? () => workbench.openGuarded({ kind: "mail" }) : null}
                   onOpenSpend={artifact.openSpendFromUi}
                   workbench={s.wide()}
                   onNewTerminal={() => void workbench.openNewTerminal(null)}

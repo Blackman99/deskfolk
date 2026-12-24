@@ -93,6 +93,7 @@ export class OAuthAccessTokenCache {
     authKind: MailAuthKind,
     rawCredential: string,
     overrideClientId?: string | null,
+    onRefreshTokenRotated?: (accountId: string, newCredentialJson: string) => void | Promise<void>,
   ): Promise<string> {
     if (authKind === "password") return rawCredential;
     const hit = this.cache.get(accountId);
@@ -121,12 +122,20 @@ export class OAuthAccessTokenCache {
     });
     const data = (await res.json().catch(() => ({}))) as {
       access_token?: string;
+      refresh_token?: string;
       expires_in?: number;
       error?: string;
       error_description?: string;
     };
     if (!res.ok || !data.access_token) {
       throw new Error(`OAuth token refresh failed: ${data.error_description ?? data.error ?? res.status}`);
+    }
+    if (data.refresh_token && data.refresh_token !== stored.refresh_token && onRefreshTokenRotated) {
+      const updated: StoredOAuthCredential = {
+        ...stored,
+        refresh_token: data.refresh_token,
+      };
+      await onRefreshTokenRotated(accountId, JSON.stringify(updated));
     }
     const ttlMs = Math.max(60, Number(data.expires_in ?? 3600)) * 1000;
     this.cache.set(accountId, { token: data.access_token, expiresAt: Date.now() + ttlMs });

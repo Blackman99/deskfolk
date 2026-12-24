@@ -23,8 +23,9 @@ import type {
 import type { MailFilterCondition, MailFilterGroup } from "@real-bot/protocol";
 import { normalizeThreadSubject } from "./threader";
 
-const CACHE_SCHEMA_VERSION = 1;
+const CACHE_SCHEMA_VERSION = 2;
 const SHORT_QUERY_SCAN_LIMIT = 10_000;
+const SUBJECT_THREAD_MAX_AGE_MS = 30 * 86_400_000;
 
 export type CachedFolderInput = {
   id: string;
@@ -156,7 +157,7 @@ export class MailCacheDb {
 
   private openAndEnsureSchema(): Database {
     let db = new Database(this.dbPath);
-    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
+    db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
     const existingVer = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
     if (existingVer !== 0 && existingVer !== CACHE_SCHEMA_VERSION && this.dbPath !== ":memory:") {
       db.close();
@@ -168,7 +169,7 @@ export class MailCacheDb {
         // ignore
       }
       db = new Database(this.dbPath);
-      db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
+      db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
     }
     db.exec(`
       CREATE TABLE IF NOT EXISTS folders (
@@ -180,6 +181,7 @@ export class MailCacheDb {
         special_use TEXT NOT NULL DEFAULT 'custom',
         uid_validity INTEGER,
         highest_modseq TEXT,
+        last_synced_uid INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 100,
         UNIQUE(account_id, path)
       );
@@ -302,21 +304,24 @@ export class MailCacheDb {
       )
       .get(folder.account_id, folder.path);
 
-    // If UIDVALIDITY changed, drop cached messages for that folder per RFC 3501.
+    // If UIDVALIDITY changed, drop cached messages & reset sync cursor for that folder per RFC 3501.
+    let uidValidityChanged = false;
     if (existing && folder.uid_validity != null && existing.uid_validity != null && existing.uid_validity !== folder.uid_validity) {
       this.clearFolderMessages(existing.id);
+      uidValidityChanged = true;
     }
 
     const id = existing?.id ?? folder.id;
     this.db.run(
-      `INSERT INTO folders (id, account_id, path, delimiter, name, special_use, uid_validity, highest_modseq, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO folders (id, account_id, path, delimiter, name, special_use, uid_validity, highest_modseq, last_synced_uid, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
        ON CONFLICT(account_id, path) DO UPDATE SET
          delimiter = excluded.delimiter,
          name = excluded.name,
          special_use = excluded.special_use,
          uid_validity = COALESCE(excluded.uid_validity, folders.uid_validity),
          highest_modseq = COALESCE(excluded.highest_modseq, folders.highest_modseq),
+         last_synced_uid = CASE WHEN ? = 1 THEN 0 ELSE folders.last_synced_uid END,
          sort_order = excluded.sort_order`,
       [
         id,
@@ -328,6 +333,7 @@ export class MailCacheDb {
         folder.uid_validity,
         folder.highest_modseq ?? null,
         folder.sort_order ?? roleSortOrder(folder.special_use),
+        uidValidityChanged ? 1 : 0,
       ],
     );
     return this.getFolder(id)!;
@@ -380,47 +386,134 @@ export class MailCacheDb {
     const ids = this.db.query<{ id: string }, [string]>("SELECT id FROM messages WHERE folder_id = ?").all(folderId);
     for (const m of ids) {
       this.db.run("DELETE FROM attachments WHERE message_id = ?", [m.id]);
+      this.removeMessageBlobs(m.id);
     }
     this.db.run("DELETE FROM messages WHERE folder_id = ?", [folderId]);
+    this.db.run("UPDATE folders SET last_synced_uid = 0 WHERE id = ?", [folderId]);
   }
 
   deleteAccountCache(accountId: string): void {
     const ids = this.db.query<{ id: string }, [string]>("SELECT id FROM messages WHERE account_id = ?").all(accountId);
     for (const m of ids) {
       this.db.run("DELETE FROM attachments WHERE message_id = ?", [m.id]);
+      this.removeMessageBlobs(m.id);
     }
     this.db.run("DELETE FROM messages WHERE account_id = ?", [accountId]);
     this.db.run("DELETE FROM folders WHERE account_id = ?", [accountId]);
   }
 
+  private removeMessageBlobs(messageId: string): void {
+    if (this.dbPath === ":memory:") return;
+    try {
+      rmSync(join(this.blobDir, messageId), { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+
   highestUidInFolder(folderId: string): number {
-    return this.db.query<{ max_uid: number | null }, [string]>("SELECT MAX(uid) AS max_uid FROM messages WHERE folder_id = ?").get(folderId)?.max_uid ?? 0;
+    const row = this.db
+      .query<{ max_uid: number | null }, [string]>("SELECT MAX(uid) AS max_uid FROM messages WHERE folder_id = ? AND uid > 0")
+      .get(folderId);
+    const cursor = this.getFolderSyncCursor(folderId);
+    return Math.max(row?.max_uid ?? 0, cursor);
+  }
+
+  getFolderSyncCursor(folderId: string): number {
+    return this.db.query<{ last_synced_uid: number }, [string]>("SELECT last_synced_uid FROM folders WHERE id = ?").get(folderId)?.last_synced_uid ?? 0;
+  }
+
+  setFolderSyncCursor(folderId: string, lastSyncedUid: number): void {
+    this.db.run("UPDATE folders SET last_synced_uid = MAX(last_synced_uid, ?) WHERE id = ?", [lastSyncedUid, folderId]);
+  }
+
+  /** Reconcile remote flag updates and remote deletions/moves out of a folder. */
+  reconcileFolderState(
+    folderId: string,
+    remoteItems: Array<{
+      uid: number;
+      isUnread: boolean;
+      isFlagged: boolean;
+      flagColor: MailFlagColor | null;
+      isAnswered: boolean;
+      isForwarded: boolean;
+    }>,
+  ): boolean {
+    const remoteByUid = new Map(remoteItems.map((r) => [r.uid, r]));
+    const localRows = this.db
+      .query<{ id: string; uid: number; is_unread: number; is_flagged: number; flag_color: MailFlagColor | null; is_answered: number; is_forwarded: number }, [string]>(
+        "SELECT id, uid, is_unread, is_flagged, flag_color, is_answered, is_forwarded FROM messages WHERE folder_id = ? AND uid > 0",
+      )
+      .all(folderId);
+    let changed = false;
+    const toDelete: string[] = [];
+    for (const row of localRows) {
+      const remote = remoteByUid.get(row.uid);
+      if (!remote) {
+        toDelete.push(row.id);
+        changed = true;
+        continue;
+      }
+      const nextUnread = remote.isUnread ? 1 : 0;
+      const nextFlagged = remote.isFlagged ? 1 : 0;
+      const nextAnswered = remote.isAnswered ? 1 : 0;
+      const nextForwarded = remote.isForwarded ? 1 : 0;
+      if (
+        row.is_unread !== nextUnread ||
+        row.is_flagged !== nextFlagged ||
+        row.flag_color !== remote.flagColor ||
+        row.is_answered !== nextAnswered ||
+        row.is_forwarded !== nextForwarded
+      ) {
+        this.db.run(
+          "UPDATE messages SET is_unread = ?, is_flagged = ?, flag_color = ?, is_answered = ?, is_forwarded = ? WHERE id = ?",
+          [nextUnread, nextFlagged, remote.flagColor, nextAnswered, nextForwarded, row.id],
+        );
+        changed = true;
+      }
+    }
+    if (toDelete.length) this.deleteLocalMessages(toDelete);
+    return changed;
   }
 
   // Messages --------------------------------------------------------------------------------
 
-  lookupThreadByMessageId(normMsgId: string): string | null {
+  lookupThreadByMessageId(accountId: string, normMsgId: string): string | null {
     return (
       this.db
-        .query<{ thread_id: string }, [string, string]>(
-          "SELECT thread_id FROM messages WHERE lower(message_id) = ? OR lower(message_id) = ? LIMIT 1",
+        .query<{ thread_id: string }, [string, string, string]>(
+          "SELECT thread_id FROM messages WHERE account_id = ? AND (lower(message_id) = ? OR lower(message_id) = ?) LIMIT 1",
         )
-        .get(`<${normMsgId}>`, normMsgId)?.thread_id ?? null
+        .get(accountId, `<${normMsgId}>`, normMsgId)?.thread_id ?? null
     );
   }
 
-  lookupThreadBySubject(normSubject: string): string | null {
+  lookupThreadBySubject(accountId: string, normSubject: string, refDateMs = Date.now()): string | null {
     if (!normSubject) return null;
+    const minDateMs = refDateMs - SUBJECT_THREAD_MAX_AGE_MS;
+    const maxDateMs = refDateMs + SUBJECT_THREAD_MAX_AGE_MS;
     return (
       this.db
-        .query<{ thread_id: string }, [string]>(
-          "SELECT thread_id FROM messages WHERE norm_subject = ? ORDER BY date_ms DESC LIMIT 1",
+        .query<{ thread_id: string }, [string, string, number, number]>(
+          "SELECT thread_id FROM messages WHERE account_id = ? AND norm_subject = ? AND date_ms BETWEEN ? AND ? ORDER BY date_ms DESC LIMIT 1",
         )
-        .get(normSubject)?.thread_id ?? null
+        .get(accountId, normSubject, minDateMs, maxDateMs)?.thread_id ?? null
     );
   }
 
   upsertMessage(msg: CachedMessageInput): void {
+    // If a real server UID arrives for a message that was optimistically moved into this folder
+    // with a negative placeholder UID, remove the placeholder first to avoid duplicates.
+    if (msg.uid > 0 && msg.message_id) {
+      const placeholders = this.db
+        .query<{ id: string }, [string, string, string]>(
+          "SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid < 0 AND lower(message_id) = ?",
+        )
+        .all(msg.account_id, msg.folder_id, msg.message_id.toLowerCase());
+      if (placeholders.length) {
+        this.deleteLocalMessages(placeholders.map((p) => p.id));
+      }
+    }
     const attNames = (msg.attachments ?? []).map((a) => a.filename).join(" ");
     const fromText = addrSearchText(msg.from);
     const toText = addrSearchText(msg.to);
@@ -561,8 +654,25 @@ export class MailCacheDb {
 
   moveLocalMessages(messageIds: string[], targetFolderId: string, targetRole: MailSpecialUse): void {
     if (!messageIds.length) return;
-    const marks = messageIds.map(() => "?").join(", ");
-    this.db.run(`UPDATE messages SET folder_id = ?, folder_role = ? WHERE id IN (${marks})`, [targetFolderId, targetRole, ...messageIds]);
+    // Assign unique negative placeholder UIDs in the target folder so optimistic moves never collide
+    // with UNIQUE(account_id, folder_id, uid) before the server assigns real target UIDs.
+    const tx = this.db.transaction(() => {
+      let nextPlaceholder =
+        (this.db
+          .query<{ min_uid: number | null }, [string]>("SELECT MIN(uid) AS min_uid FROM messages WHERE folder_id = ?")
+          .get(targetFolderId)?.min_uid ?? 0);
+      if (nextPlaceholder > 0) nextPlaceholder = 0;
+      for (const id of messageIds) {
+        nextPlaceholder -= 1;
+        this.db.run("UPDATE messages SET folder_id = ?, folder_role = ?, uid = ? WHERE id = ?", [
+          targetFolderId,
+          targetRole,
+          nextPlaceholder,
+          id,
+        ]);
+      }
+    });
+    tx();
   }
 
   deleteLocalMessages(messageIds: string[]): void {
@@ -570,6 +680,7 @@ export class MailCacheDb {
     const marks = messageIds.map(() => "?").join(", ");
     this.db.run(`DELETE FROM attachments WHERE message_id IN (${marks})`, messageIds);
     this.db.run(`DELETE FROM messages WHERE id IN (${marks})`, messageIds);
+    for (const id of messageIds) this.removeMessageBlobs(id);
   }
 
   // Queries ---------------------------------------------------------------------------------
@@ -697,6 +808,40 @@ export class MailCacheDb {
       this.db
         .query<{ id: string; account_id: string; folder_id: string; uid: number; message_id: string; thread_id: string }, [string]>(
           "SELECT id, account_id, folder_id, uid, message_id, thread_id FROM messages WHERE id = ?",
+        )
+        .get(id) ?? null
+    );
+  }
+
+  /** Snapshot source folder path + UIDVALIDITY + UID BEFORE optimistic cache moves/deletes. */
+  getMessageSnapshot(id: string): {
+    id: string;
+    account_id: string;
+    folder_id: string;
+    folder_path: string;
+    uid_validity: number | null;
+    uid: number;
+    message_id: string;
+    thread_id: string;
+  } | null {
+    return (
+      this.db
+        .query<
+          {
+            id: string;
+            account_id: string;
+            folder_id: string;
+            folder_path: string;
+            uid_validity: number | null;
+            uid: number;
+            message_id: string;
+            thread_id: string;
+          },
+          [string]
+        >(
+          `SELECT m.id, m.account_id, m.folder_id, f.path AS folder_path, f.uid_validity, m.uid, m.message_id, m.thread_id
+           FROM messages m JOIN folders f ON f.id = m.folder_id
+           WHERE m.id = ?`,
         )
         .get(id) ?? null
     );

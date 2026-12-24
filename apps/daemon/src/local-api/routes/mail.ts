@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   MAIL_PROVIDER_PRESETS,
   isMailFlagColor,
+  toMailOutboxEventSummary,
   type MailBatchOp,
   type MailFlagColor,
   type MailOutboxState,
@@ -70,9 +71,12 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
 
   const accSync = matchPath(path, "/v1/mail/accounts/:id/sync");
   if (method === "POST" && accSync) {
-    return mail
-      .syncAccount(accSync.id!)
-      .then((res) => jsonResponse(res, 200, null));
+    store.getMailAccount(accSync.id!);
+    if (url.searchParams.get("wait") === "1") {
+      return mail.syncAccount(accSync.id!).then((res) => jsonResponse(res, 200, null));
+    }
+    const started = mail.syncAccountInBackground(accSync.id!);
+    return jsonResponse({ started }, 202, null);
   }
 
   const accMatch = matchPath(path, "/v1/mail/accounts/:id");
@@ -217,10 +221,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
   if (method === "POST" && msgFetchBody) {
     const rec = mail.getCache().getMessageByIdRaw(msgFetchBody.id!);
     if (!rec) throw new HttpError(404, "not_found", "message not found");
-    const account = store.getMailAccount(rec.account_id);
-    return store.getMailAccountCredential(rec.account_id).then(async (secret) => {
-      if (!secret) throw new HttpError(409, "auth_required", "account credentials missing");
-      await mail.callWorker({ cmd: "fetch_body", account, secret, messageId: rec.id, smimeIdentities: [], trustedCertPems: [] });
+    return mail.fetchMessageBody(rec.id).then(() => {
       const prefs = store.getMailPreferences();
       return jsonResponse(mail.getCache().getMessageDetail(rec.id, vipSet(), reminderMap(), trustedImgSet(), prefs.block_remote_images), 200, null);
     });
@@ -264,23 +265,43 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     if (!messageIds.length || !op || typeof op.op !== "string") {
       throw new HttpError(422, "invalid_args", "message_ids and op are required");
     }
-    const byAccount = new Map<string, string[]>();
+    // Snapshot source folder path, UIDVALIDITY, and real UIDs BEFORE applying optimistic local moves/deletes.
+    const byAccountFolder = new Map<
+      string,
+      { accountId: string; folderId: string; folderPath: string; uidValidity: number | null; messageIds: string[]; uids: number[] }
+    >();
     const touchedFolders = new Map<string, Set<string>>();
     for (const id of messageIds) {
-      const rec = mail.getCache().getMessageByIdRaw(id);
-      if (!rec) continue;
-      const list = byAccount.get(rec.account_id) ?? [];
-      list.push(id);
-      byAccount.set(rec.account_id, list);
-      const fset = touchedFolders.get(rec.account_id) ?? new Set<string>();
-      fset.add(rec.folder_id);
-      touchedFolders.set(rec.account_id, fset);
+      const snap = mail.getCache().getMessageSnapshot(id);
+      if (!snap) continue;
+      const key = `${snap.account_id}:${snap.folder_id}`;
+      const grp = byAccountFolder.get(key) ?? {
+        accountId: snap.account_id,
+        folderId: snap.folder_id,
+        folderPath: snap.folder_path,
+        uidValidity: snap.uid_validity,
+        messageIds: [],
+        uids: [],
+      };
+      grp.messageIds.push(id);
+      if (snap.uid > 0) grp.uids.push(snap.uid);
+      byAccountFolder.set(key, grp);
+      const fset = touchedFolders.get(snap.account_id) ?? new Set<string>();
+      fset.add(snap.folder_id);
+      touchedFolders.set(snap.account_id, fset);
     }
-    // Optimistically apply to local cache + enqueue durable remote ops.
-    for (const [accountId, ids] of byAccount.entries()) {
-      applyOptimisticBatchOp(mail.getCache(), accountId, ids, op);
-      store.enqueueMailPendingOp(accountId, ids, op);
-      publish({ event: "mail.folder.changed", occurred_at: now, account_id: accountId, folder_ids: [...(touchedFolders.get(accountId) ?? [])] });
+    for (const grp of byAccountFolder.values()) {
+      applyOptimisticBatchOp(mail.getCache(), grp.accountId, grp.messageIds, op);
+      if (op.op !== "mute_thread" && grp.uids.length > 0) {
+        store.enqueueMailPendingOp(grp.accountId, grp.messageIds, op, {
+          source_folder_path: grp.folderPath,
+          uid_validity: grp.uidValidity,
+          uids: grp.uids,
+        });
+      }
+    }
+    for (const [accountId, fset] of touchedFolders.entries()) {
+      publish({ event: "mail.folder.changed", occurred_at: now, account_id: accountId, folder_ids: [...fset] });
     }
     void mail.flushPendingOps().catch(() => undefined);
     return jsonResponse({ ok: true, count: messageIds.length }, 200, null);
@@ -324,7 +345,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
   }
   if (method === "POST" && path === "/v1/mail/drafts") {
     const item = store.createMailDraft(body as unknown as CreateDraftInput);
-    publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+    publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     return jsonResponse(item, 201, null);
   }
   const draftSend = matchPath(path, "/v1/mail/drafts/:id/send");
@@ -333,7 +354,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
       scheduled_at: typeof body.scheduled_at === "string" ? body.scheduled_at : null,
       skip_undo: body.skip_undo === true,
     });
-    publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+    publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     if (item.state === "queued") void mail.tick().catch(() => undefined);
     return jsonResponse(item, 200, null);
   }
@@ -342,7 +363,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     if (method === "GET") return jsonResponse(store.getMailOutboxItem(draftMatch.id!), 200, null);
     if (method === "PATCH") {
       const item = store.patchMailDraft(draftMatch.id!, body as unknown as PatchDraftInput);
-      publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+      publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
       return jsonResponse(item, 200, null);
     }
     if (method === "DELETE") {
@@ -354,19 +375,19 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
   const outboxUndo = matchPath(path, "/v1/mail/outbox/:id/undo");
   if (method === "POST" && outboxUndo) {
     const item = store.undoMailSend(outboxUndo.id!);
-    publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+    publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     return jsonResponse(item, 200, null);
   }
   const outboxResched = matchPath(path, "/v1/mail/outbox/:id/reschedule");
   if (method === "POST" && outboxResched) {
     const item = store.rescheduleMailOutbox(outboxResched.id!, String(body.scheduled_at ?? ""));
-    publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+    publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     return jsonResponse(item, 200, null);
   }
   const outboxRetry = matchPath(path, "/v1/mail/outbox/:id/retry");
   if (method === "POST" && outboxRetry) {
     const item = store.retryMailOutbox(outboxRetry.id!);
-    publish({ event: "mail.outbox.upsert", occurred_at: now, ...item });
+    publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     void mail.tick().catch(() => undefined);
     return jsonResponse(item, 200, null);
   }
@@ -484,8 +505,15 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     if (method === "POST") {
       const kind = body.kind === "identity" ? "identity" : "peer";
       const fileBase64 = typeof body.data_base64 === "string" ? body.data_base64 : "";
-      if (!fileBase64) throw new HttpError(422, "invalid_args", "data_base64 is required");
-      const rawBytes = new Uint8Array(Buffer.from(fileBase64, "base64"));
+      const filePath = typeof body.file_path === "string" ? body.file_path.trim() : "";
+      let rawBytes: Uint8Array;
+      if (fileBase64) {
+        rawBytes = new Uint8Array(Buffer.from(fileBase64, "base64"));
+      } else if (filePath && existsSync(filePath)) {
+        rawBytes = new Uint8Array(readFileSync(filePath));
+      } else {
+        throw new HttpError(422, "invalid_args", "data_base64 or existing file_path is required");
+      }
       const passphrase = typeof body.passphrase === "string" ? body.passphrase : "";
       return (async () => {
         if (kind === "identity") {
@@ -531,6 +559,12 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
         return jsonResponse(saved, 201, null);
       })();
     }
+  }
+  const certTrust = matchPath(path, "/v1/mail/smime/certs/:id/trust");
+  if (certTrust && method === "PATCH") {
+    const saved = store.setMailSmimeCertTrusted(certTrust.id!, body.trusted !== false);
+    publish({ event: "mail.meta.changed", occurred_at: now, area: "smime" });
+    return jsonResponse(saved, 200, null);
   }
   if (method === "POST" && path === "/v1/mail/smime/check-recipients") {
     const emails = Array.isArray(body.emails) ? body.emails.filter((e): e is string => typeof e === "string") : [];

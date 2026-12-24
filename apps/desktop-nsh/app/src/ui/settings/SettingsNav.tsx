@@ -37,6 +37,7 @@ export function SettingsNav(props: {
   remoteTabVisible: boolean;
   behaviorTabVisible: boolean;
   interfaceTabVisible?: boolean;
+  mailTabVisible?: boolean;
   closeSettings: () => void;
   /** On a phone, the head with the title and ✕ (default). False where the bottom bar is the way out. */
   head?: boolean;
@@ -61,6 +62,7 @@ export function SettingsNav(props: {
       remoteTabVisible: props.remoteTabVisible,
       behaviorTabVisible: props.behaviorTabVisible,
       interfaceTabVisible: props.interfaceTabVisible ?? false,
+      mailTabVisible: props.mailTabVisible ?? false,
       updateVisible: updateChecker.updateVisible,
     });
 

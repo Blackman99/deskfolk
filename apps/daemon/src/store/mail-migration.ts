@@ -135,6 +135,7 @@ export function migrateMail(db: Database): void {
       )),
       undo_until TEXT,
       scheduled_at TEXT,
+      next_retry_at TEXT,
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
       created_by_bot_id TEXT,
@@ -142,15 +143,19 @@ export function migrateMail(db: Database): void {
       updated_at TEXT NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_mail_outbox_state ON mail_outbox (state, scheduled_at, undo_until);
+    CREATE INDEX IF NOT EXISTS idx_mail_outbox_state ON mail_outbox (state, scheduled_at, undo_until, next_retry_at);
 
     CREATE TABLE IF NOT EXISTS mail_pending_ops (
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+      source_folder_path TEXT,
+      uid_validity INTEGER,
+      uids_json TEXT NOT NULL DEFAULT '[]',
       message_ids_json TEXT NOT NULL,
       op_json TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'failed')),
       attempts INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT,
       last_error TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -192,4 +197,18 @@ export function migrateMail(db: Database): void {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Safe additive column migrations for any DB created with the initial schema.
+  ensureColumn(db, "mail_outbox", "next_retry_at", "TEXT");
+  ensureColumn(db, "mail_pending_ops", "source_folder_path", "TEXT");
+  ensureColumn(db, "mail_pending_ops", "uid_validity", "INTEGER");
+  ensureColumn(db, "mail_pending_ops", "uids_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "mail_pending_ops", "next_retry_at", "TEXT");
+}
+
+function ensureColumn(db: Database, table: string, column: string, defSql: string): void {
+  const cols = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${defSql}`);
+  }
 }

@@ -5,6 +5,10 @@ import { createHash } from "node:crypto";
 
 const SUBJECT_PREFIX = /^(?:\s*(?:re|fwd|fw|aw|sv|vs|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*)+/i;
 
+export function hasReplyOrForwardPrefix(subject: string): boolean {
+  return SUBJECT_PREFIX.test(subject);
+}
+
 export function normalizeThreadSubject(subject: string): string {
   return subject.replace(SUBJECT_PREFIX, "").replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -18,11 +22,11 @@ export function normalizeMessageId(id: string | null | undefined): string | null
 }
 
 /**
- * Compute a stable thread key from References / In-Reply-To / Message-ID / normalized subject.
- * When `existingThreadId` is found in `mail.sqlite` for any referenced Message-ID, callers use that
- * directly; this provides the deterministic root key otherwise.
+ * Compute a stable per-account thread key from References / In-Reply-To / Message-ID,
+ * falling back to normalized subject ONLY for reply/forward messages that lack threading headers.
  */
 export function computeThreadId(input: {
+  accountId?: string;
   messageId: string;
   inReplyTo: string | null;
   references: string[];
@@ -33,7 +37,7 @@ export function computeThreadId(input: {
   const candidates: string[] = [];
   for (const ref of input.references) {
     const norm = normalizeMessageId(ref);
-    if (norm) candidates.push(norm);
+    if (norm && !candidates.includes(norm)) candidates.push(norm);
   }
   const reply = normalizeMessageId(input.inReplyTo);
   if (reply && !candidates.includes(reply)) candidates.push(reply);
@@ -47,12 +51,14 @@ export function computeThreadId(input: {
     }
   }
 
+  const hasExplicitRefs = input.references.length > 0 || Boolean(reply);
   const normSubject = normalizeThreadSubject(input.subject);
-  if (normSubject && input.lookupBySubject) {
+  if (!hasExplicitRefs && normSubject && hasReplyOrForwardPrefix(input.subject) && input.lookupBySubject) {
     const hit = input.lookupBySubject(normSubject);
     if (hit) return hit;
   }
 
   const rootSeed = candidates[0] ?? (normSubject ? `subj:${normSubject}` : `msg:${input.messageId}`);
-  return `thr_${createHash("sha256").update(rootSeed).digest("hex").slice(0, 20)}`;
+  const scopedSeed = input.accountId ? `${input.accountId}:${rootSeed}` : rootSeed;
+  return `thr_${createHash("sha256").update(scopedSeed).digest("hex").slice(0, 20)}`;
 }

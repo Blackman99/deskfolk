@@ -20,11 +20,11 @@ import { ulid } from "../ids";
 import { MailCacheDb, type CachedMessageInput } from "./cache-db";
 import { fetchRemoteImageAsDataUri } from "./image-proxy";
 import { ImapClient } from "./imap-client";
-import { buildMimeMessage, parseMimeMessage, splitMboxMessages } from "./mime";
+import { buildMimeMessage, buildMimeParts, parseMimeMessage, splitMboxMessages } from "./mime";
 import { OAuthAccessTokenCache } from "./oauth";
 import { evaluateMailRules } from "./rules-engine";
 import { sanitizeMailHtml } from "./sanitizer";
-import { extractPkcs12, smimeDecryptMime, smimeEncryptMime, smimeSignMime, smimeVerifyMime } from "./smime";
+import { extractPkcs12, smimeDecryptMime, smimeEncryptMime, smimeSignMime, smimeVerifyMime, wrapSmimeWithEnvelopeHeaders } from "./smime";
 import { SmtpClient, type SmtpSendResult } from "./smtp-client";
 import { computeThreadId } from "./threader";
 
@@ -60,7 +60,17 @@ export type MailWorkerRequest =
       recipientCertPems?: string[];
     }
   | { reqId: string; cmd: "verify_ambiguous_send"; account: MailAccount; secret: string; messageIdHeader: string }
-  | { reqId: string; cmd: "apply_op"; account: MailAccount; secret: string; messageIds: string[]; op: MailBatchOp }
+  | {
+      reqId: string;
+      cmd: "apply_op";
+      account: MailAccount;
+      secret: string;
+      messageIds: string[];
+      op: MailBatchOp;
+      sourceFolderPath?: string | null;
+      uidValidity?: number | null;
+      uids?: number[];
+    }
   | { reqId: string; cmd: "fetch_body"; account: MailAccount; secret: string; messageId: string; smimeIdentities: WorkerSmimeIdentity[]; trustedCertPems: string[] }
   | { reqId: string; cmd: "create_folder"; account: MailAccount; secret: string; path: string }
   | { reqId: string; cmd: "rename_folder"; account: MailAccount; secret: string; oldPath: string; newPath: string }
@@ -79,7 +89,7 @@ export type MailWorkerResponse = {
 
 export type MailWorkerEvent = {
   kind: "evt";
-  type: "folder_changed" | "discovered_peer_cert" | "rule_reminder";
+  type: "folder_changed" | "discovered_peer_cert" | "rule_reminder" | "oauth_token_rotated";
   payload: Record<string, unknown>;
 };
 
@@ -88,6 +98,7 @@ export class MailWorkerEngine {
   private dataDir = "";
   private rejectUnauthorized = true;
   private readonly oauthCache = new OAuthAccessTokenCache();
+  private readonly syncLocks = new Map<string, Promise<{ syncedFolders: number; newMessages: number }>>();
   private readonly emitEvent: (evt: MailWorkerEvent) => void;
 
   constructor(emitEvent: (evt: MailWorkerEvent) => void = () => {}) {
@@ -97,6 +108,16 @@ export class MailWorkerEngine {
   private ensureCache(): MailCacheDb {
     if (!this.cache) throw new Error("mail worker not initialized");
     return this.cache;
+  }
+
+  private resolveToken(account: MailAccount, secret: string): Promise<string> {
+    return this.oauthCache.resolveAccessToken(account.id, account.auth_kind, secret, account.oauth_client_id, (accountId, credentialJson) => {
+      this.emitEvent({
+        kind: "evt",
+        type: "oauth_token_rotated",
+        payload: { account_id: accountId, credential_json: credentialJson },
+      });
+    });
   }
 
   async handle(req: MailWorkerRequest): Promise<unknown> {
@@ -112,7 +133,7 @@ export class MailWorkerEngine {
       }
 
       case "test_connection": {
-        const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+        const token = await this.resolveToken(req.account, req.secret);
         const imap = new ImapClient({
           host: req.account.imap.host,
           port: req.account.imap.port,
@@ -141,14 +162,19 @@ export class MailWorkerEngine {
         return { ok: true, folderCount: folders.length };
       }
 
-      case "sync_account":
-        return this.syncAccount(req);
+      case "sync_account": {
+        const inflight = this.syncLocks.get(req.account.id);
+        if (inflight) return inflight;
+        const p = this.syncAccount(req).finally(() => this.syncLocks.delete(req.account.id));
+        this.syncLocks.set(req.account.id, p);
+        return p;
+      }
 
       case "send_outbox":
         return this.sendOutbox(req);
 
       case "verify_ambiguous_send": {
-        const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+        const token = await this.resolveToken(req.account, req.secret);
         const imap = new ImapClient({
           host: req.account.imap.host,
           port: req.account.imap.port,
@@ -180,7 +206,7 @@ export class MailWorkerEngine {
       case "create_folder":
       case "rename_folder":
       case "delete_folder": {
-        const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+        const token = await this.resolveToken(req.account, req.secret);
         const imap = new ImapClient({
           host: req.account.imap.host,
           port: req.account.imap.port,
@@ -217,7 +243,7 @@ export class MailWorkerEngine {
 
   private async syncAccount(req: Extract<MailWorkerRequest, { cmd: "sync_account" }>): Promise<{ syncedFolders: number; newMessages: number }> {
     const cache = this.ensureCache();
-    const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+    const token = await this.resolveToken(req.account, req.secret);
     const imap = new ImapClient({
       host: req.account.imap.host,
       port: req.account.imap.port,
@@ -230,12 +256,16 @@ export class MailWorkerEngine {
     });
     const vipSet = new Set(req.vipEmails.map((e) => e.toLowerCase()));
     let newMessages = 0;
-    const touchedFolderIds: string[] = [];
+    const touchedFolderIds = new Set<string>();
 
     try {
       await imap.connect();
       const mailboxes = await imap.listMailboxes();
+      const hasAllMail = mailboxes.some((m) => m.specialUse === "all");
       for (const mb of mailboxes) {
+        // Skip virtual label folders that duplicate messages already synced in real folders.
+        if (mb.specialUse === "flagged" || mb.specialUse === "important") continue;
+
         const selected = await imap.selectMailbox(mb.path);
         const folder = cache.upsertFolder({
           id: ulid(),
@@ -248,16 +278,27 @@ export class MailWorkerEngine {
           highest_modseq: selected.highestModseq,
         });
         const highUid = cache.highestUidInFolder(folder.id);
+
+        // Reconcile remote flag/read/deletion changes for previously cached messages.
+        if (highUid > 0) {
+          const remoteFlags = selected.exists > 0 ? await imap.fetchUidFlags(`1:${highUid}`).catch(() => null) : [];
+          if (remoteFlags !== null && cache.reconcileFolderState(folder.id, remoteFlags)) {
+            touchedFolderIds.add(folder.id);
+          }
+        }
+
         const criteria = highUid > 0 ? `UID ${highUid + 1}:*` : buildSyncCriteria(req.account.sync_days);
         const uids = (await imap.searchUids(criteria)).filter((u) => u > highUid);
         if (!uids.length) continue;
 
-        touchedFolderIds.push(folder.id);
+        touchedFolderIds.add(folder.id);
+        let maxFetchedUid = highUid;
         // Fetch in chunks of 30 to keep memory bounded and responsive.
         for (let i = 0; i < uids.length; i += 30) {
           const chunk = uids.slice(i, i + 30);
           const fetched = await imap.fetchMessagesByUids(chunk, false);
           for (const item of fetched) {
+            if (item.uid > maxFetchedUid) maxFetchedUid = item.uid;
             const msgInput = this.processRawMessage(
               req.account.id,
               folder.id,
@@ -291,8 +332,15 @@ export class MailWorkerEngine {
               for (const ruleId of evalRes.matchedRuleIds) cache.recordRuleApplied(ruleId, msgInput.id);
               for (const op of evalRes.ops) {
                 const targetPath = this.resolveTargetPath(req.account.id, op);
-                await imap.applyUidOp([item.uid], op, targetPath).catch(() => undefined);
-                this.applyOpLocally(cache, req.account.id, [msgInput.id], op);
+                try {
+                  await imap.applyUidOp([item.uid], op, targetPath, {
+                    gmailArchiveRemoveFromInbox: op.op === "archive" && !targetPath && hasAllMail,
+                  });
+                  // Only apply local cache mutation after the server command succeeds.
+                  this.applyOpLocally(cache, req.account.id, [msgInput.id], op);
+                } catch {
+                  // Server op failed; leave local cache consistent with server state.
+                }
               }
               if (evalRes.reminderDelayMinutes != null) {
                 this.emitEvent({
@@ -311,12 +359,15 @@ export class MailWorkerEngine {
             }
           }
         }
+        if (maxFetchedUid > highUid) {
+          cache.setFolderSyncCursor(folder.id, maxFetchedUid);
+        }
       }
-      if (touchedFolderIds.length) {
+      if (touchedFolderIds.size) {
         this.emitEvent({
           kind: "evt",
           type: "folder_changed",
-          payload: { account_id: req.account.id, folder_ids: touchedFolderIds },
+          payload: { account_id: req.account.id, folder_ids: [...touchedFolderIds] },
         });
       }
       return { syncedFolders: mailboxes.length, newMessages };
@@ -344,13 +395,14 @@ export class MailWorkerEngine {
     trustedCertPems: string[],
   ): CachedMessageInput {
     const cache = this.ensureCache();
-    let parsed = parseMimeMessage(rawBytes);
+    const outerParsed = parseMimeMessage(rawBytes);
+    let parsed = outerParsed;
     let smimeState: MailSmimeState = "none";
     let smimeInfo: MailSmimeInfo = { state: "none" };
     let effectiveRaw = rawBytes;
 
-    // Step 1: Decrypt S/MIME encrypted message if applicable.
-    if (parsed.isSmimeEncrypted) {
+    // Step 1: Decrypt S/MIME encrypted message if applicable (preserving outer RFC 5322 headers).
+    if (outerParsed.isSmimeEncrypted) {
       let decrypted: Uint8Array | null = null;
       for (const ident of smimeIdentities) {
         if (!ident.p12Path || !existsSync(ident.p12Path)) continue;
@@ -364,7 +416,15 @@ export class MailWorkerEngine {
       }
       if (decrypted) {
         effectiveRaw = decrypted;
-        parsed = parseMimeMessage(effectiveRaw);
+        const inner = parseMimeMessage(effectiveRaw);
+        parsed = {
+          ...outerParsed,
+          textBody: inner.textBody,
+          htmlBody: inner.htmlBody,
+          attachments: inner.attachments,
+          isSmimeSigned: inner.isSmimeSigned,
+          isSmimeEncrypted: inner.isSmimeEncrypted,
+        };
         smimeState = "encrypted";
         smimeInfo = { state: "encrypted" };
       } else {
@@ -373,7 +433,7 @@ export class MailWorkerEngine {
       }
     }
 
-    // Step 2: Verify S/MIME signature & auto-cache signer cert.
+    // Step 2: Verify S/MIME signature & cache signer cert (untrusted by default until user trusts it).
     if (parsed.isSmimeSigned) {
       const ver = smimeVerifyMime(effectiveRaw, trustedCertPems);
       const wasEncrypted = smimeState === "encrypted";
@@ -384,7 +444,7 @@ export class MailWorkerEngine {
       if (ver.innerMime) {
         const inner = parseMimeMessage(ver.innerMime);
         parsed = {
-          ...parsed,
+          ...outerParsed,
           textBody: inner.textBody || parsed.textBody,
           htmlBody: inner.htmlBody ?? parsed.htmlBody,
           attachments: inner.attachments.length ? inner.attachments : parsed.attachments,
@@ -401,13 +461,15 @@ export class MailWorkerEngine {
 
     const sanitized = parsed.htmlBody ? sanitizeMailHtml(parsed.htmlBody, parsed.attachments, false) : null;
     const msgId = ulid();
+    const effectiveDateMs = flags.internalDateMs ?? parsed.dateMs;
     const threadId = computeThreadId({
+      accountId,
       messageId: parsed.messageId,
       inReplyTo: parsed.inReplyTo,
       references: parsed.references,
       subject: parsed.subject,
-      lookupByMessageId: (norm) => cache.lookupThreadByMessageId(norm),
-      lookupBySubject: (normSubj) => cache.lookupThreadBySubject(normSubj),
+      lookupByMessageId: (norm) => cache.lookupThreadByMessageId(accountId, norm),
+      lookupBySubject: (normSubj) => cache.lookupThreadBySubject(accountId, normSubj, effectiveDateMs),
     });
 
     // Store raw attachments in blob cache if small/inline, or on-disk lazily under mail-cache/<msgId>/
@@ -469,7 +531,10 @@ export class MailWorkerEngine {
   }
 
   private async sendOutbox(req: Extract<MailWorkerRequest, { cmd: "send_outbox" }>): Promise<SmtpSendResult> {
-    const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+    if (req.item.smime_encrypt && req.item.bcc.length > 0) {
+      return { outcome: "failed_permanent", error: "S/MIME encryption cannot be used with Bcc recipients" };
+    }
+    const token = await this.resolveToken(req.account, req.secret);
     const attachments = req.item.attachments
       .filter((a) => existsSync(a.local_path))
       .map((a) => ({
@@ -478,7 +543,7 @@ export class MailWorkerEngine {
         content: new Uint8Array(readFileSync(a.local_path)),
       }));
 
-    let rawMime = buildMimeMessage({
+    const mimeInput = {
       from: { name: req.item.from_name, address: req.item.from_address },
       to: req.item.to,
       cc: req.item.cc,
@@ -491,21 +556,30 @@ export class MailWorkerEngine {
       references: req.item.references,
       attachments,
       includeBccHeader: false,
-    });
+    };
 
-    // Apply S/MIME signing & encryption if requested.
-    if (req.item.smime_sign) {
-      if (!req.signer || !existsSync(req.signer.p12Path)) {
-        return { outcome: "failed_permanent", error: "S/MIME signing certificate or private key is missing" };
+    let rawMime: Uint8Array;
+    if (req.item.smime_sign || req.item.smime_encrypt) {
+      // Keep outer RFC 5322 envelope headers outside S/MIME CMS wrapping so mail servers
+      // and all clients see From/To/Subject/Date/Message-ID cleanly.
+      const { envelopeHeaders, mimeEntityBytes } = buildMimeParts(mimeInput);
+      let entity = mimeEntityBytes;
+      if (req.item.smime_sign) {
+        if (!req.signer || !existsSync(req.signer.p12Path)) {
+          return { outcome: "failed_permanent", error: "S/MIME signing certificate or private key is missing" };
+        }
+        const { cert, keyPem } = extractPkcs12(readFileSync(req.signer.p12Path), req.signer.passphrase);
+        entity = smimeSignMime(entity, cert.pemCert, keyPem);
       }
-      const { cert, keyPem } = extractPkcs12(readFileSync(req.signer.p12Path), req.signer.passphrase);
-      rawMime = smimeSignMime(rawMime, cert.pemCert, keyPem);
-    }
-    if (req.item.smime_encrypt) {
-      if (!req.recipientCertPems?.length) {
-        return { outcome: "failed_permanent", error: "Recipient S/MIME certificates missing for encryption" };
+      if (req.item.smime_encrypt) {
+        if (!req.recipientCertPems?.length) {
+          return { outcome: "failed_permanent", error: "Recipient S/MIME certificates missing for encryption" };
+        }
+        entity = smimeEncryptMime(entity, req.recipientCertPems);
       }
-      rawMime = smimeEncryptMime(rawMime, req.recipientCertPems);
+      rawMime = wrapSmimeWithEnvelopeHeaders(envelopeHeaders, entity);
+    } else {
+      rawMime = buildMimeMessage(mimeInput);
     }
 
     const allRecipients = [...req.item.to, ...req.item.cc, ...req.item.bcc].map((a) => a.address);
@@ -548,21 +622,33 @@ export class MailWorkerEngine {
 
   private async applyOp(req: Extract<MailWorkerRequest, { cmd: "apply_op" }>): Promise<{ ok: boolean }> {
     const cache = this.ensureCache();
-    this.applyOpLocally(cache, req.account.id, req.messageIds, req.op);
-    if (req.op.op === "mute_thread") return { ok: true };
-
-    // Group target messages by source folder to execute IMAP commands per folder.
-    const byFolder = new Map<string, number[]>();
-    for (const id of req.messageIds) {
-      const rec = cache.getMessageByIdRaw(id);
-      if (!rec) continue;
-      const list = byFolder.get(rec.folder_id) ?? [];
-      list.push(rec.uid);
-      byFolder.set(rec.folder_id, list);
+    if (req.op.op === "mute_thread") {
+      this.applyOpLocally(cache, req.account.id, req.messageIds, req.op);
+      return { ok: true };
     }
-    if (!byFolder.size) return { ok: true };
 
-    const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+    // Prefer the pre-mutation snapshot `(sourceFolderPath, uidValidity, uids)` recorded BEFORE
+    // optimistic local moves/deletes so IMAP commands always target the real server folder & UIDs.
+    const groups: Array<{ folderPath: string; uidValidity: number | null; uids: number[] }> = [];
+    if (req.sourceFolderPath && req.uids?.length) {
+      const realUids = req.uids.filter((u) => u > 0);
+      if (realUids.length) {
+        groups.push({ folderPath: req.sourceFolderPath, uidValidity: req.uidValidity ?? null, uids: realUids });
+      }
+    } else {
+      const byFolder = new Map<string, { folderPath: string; uidValidity: number | null; uids: number[] }>();
+      for (const id of req.messageIds) {
+        const snap = cache.getMessageSnapshot(id);
+        if (!snap || snap.uid <= 0) continue;
+        const entry = byFolder.get(snap.folder_path) ?? { folderPath: snap.folder_path, uidValidity: snap.uid_validity, uids: [] };
+        entry.uids.push(snap.uid);
+        byFolder.set(snap.folder_path, entry);
+      }
+      groups.push(...byFolder.values());
+    }
+    if (!groups.length) return { ok: true };
+
+    const token = await this.resolveToken(req.account, req.secret);
     const imap = new ImapClient({
       host: req.account.imap.host,
       port: req.account.imap.port,
@@ -574,13 +660,17 @@ export class MailWorkerEngine {
       rejectUnauthorized: this.rejectUnauthorized,
     });
     const targetPath = this.resolveTargetPath(req.account.id, req.op);
+    const hasAllMail = cache.listFolders(req.account.id).some((f) => f.special_use === "all");
     try {
       await imap.connect();
-      for (const [folderId, uids] of byFolder.entries()) {
-        const folder = cache.getFolder(folderId);
-        if (!folder) continue;
-        await imap.selectMailbox(folder.path);
-        await imap.applyUidOp(uids, req.op, targetPath);
+      for (const grp of groups) {
+        const selected = await imap.selectMailbox(grp.folderPath);
+        if (grp.uidValidity != null && selected.uidValidity != null && selected.uidValidity !== grp.uidValidity) {
+          throw new Error(`UIDVALIDITY_CHANGED: ${grp.folderPath} changed from ${grp.uidValidity} to ${selected.uidValidity}`);
+        }
+        await imap.applyUidOp(grp.uids, req.op, targetPath, {
+          gmailArchiveRemoveFromInbox: req.op.op === "archive" && !targetPath && hasAllMail && grp.folderPath.toUpperCase() === "INBOX",
+        });
       }
     } finally {
       await imap.close();
@@ -628,7 +718,7 @@ export class MailWorkerEngine {
     if (!rec) throw new Error("message not found in cache");
     const folder = cache.getFolder(rec.folder_id);
     if (!folder) throw new Error("folder not found");
-    const token = await this.oauthCache.resolveAccessToken(req.account.id, req.account.auth_kind, req.secret, req.account.oauth_client_id);
+    const token = await this.resolveToken(req.account, req.secret);
     const imap = new ImapClient({
       host: req.account.imap.host,
       port: req.account.imap.port,
@@ -733,7 +823,7 @@ function buildSyncCriteria(syncDays: number): string {
   return `SINCE ${since.getUTCDate()}-${months[since.getUTCMonth()]}-${since.getUTCFullYear()}`;
 }
 
-/** `--mail-sync` child process main loop: reads NDJSON requests from stdin, writes responses/events to stdout. */
+/** `--mail-sync` child process main loop: reads NDJSON requests from stdin and handles them concurrently so long syncs never starve sends or ops. */
 export async function runMailSyncWorker(): Promise<void> {
   const write = (obj: MailWorkerResponse | MailWorkerEvent) => {
     process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -741,6 +831,7 @@ export async function runMailSyncWorker(): Promise<void> {
   const engine = new MailWorkerEngine((evt) => write(evt));
   const decoder = new TextDecoder();
   let pending = "";
+  let shuttingDown = false;
   for await (const chunk of Bun.stdin.stream()) {
     pending += decoder.decode(chunk, { stream: true });
     let nl = pending.indexOf("\n");
@@ -751,12 +842,39 @@ export async function runMailSyncWorker(): Promise<void> {
         let req: MailWorkerRequest | null = null;
         try {
           req = JSON.parse(line) as MailWorkerRequest;
-          const data = await engine.handle(req);
-          write({ kind: "res", reqId: req.reqId, ok: true, data });
-          if (req.cmd === "shutdown") return;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          write({ kind: "res", reqId: req?.reqId ?? "unknown", ok: false, error: msg });
+          write({ kind: "res", reqId: "unknown", ok: false, error: err instanceof Error ? err.message : String(err) });
+          nl = pending.indexOf("\n");
+          continue;
+        }
+        if (req.cmd === "shutdown") {
+          shuttingDown = true;
+          try {
+            const data = await engine.handle(req);
+            write({ kind: "res", reqId: req.reqId, ok: true, data });
+          } catch (err) {
+            write({ kind: "res", reqId: req.reqId, ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+          return;
+        }
+        const current = req;
+        // Run `init` synchronously before subsequent commands; run all other commands concurrently.
+        if (current.cmd === "init") {
+          try {
+            const data = await engine.handle(current);
+            write({ kind: "res", reqId: current.reqId, ok: true, data });
+          } catch (err) {
+            write({ kind: "res", reqId: current.reqId, ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+        } else {
+          void engine
+            .handle(current)
+            .then((data) => {
+              if (!shuttingDown) write({ kind: "res", reqId: current.reqId, ok: true, data });
+            })
+            .catch((err) => {
+              if (!shuttingDown) write({ kind: "res", reqId: current.reqId, ok: false, error: err instanceof Error ? err.message : String(err) });
+            });
         }
       }
       nl = pending.indexOf("\n");

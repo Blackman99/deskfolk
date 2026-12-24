@@ -12,7 +12,6 @@ import {
   detectMailPresetForEmail,
   MAIL_PROVIDER_PRESETS,
   type MailAuthKind,
-  type MailBotAccessLevel,
   type MailProviderPresetId,
 } from "@real-bot/protocol";
 import { readShellBridge } from "../../m/desktop-shell.ts";
@@ -39,10 +38,16 @@ export function MailSettingsTab() {
   const smtpHost = signal("smtp.mail.me.com");
   const smtpPort = signal("587");
   const oauthClientId = signal("");
+  const oauthClientSecret = signal("");
   const oauthFlowId = signal<string | null>(null);
   const busy = signal(false);
   const isDefaultMail = signal(false);
   const importPath = signal("");
+  const p12Path = signal("");
+  const p12Pass = signal("");
+  const peerCertPath = signal("");
+
+  const currentPreset = () => MAIL_PROVIDER_PRESETS.find((p) => p.id === preset()) ?? MAIL_PROVIDER_PRESETS[0]!;
 
   effect(() => {
     void mailStore.ensureLoaded(runtime.client);
@@ -91,6 +96,7 @@ export function MailSettingsTab() {
       const flow = await api.startMailOAuth({
         provider,
         client_id: oauthClientId().trim() || undefined,
+        client_secret: oauthClientSecret().trim() || undefined,
         login_hint: email().trim() || undefined,
       });
       oauthFlowId.set(flow.id);
@@ -172,7 +178,7 @@ export function MailSettingsTab() {
           <View class="px-4 pb-3 flex-col gap-3">
             <Each of={mailStore.accounts()} key={(a) => a.id}>
               {(acc) => (
-                <View class="flex-col gap-2 p-3 rounded-(--radius-card-sm) bg-surface-subtle border border-line">
+                <View class="flex-col gap-2 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
                   <View class="flex-row items-center justify-between gap-2">
                     <View class="flex-col">
                       <Text class="text-[13px] font-semibold text-ink">{acc().label}</Text>
@@ -200,20 +206,6 @@ export function MailSettingsTab() {
                       </Button>
                     </View>
                   </View>
-                  <View class="flex-row items-center justify-between gap-3 pt-1 border-t border-line">
-                    <Text class="text-[12px] text-ink-secondary">{m().botAccessLabel}</Text>
-                    <View class="w-[240px]">
-                      <Select
-                        value={acc().bot_access}
-                        options={[
-                          { value: "none", label: m().botAccessNone },
-                          { value: "read", label: m().botAccessRead },
-                          { value: "draft", label: m().botAccessDraft },
-                        ]}
-                        onChange={(v) => void runtime.client?.patchMailAccount(acc().id, { bot_access: v as MailBotAccessLevel })}
-                      />
-                    </View>
-                  </View>
                 </View>
               )}
             </Each>
@@ -226,6 +218,16 @@ export function MailSettingsTab() {
                 options={MAIL_PROVIDER_PRESETS.map((p) => ({ value: p.id, label: p.id.toUpperCase() }))}
                 onChange={(v) => applyPreset(v as MailProviderPresetId)}
               />
+              <If when={currentPreset().authKinds.length > 1}>
+                <Select
+                  value={authKind()}
+                  options={currentPreset().authKinds.map((k) => ({
+                    value: k,
+                    label: k === "password" ? m().credentialPlaceholder : k === "oauth_google" ? "Google OAuth 2.0" : "Microsoft OAuth 2.0",
+                  }))}
+                  onChange={(v) => authKind.set(v as MailAuthKind)}
+                />
+              </If>
               <Input
                 testID="mail-add-email"
                 value={email()}
@@ -251,6 +253,13 @@ export function MailSettingsTab() {
                       value={oauthClientId()}
                       onChange={(e) => oauthClientId.set(e.value)}
                       placeholder="Custom OAuth Client ID (optional)"
+                      class="h-8 px-2.5 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
+                    />
+                    <Input
+                      value={oauthClientSecret()}
+                      onChange={(e) => oauthClientSecret.set(e.value)}
+                      placeholder="OAuth Client Secret (optional, required by some Google Desktop clients)"
+                      masked
                       class="h-8 px-2.5 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
                     />
                     <Button size="sm" variant="secondary" disabled={busy()} onPress={() => void startOAuthSignIn()}>
@@ -318,17 +327,88 @@ export function MailSettingsTab() {
           <View class="px-4 pb-3 flex-col gap-2">
             <Each of={mailStore.smimeCerts()} key={(c) => c.id}>
               {(cert) => (
-                <View class="flex-row items-center justify-between px-3 py-2 rounded-(--radius-card-sm) bg-surface-subtle border border-line">
-                  <View class="flex-col">
-                    <Text class="text-[12px] font-medium text-ink">{cert().email} ({cert().kind})</Text>
-                    <Text class="text-[11px] text-ink-muted">{cert().subject}</Text>
+                <View class="flex-row items-center justify-between gap-2 px-3 py-2 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
+                  <View class="flex-col min-w-0 shrink">
+                    <Text class="text-[12px] font-medium text-ink">
+                      {cert().email} ({cert().kind}) · {cert().trusted ? "Trusted" : "Untrusted"}
+                    </Text>
+                    <Text class="text-[11px] text-ink-muted line-clamp-1">{cert().subject}</Text>
                   </View>
-                  <Button size="sm" variant="ghost" onPress={() => void runtime.client?.deleteMailSmimeCert(cert().id)}>
-                    {m().delete}
-                  </Button>
+                  <View class="flex-row items-center gap-1.5 shrink-0">
+                    <If when={cert().kind === "peer"}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => void runtime.client?.setMailSmimeCertTrusted(cert().id, !cert().trusted)}
+                      >
+                        {cert().trusted ? "Untrust" : "Trust"}
+                      </Button>
+                    </If>
+                    <Button size="sm" variant="ghost" onPress={() => void runtime.client?.deleteMailSmimeCert(cert().id)}>
+                      {m().delete}
+                    </Button>
+                  </View>
                 </View>
               )}
             </Each>
+            {/* Import S/MIME identity (.p12/.pfx) */}
+            <View class="flex-row items-center gap-2 pt-2 border-t border-line">
+              <Input
+                value={p12Path()}
+                onChange={(e) => p12Path.set(e.value)}
+                placeholder="/path/to/identity.p12"
+                class="flex-1 h-8 px-2.5 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
+              />
+              <Input
+                value={p12Pass()}
+                onChange={(e) => p12Pass.set(e.value)}
+                placeholder="Passphrase"
+                masked
+                class="w-32 h-8 px-2 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!p12Path().trim()}
+                onPress={() => {
+                  void runtime.client
+                    ?.importMailSmimeCert({ kind: "identity", file_path: p12Path().trim(), passphrase: p12Pass() })
+                    .then(() => {
+                      p12Path.set("");
+                      p12Pass.set("");
+                      showToast(m().importP12);
+                    })
+                    .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+                }}
+              >
+                {m().importP12}
+              </Button>
+            </View>
+            {/* Import S/MIME peer certificate (.cer/.pem) */}
+            <View class="flex-row items-center gap-2">
+              <Input
+                value={peerCertPath()}
+                onChange={(e) => peerCertPath.set(e.value)}
+                placeholder="/path/to/recipient.cer or .pem"
+                class="flex-1 h-8 px-2.5 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!peerCertPath().trim()}
+                onPress={() => {
+                  void runtime.client
+                    ?.importMailSmimeCert({ kind: "peer", file_path: peerCertPath().trim() })
+                    .then(() => {
+                      peerCertPath.set("");
+                      showToast(m().importPeerCert);
+                    })
+                    .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+                }}
+              >
+                {m().importPeerCert}
+              </Button>
+            </View>
             <View class="flex-row items-center gap-2 pt-2 border-t border-line">
               <Input
                 value={importPath()}

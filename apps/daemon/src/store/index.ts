@@ -1180,10 +1180,12 @@ export class Store {
   readonly rescheduleMailOutbox = this.bind(mailOutbox.rescheduleMailOutbox);
   readonly retryMailOutbox = this.bind(mailOutbox.retryMailOutbox);
   readonly promoteDueOutboxItems = this.bind(mailOutbox.promoteDueOutboxItems);
+  readonly claimNextQueuedOutboxItem = this.bind(mailOutbox.claimNextQueuedOutboxItem);
   readonly recoverCrashedOutbox = this.bind(mailOutbox.recoverCrashedOutbox);
   readonly transitionMailOutboxState = this.bind(mailOutbox.transitionMailOutboxState);
   readonly enqueueMailPendingOp = this.bind(mailOutbox.enqueueMailPendingOp);
   readonly listMailPendingOps = this.bindRead(mailOutbox.listMailPendingOps);
+  readonly listDueMailPendingOps = this.bindRead(mailOutbox.listDueMailPendingOps);
   readonly completeMailPendingOp = this.bind(mailOutbox.completeMailPendingOp);
   readonly failMailPendingOp = this.bind(mailOutbox.failMailPendingOp);
   readonly listMailRules = this.bindRead(mailRules.listMailRules);
@@ -1207,6 +1209,8 @@ export class Store {
   readonly findPeerSmimeCertsByEmails = this.bindRead(mailSmime.findPeerSmimeCertsByEmails);
   readonly upsertMailSmimeCertSync = this.bind(mailSmime.upsertMailSmimeCertSync);
   readonly upsertMailSmimeCert = this.bind(mailSmime.upsertMailSmimeCert, true);
+  readonly upsertDiscoveredPeerCertSync = this.bind(mailSmime.upsertDiscoveredPeerCertSync);
+  readonly setMailSmimeCertTrusted = this.bind(mailSmime.setMailSmimeCertTrusted);
   readonly getMailSmimePassphrase = this.bind(mailSmime.getMailSmimePassphrase, true);
   readonly deleteMailSmimeCertSync = this.bind(mailSmime.deleteMailSmimeCertSync);
   readonly deleteMailSmimeCert = this.bind(mailSmime.deleteMailSmimeCert, true);

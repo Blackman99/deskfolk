@@ -108,12 +108,13 @@ export class SmtpClient {
 
   async connectAndAuth(): Promise<string[]> {
     const rejectUnauthorized = this.opts.rejectUnauthorized ?? true;
+    const servername = net.isIP(this.opts.host) ? undefined : this.opts.host;
     const sock =
       this.opts.tls === "tls"
         ? tls.connect({
             host: this.opts.host,
             port: this.opts.port,
-            servername: this.opts.host,
+            ...(servername ? { servername } : {}),
             rejectUnauthorized,
           })
         : net.connect({ host: this.opts.host, port: this.opts.port });
@@ -144,7 +145,9 @@ export class SmtpClient {
       raw.removeAllListeners("data");
       raw.removeAllListeners("error");
       raw.removeAllListeners("close");
-      const sec = tls.connect({ socket: raw, servername: this.opts.host, rejectUnauthorized });
+      // Discard any unencrypted buffered bytes before TLS upgrade (RFC 3207 response injection guard).
+      this.buf = "";
+      const sec = tls.connect({ socket: raw, ...(servername ? { servername } : {}), rejectUnauthorized });
       this.attach(sec);
       await new Promise<void>((resolve, reject) => {
         sec.once("secureConnect", resolve);

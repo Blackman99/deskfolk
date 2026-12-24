@@ -29,8 +29,10 @@ export async function openExternalLink(
   if (trimmed.toLowerCase().startsWith("mailto:") && inAppMailtoHandler) {
     const parsed = parseMailtoUrl(trimmed);
     if (parsed) {
-      const handled = await inAppMailtoHandler(parsed);
-      if (handled) return true;
+      // Never fall back to OS openExternalLink when an in-app handler is registered;
+      // if Deskfolk is the OS default mail client that would loop infinitely.
+      await inAppMailtoHandler(parsed);
+      return true;
     }
   }
 

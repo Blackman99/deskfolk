@@ -50,8 +50,8 @@ export const MAIL_PROVIDER_PRESETS: readonly MailProviderPreset[] = [
   {
     id: "gmail",
     domains: ["gmail.com", "googlemail.com"],
-    authKinds: ["oauth_google", "password"],
-    defaultAuthKind: "oauth_google",
+    authKinds: ["password", "oauth_google"],
+    defaultAuthKind: "password",
     imap: { host: "imap.gmail.com", port: 993, tls: "tls" },
     smtp: { host: "smtp.gmail.com", port: 465, tls: "tls" },
     requiresImapId: false,
@@ -65,7 +65,7 @@ export const MAIL_PROVIDER_PRESETS: readonly MailProviderPreset[] = [
     imap: { host: "outlook.office365.com", port: 993, tls: "tls" },
     smtp: { host: "smtp.office365.com", port: 587, tls: "starttls" },
     requiresImapId: false,
-    serverAutoSavesSent: false,
+    serverAutoSavesSent: true,
   },
   {
     id: "qq",

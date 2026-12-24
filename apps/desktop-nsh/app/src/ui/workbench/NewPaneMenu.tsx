@@ -10,6 +10,7 @@
  */
 import { Text, View } from "nsh";
 import { runtime, copy } from "../../runtime";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { spendCopyFor } from "../../m/spend/spend-copy.ts";
 import type { ShellWorkbench } from "../../m/workbench/shell-workbench.svelte.ts";
 import { Icon, type IconName } from "../Icon";
@@ -82,7 +83,9 @@ export function NewPaneMenu(props: {
         onPress={open({ kind: "workspace", selected: null })}
       />
       <NewPaneRow testID="wb-new-pane-routines" icon="calendar" quiet name={t().routines.title} onPress={open({ kind: "routines" })} />
-      <NewPaneRow testID="wb-new-pane-mail" icon="mail" quiet name={t().mail.title} onPress={open({ kind: "mail" })} />
+      <If when={!runtime.hosted && mailStore.supported()}>
+        <NewPaneRow testID="wb-new-pane-mail" icon="mail" quiet name={t().mail.title} onPress={open({ kind: "mail" })} />
+      </If>
       <NewPaneRow
         testID="wb-new-pane-spend"
         icon="dollar"
