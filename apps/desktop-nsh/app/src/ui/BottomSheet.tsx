@@ -12,7 +12,7 @@
  *
  * `SheetItem` and `SheetSeparator` are the rows every sheet's list is made of.
  */
-import { cleanup, safeArea, Scroll, signal, Text, View, type JSX, type ViewStyle } from "nsh";
+import { cleanup, keymap, safeArea, Scroll, signal, Text, View, type JSX, type ViewStyle } from "nsh";
 import { Dialog, Sheet } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { IconButton } from "./IconButton";
@@ -73,6 +73,9 @@ function SlidingSheet(props: { p: BottomSheetProps }) {
   // Should the dialog never say it is shown, the panel still comes in.
   const late = setTimeout(show, 400);
   cleanup(() => clearTimeout(late));
+  // In a desktop window the shell binds Escape (`shell-keys.ts`), and a bound key never reaches the
+  // dialog: the sheet stayed, and what lay behind it closed instead. The newest binding answers first.
+  if (!runtime.hosted) keymap.bind("escape", () => (p.onBack ?? p.onClose)(), { when: "always" });
   return (
     <Dialog
       open

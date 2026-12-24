@@ -115,7 +115,8 @@ test("narrow: the file drop is the bottom bar's 文件 entry, not a row of the B
   await app.rightClick("id:nav-files");
   await app.waitFor("id:session-menu-clear", { timeout: 5_000 });
   expect(has(app, "selected:-")).toBe(true);
-  await app.back();
+  // Escape (what a desktop's Back is) puts the sheet away, not something behind it.
+  await app.keyboard.press("Escape");
   await app.waitFor("id:session-menu-clear", { state: "gone" });
   // From the Bots page: the conversation covers the bar, as a row's does.
   await app.press("id:nav-files");
