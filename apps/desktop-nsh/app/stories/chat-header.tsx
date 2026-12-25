@@ -5,7 +5,7 @@
  * Sessions come from the fixture runtime's snapshot (Writer, Editor, 周报小组); what the runtime cannot
  * be asked for cheaply (a Bot working in the group, task lists) is props or a local overlay.
  */
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import {
   FILE_DROP_SESSION_ID,
   USER_MEMBER,
@@ -20,6 +20,7 @@ import {
 } from "@real-bot/protocol";
 import { buildMessageLookup } from "../src/m/chat/chat-view";
 import { projectGitStore } from "../src/m/git/git-store.svelte";
+import { interfaceBehaviour, setInterfaceBehaviour } from "../src/m/interface/behaviour.svelte";
 import { messageIndexMarks } from "../src/m/chat/message-index";
 import { classifySession } from "../src/m/sidebar/session-groups";
 import { copy, runtime } from "../src/runtime";
@@ -132,6 +133,7 @@ export default function ChatHeaderStory() {
   const settings = signal(false);
   const editing = signal("片长 30 秒");
   const saving = signal(false);
+  cleanup(() => setInterfaceBehaviour({}));
   const line = (id: string, body: string, over: Partial<Message> = {}): Message =>
     ({ id, session_id: "s", turn_id: null, parent_id: null, kind: "user", author: USER_MEMBER, body, source_turn_id: null, created_at: "2026-11-01T01:00:00.000Z", attachments: [], reactions: [], ...over }) as unknown as Message;
   const quoted = line("q1", "周报先写本周的数据");
@@ -327,8 +329,18 @@ export default function ChatHeaderStory() {
                 onCancel={() => say("cancel")}
               />
             </View>
-            <View role="button" testID="toggle-saving" onPress={() => saving.set(!saving())} class="px-3 py-1 border border-line rounded-(--radius-sm) self-start">
-              <Text class="text-[12px] text-ink">保存中</Text>
+            <View class="flex-row gap-2">
+              <View role="button" testID="toggle-saving" onPress={() => saving.set(!saving())} class="px-3 py-1 border border-line rounded-(--radius-sm) self-start">
+                <Text class="text-[12px] text-ink">保存中</Text>
+              </View>
+              <View
+                role="button"
+                testID="toggle-send-key"
+                onPress={() => setInterfaceBehaviour({ ...interfaceBehaviour(), send_key: interfaceBehaviour().send_key === "mod_enter" ? "enter" : "mod_enter" })}
+                class="px-3 py-1 border border-line rounded-(--radius-sm) self-start"
+              >
+                <Text class="text-[12px] text-ink">{`send_key:${interfaceBehaviour().send_key ?? "enter"}`}</Text>
+              </View>
             </View>
           </Section>
 

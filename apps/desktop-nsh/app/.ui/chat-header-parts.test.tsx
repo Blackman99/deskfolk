@@ -58,6 +58,36 @@ test("the line editor opens focused with the caret at the end", async () => {
   expect(app.value("id:msg-editor-field")).toBe("片长 30 秒a");
 });
 
+test("the line editor follows the send_key setting for Enter, Mod+Enter and its hint", async () => {
+  const app = await open();
+  const saves = (body: string) => app.texts().flatMap((t) => t.split(" | ")).filter((l) => l === `save:${body}`).length;
+  // Default (enter): hint shows Enter to save; Mod+Enter saves once too, matching the composer.
+  expect(app.shows("id:msg-editor-hint")).toBe(true);
+  expect(app.texts()).toContain("Enter 保存 · Shift+Enter 换行 · Esc 取消");
+  await app.keyboard.press("mod+enter");
+  await app.waitUntil(() => saves("片长 30 秒") === 1);
+  // Switch to mod_enter: hint switches, Enter inserts a newline instead of saving, and Mod+Enter saves.
+  await app.press("id:toggle-send-key");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("保存 · Enter 换行 · Esc 取消")));
+  await app.type("id:msg-editor-field", "！");
+  await app.waitUntil(() => app.value("id:msg-editor-field") === "片长 30 秒！");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.value("id:msg-editor-field") === "片长 30 秒！\n");
+  expect(saves("片长 30 秒！")).toBe(0);
+  expect(saves("片长 30 秒！\n")).toBe(0);
+  await app.type("id:msg-editor-field", "第二行");
+  await app.waitUntil(() => app.value("id:msg-editor-field") === "片长 30 秒！\n第二行");
+  await app.keyboard.press("mod+enter");
+  await app.waitUntil(() => saves("片长 30 秒！\n第二行") === 1);
+  // Switching back to enter restores Enter-to-save and the original hint.
+  await app.press("id:toggle-send-key");
+  await app.waitUntil(() => app.texts().includes("Enter 保存 · Shift+Enter 换行 · Esc 取消"));
+  await app.type("id:msg-editor-field", "！");
+  await app.waitUntil(() => app.value("id:msg-editor-field") === "片长 30 秒！\n第二行！");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => saves("片长 30 秒！\n第二行！") === 1);
+});
+
 test("the message index jumps to a line, loads earlier ones and names a tick on focus", async () => {
   const app = await open();
   expect(app.count("id:index-stage >> id:message-index")).toBe(1);

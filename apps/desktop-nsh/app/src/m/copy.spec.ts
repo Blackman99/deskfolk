@@ -19,6 +19,8 @@ test("the composer labels its icon actions and explains keyboard behavior in bot
   expect(COPY.en.composer.stopGeneration).toBe("Stop reply");
   expect(COPY.zh.chat.sendHintShortcut).toBe("发送（Enter）");
   expect(COPY.en.chat.sendHintShortcut).toBe("Send (Enter)");
+  expect(COPY.zh.chat.modEditHint("⌘Enter")).toBe("⌘Enter 保存 · Enter 换行 · Esc 取消");
+  expect(COPY.en.chat.modEditHint("⌘Enter")).toBe("⌘Enter to save · Enter for newline · Esc to cancel");
   expect(COPY.zh.composer.waitingHint).toContain("回复结束后可发送");
   expect(COPY.en.composer.waitingHint).toContain("Send after the reply ends");
   expect(COPY.zh.chat.replyMessage).toBe("回复");
