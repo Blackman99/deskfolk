@@ -272,3 +272,28 @@ test("rail footer buttons share the rail item hover style (same row-hover wash, 
     expect(style?.boxShadow ?? null).toBeNull();
   }
 });
+
+test("unread mail surfaces a badge on the folded rail Tools button, its tooltip, and its flyout Mail row", async () => {
+  const app = await open();
+  expect(app.shows("id:rail-tools-unread")).toBe(false);
+
+  await app.press("id:story-mail-unread");
+  await app.waitFor("id:rail-tools-unread");
+  expect(app.shows("id:rail-tools-unread >> text:3")).toBe(true);
+
+  await app.hover("id:rail-tools");
+  await app.wait(260);
+  expect(app.shows(`id:rail-tip-tools >> text:${t.mail.title} · ${t.sidebar.unread} 3`)).toBe(true);
+
+  await app.press("id:rail-tools");
+  await app.waitFor("id:sidebar-tools-menu");
+  expect(app.shows("id:tools-mail >> id:tools-mail-unread >> text:3")).toBe(true);
+  await app.press("id:tools-mail");
+  await app.waitUntil(() => log(app).includes("rail-mail"));
+  await app.waitFor("id:sidebar-tools-menu", { state: "gone" });
+
+  await app.press("id:story-mail-unread");
+  await app.waitUntil(() => app.shows("id:rail-tools-unread >> text:99+"));
+  await app.press("id:story-mail-unread");
+  await app.waitFor("id:rail-tools-unread", { state: "gone" });
+});

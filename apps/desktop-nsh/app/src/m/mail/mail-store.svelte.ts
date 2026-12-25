@@ -20,8 +20,9 @@ import type {
   MailThreadSummary,
   MailVip,
 } from "@real-bot/protocol";
-import { signal } from "nsh";
+import { computed, signal } from "nsh";
 import type { MessengerApi } from "../messenger-api.ts";
+import { mailInboxUnreadCount } from "./mail-unread.ts";
 
 export type MailSelection =
   | { kind: "unified"; view: string; flagColor?: MailFlagColor }
@@ -62,6 +63,8 @@ export class MailStore {
   readonly syncing = signal<boolean>(false);
   /** True once the connected daemon responds to `/v1/mail/presets` (gates UI against older daemons). */
   readonly supported = signal<boolean>(false);
+  /** Total unread messages across enabled accounts' Inbox folders. */
+  readonly inboxUnread = computed(() => mailInboxUnreadCount(this.folders(), this.accounts()));
 
   private loaded = false;
   private probedClient: MessengerApi | null = null;
@@ -76,13 +79,27 @@ export class MailStore {
     this.probedClient = api;
     try {
       const presets = await api.mailPresets();
+      if (this.probedClient !== api) return false;
       this.presets.set(presets.items);
       this.supported.set(true);
+      // Hydrate accounts and folders right away so unread badges on Tools / Mail stay accurate before Mail is opened.
+      void this.refreshBadgeState(api);
       return true;
     } catch {
-      this.supported.set(false);
+      if (this.probedClient === api) this.supported.set(false);
       return false;
     }
+  }
+
+  async refreshBadgeState(api: MessengerApi | null): Promise<void> {
+    if (!api) return;
+    const [accounts, folders] = await Promise.all([
+      api.mailAccounts().catch(() => null),
+      api.mailFolders().catch(() => null),
+    ]);
+    if (this.probedClient && this.probedClient !== api) return;
+    if (accounts) this.accounts.set(accounts.items);
+    if (folders) this.folders.set(folders.items);
   }
 
   async bootstrap(api: MessengerApi | null): Promise<void> {
@@ -174,11 +191,25 @@ export class MailStore {
       const res = await api.mailThread(threadId);
       this.activeMessages.set(res.messages);
       // Automatically mark unread messages read on open.
-      const unreadIds = res.messages.filter((m) => m.is_unread).map((m) => m.id);
+      const unreadMsgs = res.messages.filter((m) => m.is_unread);
+      const unreadIds = unreadMsgs.map((m) => m.id);
       if (unreadIds.length) {
-        await api.mailBatchOp(unreadIds, { op: "mark_read" }).catch(() => undefined);
-        this.activeMessages.set(res.messages.map((m) => ({ ...m, is_unread: false })));
-        this.threads.set(this.threads().map((t) => (t.thread_id === threadId ? { ...t, unread_count: 0 } : t)));
+        const ok = await api
+          .mailBatchOp(unreadIds, { op: "mark_read" })
+          .then(() => true)
+          .catch(() => false);
+        if (ok) {
+          this.activeMessages.set(res.messages.map((m) => ({ ...m, is_unread: false })));
+          this.threads.set(this.threads().map((t) => (t.thread_id === threadId ? { ...t, unread_count: 0 } : t)));
+          const dec = new Map<string, number>();
+          for (const m of unreadMsgs) dec.set(m.folder_id, (dec.get(m.folder_id) ?? 0) + 1);
+          this.folders.set(
+            this.folders().map((f) => {
+              const d = dec.get(f.id);
+              return d ? { ...f, unread_count: Math.max(0, f.unread_count - d) } : f;
+            }),
+          );
+        }
       }
     } finally {
       this.loadingThread.set(false);
@@ -188,7 +219,10 @@ export class MailStore {
   async batchOp(api: MessengerApi | null, messageIds: string[], op: MailBatchOp): Promise<void> {
     if (!api || !messageIds.length) return;
     await api.mailBatchOp(messageIds, op);
-    await this.refreshThreads(api);
+    await Promise.all([
+      api.mailFolders().then((r) => this.folders.set(r.items)).catch(() => undefined),
+      this.refreshThreads(api),
+    ]);
     const tid = this.activeThreadId();
     if (tid) {
       const res = await api.mailThread(tid).catch(() => null);
@@ -226,7 +260,7 @@ export class MailStore {
       case "mail.folder.changed":
         if (api) {
           void api.mailFolders().then((r) => this.folders.set(r.items)).catch(() => undefined);
-          void this.refreshThreads(api).catch(() => undefined);
+          if (this.loaded) void this.refreshThreads(api).catch(() => undefined);
         }
         break;
       case "mail.outbox.upsert": {

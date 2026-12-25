@@ -91,6 +91,11 @@ export default function SidebarRailStory() {
   const fab = signal(false);
   const workbench = signal(true);
   const contextMenu = signal<string | null>(null);
+  const mailUnread = signal(0);
+  const cycleMailUnread = () => {
+    const cur = mailUnread();
+    mailUnread.set(cur === 0 ? 3 : cur === 3 ? 120 : 0);
+  };
 
   const state = () => `selected:${runtime.selectedId ?? "none"} settings:${runtime.settingsOpen ? "on" : "off"} workspace:${workspaceOpen() ? "on" : "off"} working:${workingOnly() ? "on" : "off"} bench:${workbench() ? "on" : "off"} focus:${focusMode.on ? "on" : "off"}`;
   const phone = () => narrowWindow();
@@ -109,8 +114,10 @@ export default function SidebarRailStory() {
       focusLast={focusLast?.()}
       onFocusLastChange={setLast}
       archivedCount={3}
+      mailUnread={mailUnread()}
       current={{ terminal: false }}
       onOpenRoutines={() => say("routines")}
+      onOpenMail={() => say("mail")}
       onOpenSpend={() => say("spend")}
       onOpenUsage={() => say("usage")}
       onOpenRoles={() => say("roles")}
@@ -142,6 +149,8 @@ export default function SidebarRailStory() {
             say("workspace-toggle");
           }}
           onOpenRoutines={() => say("rail-routines")}
+          onOpenMail={() => say("rail-mail")}
+          mailUnread={mailUnread()}
           onOpenSpend={() => say("rail-spend")}
           workbench={workbench()}
           onNewTerminal={() => say("rail-terminal")}
@@ -180,6 +189,9 @@ export default function SidebarRailStory() {
             <View role="button" testID="story-no-workbench" onPress={() => workbench.set(!workbench())} class="px-2 py-1 border border-line rounded-(--radius-sm)">
               <Text class="text-[12px] text-ink">no workbench</Text>
             </View>
+            <View role="button" testID="story-mail-unread" onPress={cycleMailUnread} class="px-2 py-1 border border-line rounded-(--radius-sm)">
+              <Text class="text-[12px] text-ink">mail unread</Text>
+            </View>
           </View>
           <View class="flex-row items-center gap-2">
             <WorkingFilter workingOnly={workingOnly()} toggleWorkingOnly={() => workingOnly.set(!workingOnly())} />
@@ -196,7 +208,7 @@ export default function SidebarRailStory() {
             </View>
             <If when={phone()}>
               <View testID="phone-tools">
-                <ToolsToggle phone onAnchor={(n) => phoneToolsAnchor.set(n)} open={phoneTools()} onOpenChange={(v) => phoneTools.set(v)} />
+                <ToolsToggle phone unread={mailUnread()} onAnchor={(n) => phoneToolsAnchor.set(n)} open={phoneTools()} onOpenChange={(v) => phoneTools.set(v)} />
               </View>
             </If>
           </View>
@@ -220,6 +232,7 @@ export default function SidebarRailStory() {
               }}
               onOpenSettings={() => say("foot-settings")}
               toolsMenuOpen={footTools()}
+              toolsUnread={mailUnread()}
               onToolsMenuOpenChange={(v) => footTools.set(v)}
               onToolsFocusLast={(v) => footFocusLast.set(v)}
               onToolsAnchor={(n) => footToolsAnchor.set(n)}
@@ -231,6 +244,7 @@ export default function SidebarRailStory() {
               workspacePath="/fixture"
               onToggleWorkspace={() => say("narrow-workspace")}
               onOpenSettings={() => say("narrow-settings")}
+              toolsUnread={mailUnread()}
               onToolsMenuOpenChange={() => undefined}
             />
           </View>

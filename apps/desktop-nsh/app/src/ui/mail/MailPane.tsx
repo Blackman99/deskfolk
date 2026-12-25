@@ -21,6 +21,7 @@ import {
   saveMailSidebarWidth,
 } from "../../m/mail/mail-layout.ts";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
+import { unreadBadge } from "../../m/sidebar/unread";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
@@ -319,14 +320,21 @@ function MailDesktopPane(props: {
                     role="button"
                     testID={`mail-nav-${row.view}`}
                     onPress={() => void mailStore.select(runtime.client, { kind: "unified", view: row.view })}
-                    class={`cursor-pointer flex-row items-center gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
+                    class={`cursor-pointer flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
                       active() ? "bg-accent-tint" : "hover:bg-row-hover"
                     }`}
                   >
-                    <Icon name={row.icon} size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
-                    <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
-                      {row.label(m())}
-                    </Text>
+                    <View class="flex-row items-center gap-2 min-w-0 shrink">
+                      <Icon name={row.icon} size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
+                      <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
+                        {row.label(m())}
+                      </Text>
+                    </View>
+                    <If when={row.view === "unified:inbox" && mailStore.inboxUnread() > 0}>
+                      <Text testID="mail-nav-inbox-unread" class="text-[11px] font-semibold text-brand shrink-0">
+                        {unreadBadge(mailStore.inboxUnread())}
+                      </Text>
+                    </If>
                   </View>
                 );
               })}

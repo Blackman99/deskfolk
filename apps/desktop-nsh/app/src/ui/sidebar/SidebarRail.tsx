@@ -13,6 +13,7 @@ import { viewportSize } from "../../platform/viewport";
 import type { SessionDragHandler } from "./session-drag";
 import { copy, runtime } from "../../runtime";
 import { formatShortcut } from "../../m/keymap";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { searchShortcutLabel } from "../../m/search/shortcuts";
 import { updateChecker } from "../../m/update-checker.svelte";
 import { usageWidget } from "../../m/usage/usage-widget.svelte";
@@ -52,6 +53,8 @@ export function SidebarRail(props: {
   onToggleWorkspace: () => void;
   onOpenRoutines: () => void;
   onOpenMail?: (() => void) | null;
+  /** Optional unread mail override (defaults to `mailStore.inboxUnread()` when Mail is offered). */
+  mailUnread?: number;
   onOpenSpend: () => void;
   /** Whether the workbench is on screen; a tablet on a remote connection folds its list without one. */
   workbench: boolean;
@@ -198,6 +201,7 @@ export function SidebarRail(props: {
   };
 
   const archivedCount = () => snapshot().sessions.filter((session) => isSessionArchived(session, botsById())).length;
+  const mailUnread = () => (props.onOpenMail ? (props.mailUnread ?? mailStore.inboxUnread()) : 0);
   const toolsAnchor = signal<ViewRef | null>(null);
   const toolsFocusLast = signal(false);
 
@@ -404,8 +408,13 @@ export function SidebarRail(props: {
           <View style={footScale}>
             <RailTooltip
               testID="rail-tools"
-              class={action(props.toolsMenuOpen, "")}
-              label={[copy().sidebar.tools]}
+              class={`relative ${action(props.toolsMenuOpen, "")}`}
+              label={
+                mailUnread() > 0
+                  ? [copy().sidebar.tools, `${copy().mail.title} · ${copy().sidebar.unread} ${mailUnread()}`]
+                  : [copy().sidebar.tools]
+              }
+              name={mailUnread() > 0 ? `${copy().sidebar.tools} · ${copy().sidebar.unread} ${mailUnread()}` : copy().sidebar.tools}
               describedBy="rail-tip-tools"
               expanded={props.toolsMenuOpen === true}
               onAnchor={(node) => toolsAnchor.set(node)}
@@ -416,6 +425,15 @@ export function SidebarRail(props: {
               onPress={() => props.onToolsMenuOpenChange(!props.toolsMenuOpen)}
             >
               {glyph("grid", props.toolsMenuOpen)}
+              <If when={mailUnread() > 0}>
+                <View
+                  testID="rail-tools-unread"
+                  accessible={false}
+                  class="absolute top-[1px] right-[1px] min-w-[15px] h-[15px] px-[3px] items-center justify-center rounded-(--radius-md) bg-mustard border-[1.5px] border-ground"
+                >
+                  <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(mailUnread())}</Text>
+                </View>
+              </If>
             </RailTooltip>
           </View>
           <View style={footScale}>
@@ -447,6 +465,7 @@ export function SidebarRail(props: {
         onFocusLastChange={(last) => toolsFocusLast.set(last)}
         placement="flyout"
         archivedCount={archivedCount()}
+        mailUnread={mailUnread()}
         current={{
           routines: !props.workbench && runtime.routinesOpen,
           mail: !props.workbench && runtime.mailOpen,

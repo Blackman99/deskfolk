@@ -10,7 +10,7 @@ const open = async (options: Parameters<typeof openStory>[1] = { height: 1100 })
   await app.waitFor(`id:rail-session-${seeded.group}`, { timeout: 15_000 });
   return app;
 };
-const log = (app: App) => app.texts().find((x) => x === "—" || /^(rail-|search|expand|menu:|drag:|workspace-toggle|lift|create|spend|routines|usage|roles|terminal|foot-|narrow-|archived|fab|screen|workspace$)/.test(x)) ?? "";
+const log = (app: App) => app.texts().find((x) => x === "—" || /^(rail-|search|expand|menu:|drag:|workspace-toggle|lift|create|spend|routines|mail|usage|roles|terminal|foot-|narrow-|archived|fab|screen|workspace$)/.test(x)) ?? "";
 const state = (app: App) => app.texts().find((x) => x.startsWith("selected:")) ?? "";
 
 test("the working filter and the focus switch are toggles", async () => {
@@ -141,4 +141,47 @@ test("a phone's tools are a sheet whose pages include the workspace and the scre
   await app.press("id:tools-screen");
   await app.waitUntil(() => log(app).includes("screen"));
   await app.waitFor("id:sidebar-tools-menu", { state: "gone" });
+});
+
+test("unread mail surfaces a badge on desktop and phone Tools buttons and on the Mail item inside Tools", async () => {
+  const app = await open();
+  expect(app.shows("id:foot-wide >> id:tools-toggle-unread")).toBe(false);
+  expect(app.shows("id:foot-narrow >> id:tools-toggle-unread")).toBe(false);
+
+  // 3 unread emails -> badge shows on both wide and narrow footer Tools buttons and inside Tools > Mail.
+  await app.press("id:story-mail-unread");
+  await app.waitFor("id:foot-wide >> id:tools-toggle-unread");
+  expect(app.shows("id:foot-wide >> id:tools-toggle-unread >> text:3")).toBe(true);
+  expect(app.shows("id:foot-narrow >> id:tools-toggle-unread >> text:3")).toBe(true);
+
+  await app.press("id:foot-wide >> id:tools-toggle");
+  await app.waitFor("id:sidebar-tools-menu");
+  expect(app.shows("id:tools-mail >> id:tools-mail-unread >> text:3")).toBe(true);
+  await app.press("id:tools-mail");
+  await app.waitUntil(() => log(app).includes("mail"));
+  await app.waitFor("id:sidebar-tools-menu", { state: "gone" });
+
+  // 120 unread emails -> capped to 99+.
+  await app.press("id:story-mail-unread");
+  await app.waitUntil(() => app.shows("id:foot-wide >> id:tools-toggle-unread >> text:99+"));
+  await app.press("id:foot-wide >> id:tools-toggle");
+  await app.waitFor("id:sidebar-tools-menu");
+  expect(app.shows("id:tools-mail >> id:tools-mail-unread >> text:99+")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:sidebar-tools-menu", { state: "gone" });
+
+  // Back to 0 -> badges disappear.
+  await app.press("id:story-mail-unread");
+  await app.waitFor("id:foot-wide >> id:tools-toggle-unread", { state: "gone" });
+  expect(app.shows("id:foot-narrow >> id:tools-toggle-unread")).toBe(false);
+
+  // Phone: unread badge on the phone Tools toggle and inside the bottom sheet Mail row.
+  const phone = await open({ width: 390, height: 844 });
+  expect(phone.shows("id:phone-tools >> id:tools-toggle-unread")).toBe(false);
+  await phone.press("id:story-mail-unread");
+  await phone.waitFor("id:phone-tools >> id:tools-toggle-unread");
+  expect(phone.shows("id:phone-tools >> id:tools-toggle-unread >> text:3")).toBe(true);
+  await phone.press("id:phone-tools >> id:tools-toggle");
+  await phone.waitFor("id:sidebar-tools-menu");
+  expect(phone.shows("id:tools-mail >> id:tools-mail-unread >> text:3")).toBe(true);
 });

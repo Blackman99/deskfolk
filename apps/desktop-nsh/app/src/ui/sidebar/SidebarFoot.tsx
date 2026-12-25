@@ -32,6 +32,7 @@ export function SidebarFoot(props: {
   onFileDropContextMenu?: (at: MenuAt) => void;
   onOpenSettings: () => void;
   toolsMenuOpen?: boolean;
+  toolsUnread?: number;
   onToolsMenuOpenChange: (open: boolean) => void;
   onToolsFocusLast?: (last: boolean) => void;
   onToolsAnchor?: (node: ViewRef) => void;
@@ -135,6 +136,7 @@ export function SidebarFoot(props: {
       <ToolsToggle
         phone={false}
         open={props.toolsMenuOpen}
+        unread={props.toolsUnread}
         onOpenChange={props.onToolsMenuOpenChange}
         onFocusLast={props.onToolsFocusLast}
         onAnchor={props.onToolsAnchor}

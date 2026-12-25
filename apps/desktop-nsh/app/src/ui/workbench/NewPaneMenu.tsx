@@ -11,6 +11,7 @@
 import { Text, View } from "nsh";
 import { runtime, copy } from "../../runtime";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
+import { unreadBadge } from "../../m/sidebar/unread";
 import { spendCopyFor } from "../../m/spend/spend-copy.ts";
 import type { ShellWorkbench } from "../../m/workbench/shell-workbench.svelte.ts";
 import { Icon, type IconName } from "../Icon";
@@ -26,9 +27,11 @@ export function NewPaneRow(props: {
   quiet?: boolean;
   name: string;
   meta?: string;
+  unread?: number;
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const unread = () => props.unread ?? 0;
   return (
     <View
       role="menuitem"
@@ -46,6 +49,15 @@ export function NewPaneRow(props: {
         <Text class={`text-[13px] line-clamp-1 ${props.disabled ? "text-ink-muted" : "text-ink"}`}>{props.name}</Text>
         <If when={props.meta}>{(meta) => <Text class="text-[11px] text-ink-muted line-clamp-1">{meta()}</Text>}</If>
       </View>
+      <If when={unread() > 0}>
+        <View
+          testID={`${props.testID}-unread`}
+          accessible={false}
+          class="ml-auto shrink-0 min-w-[16px] h-[16px] px-[4px] rounded-full bg-mustard items-center justify-center"
+        >
+          <Text class="text-[10px] font-bold text-on-mustard">{unreadBadge(unread())}</Text>
+        </View>
+      </If>
     </View>
   );
 }
@@ -84,7 +96,7 @@ export function NewPaneMenu(props: {
       />
       <NewPaneRow testID="wb-new-pane-routines" icon="calendar" quiet name={t().routines.title} onPress={open({ kind: "routines" })} />
       <If when={!runtime.hosted && mailStore.supported()}>
-        <NewPaneRow testID="wb-new-pane-mail" icon="mail" quiet name={t().mail.title} onPress={open({ kind: "mail" })} />
+        <NewPaneRow testID="wb-new-pane-mail" icon="mail" quiet name={t().mail.title} unread={mailStore.inboxUnread()} onPress={open({ kind: "mail" })} />
       </If>
       <NewPaneRow
         testID="wb-new-pane-spend"

@@ -16,6 +16,8 @@ test("dragging both mail pane dividers resizes, clamps, and persists column widt
 
   expect(Math.round(app.layout("id:mail-sidebar")!.width)).toBe(MAIL_SIDEBAR_DEFAULT);
   expect(Math.round(app.layout("id:mail-thread-list")!.width)).toBe(MAIL_LIST_DEFAULT);
+  expect(app.shows("id:mail-nav-unified:inbox >> id:mail-nav-inbox-unread")).toBe(true);
+  expect(app.shows("id:mail-nav-unified:inbox >> text:1")).toBe(true);
 
   // Drag left divider right by +80px -> sidebar widens and persists.
   await app.drag("id:mail-sidebar-split", { x: 80 });
@@ -100,6 +102,8 @@ test("mobile mail page (390x844) supports mailbox picker sheet, rules, settings,
   await app.press("id:mail-mailbox-picker-btn");
   await app.waitFor("id:mail-mailbox-sheet", { timeout: 10_000 });
   expect(app.shows("id:mail-nav-unified:inbox")).toBe(true);
+  expect(app.shows("id:mail-nav-unified:inbox >> id:mail-nav-inbox-unread")).toBe(true);
+  expect(app.shows("id:mail-nav-unified:inbox >> text:1")).toBe(true);
   expect(app.shows("id:mail-sheet-rules")).toBe(true);
   expect(app.shows("id:mail-sheet-settings")).toBe(true);
 

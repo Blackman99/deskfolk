@@ -18,6 +18,7 @@
 import { effect, keymap, Overlay, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { copy } from "../../runtime";
 import { screenCopy } from "../../m/copy";
+import { unreadBadge } from "../../m/sidebar/unread";
 import { spendCopyFor } from "../../m/spend/spend-copy";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
 import { Icon, type IconName } from "../Icon";
@@ -53,6 +54,8 @@ export function ToolsMenu(props: {
   focusLast?: boolean;
   onFocusLastChange?: (last: boolean) => void;
   archivedCount: number;
+  /** Unread Inbox mail count shown on the Mail entry. */
+  mailUnread?: number;
   /** What is on screen now, for the phone's pages. */
   current?: ToolsCurrent;
   onOpenRoutines: () => void;
@@ -86,6 +89,7 @@ export function ToolsMenu(props: {
   onOpenArchived: () => void;
 }) {
   const current = (): ToolsCurrent => props.current ?? {};
+  const mailUnread = () => props.mailUnread ?? 0;
   /** 终端 is a level of its own: the desktop's workbench, with somewhere to reattach to. */
   const cascade = () => !props.phone && !props.pages && Boolean(props.onReattachTerminal);
   /** So is 活页, there and only there. */
@@ -210,7 +214,30 @@ export function ToolsMenu(props: {
       </If>
       {entry("routines", "calendar", () => (props.pages ? copy().calendar.open : copy().routines.title), () => current().routines, props.onOpenRoutines)}
       <If when={props.onOpenMail}>
-        {(open) => entry("mail", "mail", () => copy().mail.title, () => current().mail, () => open()())}
+        {(open) =>
+          entry(
+            "mail",
+            "mail",
+            () => copy().mail.title,
+            () => current().mail,
+            () => open()(),
+            () => (
+              <If when={mailUnread() > 0}>
+                <View
+                  testID="tools-mail-unread"
+                  accessible={false}
+                  class={`ml-auto items-center justify-center rounded-full bg-mustard shrink-0 ${
+                    props.phone ? "min-w-[18px] h-[18px] px-[5px]" : "min-w-[16px] h-[16px] px-[4px]"
+                  }`}
+                >
+                  <Text class={`font-bold text-on-mustard ${props.phone ? "text-[11px]" : "text-[10px]"}`}>
+                    {unreadBadge(mailUnread())}
+                  </Text>
+                </View>
+              </If>
+            ),
+          )
+        }
       </If>
       {entry("spend", "dollar", () => spendCopyFor(props.locale).open, () => current().spend, props.onOpenSpend)}
       <If when={props.onOpenUsage}>

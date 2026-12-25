@@ -3,6 +3,7 @@
  */
 import { Text, View } from "nsh";
 import { mailStore, type MailSelection } from "../../m/mail/mail-store.svelte.ts";
+import { unreadBadge } from "../../m/sidebar/unread";
 import { copy } from "../../runtime";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
 import { MailProviderLogo } from "./MailProviderLogo";
@@ -39,6 +40,13 @@ export function MailMailboxPickerSheet(props: {
                 icon={row.icon}
                 label={row.label(m())}
                 active={active()}
+                trailing={
+                  row.view === "unified:inbox" && mailStore.inboxUnread() > 0 ? (
+                    <View testID="mail-nav-inbox-unread" class="px-2 py-0.5 rounded-full bg-accent-tint">
+                      <Text class="text-[11px] font-semibold text-brand">{unreadBadge(mailStore.inboxUnread())}</Text>
+                    </View>
+                  ) : undefined
+                }
                 onPress={() => pick({ kind: "unified", view: row.view })}
               />
             );

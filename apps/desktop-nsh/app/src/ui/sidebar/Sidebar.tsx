@@ -21,6 +21,7 @@ import { formatShortcut } from "../../m/keymap";
 import { focusMode } from "../../m/chat/focus-mode.svelte";
 import { agentsStatus, claudeStatus, loadAgentsStatus, loadClaudeStatus, projectAgentsChecking } from "../../m/chat/project-agent-options.svelte";
 import { searchShortcutLabel } from "../../m/search/shortcuts";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { usageWidget } from "../../m/usage/usage-widget.svelte";
 import { directElsewhere } from "../../m/sidebar/bot-elsewhere";
 import { holdLabel, listedHolds } from "../../m/sidebar/holds-list";
@@ -102,6 +103,8 @@ export function Sidebar(props: {
   onToggleWorkspace: () => void;
   onOpenRoutines: () => void;
   onOpenMail?: (() => void) | null;
+  /** Optional unread mail override (defaults to `mailStore.inboxUnread()` when Mail is offered). */
+  mailUnread?: number;
   onOpenSpend: () => void;
   /** Whether the workbench is on screen, so the tools open as its tabs (a tablet on a remote connection has none). */
   workbench: boolean;
@@ -129,6 +132,7 @@ export function Sidebar(props: {
   const t = () => copy();
   const phone = () => narrowWindow();
   const snapshot = () => runtime.snapshot;
+  const mailUnread = () => (props.onOpenMail ? (props.mailUnread ?? mailStore.inboxUnread()) : 0);
   // Made once per change, not on every read: each row read them, on every token streamed anywhere.
   const botsById = computed(() => new Map(snapshot().bots.map((b) => [b.id, b] as const)));
   const sessionsById = computed(() => new Map(snapshot().sessions.map((s) => [s.id, s] as const)));
@@ -657,6 +661,7 @@ export function Sidebar(props: {
                               <ToolsToggle
                                 phone
                                 open={props.toolsMenuOpen}
+                                unread={mailUnread()}
                                 onOpenChange={props.onToolsMenuOpenChange}
                                 onFocusLast={(last) => toolsFocusLast.set(last)}
                                 onAnchor={(node) => toolsAnchor.set(node)}
@@ -875,6 +880,7 @@ export function Sidebar(props: {
             onFileDropContextMenu={fileDropAny() ? (at) => props.onOpenContextMenu(at, fileDropAny()!) : undefined}
             onOpenSettings={props.onOpenSettings}
             toolsMenuOpen={props.toolsMenuOpen}
+            toolsUnread={mailUnread()}
             onToolsMenuOpenChange={props.onToolsMenuOpenChange}
             onToolsFocusLast={(last) => toolsFocusLast.set(last)}
             onToolsAnchor={(node) => toolsAnchor.set(node)}
@@ -930,6 +936,7 @@ export function Sidebar(props: {
           focusLast={toolsFocusLast()}
           onFocusLastChange={(last) => toolsFocusLast.set(last)}
           archivedCount={archivedSessions().length}
+          mailUnread={mailUnread()}
           current={{
             routines: !props.workbench && runtime.routinesOpen,
             mail: !props.workbench && runtime.mailOpen,

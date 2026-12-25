@@ -5,6 +5,7 @@
  */
 import { cleanup, effect, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { copy } from "../../runtime";
+import { unreadBadge } from "../../m/sidebar/unread";
 import { Icon } from "../Icon";
 import { tip } from "../tip";
 import { footActionClass, footActionInk } from "./foot-action";
@@ -22,11 +23,15 @@ export function ToolsToggle(props: {
   iconsOnly?: boolean;
   /** The button's width as laid out, for the footer's measure of whether its words fit. */
   onWidth?: (width: number) => void;
+  /** Unread count surfaced on the tools button (e.g. unread Inbox mail). */
+  unread?: number;
 }) {
   const fold = foldMotion();
   const open = () => props.open === true;
   const focused = signal(false);
   const ink = () => footActionInk(open());
+  const unread = () => props.unread ?? 0;
+  const label = () => (unread() > 0 ? `${copy().sidebar.tools} · ${copy().sidebar.unread} ${unread()}` : copy().sidebar.tools);
 
   // The arrows open the menu only while the button has the focus.
   effect(() => {
@@ -49,8 +54,8 @@ export function ToolsToggle(props: {
       role="button"
       testID="tools-toggle"
       ref={(node: ViewRef) => props.onAnchor?.(node)}
-      tooltip={tip(copy().sidebar.tools)}
-      accessibilityLabel={copy().sidebar.tools}
+      tooltip={tip(label())}
+      accessibilityLabel={label()}
       accessibilityState={{ expanded: open() }}
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}
@@ -58,7 +63,7 @@ export function ToolsToggle(props: {
       onPress={() => props.onOpenChange(!open())}
       class={`cursor-pointer select-none group ${
         props.phone
-          ? `w-[38px] h-[38px] items-center justify-center rounded-(--radius-md) border ${open() ? "bg-row-hover border-line-hover" : "bg-pane border-line active:bg-row-hover"}`
+          ? `relative w-[38px] h-[38px] items-center justify-center rounded-(--radius-md) border ${open() ? "bg-row-hover border-line-hover" : "bg-pane border-line active:bg-row-hover"}`
           : footActionClass({ active: open(), tight: props.tight, iconsOnly: props.iconsOnly })
       }`}
     >
@@ -68,6 +73,21 @@ export function ToolsToggle(props: {
         <If when={!props.tight}>
           <Icon name="chevron-up" size={12} class={`${ink().tint} opacity-[0.65]`} />
         </If>
+      </If>
+      <If when={unread() > 0}>
+        <View
+          testID="tools-toggle-unread"
+          accessible={false}
+          class={
+            props.phone
+              ? "absolute top-[-4px] right-[-4px] min-w-[16px] h-[16px] px-[4px] rounded-full bg-mustard border-[1.5px] border-ground items-center justify-center"
+              : "absolute top-[-2px] right-[-2px] min-w-[14px] h-[14px] px-[3px] rounded-full bg-mustard border-[1.5px] border-sidebar-bg items-center justify-center"
+          }
+        >
+          <Text class={`${props.phone ? "text-[10px]" : "text-[9px]"} font-bold text-on-mustard`}>
+            {unreadBadge(unread())}
+          </Text>
+        </View>
       </If>
     </View>
   );
