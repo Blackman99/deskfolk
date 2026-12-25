@@ -1,6 +1,6 @@
 # 内置邮箱子系统（直连协议、系统默认接管与渐进安全协作） / Integrated mail client (direct protocols, default mail handler, and staged Bot access)
 
-Status: accepted 2026-12-23 (Phase 0 verified; implementation in progress). Builds on [ADR 0034](0034-one-keychain-entry.md) (bundled Keychain credentials), [ADR 0065](0065-bots-read-this-machines-records.md) (isolated `--query-data` child and table deny-list), [ADR 0072](0072-built-in-connectors.md) (built-in provider presets), [ADR 0092](0092-permission-modes.md) (permission modes), and [ADR 0120](0120-live-pages.md) (strict offline CSP isolated HTML rendering).
+Status: accepted 2026-12-23 (Phase 0 verified; implementation live; Decision 5 Bot/project-session access amended by [ADR 0126](0126-mail-tools-for-bots-and-project-sessions.md)). Builds on [ADR 0034](0034-one-keychain-entry.md) (bundled Keychain credentials), [ADR 0065](0065-bots-read-this-machines-records.md) (isolated `--query-data` child and table deny-list), [ADR 0072](0072-built-in-connectors.md) (built-in provider presets), [ADR 0092](0092-permission-modes.md) (permission modes), and [ADR 0120](0120-live-pages.md) (strict offline CSP isolated HTML rendering).
 
 2026-12-23 你提出在 Deskfolk 内接管系统邮箱的全部功能、同步在应用内显示，并支持单独连接使用者自己的邮箱。本 ADR 确定该子系统的架构边界、安全模型与分期实现方案。
 

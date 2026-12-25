@@ -43,7 +43,6 @@ import { pictureMime } from "./loop-pictures";
 import { changeVerdict } from "./permission-gate";
 import { questionDesk, type AgentQuestion, type QuestionDesk } from "./project-asks";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
-import { ulid } from "./ids";
 import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
 import { CONSULT_CODEX_TIMEOUT_S, CONSULT_SERVER, type ConsultDesk } from "./project-consult";
 import { consultBrief } from "./project-consult-brief";
@@ -508,8 +507,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
     const agentOf = (p: Record<string, unknown>): string | null => (typeof p.threadId === "string" && live.threadId && p.threadId !== live.threadId ? p.threadId : null);
 
     /** A card that waits on you; any other call already asking keeps the card until it is answered. */
-    const askYou = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
-      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+    const askYouTimed = async (approval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
       const outcome = await new Promise<"allow" | "deny" | "timeout">((resolve) => {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -544,6 +542,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
       update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
       return outcome;
     };
+    const askYou = async (approval: AgentRunApproval): Promise<boolean> => (await askYouTimed(approval)) === "allow";
 
     /** The app's rules for one command or file change: allowed, refused, or a card that waits on you. */
     const gate = async (action: AppAction): Promise<boolean> => {
@@ -551,7 +550,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
       const decision = decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: ownDirs, readableDirs: records });
       if (decision.kind === "deny") return false;
       if (decision.kind === "allow") return true;
-      return (await askYou(decision.approval)) === "allow";
+      return askYou(decision.approval);
     };
 
     rpc.onRequest(async (method, params) => {
@@ -835,7 +834,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
 
     // A session of yours gets the `consult` tool (ADR 0116); a consultant's own run gets none.
     const consultant = project.parentId !== null;
-    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId, { waitApproval: askYou, isPlanMode: () => store.projectOf(live.sessionId)?.mode === "plan" }) ?? null);
+    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId, { waitApproval: askYouTimed, isPlanMode: () => store.projectOf(live.sessionId)?.mode === "plan" }) ?? null);
     /** A consultant's thread switches your own MCP servers off by name; filled in once Codex is signed in. */
     const mcpOff: Record<string, { enabled: false }> = {};
 

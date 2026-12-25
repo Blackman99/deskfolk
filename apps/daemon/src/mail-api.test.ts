@@ -449,5 +449,120 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
         body: { label: "missing-email" },
       } as never),
     ).toThrow();
+
+    expect(() =>
+      validateBusiness({
+        method: "PUT",
+        path: `/v1/mail/accounts/${ulid()}/grants`,
+        body: { surface: "bot", can_read: false, send_without_card: false },
+      } as never),
+    ).not.toThrow();
+
+    expect(() =>
+      validateBusiness({
+        method: "POST",
+        path: `/v1/mail/action-requests/${ulid()}/approve`,
+        body: { content_sha256: "abc123" },
+      } as never),
+    ).not.toThrow();
+  });
+
+  test("mail grants API enforces desktop-only widening, remote tighten-only, and hash-verified action-request approval (ADR 0126)", async () => {
+    const store = new Store({ filename: ":memory:", endpointKey: memoryKeyStore() });
+    const api = createLocalApi({ store, token: "test-token", schedule: false });
+    const call = (deviceId: string, method: string, path: string, body?: unknown) =>
+      api.dispatchBusiness(
+        new Request(`http://127.0.0.1:17890${path}`, {
+          method,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        { deviceId, requestId: ulid(), requireRevision: false },
+      );
+
+    try {
+      const accRes = await call("local", "POST", "/v1/mail/accounts", {
+        email: "ops@company.com",
+        provider_preset: "custom",
+        imap: { host: "imap.company.com", port: 993, tls: "tls", username: "ops@company.com" },
+        smtp: { host: "smtp.company.com", port: 465, tls: "tls", username: "ops@company.com" },
+        credential: "pw",
+      });
+      const acc = (await accRes.json()) as { id: string };
+
+      // Desktop grants read + compose + auto-send allowlist
+      const grantRes = await call("local", "PUT", `/v1/mail/accounts/${acc.id}/grants`, {
+        surface: "project",
+        can_read: true,
+        can_compose: true,
+        scope_mode: "selected",
+        scope_ids: ["/repo/a", "/repo/b"],
+        send_without_card: true,
+        send_allowlist: ["@company.com"],
+        send_hourly_limit: 15,
+      });
+      expect(grantRes.status).toBe(200);
+
+      // Remote phone CANNOT widen or add allowlist entry (403 remote_tighten_only)
+      const badRemote = await call("phone_1", "PUT", `/v1/mail/accounts/${acc.id}/grants`, {
+        surface: "project",
+        can_manage: true,
+      });
+      expect(badRemote.status).toBe(403);
+
+      // Remote phone CAN tighten / revoke
+      const okRemote = await call("phone_1", "PUT", `/v1/mail/accounts/${acc.id}/grants`, {
+        surface: "project",
+        send_without_card: false,
+        scope_ids: ["/repo/a"],
+      });
+      expect(okRemote.status).toBe(200);
+      const tightened = (await okRemote.json()) as { send_without_card: boolean; scope_ids: string[] };
+      expect(tightened.send_without_card).toBe(false);
+      expect(tightened.scope_ids).toEqual(["/repo/a"]);
+
+      // Create draft + pending action request -> approve via HTTP with matching SHA-256
+      const draftRes = await call("local", "POST", "/v1/mail/drafts", {
+        account_id: acc.id,
+        to: [{ name: "", address: "team@company.com" }],
+        subject: "Deploy done",
+        text_body: "All checks green",
+      });
+      const draft = (await draftRes.json()) as { id: string };
+      const { computeDraftSendHash } = await import("./store/mail-action-requests");
+      const sha = computeDraftSendHash(store.getMailOutboxItem(draft.id), { op: "send", scheduled_at: null });
+      const pending = store.createMailActionRequest({
+        account_id: acc.id,
+        action_kind: "send",
+        draft_id: draft.id,
+        payload: { op: "send", draft_id: draft.id, scheduled_at: null },
+        content_sha256: sha,
+        source_surface: "project",
+        source_session_id: "sess_1",
+        source_actor_id: "/repo/a",
+        summary: "Send Deploy done",
+      });
+
+      const listReqs = await call("local", "GET", "/v1/mail/action-requests?status=pending");
+      expect(listReqs.status).toBe(200);
+      expect(((await listReqs.json()) as { items: Array<{ id: string }> }).items.some((r) => r.id === pending.id)).toBe(true);
+
+      // Wrong SHA fails with 409 (non-receipt route throws HttpError caught by api.fetch)
+      await expect(
+        call("local", "POST", `/v1/mail/action-requests/${pending.id}/approve`, {
+          content_sha256: "000000000000",
+        }),
+      ).rejects.toMatchObject({ status: 409, code: "hash_mismatch" });
+
+      // Correct SHA succeeds and submits draft
+      const okApprove = await call("local", "POST", `/v1/mail/action-requests/${pending.id}/approve`, {
+        content_sha256: sha,
+      });
+      expect(okApprove.status).toBe(200);
+      expect(store.getMailOutboxItem(draft.id).state).toBe("undo_wait");
+    } finally {
+      await api.mail.close();
+      store.close();
+    }
   });
 });

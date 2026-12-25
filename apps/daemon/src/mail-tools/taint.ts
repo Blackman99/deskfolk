@@ -48,6 +48,7 @@ export function hasQuotedMailContent(body: string | null | undefined): boolean {
   return (
     body.includes("<!-- deskfolk-quoted-mail -->") ||
     /(?:^|\n)(?:> )?(?:【引用邮件】|\[Quoted Email\]|\[邮件引用\])/.test(body) ||
+    /(?:^|\n)> \*\*Email\*\*:\s.+\n> \*\*From\*\*:\s.+\n> \*\*Date\*\*:\s/m.test(body) ||
     /(?:^|\n)From:\s.+\nSubject:\s.+\nDate:\s/m.test(body)
   );
 }

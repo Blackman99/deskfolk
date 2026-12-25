@@ -20,6 +20,7 @@ import { MailProviderLogo } from "../mail/MailProviderLogo";
 import { narrowWindow } from "../Modal";
 import { Select } from "../Select";
 import { Switch } from "../Switch";
+import { MailAccountAccessModal } from "./MailAccountAccessModal";
 import { MailAdvancedSection } from "./MailAdvancedSection";
 import { MailOtherAccountForm } from "./MailOtherAccountForm";
 import { SettingsCard } from "./SettingsCard";
@@ -68,6 +69,8 @@ export function MailSettingsTab() {
   const activeFlowId = signal<string | null>(null);
   const otherOpen = signal(runtime.hosted && mailStore.accounts().length === 0);
   const advancedOpen = signal(false);
+  const accessAccountId = signal<string | null>(null);
+  const accessAccount = () => mailStore.accounts().find((a) => a.id === accessAccountId()) ?? null;
   const phone = () => narrowWindow();
   const hasDefaultMailBridge = () => !runtime.hosted && Boolean(readShellBridge()?.invoke);
 
@@ -275,6 +278,14 @@ export function MailSettingsTab() {
                       </Button>
                     </If>
                     <Button
+                      testID={`mail-account-access-${acc().id}`}
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => accessAccountId.set(acc().id)}
+                    >
+                      {m().agentAccessBtn}
+                    </Button>
+                    <Button
                       size="sm"
                       variant="secondary"
                       onPress={() =>
@@ -388,6 +399,54 @@ export function MailSettingsTab() {
         </If>
       </SettingsCard>
 
+      {/* Pending Mail Action Approvals (timed-out MCP requests / async approvals) */}
+      <If when={mailStore.actionRequests().length > 0}>
+        <SettingsCard testID="mail-pending-actions-card">
+          <SettingsCardHeader title={m().pendingActionsTitle} subtitle={m().grantAutoSendDesc} />
+          <View class="flex-col gap-2">
+            <Each of={mailStore.actionRequests()} key={(r) => r.id}>
+              {(req) => (
+                <View class="flex-col gap-2 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
+                  <Text class="text-[12px] text-ink leading-[1.45]">{req().summary}</Text>
+                  <View class="flex-row items-center justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() =>
+                        void runtime.client
+                          ?.rejectMailActionRequest(req().id)
+                          .then(() => {
+                            showToast(m().pendingActionsRejectedToast);
+                            return mailStore.refreshGrantsAndRequests(runtime.client);
+                          })
+                          .catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+                      }
+                    >
+                      {m().pendingActionsReject}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() =>
+                        void runtime.client
+                          ?.approveMailActionRequest(req().id, req().content_sha256)
+                          .then(() => {
+                            showToast(m().pendingActionsApprovedToast);
+                            return mailStore.refreshGrantsAndRequests(runtime.client);
+                          })
+                          .catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+                      }
+                    >
+                      {m().pendingActionsApprove}
+                    </Button>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </View>
+        </SettingsCard>
+      </If>
+
       {/* Default Mail Reader (desktop shell only) */}
       <If when={hasDefaultMailBridge()}>
         <SettingsCard>
@@ -466,6 +525,10 @@ export function MailSettingsTab() {
       >
         {() => <MailAdvancedSection />}
       </CollapsibleCard>
+
+      <If when={accessAccount()}>
+        {(acc) => <MailAccountAccessModal account={acc()} onClose={() => accessAccountId.set(null)} />}
+      </If>
     </View>
   );
 }

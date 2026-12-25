@@ -671,8 +671,7 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
         if (verdict === "allow") return { behavior: "allow", updatedInput: toolInput };
         if (verdict === "refuse") return { behavior: "deny", message: en ? "the permission mode is read-only" : "权限模式是只读" };
       }
-      const rawApproval = asked ?? { kind_key: "agent-permission", target: options.blockedPath ?? toolName, summary: clip(`${toolName} ${options.title ?? options.description ?? JSON.stringify(toolInput)}`, 300) };
-      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+      const approval: AgentRunApproval = asked ?? { kind_key: "agent-permission", target: options.blockedPath ?? toolName, summary: clip(`${toolName} ${options.title ?? options.description ?? JSON.stringify(toolInput)}`, 300) };
       const answer = await new Promise<Answer>((resolve) => {
         live.waiting.push({ approval, resolve });
         // Another call already asking keeps the card until it is answered.

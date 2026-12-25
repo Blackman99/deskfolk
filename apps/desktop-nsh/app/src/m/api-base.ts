@@ -5,12 +5,17 @@ import type {
   LivePageStateRequest,
   LivePageStateResponse,
   MailAccount,
+  MailActionRequest,
+  MailActionRequestStatus,
   MailAddress,
+  MailAgentGrant,
   MailBatchOp,
   MailBlockedSender,
   MailFlagColor,
   MailFolder,
   MailGlobalPreferences,
+  MailGrantScopeMode,
+  MailGrantSurface,
   MailMessageDetail,
   MailOAuthConfigResponse,
   MailOutboxItem,
@@ -1177,6 +1182,41 @@ export abstract class ApiBase<Row extends PendingRow> {
   }
   deleteMailFolder(id: string): Promise<void> {
     return this.request<void>("DELETE", `/v1/mail/folders/${encodeURIComponent(id)}`);
+  }
+  mailGrants(accountId?: string): Promise<{ items: MailAgentGrant[] }> {
+    const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+    return this.get<{ items: MailAgentGrant[] }>(`/v1/mail/grants${qs}`);
+  }
+  upsertMailAccountGrant(
+    accountId: string,
+    body: {
+      surface: MailGrantSurface;
+      can_read?: boolean;
+      can_compose?: boolean;
+      can_organize?: boolean;
+      can_manage?: boolean;
+      scope_mode?: MailGrantScopeMode;
+      scope_ids?: string[];
+      send_without_card?: boolean;
+      send_allowlist?: string[];
+      send_hourly_limit?: number;
+      allow_ungated_agents?: boolean;
+    },
+  ): Promise<MailAgentGrant> {
+    return this.request<MailAgentGrant>("PUT", `/v1/mail/accounts/${encodeURIComponent(accountId)}/grants`, body);
+  }
+  mailActionRequests(params?: { status?: MailActionRequestStatus; accountId?: string }): Promise<{ items: MailActionRequest[] }> {
+    const q = new URLSearchParams();
+    if (params?.status) q.set("status", params.status);
+    if (params?.accountId) q.set("account_id", params.accountId);
+    const qs = q.toString();
+    return this.get<{ items: MailActionRequest[] }>(`/v1/mail/action-requests${qs ? `?${qs}` : ""}`);
+  }
+  approveMailActionRequest(id: string, contentSha256?: string): Promise<{ request: MailActionRequest; result: Record<string, unknown> }> {
+    return this.post(`/v1/mail/action-requests/${encodeURIComponent(id)}/approve`, contentSha256 ? { content_sha256: contentSha256 } : {});
+  }
+  rejectMailActionRequest(id: string): Promise<MailActionRequest> {
+    return this.post(`/v1/mail/action-requests/${encodeURIComponent(id)}/reject`, {});
   }
   mailSearch(q: string, accountId?: string): Promise<{ items: MailThreadSummary[] }> {
     const p = new URLSearchParams({ q });

@@ -128,7 +128,7 @@ Bot 长活的定位：交出去，离开，回来看结果。把一件多天、�
 
 ## 当前产品边界
 
-- 内置邮箱子系统（[ADR 0125](docs/adr/0125-integrated-mail-client.md)，桌面端）：直连 IMAP/SMTP/OAuth2 并支持设为系统默认邮件程序，覆盖多账号统一收件箱、7 色旗标、VIP、智能邮箱、规则、撤销/定时发送、稍后提醒、S/MIME 与安全隔离 HTML 渲染；当前支持手动引用邮件到对话，Bot 自动读信/写草稿与发信审批已预留后台原语、尚未接入实时轮次。
+- 内置邮箱子系统与 Bot / 项目会话邮件工具（[ADR 0125](docs/adr/0125-integrated-mail-client.md)、[ADR 0126](docs/adr/0126-mail-tools-for-bots-and-project-sessions.md)）：直连 IMAP/SMTP/OAuth2 并支持设为系统默认邮件程序，桌面与手机端完整覆盖收发、搜索、7 色旗标、VIP、智能邮箱、规则、撤销/定时发送、稍后提醒、S/MIME 与安全隔离 HTML 渲染；支持在「设置 › 邮箱」按账号分别为 Bot 和项目会话授权完整的 8 组邮件管理与发送工具，附读信防注入降权、附件快照隔离、内容哈希审批卡与白名单免确认发信。
 - 本地单人使用，不是多人 SaaS，也不是云端虚拟机。
 - Bot 共享工作区与工具，不提供 Bot 之间的权限隔离。
 - 当前运行与验证以 macOS 为主。Windows 和 Linux 都是实验性预览，跑的是和 Mac 同一个原生应用：Windows 有桌面通知、托盘和用 Windows Hello 批准的远程访问；Linux（x86_64 的 deb 与 AppImage）有托盘、桌面通知和用 polkit 密码框批准的远程访问。两边都还没有独立运行时和应用内安装更新。Windows 上的 Windows Hello、托盘、选文件夹和语音输入还没在真的 Windows 电脑上试过；Linux 上的配对和远程屏幕还没在真的 Linux 桌面上试过，Linux 版也还没从头到尾用过。Windows 与 Linux 的签名安装包没有交付承诺。

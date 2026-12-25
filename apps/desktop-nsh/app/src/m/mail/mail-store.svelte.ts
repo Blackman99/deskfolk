@@ -4,10 +4,13 @@
 import type {
   ClientEvent,
   MailAccount,
+  MailActionRequest,
+  MailAgentGrant,
   MailBatchOp,
   MailFlagColor,
   MailFolder,
   MailGlobalPreferences,
+  MailGrantSurface,
   MailMessageDetail,
   MailOAuthConfigResponse,
   MailOutboxItem,
@@ -51,6 +54,8 @@ export class MailStore {
   readonly signatures = signal<MailSignature[]>([]);
   readonly reminders = signal<MailReminder[]>([]);
   readonly smimeCerts = signal<MailSmimeCert[]>([]);
+  readonly grants = signal<MailAgentGrant[]>([]);
+  readonly actionRequests = signal<MailActionRequest[]>([]);
   readonly oauthConfig = signal<MailOAuthConfigResponse | null>(null);
   readonly preferences = signal<MailGlobalPreferences>({
     undo_send_seconds: 10,
@@ -112,7 +117,7 @@ export class MailStore {
 
   async bootstrap(api: MessengerApi | null): Promise<void> {
     if (!api) return;
-    const [presets, accounts, folders, outbox, rules, smarts, vips, sigs, rems, certs, prefs, oauthCfg] = await Promise.all([
+    const [presets, accounts, folders, outbox, rules, smarts, vips, sigs, rems, certs, prefs, oauthCfg, grants, actionReqs] = await Promise.all([
       api.mailPresets().catch(() => ({ items: [] })),
       api.mailAccounts().catch(() => ({ items: [] })),
       api.mailFolders().catch(() => ({ items: [] })),
@@ -125,6 +130,8 @@ export class MailStore {
       api.mailSmimeCerts().catch(() => ({ items: [] })),
       api.mailPreferences().catch(() => this.preferences()),
       api.mailOAuthConfig().catch(() => null),
+      api.mailGrants().catch(() => ({ items: [] })),
+      api.mailActionRequests({ status: "pending" }).catch(() => ({ items: [] })),
     ]);
     this.presets.set(presets.items);
     this.accounts.set(accounts.items);
@@ -138,8 +145,40 @@ export class MailStore {
     this.smimeCerts.set(certs.items);
     this.preferences.set(prefs);
     this.oauthConfig.set(oauthCfg);
+    this.grants.set(grants.items);
+    this.actionRequests.set(actionReqs.items);
     this.loaded = true;
     await this.refreshThreads(api);
+  }
+
+  grantFor(accountId: string, surface: MailGrantSurface): MailAgentGrant {
+    return (
+      this.grants().find((g) => g.account_id === accountId && g.surface === surface) ?? {
+        account_id: accountId,
+        surface,
+        can_read: false,
+        can_compose: false,
+        can_organize: false,
+        can_manage: false,
+        scope_mode: "selected",
+        scope_ids: [],
+        send_without_card: false,
+        send_allowlist: [],
+        send_hourly_limit: 10,
+        allow_ungated_agents: false,
+        updated_at: "",
+      }
+    );
+  }
+
+  async refreshGrantsAndRequests(api: MessengerApi | null): Promise<void> {
+    if (!api) return;
+    const [grants, actionReqs] = await Promise.all([
+      api.mailGrants().catch(() => ({ items: this.grants() })),
+      api.mailActionRequests({ status: "pending" }).catch(() => ({ items: this.actionRequests() })),
+    ]);
+    this.grants.set(grants.items);
+    this.actionRequests.set(actionReqs.items);
   }
 
   async refreshOAuthConfig(api: MessengerApi | null): Promise<MailOAuthConfigResponse | null> {

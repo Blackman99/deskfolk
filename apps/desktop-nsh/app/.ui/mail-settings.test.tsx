@@ -71,3 +71,39 @@ test("settings › mail centers on Connect Google Account and keeps other provid
   await app.press("id:mail-google-config-clear");
   await app.waitFor("id:mail-google-config-clear", { state: "gone" });
 });
+
+test("settings › mail account access modal configures Bot and Project-session grants independently (ADR 0126)", async () => {
+  const app = await openMailSettings();
+
+  // Add a custom mail account so the per-account access button appears.
+  await app.press("id:mail-other-providers-toggle");
+  await app.waitFor("id:mail-other-providers-panel");
+  await app.type("id:mail-add-email", "work@company.example");
+  await app.type("id:mail-add-credential", "app-pw");
+  await app.press("id:mail-add-submit");
+
+  // Wait for account access button to appear and open the Bot & Project Access modal.
+  await app.waitUntil(() => app.shows("id:mail-accounts-card") && app.texts("id:mail-accounts-card").some((t) => t.includes("work@company.example")));
+  const accessBtn = app.texts().includes("Bot 与项目权限") ? "Bot 与项目权限" : "Bot & Project Access";
+  await app.press(`text:${accessBtn}`);
+  await app.waitFor("id:mail-access-modal");
+
+  // Bot tab: switches start off (default closed). Toggle read + auto-send.
+  expect(app.shows("id:mail-grant-read")).toBe(true);
+  expect(app.shows("id:mail-grant-autosend")).toBe(true);
+  expect(app.shows("id:mail-grant-ungated-read")).toBe(true);
+  await app.press("id:mail-grant-read");
+  await app.press("id:mail-grant-autosend");
+  await app.waitFor("id:mail-grant-allowlist-input");
+
+  // Add a private domain to allowlist.
+  await app.type("id:mail-grant-allowlist-input", "@company.example");
+  await app.press("id:mail-grant-allowlist-add");
+  await app.waitUntil(() => app.texts().includes("@company.example"));
+
+  // Switch to Project Sessions tab: stays independently closed by default.
+  await app.press("id:mail-access-tab-project");
+  await app.waitFor("id:mail-scope-add-project-input");
+  await app.type("id:mail-scope-add-project-input", "/Users/tester/my-repo");
+  expect(app.shows("id:mail-grant-read")).toBe(true);
+});

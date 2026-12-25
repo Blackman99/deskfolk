@@ -591,7 +591,7 @@ describe("ADR 0126 full mail tools for Bots and Project sessions", () => {
   test("project session deskfolk bridge mounts mail tools only when granted, taints session on read, and uses waitApproval hook", async () => {
     const env = await setupEnv();
     try {
-      const proj = env.store.createProjectSession({ dir: env.projA, agent: "claude_code" });
+      const proj = env.store.createProjectSession({ dir: env.projA, agent: "claude_code", configDir: null, locale: "en" });
       const stubRunner = {} as ProjectRunner;
       const desk = createConsultDesk({ store: env.store, runner: () => stubRunner, mail: env.mail, mailService: env.service });
 
