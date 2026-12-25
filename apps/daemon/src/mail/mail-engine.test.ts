@@ -83,6 +83,11 @@ describe("mail MIME, sanitizer, and threading (ADR 0125)", () => {
     expect(res.html).not.toContain("javascript:");
     expect(res.html).toContain("data:image/png;base64,");
     expect(res.hasRemoteImages).toBe(false);
+
+    // Unquoted remote image URLs are also blocked and tracked.
+    const unquoted = sanitizeMailHtml(`<img width=24 src=https://cdn.example.com/pixel.png alt="x">`, [], false);
+    expect(unquoted.hasRemoteImages).toBe(true);
+    expect(unquoted.html).toContain('data-df-blocked-src="https://cdn.example.com/pixel.png" src=""');
   });
 
   test("threads replies via References/In-Reply-To and scopes threads by account", () => {

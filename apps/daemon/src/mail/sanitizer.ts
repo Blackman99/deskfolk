@@ -65,13 +65,16 @@ export function sanitizeMailHtml(
     },
   );
 
-  // 6. Block remote `http(s):` images (`<img src>`, `srcset`, `background`, CSS `url(...)`).
+  // 6. Block remote `http(s):` images (`<img src>`, `srcset`, `background`, CSS `url(...)`),
+  // handling both quoted and unquoted attribute values.
   html = html.replace(
-    /(<img\b[^>]*?\b)src(\s*=\s*)(["'])(https?:\/\/[^"']+)\3/gi,
-    (_m, before: string, eq: string, quote: string, url: string) => {
+    /(<img\b[^>]*?\b)src(\s*=\s*)(?:(["'])(https?:\/\/[^"']+)\3|(https?:\/\/[^\s"'<>]+))/gi,
+    (_m, before: string, eq: string, quote: string | undefined, quotedUrl: string | undefined, bareUrl: string | undefined) => {
+      const url = quotedUrl ?? bareUrl ?? "";
+      const q = quote ?? '"';
       remoteUrls.add(url);
-      if (allowRemoteImages) return `${before}src${eq}${quote}${url}${quote}`;
-      return `${before}data-df-blocked-src${eq}${quote}${url}${quote} src=""`;
+      if (allowRemoteImages) return `${before}src${eq}${q}${url}${q}`;
+      return `${before}data-df-blocked-src${eq}${q}${url}${q} src=""`;
     },
   );
   html = html.replace(

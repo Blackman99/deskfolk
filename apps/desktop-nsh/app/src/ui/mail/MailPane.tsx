@@ -8,7 +8,7 @@
  * - Right reading pane: Thread conversation view with isolated `MailHtmlFrame`, Reply/Reply-All/Forward,
  *   Archive/Trash/Flag/Remind Me/VIP/Quote-to-Chat actions, and S/MIME verification status.
  */
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { MAIL_FLAG_COLORS, type MailFlagColor, type MailMessageDetail } from "@real-bot/protocol";
 import {
@@ -66,6 +66,8 @@ export function MailPane(props: {
   const rulesModal = signal<null | "rules" | "smart">(null);
   const settingsOpen = signal(false);
   const flagPickerOpen = signal(false);
+  /** In dark mode, message id explicitly switched to original light HTML appearance. */
+  const lightBodyMsgId = signal<string | null>(null);
 
   const openMailSettings = () => {
     settingsOpen.set(true);
@@ -600,7 +602,7 @@ export function MailPane(props: {
                 return (
                   <View class="flex-1 min-h-0 flex-col">
                     {/* Reader Action Bar */}
-                    <View class={`flex-row flex-wrap items-center gap-1.5 px-4 py-2 border-b ${seamBorder()}`}>
+                    <View class={`shrink-0 flex-row flex-wrap items-center gap-1.5 px-4 py-2 border-b ${seamBorder()}`}>
                       <Button size="sm" variant="secondary" onPress={() => void openNewCompose({ replyMode: "reply", source: msg() })}>
                         {m().reply}
                       </Button>
@@ -642,11 +644,24 @@ export function MailPane(props: {
                       >
                         {m().quoteToChat}
                       </Button>
+                      <If when={colorScheme() === "dark" && Boolean(msg().html_body)}>
+                        <Button
+                          testID="mail-toggle-body-theme"
+                          size="sm"
+                          variant="ghost"
+                          icon={lightBodyMsgId() === msg().id ? "moon" : "sun"}
+                          onPress={() =>
+                            lightBodyMsgId.set(lightBodyMsgId() === msg().id ? null : msg().id)
+                          }
+                        >
+                          {lightBodyMsgId() === msg().id ? m().viewInDark : m().viewInLight}
+                        </Button>
+                      </If>
                     </View>
 
                     {/* 7-Color Apple Mail Flag Picker */}
                     <If when={flagPickerOpen()}>
-                      <View class={`flex-row items-center gap-2 px-4 py-1.5 ${sunken()} border-b ${seamBorder()}`}>
+                      <View class={`shrink-0 flex-row items-center gap-2 px-4 py-1.5 ${sunken()} border-b ${seamBorder()}`}>
                         {MAIL_FLAG_COLORS.map((color) => (
                           <View
                             role="button"
@@ -674,7 +689,7 @@ export function MailPane(props: {
                     </If>
 
                     {/* Subject & S/MIME Header */}
-                    <View class={`px-4 py-3 border-b ${seamBorder()} flex-col gap-1`}>
+                    <View class={`shrink-0 px-4 py-3 border-b ${seamBorder()} flex-col gap-1`}>
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="text-[16px] font-semibold text-ink">{msg().subject || "(No subject)"}</Text>
                         <If when={msg().smime_state !== "none"}>
@@ -699,6 +714,7 @@ export function MailPane(props: {
                     {/* Isolated HTML / Plain Body */}
                     <MailHtmlFrame
                       message={msg()}
+                      forceLight={lightBodyMsgId() === msg().id}
                       onLoadRemoteImages={async () => {
                         const res = await runtime.client?.mailLoadRemoteImages(msg().id);
                         if (res?.html) {
