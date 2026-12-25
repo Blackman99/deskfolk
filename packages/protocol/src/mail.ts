@@ -18,6 +18,110 @@ export type MailNotifyMode = (typeof MAIL_NOTIFY_MODES)[number];
 export const MAIL_BOT_ACCESS_LEVELS = ["none", "read", "draft"] as const;
 export type MailBotAccessLevel = (typeof MAIL_BOT_ACCESS_LEVELS)[number];
 
+export const MAIL_GRANT_SURFACES = ["bot", "project"] as const;
+export type MailGrantSurface = (typeof MAIL_GRANT_SURFACES)[number];
+
+export const MAIL_GRANT_SCOPE_MODES = ["selected", "all"] as const;
+export type MailGrantScopeMode = (typeof MAIL_GRANT_SCOPE_MODES)[number];
+
+export const MAIL_ACTION_REQUEST_KINDS = ["send", "schedule", "reschedule", "retry", "manage"] as const;
+export type MailActionRequestKind = (typeof MAIL_ACTION_REQUEST_KINDS)[number];
+
+export const MAIL_ACTION_REQUEST_STATUSES = ["pending", "approved", "rejected", "invalidated", "expired"] as const;
+export type MailActionRequestStatus = (typeof MAIL_ACTION_REQUEST_STATUSES)[number];
+
+/** Public consumer email domains forbidden as whole-domain (`@domain`) auto-send allowlist wildcards. */
+export const PUBLIC_MAIL_DOMAINS: ReadonlySet<string> = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "qq.com",
+  "foxmail.com",
+  "163.com",
+  "126.com",
+  "yeah.net",
+  "sina.com",
+  "sina.cn",
+  "sohu.com",
+  "aliyun.com",
+  "yahoo.com",
+  "yahoo.co.jp",
+  "proton.me",
+  "protonmail.com",
+  "aol.com",
+  "yandex.com",
+  "yandex.ru",
+  "zoho.com",
+  "gmx.com",
+  "mail.com",
+  "fastmail.com",
+]);
+
+/**
+ * Validates one entry in an account's auto-send recipient allowlist:
+ * - Either an exact email address (`alice@example.com`), or
+ * - A private domain wildcard (`@company.com`, refusing public consumer domains like `@gmail.com`).
+ */
+export function normalizeSendAllowlistEntry(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  const s = raw.trim().toLowerCase();
+  if (!s || /[\r\n\0\s<>]/.test(s)) return { ok: false, error: "invalid characters in allowlist entry" };
+  if (s.startsWith("@")) {
+    const domain = s.slice(1);
+    if (!domain || !domain.includes(".") || domain.startsWith(".") || domain.endsWith(".") || domain.includes("@")) {
+      return { ok: false, error: `invalid domain pattern: ${raw}` };
+    }
+    if (PUBLIC_MAIL_DOMAINS.has(domain)) {
+      return { ok: false, error: `public email domain @${domain} cannot be allowlisted as a whole domain; list specific addresses instead` };
+    }
+    return { ok: true, value: `@${domain}` };
+  }
+  const at = s.indexOf("@");
+  if (at <= 0 || at !== s.lastIndexOf("@")) return { ok: false, error: `invalid email address: ${raw}` };
+  const domain = s.slice(at + 1);
+  if (!domain.includes(".") || domain.startsWith(".") || domain.endsWith(".")) {
+    return { ok: false, error: `invalid email domain: ${raw}` };
+  }
+  return { ok: true, value: s };
+}
+
+export type MailAgentGrant = {
+  account_id: string;
+  surface: MailGrantSurface;
+  can_read: boolean;
+  can_compose: boolean;
+  can_organize: boolean;
+  can_manage: boolean;
+  scope_mode: MailGrantScopeMode;
+  scope_ids: string[];
+  send_without_card: boolean;
+  send_allowlist: string[];
+  send_hourly_limit: number;
+  allow_ungated_agents: boolean;
+  updated_at: string;
+};
+
+export type MailActionRequest = {
+  id: string;
+  account_id: string;
+  action_kind: MailActionRequestKind;
+  draft_id: string | null;
+  payload: Record<string, unknown>;
+  content_sha256: string;
+  source_surface: MailGrantSurface;
+  source_session_id: string;
+  source_actor_id: string;
+  status: MailActionRequestStatus;
+  summary: string;
+  created_at: string;
+  decided_at: string | null;
+};
+
 export const MAIL_FLAG_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
 export type MailFlagColor = (typeof MAIL_FLAG_COLORS)[number];
 

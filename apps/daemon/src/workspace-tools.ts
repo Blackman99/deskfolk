@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { PermissionMode } from "@real-bot/protocol";
 import type { ToolResult } from "./collab-tools";
 import { toolFail as fail } from "./tool-result";
 import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "./engine/agent/app-data-guard";
@@ -59,6 +60,8 @@ export type WorkspaceToolCtx = {
   signal: AbortSignal;
   /** Whose call it is: its permission mode decides a change (ADR 0092). Absent: the app's mode. */
   botId?: string | null;
+  /** Optional effective permission mode override (e.g. untrusted-mail taint downgrade, ADR 0126). */
+  permissionOverride?: PermissionMode;
   /**
    * This turn's work dir, workspace-relative. It is where a `shell` with no `cwd` runs, which is
    * what keeps downloads, renders and script output out of the workspace root without the model
@@ -552,7 +555,7 @@ function gateChange(
   args: Record<string, unknown>,
 ): ToolResult | null {
   if (opts.approved) return null;
-  const verdict = changeVerdict(ctx.store.permissionModeFor(ctx.botId));
+  const verdict = changeVerdict(ctx.permissionOverride ?? ctx.store.permissionModeFor(ctx.botId));
   if (verdict === "allow") return null;
   if (verdict === "refuse") return fail("refused", READ_ONLY_REFUSAL);
   return {

@@ -24,6 +24,8 @@ import { assembleAgentTurnInput, type AgentInputPart } from "../../context";
 import { memoryDigest } from "../../context/memory-digest";
 import type { ToolCall } from "../../completions";
 import { GROUP_STOP_GRACE_MS, recordLiveProc } from "../../live-procs";
+import { botMailChatTools } from "../../mail-tools/bot-bridge";
+import { effectiveUntrustedMailPermissionMode } from "../../mail-tools/taint";
 import { INTERRUPT_FLAG, OWN_FILE_TOOLS, builtinTools, type ChatTool, type FailKind } from "../../prompts";
 import { agentSystemPrompt } from "../../prompts/agent-system";
 import { editedToolDescription, promptPage, turnPromptTextsIn } from "../../prompts/book";
@@ -142,7 +144,11 @@ export async function runExternalSession(input: {
   const inEngine = store.toolsIn(current.session_id);
   const { jobs } = inEngine;
   const offered = driver.caps.appTools
-    ? [...builtinTools(locale, level, editedToolDescription(promptPage(store, locale)), inEngine).filter((tool) => !OWN_FILE_TOOLS.has(tool.function.name)), ...listed.tools]
+    ? [
+        ...builtinTools(locale, level, editedToolDescription(promptPage(store, locale)), inEngine).filter((tool) => !OWN_FILE_TOOLS.has(tool.function.name)),
+        ...listed.tools,
+        ...botMailChatTools(store, current.bot_id, settings.runner, locale, current.session_id),
+      ]
     : [];
   const chatTools: ChatTool[] = current.mode === "readonly" ? readOnlyTools(offered, listed.guides) : offered;
   live.toolNames = new Set(chatTools.map((tool) => tool.function.name));
@@ -290,7 +296,7 @@ export async function runExternalSession(input: {
     mode: current.mode === "readonly" ? "readonly" as const : current.mode === "desk" ? "desk" as const : "work" as const,
     workspace: root,
     configDirs: store.allAgentConfigDirs(),
-    permission: store.permissionModeFor(current.bot_id),
+    permission: effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)),
     // An agent that cannot be made to ask first uses its own folder as in its terminal (ADR 0079 addendum 2026-11-24).
     ...(driver.ownDirs ? { ownAgentDirs: driver.ownDirs() } : {}),
   });

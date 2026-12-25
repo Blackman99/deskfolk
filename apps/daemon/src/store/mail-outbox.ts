@@ -12,6 +12,7 @@ import type {
 import { HttpError } from "../errors";
 import { isoNow, isoPlus, ulid } from "../ids";
 import { getMailAccount, getMailPreferences } from "./mail-accounts";
+import { invalidateDraftActionRequests } from "./mail-action-requests";
 import { jsonColumnOr, type StoreContext } from "./shared";
 
 type OutboxRow = {
@@ -238,12 +239,15 @@ export function patchMailDraft(ctx: StoreContext, id: string, patch: PatchDraftI
       id,
     ],
   );
+  // Any edit to a draft invalidates all pending approval cards referencing it (anti-TOCTOU).
+  invalidateDraftActionRequests(ctx, id);
   return getMailOutboxItem(ctx, id);
 }
 
 export function deleteMailOutboxItem(ctx: StoreContext, id: string): void {
   const row = requireOutboxRow(ctx, id);
   if (row.state === "sending") throw new HttpError(409, "conflict", "cannot delete while sending");
+  invalidateDraftActionRequests(ctx, id);
   ctx.db.run("DELETE FROM mail_outbox WHERE id = ?", [id]);
 }
 

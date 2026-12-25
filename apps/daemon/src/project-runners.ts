@@ -18,7 +18,7 @@ import { createCompletionsClient, type CompletionsClient } from "./completions";
 import { createCodexProjectRunner } from "./project-runner-codex";
 import { createEndpointProjectRunner } from "./project-runner-endpoint";
 import { createConsultDesk } from "./project-consult";
-import { clearProjectSessionTainted } from "./mail-tools/taint";
+import { clearProjectSessionTainted, hasQuotedMailContent, markProjectSessionTainted } from "./mail-tools/taint";
 import type { MailService } from "./mail/service";
 import type { MailSupervisor } from "./mail/supervisor";
 import type { ProjectRunner, ProjectRunnerDeps } from "./project-runner";
@@ -116,7 +116,10 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
   const of = (sessionId: string): ProjectRunner => runners[store.projectOf(sessionId)?.agent ?? "claude_code"];
   const ofRun = (runId: string): ProjectRunner => of(store.getAgentRun(runId).session_id);
   whole = {
-    heard: (message) => of(message.session_id).heard(message),
+    heard: (message) => {
+      if (hasQuotedMailContent(message.body)) markProjectSessionTainted(message.session_id);
+      of(message.session_id).heard(message);
+    },
     noteEdited: (result) => of(result.message.session_id).noteEdited(result),
     answer: (runId, allow) => ofRun(runId).answer(runId, allow),
     answerAsk: (sessionId, askId, input) => of(sessionId).answerAsk(sessionId, askId, input),

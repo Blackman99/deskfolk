@@ -46,6 +46,8 @@ import { READ_ONLY_REFUSAL, changeVerdict } from "../permission-gate";
 import { assembleAgentTurnInput } from "../context";
 import { memoryDigest } from "../context/memory-digest";
 import type { ToolCall } from "../completions";
+import { botMailChatTools } from "../mail-tools/bot-bridge";
+import { effectiveUntrustedMailPermissionMode } from "../mail-tools/taint";
 import { INTERRUPT_FLAG, OWN_FILE_TOOLS, builtinTools, type ChatTool, type FailKind } from "../prompts";
 import { agentSystemPrompt, AGENT_MCP_SERVER, agentToolName } from "../prompts/agent-system";
 import { classifyMessage } from "../route-decision";
@@ -532,7 +534,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     if (!active(turnId, live)) return null;
     const inEngine = store.toolsIn(current.session_id);
     const { jobs } = inEngine;
-    const offered = [...builtinTools(locale, level, editedToolDescription(promptPage(store, locale)), inEngine).filter((tool) => !OWN_FILE_TOOLS.has(tool.function.name)), ...listed.tools];
+    const offered = [
+      ...builtinTools(locale, level, editedToolDescription(promptPage(store, locale)), inEngine).filter((tool) => !OWN_FILE_TOOLS.has(tool.function.name)),
+      ...listed.tools,
+      ...botMailChatTools(store, current.bot_id, "claude_code", locale, current.session_id),
+    ];
     const chatTools: ChatTool[] = current.mode === "readonly" ? readOnlyTools(offered, listed.guides) : offered;
     live.toolNames = new Set(chatTools.map((tool) => tool.function.name));
     const params = new Map(listed.tools.map((tool) => [tool.function.name,
@@ -639,7 +645,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         workspace: root,
         configDirs: store.claudeCodeConfigDirs(),
         readableMemoryRoot: process.env.CLAUDE_CONFIG_DIR?.trim() || defaultConfigDir(),
-        permission: store.permissionModeFor(current.bot_id),
+        permission: effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)),
       });
       if (decision.kind === "deny") return deny(decision.reason);
       let context: string | undefined;
@@ -893,7 +899,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const entry = pending.get(id);
       // Claude Code asked on its own (a protected file, say): a change, as the Bot's mode has it (ADR 0092).
       if (!entry?.approval) {
-        const verdict = changeVerdict(store.permissionModeFor(current.bot_id));
+        const verdict = changeVerdict(effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)));
         if (verdict === "refuse") return { behavior: "deny", message: READ_ONLY_REFUSAL };
         if (verdict === "allow") {
           if (entry?.effect && !beginEffect(id, entry.appName)) return { behavior: "deny", message: en ? "this work is held or no longer yours to do" : "这件事被停住了，或者已经不归你做" };

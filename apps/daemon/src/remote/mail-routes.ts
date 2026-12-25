@@ -4,9 +4,12 @@
  * paired phones and tablets have complete mail parity with the desktop workbench.
  */
 import {
+  MAIL_ACTION_REQUEST_STATUSES,
   MAIL_AUTH_KINDS,
   MAIL_BOT_ACCESS_LEVELS,
   MAIL_FLAG_COLORS,
+  MAIL_GRANT_SCOPE_MODES,
+  MAIL_GRANT_SURFACES,
   MAIL_NOTIFY_MODES,
   MAIL_TLS_MODES,
   MAIL_UNIFIED_VIEWS,
@@ -346,6 +349,30 @@ export function registerMailRoutes(get: GetRoute, add: AddRoute): void {
   add("PATCH", "mail/smime/certs/:id/trust", { trusted: bool }, ["trusted"], true);
   add("POST", "mail/smime/check-recipients", { emails: list(boundedStr(320), 200) }, ["emails"]);
   add("DELETE", "mail/smime/certs/:id");
+
+  // Agent Grants (phone may inspect and tighten/revoke; desktop-only for widening/auto-send)
+  get("mail/grants", { account_id: id });
+  get("mail/accounts/:id/grants");
+  const grantBody: Fields = {
+    surface: one(...MAIL_GRANT_SURFACES),
+    can_read: bool,
+    can_compose: bool,
+    can_organize: bool,
+    can_manage: bool,
+    scope_mode: one(...MAIL_GRANT_SCOPE_MODES),
+    scope_ids: list(boundedStr(1024), 200),
+    send_without_card: bool,
+    send_allowlist: list(boundedStr(320), 200),
+    send_hourly_limit: intRange(1, 200),
+    allow_ungated_agents: bool,
+  };
+  add("PUT", "mail/accounts/:id/grants", grantBody, ["surface"]);
+  add("PATCH", "mail/accounts/:id/grants", grantBody, ["surface"], true);
+
+  // Content-Hashed Mail Action Requests (approve / reject from phone or desktop)
+  get("mail/action-requests", { status: one(...MAIL_ACTION_REQUEST_STATUSES), account_id: id });
+  add("POST", "mail/action-requests/:id/approve", { content_sha256: boundedStr(128) });
+  add("POST", "mail/action-requests/:id/reject", {});
 
   // Import (.mbox / .eml from host path)
   add(

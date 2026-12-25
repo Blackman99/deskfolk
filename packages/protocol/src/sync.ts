@@ -171,6 +171,7 @@ export function isNonReceiptPath(path: string): boolean {
     || withoutQuery === "/v1/mail/import"
     || withoutQuery === "/v1/mail/folders"
     || withoutQuery.startsWith("/v1/mail/folders/")
+    || /^\/v1\/mail\/action-requests\/[^/]+\/approve$/.test(withoutQuery)
     || withoutQuery === "/v1/mail/smime/certs"
     || withoutQuery === "/v1/mail/rules/run";
 }

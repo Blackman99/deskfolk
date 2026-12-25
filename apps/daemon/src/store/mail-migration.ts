@@ -196,6 +196,54 @@ export function migrateMail(db: Database): void {
       flag_names_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS mail_agent_grants (
+      account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+      surface TEXT NOT NULL,
+      can_read INTEGER NOT NULL DEFAULT 0,
+      can_compose INTEGER NOT NULL DEFAULT 0,
+      can_organize INTEGER NOT NULL DEFAULT 0,
+      can_manage INTEGER NOT NULL DEFAULT 0,
+      scope_mode TEXT NOT NULL DEFAULT 'selected',
+      scope_json TEXT NOT NULL DEFAULT '[]',
+      send_without_card INTEGER NOT NULL DEFAULT 0,
+      send_allowlist_json TEXT NOT NULL DEFAULT '[]',
+      send_hourly_limit INTEGER NOT NULL DEFAULT 10,
+      allow_ungated_agents INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (account_id, surface)
+    );
+
+    CREATE TABLE IF NOT EXISTS mail_action_requests (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+      action_kind TEXT NOT NULL,
+      draft_id TEXT,
+      payload_json TEXT NOT NULL,
+      content_sha256 TEXT NOT NULL,
+      source_surface TEXT NOT NULL,
+      source_session_id TEXT NOT NULL,
+      source_actor_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      summary TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      decided_at TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mail_action_requests_status ON mail_action_requests (status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_mail_action_requests_draft ON mail_action_requests (draft_id, status);
+
+    CREATE TABLE IF NOT EXISTS mail_agent_send_log (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+      surface TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      draft_id TEXT,
+      recipient_count INTEGER NOT NULL DEFAULT 1,
+      sent_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mail_agent_send_log_rate ON mail_agent_send_log (account_id, sent_at);
   `);
 
   // Safe additive column migrations for any DB created with the initial schema.
@@ -205,6 +253,32 @@ export function migrateMail(db: Database): void {
   ensureColumn(db, "mail_pending_ops", "uids_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "mail_pending_ops", "next_retry_at", "TEXT");
   ensureColumn(db, "mail_preferences", "google_oauth_client_id", "TEXT");
+
+  // One-time idempotent backfill from legacy `mail_accounts.bot_access` into `mail_agent_grants` (ADR 0126).
+  // Never widens permissions: 'read' -> can_read=1; 'draft' -> can_read=1, can_compose=1.
+  db.exec(`
+    INSERT OR IGNORE INTO mail_agent_grants (
+      account_id, surface, can_read, can_compose, can_organize, can_manage,
+      scope_mode, scope_json, send_without_card, send_allowlist_json,
+      send_hourly_limit, allow_ungated_agents, updated_at
+    )
+    SELECT
+      id,
+      'bot',
+      CASE WHEN bot_access IN ('read', 'draft') THEN 1 ELSE 0 END,
+      CASE WHEN bot_access = 'draft' THEN 1 ELSE 0 END,
+      0,
+      0,
+      CASE WHEN allowed_bot_ids_json = '[]' AND bot_access != 'none' THEN 'all' ELSE 'selected' END,
+      allowed_bot_ids_json,
+      0,
+      '[]',
+      10,
+      0,
+      updated_at
+    FROM mail_accounts
+    WHERE bot_access != 'none';
+  `);
 }
 
 function ensureColumn(db: Database, table: string, column: string, defSql: string): void {

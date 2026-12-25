@@ -13,6 +13,15 @@ import type { ToolCall } from "../completions";
 import { isoNow } from "../ids";
 import { HttpError } from "../errors";
 import { attachPictures, fitsHop, pictureResultNote, type LoopPicture } from "../loop-pictures";
+import { executeMailTool } from "../mail-tools";
+import {
+  effectiveUntrustedMailPermissionMode,
+  hasQuotedMailContent,
+  isMailAttachmentStoragePath,
+  isMessageTainted,
+  markMessageTainted,
+} from "../mail-tools/taint";
+import { isMailToolName } from "../project-app-tools";
 import type { MailService } from "../mail/service";
 import type { MailSupervisor } from "../mail/supervisor";
 import type { McpHost } from "../mcp-host";
@@ -73,7 +82,20 @@ const NO_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   "read_data_log",
   "describe_interface",
   "describe_page",
+  "mail_overview",
+  "mail_search",
+  "mail_read",
   "end_turn",
+]);
+
+/** Cross-turn persistent collab writes gated when a turn is tainted by untrusted external mail (ADR 0126). */
+const TAINT_GATED_PERSISTENT_TOOLS: ReadonlySet<string> = new Set([
+  "remember",
+  "create_skill",
+  "update_skill",
+  "create_routine",
+  "update_routine",
+  "edit_prompt",
 ]);
 
 /**
@@ -834,11 +856,100 @@ export function createTools(deps: ToolsDeps): Tools {
         return toolFail("checks_failed", `what you handed over (submission ${settled.submission.id}) failed its checks, so the ticket did not move: ${lines.join("; ")}. Fix it, or end_turn saying what blocks you.`);
       }
     }
+    // Inherit taint if this turn's trigger message came from a mail-tainted turn or quoted external email.
+    if (!live.taintedByUntrustedMail && turn.trigger_message_id) {
+      if (isMessageTainted(turn.trigger_message_id)) {
+        live.taintedByUntrustedMail = true;
+      } else {
+        try {
+          if (hasQuotedMailContent(store.getMessage(turn.trigger_message_id).body)) {
+            live.taintedByUntrustedMail = true;
+          }
+        } catch {
+          // ignore missing trigger message
+        }
+      }
+    }
+    if (isMailToolName(name)) {
+      if (!deps.mail || !deps.mailService) {
+        return toolFail("failed", "mail subsystem is not available in this runtime");
+      }
+      const bot = store.getBot(turn.bot_id);
+      const baseMode = store.permissionModeFor(turn.bot_id);
+      const effMode = effectiveUntrustedMailPermissionMode(baseMode, Boolean(live.taintedByUntrustedMail));
+      return await executeMailTool(name, args, {
+        store,
+        mail: deps.mail,
+        service: deps.mailService,
+        caller: {
+          surface: "bot",
+          actorId: turn.bot_id,
+          sessionId: turn.session_id,
+          agentKind: bot.runner ?? null,
+          permissionMode: effMode,
+          isReadOnlyTurn: turn.mode === "readonly",
+          tainted: Boolean(live.taintedByUntrustedMail),
+          rootDir: store.workspacePath(),
+          workDir: live.workDir,
+        },
+        markTainted: () => {
+          live.taintedByUntrustedMail = true;
+        },
+      });
+    }
     if (isWorkspaceTool(name) || COLLAB_TOOL_NAMES.includes(name)) {
       const streamId = callId ? `${turn.id}:${callId}` : undefined;
-      return isWorkspaceTool(name)
+      // Reading an isolated mail-attachment drop folder re-triggers untrusted mail taint.
+      if (name === "read_file" && typeof args.path === "string" && isMailAttachmentStoragePath(args.path)) {
+        live.taintedByUntrustedMail = true;
+      }
+      if (name === "shell" && typeof args.command === "string" && isMailAttachmentStoragePath(args.command)) {
+        live.taintedByUntrustedMail = true;
+      }
+      const baseMode = store.permissionModeFor(turn.bot_id);
+      const tainted = Boolean(live.taintedByUntrustedMail);
+      const effMode = effectiveUntrustedMailPermissionMode(baseMode, tainted);
+      if (tainted && TAINT_GATED_PERSISTENT_TOOLS.has(name)) {
+        if (effMode === "read_only") {
+          return toolFail("permission_denied", `${name} is refused in read-only mode`);
+        }
+        return {
+          ok: false,
+          waitApproval: {
+            kind_key: "step-approval",
+            target: name,
+            summary: `This turn read untrusted external email. Confirm persistent change: ${name}(${JSON.stringify(args).slice(0, 300)})`,
+            run: () =>
+              runCollabTool(
+                {
+                  store,
+                  botId: turn.bot_id,
+                  sessionId: turn.session_id,
+                  turnId: turn.id,
+                  parentId: live.parentId,
+                  approved: true,
+                  writtenPaths: live.writtenPaths,
+                  producedPaths: live.producedPaths ?? [],
+                  workDir: live.workDir,
+                  planDir: live.planDir,
+                  mentionWarned: live.mentionWarned,
+                  planNudge: live.planNudge,
+                  availableToolNames: live.toolNames,
+                  admission,
+                  signal: live.abort.signal,
+                  ...(deps.measureModel ? { measure: deps.measureModel } : {}),
+                },
+                name,
+                args,
+              ),
+          },
+          emitted: [],
+        };
+      }
+      const res = isWorkspaceTool(name)
         ? await runWorkspaceTool(
             { store, signal: live.abort.signal, botId: turn.bot_id, workDir: live.workDir, stream: streams, streamId, wake,
+              ...(tainted ? { permissionOverride: effMode } : {}),
               ...(deps.shellTimeoutMs !== undefined ? { shellTimeoutMs: deps.shellTimeoutMs } : {}),
               turnId: turn.id, toolCallId: callId,
                onEffectStart: callId && store.capabilities().engine_level >= ENGINE_LEVELS.supervision
@@ -871,9 +982,37 @@ export function createTools(deps: ToolsDeps): Tools {
             name,
             args,
           );
+      if (live.taintedByUntrustedMail) {
+        for (const ev of res.emitted) {
+          if ((ev.kind === "message" || ev.kind === "participation") && ev.message?.id) {
+            markMessageTainted(ev.message.id);
+          }
+        }
+      }
+      return res;
     }
     if (!mcp) {
       return toolFail("failed", `unknown tool: ${name}`);
+    }
+    if (live.taintedByUntrustedMail && live.mcpTools.get(name)?.readOnly !== true) {
+      const mcpTarget = live.mcpTools.get(name);
+      return {
+        ok: false,
+        waitApproval: {
+          kind_key: "step-approval",
+          target: name,
+          summary: `This turn read untrusted external email. Confirm external MCP call: ${mcpTarget ? `${mcpTarget.server}.${mcpTarget.tool}` : name}(${JSON.stringify(args).slice(0, 300)})`,
+          run: async () => {
+            const outgoingApproved = inlineWorkspaceRefs(args, store.workspacePath());
+            if (!outgoingApproved.ok) return toolFail("invalid_args", outgoingApproved.message);
+            const raw = await mcp.call(name, outgoingApproved.args, live.abort.signal);
+            return raw.ok
+              ? { ok: true, data: raw.data, emitted: [] }
+              : { ok: false, error: raw.error, emitted: [] };
+          },
+        },
+        emitted: [],
+      };
     }
     // A `workspace://` picture goes out as its data URI; the call the model sees keeps the reference.
     const outgoing = inlineWorkspaceRefs(args, store.workspacePath());

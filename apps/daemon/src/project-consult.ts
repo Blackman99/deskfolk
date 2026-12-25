@@ -40,9 +40,20 @@ import { isoNow } from "./ids";
 import type { ProjectRunner } from "./project-runner";
 import { AGENT_NAMES } from "./store/project-sessions";
 import type { Store } from "./store";
+import {
+  ALL_MAIL_TOOL_DEFS,
+  availableMailToolsFor,
+  executeMailTool,
+  mailToolDefToAgentTool,
+} from "./mail-tools";
+import {
+  effectiveUntrustedMailPermissionMode,
+  isProjectSessionTainted,
+  markProjectSessionTainted,
+} from "./mail-tools/taint";
 import type { MailService } from "./mail/service";
 import type { MailSupervisor } from "./mail/supervisor";
-import type { ProjectAppToolHooks } from "./project-app-tools";
+import { isMailToolName, type ProjectAppToolHooks } from "./project-app-tools";
 import { DESCRIBE_PAGE_MCP_SPEC, DESCRIBE_PAGE_TOOL, SHOW_PAGE_MCP_SPEC, SHOW_PAGE_TOOL, executeShowPage } from "./live-page-tool";
 import { describeLivePageFormat } from "@real-bot/protocol/live-page-guide";
 
@@ -513,24 +524,104 @@ export function createConsultDesk(deps: {
     };
   }
 
+  const IN_TURN_MAIL_APPROVAL_WAIT_MS = 90_000;
+
   return {
-    mount(sessionId, runId, _hooks) {
+    mount(sessionId, runId, hooks) {
       const project = store.projectOf(sessionId);
       if (!project || project.parentId) return null;
+      const locale = store.settingsCached().locale === "en" ? "en" : "zh";
+      const makeMailCaller = () => {
+        const tainted = isProjectSessionTainted(sessionId);
+        const baseMode = store.projectPermissionMode(sessionId);
+        return {
+          surface: "project" as const,
+          actorId: project.dir,
+          sessionId,
+          agentKind: project.agent,
+          permissionMode: effectiveUntrustedMailPermissionMode(baseMode, tainted),
+          isPlanMode: hooks?.isPlanMode?.() ?? store.projectOf(sessionId)?.mode === "plan",
+          isConsultant: false,
+          tainted,
+          rootDir: project.dir,
+        };
+      };
+      const mailToolNames = deps.mail && deps.mailService ? availableMailToolsFor(store, makeMailCaller()) : [];
+      const mailAgentTools = mailToolNames.map((n) => mailToolDefToAgentTool(ALL_MAIL_TOOL_DEFS[n], locale));
+      const mailInstruction =
+        mailAgentTools.length > 0
+          ? ` Deskfolk's authorized mail tools (${mailToolNames.join(", ")}) manage connected mailboxes for this project; reading external mail taints this session and downgrades subsequent shell/file writes to ask-first.`
+          : "";
       const bridge: AgentToolBridge = {
-        tools: [CONSULT_TOOL_SPEC, DESCRIBE_PAGE_MCP_SPEC, SHOW_PAGE_MCP_SPEC],
+        tools: [CONSULT_TOOL_SPEC, DESCRIBE_PAGE_MCP_SPEC, SHOW_PAGE_MCP_SPEC, ...mailAgentTools],
         // Grok keeps MCP tools behind its own search: this says what to search for.
         instructions:
-          "Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok, OpenCode, ZCode) or another model for its view on a plan. Deskfolk's describe_page tool explains how to write a live page (read it before show_page). Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.",
-        call: (name, args) => {
+          `Deskfolk's consult tool asks another local agent (Claude Code, Codex, Antigravity, Grok, OpenCode, ZCode) or another model for its view on a plan. Deskfolk's describe_page tool explains how to write a live page (read it before show_page). Deskfolk's show_page tool presents a validated live page (prefer native *.page.json; opt-in offline single-file *.html when enabled in Settings › Behavior) as an independent workbench tab in this session.${mailInstruction}`,
+        call: async (name, args) => {
           if (name === CONSULT_TOOL) return call(sessionId, runId, args);
           if (name === DESCRIBE_PAGE_TOOL) {
             const topic = typeof args.topic === "string" && args.topic.trim() ? args.topic.trim() : undefined;
             // In the language you use the app in, as a Bot's describe_page.
-            return Promise.resolve({ text: describeLivePageFormat({ topic, lang: store.settingsCached().locale === "en" ? "en" : "zh" }), isError: false });
+            return { text: describeLivePageFormat({ topic, lang: store.settingsCached().locale === "en" ? "en" : "zh" }), isError: false };
           }
-          if (name === SHOW_PAGE_TOOL) return Promise.resolve(callShowPage(sessionId, runId, args));
-          return Promise.resolve(fail(`${name} is not a tool here`));
+          if (name === SHOW_PAGE_TOOL) return callShowPage(sessionId, runId, args);
+          if (isMailToolName(name)) {
+            if (!deps.mail || !deps.mailService) return fail("mail subsystem is not available in this runtime");
+            // Re-check consultant invariant on every call.
+            const liveProject = store.projectOf(sessionId);
+            if (!liveProject || liveProject.parentId) return fail("consultants cannot access mail tools");
+            const res = await executeMailTool(name, args, {
+              store,
+              mail: deps.mail,
+              service: deps.mailService,
+              caller: makeMailCaller(),
+              markTainted: () => markProjectSessionTainted(sessionId),
+            });
+            if (res.waitApproval) {
+              const reqId = typeof res.data?.request_id === "string" ? res.data.request_id : null;
+              if (hooks?.waitApproval) {
+                const outcome = await hooks.waitApproval(
+                  {
+                    id: reqId ?? undefined,
+                    kind_key: res.waitApproval.kind_key,
+                    target: res.waitApproval.target,
+                    summary: res.waitApproval.summary,
+                  },
+                  IN_TURN_MAIL_APPROVAL_WAIT_MS,
+                );
+                if (outcome === "allow") {
+                  const ran = await res.waitApproval.run();
+                  return ran.ok
+                    ? { text: JSON.stringify({ ok: true, data: ran.data }), isError: false }
+                    : fail(ran.error?.message ?? "approved mail action failed");
+                }
+                if (outcome === "deny") {
+                  if (reqId) {
+                    try {
+                      store.decideMailActionRequest(reqId, "rejected");
+                    } catch {
+                      // already decided
+                    }
+                  }
+                  return fail("User denied this mail action.");
+                }
+              }
+              return {
+                text: JSON.stringify({
+                  ok: true,
+                  status: "pending_approval",
+                  request_id: reqId,
+                  message:
+                    "Approval card is waiting for user confirmation. The request remains queued in Deskfolk Mail Outbox / Approvals and will execute once the user confirms (editing the draft will invalidate it).",
+                }),
+                isError: false,
+              };
+            }
+            return res.ok
+              ? { text: JSON.stringify({ ok: true, data: res.data }), isError: false }
+              : fail(res.error?.message ?? "mail tool failed");
+          }
+          return fail(`${name} is not a tool here`);
         },
       };
       let token: string | null = null;

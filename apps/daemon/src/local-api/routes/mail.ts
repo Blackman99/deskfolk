@@ -10,18 +10,22 @@ import {
   MAIL_PROVIDER_PRESETS,
   MAIL_UNIFIED_VIEWS,
   isMailFlagColor,
+  type MailActionRequestStatus,
   type MailBatchOp,
   type MailFlagColor,
+  type MailGrantSurface,
   type MailOutboxState,
 } from "@real-bot/protocol";
 import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
 import { isoNow, ulid } from "../../ids";
+import { executeApprovedMailActionRequest } from "../../mail-tools";
 import { buildMimeMessage } from "../../mail/mime";
 import { envOAuthDefaults } from "../../mail/oauth";
 import { createMailService } from "../../mail/service";
 import { extractPkcs12, inspectX509Certificate } from "../../mail/smime";
 import type { CreateMailAccountInput, PatchMailAccountInput } from "../../store/mail-accounts";
+import type { UpsertMailAgentGrantInput } from "../../store/mail-grants";
 import type { CreateDraftInput, PatchDraftInput } from "../../store/mail-outbox";
 import type { RouteCtx } from "../route-ctx";
 
@@ -82,10 +86,19 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     return jsonResponse({ started }, 202, null);
   }
 
+  const isRemote = Boolean(ctx.scope?.deviceId && ctx.scope.deviceId !== "local");
+
   const accMatch = matchPath(path, "/v1/mail/accounts/:id");
   if (accMatch) {
     if (method === "GET") return jsonResponse(store.getMailAccount(accMatch.id!), 200, null);
     if (method === "PATCH") {
+      if (isRemote && ("bot_access" in body || "allowed_bot_ids" in body)) {
+        const prev = store.getMailAccount(accMatch.id!);
+        const rank = (lvl: string) => (lvl === "draft" ? 2 : lvl === "read" ? 1 : 0);
+        if (typeof body.bot_access === "string" && rank(body.bot_access) > rank(prev.bot_access)) {
+          throw new HttpError(403, "remote_tighten_only", "Widening bot_access requires desktop Settings");
+        }
+      }
       const oauthFlowId = typeof body.oauth_flow_id === "string" ? body.oauth_flow_id : null;
       let credential = typeof body.credential === "string" ? body.credential : undefined;
       if (oauthFlowId && !credential) {
@@ -618,6 +631,62 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     store.deleteMailSmimeCertSync(certMatch.id!);
     publish({ event: "mail.meta.changed", occurred_at: now, area: "smime" });
     return emptyResponse(204, null);
+  }
+
+  // Agent Grants (Bot & Project-session per-account authorization, ADR 0126) ----------------
+  if (method === "GET" && path === "/v1/mail/grants") {
+    const accountId = url.searchParams.get("account_id") ?? undefined;
+    return jsonResponse({ items: store.listMailAgentGrants(accountId) }, 200, null);
+  }
+  const accGrantsMatch = matchPath(path, "/v1/mail/accounts/:id/grants");
+  if (accGrantsMatch) {
+    if (method === "GET") {
+      return jsonResponse({ items: store.listMailAgentGrants(accGrantsMatch.id!) }, 200, null);
+    }
+    if (method === "PUT" || method === "PATCH") {
+      const grantInput: UpsertMailAgentGrantInput = {
+        account_id: accGrantsMatch.id!,
+        surface: body.surface as MailGrantSurface,
+        ...(typeof body.can_read === "boolean" ? { can_read: body.can_read } : {}),
+        ...(typeof body.can_compose === "boolean" ? { can_compose: body.can_compose } : {}),
+        ...(typeof body.can_organize === "boolean" ? { can_organize: body.can_organize } : {}),
+        ...(typeof body.can_manage === "boolean" ? { can_manage: body.can_manage } : {}),
+        ...(body.scope_mode !== undefined ? { scope_mode: body.scope_mode as UpsertMailAgentGrantInput["scope_mode"] } : {}),
+        ...(Array.isArray(body.scope_ids) ? { scope_ids: body.scope_ids as string[] } : {}),
+        ...(typeof body.send_without_card === "boolean" ? { send_without_card: body.send_without_card } : {}),
+        ...(Array.isArray(body.send_allowlist) ? { send_allowlist: body.send_allowlist as string[] } : {}),
+        ...(typeof body.send_hourly_limit === "number" ? { send_hourly_limit: body.send_hourly_limit } : {}),
+        ...(typeof body.allow_ungated_agents === "boolean" ? { allow_ungated_agents: body.allow_ungated_agents } : {}),
+      };
+      const saved = store.upsertMailAgentGrant(grantInput, { tightenOnly: isRemote });
+      publish({ event: "mail.meta.changed", occurred_at: now, area: "preferences" });
+      return jsonResponse(saved, 200, null);
+    }
+  }
+
+  // Durable Content-Hashed Mail Action Approval Requests (ADR 0126) -------------------------
+  if (method === "GET" && path === "/v1/mail/action-requests") {
+    const statusParam = url.searchParams.get("status") as MailActionRequestStatus | null;
+    const accountId = url.searchParams.get("account_id") ?? undefined;
+    const items = store.listMailActionRequests({
+      status: statusParam ?? undefined,
+      account_id: accountId,
+    });
+    return jsonResponse({ items }, 200, null);
+  }
+  const reqApprove = matchPath(path, "/v1/mail/action-requests/:id/approve");
+  if (method === "POST" && reqApprove) {
+    const expectedSha = typeof body.content_sha256 === "string" && body.content_sha256.trim() ? body.content_sha256.trim() : undefined;
+    return executeApprovedMailActionRequest(store, svc, reqApprove.id!, expectedSha).then((res) => {
+      publish({ event: "mail.meta.changed", occurred_at: isoNow(), area: "preferences" });
+      return jsonResponse(res, 200, null);
+    });
+  }
+  const reqReject = matchPath(path, "/v1/mail/action-requests/:id/reject");
+  if (method === "POST" && reqReject) {
+    const decided = store.decideMailActionRequest(reqReject.id!, "rejected");
+    publish({ event: "mail.meta.changed", occurred_at: now, area: "preferences" });
+    return jsonResponse(decided, 200, null);
   }
 
   // Import (.mbox / .eml) -------------------------------------------------------------------

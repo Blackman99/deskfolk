@@ -10,6 +10,8 @@
 import type { PermissionMode } from "@real-bot/protocol";
 
 const taintedProjectSessions = new Set<string>();
+const taintedMessages = new Set<string>();
+const MAX_TAINTED_MESSAGES = 4096;
 
 export function markProjectSessionTainted(sessionId: string): void {
   if (sessionId) taintedProjectSessions.add(sessionId);
@@ -21,6 +23,33 @@ export function isProjectSessionTainted(sessionId: string): boolean {
 
 export function clearProjectSessionTainted(sessionId: string): void {
   taintedProjectSessions.delete(sessionId);
+}
+
+/** Marks a chat message (e.g. sent by a mail-tainted Bot) so any Bot woken by it inherits taint. */
+export function markMessageTainted(messageId: string): void {
+  if (!messageId) return;
+  if (taintedMessages.size >= MAX_TAINTED_MESSAGES) {
+    const oldest = taintedMessages.values().next().value;
+    if (oldest) taintedMessages.delete(oldest);
+  }
+  taintedMessages.add(messageId);
+}
+
+export function isMessageTainted(messageId: string | null | undefined): boolean {
+  return Boolean(messageId && taintedMessages.has(messageId));
+}
+
+/**
+ * Detects messages that embed quoted external email content from the desktop/mobile "Quote in Chat"
+ * action so turns/sessions reading them inherit untrusted-mail taint immediately.
+ */
+export function hasQuotedMailContent(body: string | null | undefined): boolean {
+  if (!body) return false;
+  return (
+    body.includes("<!-- deskfolk-quoted-mail -->") ||
+    /(?:^|\n)(?:> )?(?:【引用邮件】|\[Quoted Email\]|\[邮件引用\])/.test(body) ||
+    /(?:^|\n)From:\s.+\nSubject:\s.+\nDate:\s/m.test(body)
+  );
 }
 
 /**

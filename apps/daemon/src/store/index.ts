@@ -22,6 +22,8 @@ import * as annotations from "./annotations";
 import * as livePages from "./live-pages";
 import * as mailAccounts from "./mail-accounts";
 import * as mailOutbox from "./mail-outbox";
+import * as mailGrants from "./mail-grants";
+import * as mailActionRequests from "./mail-action-requests";
 import * as mailRules from "./mail-rules";
 import * as mailSmime from "./mail-smime";
 import * as approvals from "./approvals";
@@ -1220,4 +1222,14 @@ export class Store {
   readonly getMailSmimePassphrase = this.bind(mailSmime.getMailSmimePassphrase, true);
   readonly deleteMailSmimeCertSync = this.bind(mailSmime.deleteMailSmimeCertSync);
   readonly deleteMailSmimeCert = this.bind(mailSmime.deleteMailSmimeCert, true);
+  readonly getMailAgentGrant = this.bindRead(mailGrants.getMailAgentGrant);
+  readonly listMailAgentGrants = this.bindRead(mailGrants.listMailAgentGrants);
+  readonly upsertMailAgentGrant = this.bind(mailGrants.upsertMailAgentGrant);
+  readonly createMailActionRequest = this.bind(mailActionRequests.createMailActionRequest);
+  readonly getMailActionRequest = this.bindRead(mailActionRequests.getMailActionRequest);
+  readonly listMailActionRequests = this.bindRead(mailActionRequests.listMailActionRequests);
+  readonly decideMailActionRequest = this.bind(mailActionRequests.decideMailActionRequest);
+  readonly invalidateDraftActionRequests = this.bind(mailActionRequests.invalidateDraftActionRequests);
+  readonly recordAgentMailSend = this.bind(mailActionRequests.recordAgentMailSend);
+  readonly countRecentAgentMailSends = this.bindRead(mailActionRequests.countRecentAgentMailSends);
 }

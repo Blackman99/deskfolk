@@ -93,7 +93,7 @@ const consultMember = object({ agent: one(...PROJECT_AGENTS), model: nullable(st
 const consultSetting: Check = v => object({ on: bool, members: list(consultMember) }, ["on", "members"])(v) && (v as { members: unknown[] }).members.length <= CONSULT_MEMBERS_MAX;
 add("PATCH", "project-sessions/:id", { model: nullable(string), effort: nullable(projectEffort), mode: nullable(one("plan")), config_dir: nullable(string), provider_id: nullable(string), consult: nullable(consultSetting) }, [], true);
 get("runtime/claude-code/models", { config_dir: string });
-add("POST", "agent-runs/:id/(approve|deny|stop)");
+add("POST", "agent-runs/:id/(approve|deny|stop)", { approval_id: boundedStr(128) });
 // What it runs in the background and its subagents (ADR 0095, 25): a task opened, or ended. Claude Code names them.
 get("agent-runs/:id/tasks/[A-Za-z0-9_-]{1,64}");
 add("POST", "agent-runs/:id/tasks/[A-Za-z0-9_-]{1,64}/stop");

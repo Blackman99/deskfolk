@@ -4,6 +4,7 @@ import type { ChatMessage, CompletionOk, CompletionResult } from "../../completi
 import { nearWindow, planCompaction, capacityBytes, compactNote, hopsIn } from "../../compaction";
 import { assembleTurnMessages } from "../../context";
 import { hopLimits, replyFailure, continueNote, type HopLimits } from "../../hop-limits";
+import { botMailChatTools } from "../../mail-tools/bot-bridge";
 import { builtinTools, contextFullDetail, type ChatTool } from "../../prompts";
 import { promptBytes } from "../../local-model";
 import { turnPace, checkInNote, emptyReplyNote } from "../../turn-pace";
@@ -269,7 +270,11 @@ export function createHopLoop(deps: LifecycleDeps, endings: TurnEndings, closing
   /** The tools this hop offers, recorded on the live turn with the MCP tools' servers and arguments. */
   function offerTools(live: Live, current: Turn, target: ResolvedTarget, listed: Listed): ChatTool[] {
     // Tool descriptions you edited (ADR 0064) replace the shipped ones from this hop on.
-    const offered = [...builtinTools(target.locale, store.capabilities().engine_level, editedToolDescription(promptPage(store, target.locale)), store.toolsIn(current.session_id)), ...listed.tools];
+    const offered = [
+      ...builtinTools(target.locale, store.capabilities().engine_level, editedToolDescription(promptPage(store, target.locale)), store.toolsIn(current.session_id)),
+      ...listed.tools,
+      ...botMailChatTools(store, current.bot_id, null, target.locale, current.session_id),
+    ];
     // A read-only turn is not shown what it may not call (ADR 0040 I3); the gate refuses them anyway.
     const tools = current.mode === "readonly" ? readOnlyTools(offered, listed.guides) : offered;
     live.toolNames = new Set(tools.map((tool) => tool.function.name));
