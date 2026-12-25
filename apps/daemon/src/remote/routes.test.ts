@@ -493,3 +493,82 @@ test("live page state updates are whitelisted remotely with strict bounds (ADR 0
   bad({ state: "closed" });
   bad({ ids: [id], state: "closed", extra: 1 });
 });
+
+test("integrated mail client routes are whitelisted over remote with strict bounds (ADR 0125)", () => {
+  const ok = (request: Omit<RemoteRequest, "v" | "id">) => expect(() => validateBusiness({ v: 1, id, ...request })).not.toThrow();
+  const bad = (request: Omit<RemoteRequest, "v" | "id">) => expect(() => validateBusiness({ v: 1, id, ...request })).toThrow();
+
+  // Presets & preferences
+  ok({ method: "GET", path: "/v1/mail/presets" });
+  ok({ method: "GET", path: "/v1/mail/preferences" });
+  ok({ method: "PATCH", path: "/v1/mail/preferences", body: { block_remote_images: false, undo_send_seconds: 15 } });
+  bad({ method: "PATCH", path: "/v1/mail/preferences", body: {} });
+  bad({ method: "PATCH", path: "/v1/mail/preferences", body: { undo_send_seconds: 999 } });
+
+  // Accounts & OAuth
+  ok({ method: "GET", path: "/v1/mail/accounts" });
+  ok({ method: "POST", path: "/v1/mail/accounts", body: { email: "me@example.com", label: "Work", provider_preset: "gmail", auth_kind: "password", credential: "app-pass" } });
+  ok({ method: "PATCH", path: `/v1/mail/accounts/${id}`, body: { notify_mode: "vip", enabled: true } });
+  ok({ method: "DELETE", path: `/v1/mail/accounts/${id}` });
+  ok({ method: "POST", path: `/v1/mail/accounts/${id}/test`, body: {} });
+  ok({ method: "POST", path: `/v1/mail/accounts/${id}/sync`, body: {} });
+  ok({ method: "GET", path: "/v1/mail/oauth/config" });
+  ok({ method: "PATCH", path: "/v1/mail/oauth/config", body: { provider: "oauth_google", client_id: "abc.apps.googleusercontent.com" } });
+  bad({ method: "POST", path: "/v1/mail/accounts", body: { label: "missing email" } });
+  bad({ method: "PATCH", path: `/v1/mail/accounts/${id}`, body: { notify_mode: "loud" } });
+
+  // Folders, threads, messages, attachments, search
+  ok({ method: "GET", path: "/v1/mail/folders", query: { account_id: id } });
+  ok({ method: "POST", path: "/v1/mail/folders", body: { account_id: id, path: "Projects/2026" } });
+  ok({ method: "PATCH", path: `/v1/mail/folders/${id}`, body: { path: "Projects/2027" } });
+  ok({ method: "DELETE", path: `/v1/mail/folders/${id}` });
+  ok({ method: "GET", path: "/v1/mail/threads", query: { view: "unified:inbox", unread: "1", flag_color: "blue", limit: "80", offset: "0" } });
+  ok({ method: "GET", path: "/v1/mail/threads/thr_0123456789abcdef0123" });
+  ok({ method: "GET", path: `/v1/mail/messages/${id}` });
+  ok({ method: "GET", path: `/v1/mail/messages/${id}/export.eml` });
+  ok({ method: "POST", path: `/v1/mail/messages/${id}/load-remote-images`, body: {} });
+  ok({ method: "POST", path: `/v1/mail/messages/${id}/fetch-body`, body: {} });
+  ok({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: [id], op: { op: "set_flag", color: "orange" } } });
+  ok({ method: "GET", path: `/v1/mail/attachments/${id}` });
+  ok({ method: "GET", path: "/v1/mail/search", query: { q: "from:alice is:unread", limit: "50" } });
+  ok({ method: "GET", path: "/v1/mail/contacts", query: { q: "alice" } });
+  bad({ method: "GET", path: "/v1/mail/threads", query: { flag_color: "pink" } });
+  bad({ method: "GET", path: "/v1/mail/threads/bad/path" });
+  bad({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: ["not-ulid"], op: { op: "archive" } } });
+  bad({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: [id], op: { op: "nuke" } } });
+
+  // Drafts & Outbox
+  ok({ method: "GET", path: "/v1/mail/outbox", query: { states: "draft,scheduled" } });
+  ok({ method: "POST", path: "/v1/mail/drafts", body: { account_id: id, to: [{ name: "Alice", address: "alice@example.com" }], subject: "Hi", text_body: "Hello" } });
+  ok({ method: "GET", path: `/v1/mail/drafts/${id}` });
+  ok({ method: "PATCH", path: `/v1/mail/drafts/${id}`, body: { subject: "Updated", smime_sign: true } });
+  ok({ method: "DELETE", path: `/v1/mail/drafts/${id}` });
+  ok({ method: "POST", path: `/v1/mail/drafts/${id}/send`, body: { scheduled_at: null } });
+  ok({ method: "POST", path: `/v1/mail/outbox/${id}/undo`, body: {} });
+  ok({ method: "POST", path: `/v1/mail/outbox/${id}/reschedule`, body: { scheduled_at: "2026-12-26T09:00:00Z" } });
+  ok({ method: "POST", path: `/v1/mail/outbox/${id}/retry`, body: {} });
+  bad({ method: "POST", path: "/v1/mail/drafts", body: { subject: "missing account" } });
+
+  // Rules, Smart Mailboxes, VIPs, Signatures, Reminders, Blocked, Trusted Images, S/MIME, Import
+  ok({ method: "POST", path: "/v1/mail/rules", body: { name: "Flag VIP", filter: { match: "all", conditions: [{ field: "from", op: "contains", value: "boss@" }] }, actions: [{ type: "set_flag", color: "red" }] } });
+  ok({ method: "DELETE", path: `/v1/mail/rules/${id}` });
+  ok({ method: "POST", path: "/v1/mail/smart-mailboxes", body: { name: "Unread", filter: { match: "all", conditions: [{ field: "is_unread", op: "is_true" }] } } });
+  ok({ method: "DELETE", path: `/v1/mail/smart-mailboxes/${id}` });
+  ok({ method: "GET", path: "/v1/mail/vips" });
+  ok({ method: "POST", path: "/v1/mail/vips", body: { email: "vip@example.com", name: "VIP" } });
+  ok({ method: "DELETE", path: "/v1/mail/vips/vip%40example.com" });
+  ok({ method: "POST", path: "/v1/mail/reminders", body: { account_id: id, message_id: id, thread_id: "thr_abc123", subject: "Follow up", from_label: "Alice", remind_at: "2026-12-26T09:00:00Z" } });
+  ok({ method: "PATCH", path: `/v1/mail/reminders/${id}`, body: { status: "done" } });
+  ok({ method: "POST", path: "/v1/mail/blocked-senders", body: { pattern: "spam@example.com", action: "junk" } });
+  ok({ method: "DELETE", path: `/v1/mail/blocked-senders/${id}` });
+  ok({ method: "POST", path: "/v1/mail/trusted-image-senders", body: { pattern: "news@example.com" } });
+  ok({ method: "DELETE", path: "/v1/mail/trusted-image-senders", body: { pattern: "news@example.com" } });
+  ok({ method: "GET", path: "/v1/mail/smime/certs" });
+  ok({ method: "POST", path: "/v1/mail/smime/certs", body: { kind: "peer", data_base64: "QUJDRA==" } });
+  ok({ method: "PATCH", path: `/v1/mail/smime/certs/${id}/trust`, body: { trusted: true } });
+  ok({ method: "POST", path: "/v1/mail/smime/check-recipients", body: { emails: ["alice@example.com"] } });
+  ok({ method: "DELETE", path: `/v1/mail/smime/certs/${id}` });
+  ok({ method: "POST", path: "/v1/mail/import", body: { account_id: id, format: "eml", file_path: "/tmp/msg.eml" } });
+  bad({ method: "POST", path: "/v1/mail/rules", body: { name: "Bad", filter: { match: "all", conditions: [] }, actions: [{ type: "mark_read" }] } });
+  bad({ method: "POST", path: "/v1/mail/smime/certs", body: { kind: "peer", data_base64: "A".repeat(600_000) } });
+});

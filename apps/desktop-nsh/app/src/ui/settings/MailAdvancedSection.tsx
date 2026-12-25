@@ -10,6 +10,7 @@ import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
+import { narrowWindow } from "../Modal";
 
 export function MailAdvancedSection() {
   const m = () => copy().mail;
@@ -20,6 +21,7 @@ export function MailAdvancedSection() {
   const p12Path = signal("");
   const p12Pass = signal("");
   const peerCertPath = signal("");
+  const phone = () => narrowWindow();
 
   const googleCfg = () => mailStore.oauthConfig()?.oauth_google ?? null;
   const googleSourceText = () => {
@@ -147,40 +149,42 @@ export function MailAdvancedSection() {
           )}
         </Each>
 
-        <View class="flex-row items-center gap-2">
+        <View class={phone() ? "flex-col gap-2" : "flex-row items-center gap-2"}>
           <Input
             value={p12Path()}
             onChange={(e) => p12Path.set(e.value)}
             placeholder="/path/to/identity.p12"
             class="flex-1 h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
           />
-          <Input
-            value={p12Pass()}
-            onChange={(e) => p12Pass.set(e.value)}
-            placeholder="Passphrase"
-            masked
-            class="w-32 h-8 px-2 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!p12Path().trim()}
-            onPress={() => {
-              void runtime.client
-                ?.importMailSmimeCert({ kind: "identity", file_path: p12Path().trim(), passphrase: p12Pass() })
-                .then(() => {
-                  p12Path.set("");
-                  p12Pass.set("");
-                  showToast(m().importP12);
-                })
-                .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
-            }}
-          >
-            {m().importP12}
-          </Button>
+          <View class="flex-row items-center gap-2">
+            <Input
+              value={p12Pass()}
+              onChange={(e) => p12Pass.set(e.value)}
+              placeholder="Passphrase"
+              masked
+              class={`${phone() ? "flex-1" : "w-32"} h-8 px-2 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink`}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!p12Path().trim()}
+              onPress={() => {
+                void runtime.client
+                  ?.importMailSmimeCert({ kind: "identity", file_path: p12Path().trim(), passphrase: p12Pass() })
+                  .then(() => {
+                    p12Path.set("");
+                    p12Pass.set("");
+                    showToast(m().importP12);
+                  })
+                  .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+              }}
+            >
+              {m().importP12}
+            </Button>
+          </View>
         </View>
 
-        <View class="flex-row items-center gap-2">
+        <View class={phone() ? "flex-col gap-2" : "flex-row items-center gap-2"}>
           <Input
             value={peerCertPath()}
             onChange={(e) => peerCertPath.set(e.value)}
@@ -205,7 +209,7 @@ export function MailAdvancedSection() {
           </Button>
         </View>
 
-        <View class="flex-row items-center gap-2 pt-2 border-t border-line-subtle">
+        <View class={`pt-2 border-t border-line-subtle ${phone() ? "flex-col gap-2" : "flex-row items-center gap-2"}`}>
           <Input
             value={importPath()}
             onChange={(e) => importPath.set(e.value)}

@@ -8,9 +8,9 @@
  * - Right reading pane: Thread conversation view with isolated `MailHtmlFrame`, Reply/Reply-All/Forward,
  *   Archive/Trash/Flag/Remind Me/VIP/Quote-to-Chat actions, and S/MIME verification status.
  */
-import { colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { MAIL_FLAG_COLORS, type MailFlagColor, type MailMessageDetail } from "@real-bot/protocol";
+import { MAIL_FLAG_COLORS, type MailMessageDetail } from "@real-bot/protocol";
 import {
   clampMailListDrag,
   clampMailSidebarDrag,
@@ -28,31 +28,54 @@ import { EmptyState } from "../EmptyState";
 import { GitSplitHandle } from "../git/GitSplitHandle";
 import { onGlassCard, SEAM_BORDER, SEAM_LINE, SUNKEN_GLASS } from "../glass";
 import { Icon } from "../Icon";
+import { IconButton } from "../IconButton";
+import { narrowWindow } from "../Modal";
+import { MailAttachmentsBar } from "./MailAttachmentsBar";
+import { MailComposePane } from "./MailComposePane";
 import { MailHtmlFrame } from "./MailHtmlFrame";
+import { MailMobilePage } from "./MailMobilePage";
 import { MailProviderLogo } from "./MailProviderLogo";
 import { MailRulesModal } from "./MailRulesModal";
 import { MailSettingsModal } from "./MailSettingsModal";
-
-const FLAG_DOT_CLASS: Record<MailFlagColor, string> = {
-  red: "bg-[#ef4444]",
-  orange: "bg-[#f97316]",
-  yellow: "bg-[#eab308]",
-  green: "bg-[#22c55e]",
-  blue: "bg-[#3b82f6]",
-  purple: "bg-[#a855f7]",
-  gray: "bg-[#6b7280]",
-};
-
-function formatMailDate(ms: number): string {
-  const d = new Date(ms);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
-}
+import {
+  buildReplyDraftInput,
+  FLAG_DOT_CLASS,
+  folderActionableMessageIds,
+  formatMailDate,
+  formatQuoteToChatMarkdown,
+  UNIFIED_MAIL_VIEWS,
+} from "./mail-helpers";
 
 export function MailPane(props: {
+  host?: "pane" | "page";
+  onClose?: () => void;
+  composeDraftId?: string | null;
+  onCloseCompose?: () => void;
+  onOpenCompose?: (draftId: string) => void;
+  onQuoteToChat?: (markdown: string) => void;
+  onOpenSettings?: () => void;
+}) {
+  return (
+    <If
+      when={props.host === "page" && narrowWindow()}
+      else={<MailDesktopPane {...props} />}
+    >
+      <MailMobilePage
+        onClose={props.onClose}
+        onOpenCompose={props.onOpenCompose}
+        onCloseCompose={props.onCloseCompose}
+        composeDraftId={props.composeDraftId}
+        onQuoteToChat={props.onQuoteToChat}
+      />
+    </If>
+  );
+}
+
+function MailDesktopPane(props: {
+  host?: "pane" | "page";
+  onClose?: () => void;
+  composeDraftId?: string | null;
+  onCloseCompose?: () => void;
   onOpenCompose?: (draftId: string) => void;
   onQuoteToChat?: (markdown: string) => void;
   onOpenSettings?: () => void;
@@ -97,40 +120,12 @@ export function MailPane(props: {
     }
     const src = init?.source;
     const acc = (src ? accounts.find((a) => a.id === src.account_id) : null) ?? accounts[0]!;
-    const mode = init?.replyMode ?? "new";
-    const to =
-      mode === "reply" || mode === "reply_all"
-        ? (src?.reply_to.length ? src.reply_to : src?.from ?? [])
-        : [];
-    const cc = mode === "reply_all" ? (src?.cc ?? []) : [];
-    const subjPrefix = mode === "forward" ? "Fwd: " : mode === "new" ? "" : "Re: ";
-    const subject = src ? (src.subject.startsWith(subjPrefix) ? src.subject : `${subjPrefix}${src.subject}`) : "";
-    const quoted = src
-      ? `\n\n--- ${src.from[0]?.name || src.from[0]?.address || ""} (${new Date(src.date_ms).toLocaleString()}) ---\n${src.text_body}`
-      : "";
-    const draft = await api.createMailDraft({
-      account_id: acc.id,
-      to,
-      cc,
-      subject,
-      text_body: quoted,
-      in_reply_to: src?.message_id ?? null,
-      reply_mode: mode,
-      source_message_id: src?.id ?? null,
-    });
+    const draft = await api.createMailDraft(buildReplyDraftInput(acc.id, init));
     props.onOpenCompose?.(draft.id);
   }
 
   function quoteMessageIntoChat(msg: MailMessageDetail): void {
-    const fromLabel = msg.from[0] ? `${msg.from[0].name ? `${msg.from[0].name} ` : ""}<${msg.from[0].address}>` : "Unknown";
-    const excerpt = msg.text_body.trim().slice(0, 1800);
-    const md = [
-      `> **Email**: ${msg.subject || "(No subject)"}`,
-      `> **From**: ${fromLabel}`,
-      `> **Date**: ${new Date(msg.date_ms).toISOString()}`,
-      `>`,
-      ...excerpt.split("\n").slice(0, 30).map((line) => `> ${line}`),
-    ].join("\n");
+    const md = formatQuoteToChatMarkdown(msg);
     if (props.onQuoteToChat) {
       props.onQuoteToChat(md);
     }
@@ -176,42 +171,25 @@ export function MailPane(props: {
     const list = mailStore.activeMessages();
     return list.length ? list[list.length - 1]! : null;
   };
-  /** Messages in the active thread that belong to the currently viewed folder/role (so Archive/Trash never touches Sent copies). */
-  const folderActionableMessageIds = (fallbackId: string): string[] => {
-    const msgs = mailStore.activeMessages();
-    const sel = mailStore.selection();
-    let filtered = msgs;
-    if (sel.kind === "folder") {
-      filtered = msgs.filter((x) => x.folder_id === sel.folderId);
-    } else if (sel.kind === "unified") {
-      if (sel.view === "unified:inbox") filtered = msgs.filter((x) => x.folder_role === "inbox");
-      else if (sel.view === "unified:junk") filtered = msgs.filter((x) => x.folder_role === "junk");
-      else if (sel.view === "unified:trash") filtered = msgs.filter((x) => x.folder_role === "trash");
-      else if (sel.view === "unified:sent") filtered = msgs.filter((x) => x.folder_role === "sent");
-      else filtered = msgs.filter((x) => x.folder_role !== "sent");
-    }
-    const ids = filtered.map((x) => x.id);
-    return ids.length ? ids : [fallbackId];
-  };
+  const actionableIds = (fallbackId: string): string[] =>
+    folderActionableMessageIds(mailStore.activeMessages(), mailStore.selection(), fallbackId);
 
-  const unifiedRows: Array<{ view: string; label: () => string; icon: "mail" | "star" | "flag" | "clock" | "send" | "archive" | "trash" | "shield" }> = [
-    { view: "unified:inbox", label: () => m().viewInbox, icon: "mail" },
-    { view: "unified:vip", label: () => m().viewVip, icon: "star" },
-    { view: "unified:flagged", label: () => m().viewFlagged, icon: "flag" },
-    { view: "unified:reminders", label: () => m().viewReminders, icon: "clock" },
-    { view: "unified:scheduled", label: () => m().viewScheduled, icon: "clock" },
-    { view: "unified:drafts", label: () => m().viewDrafts, icon: "mail" },
-    { view: "unified:sent", label: () => m().viewSent, icon: "send" },
-    { view: "unified:junk", label: () => m().viewJunk, icon: "shield" },
-    { view: "unified:trash", label: () => m().viewTrash, icon: "trash" },
-    { view: "unified:all", label: () => m().viewAll, icon: "archive" },
-  ];
+  const pageComposeId = () => (props.host === "page" ? (props.composeDraftId ?? runtime.mailComposeDraftId) : null);
 
   return (
+    <If
+      when={pageComposeId()}
+      else={
     <View testID="mail-pane" class={`flex-1 min-h-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       {/* Top toolbar */}
-      <View class={`flex-row items-center justify-between gap-2 px-3 py-2 border-b ${seamBorder()}`}>
+      <View
+        class={`flex-row items-center justify-between gap-2 px-3 py-2 border-b ${seamBorder()}`}
+        style={props.host === "page" ? { paddingTop: 8 + safeArea().top } : undefined}
+      >
         <View class="flex-row items-center gap-2">
+          <If when={props.host === "page" && props.onClose}>
+            <IconButton testID="mail-page-back" icon="chevron-left" size="sm" label={copy().common.back} onPress={() => props.onClose?.()} />
+          </If>
           <Button testID="mail-compose-btn" size="sm" variant="primary" onPress={() => void openNewCompose()}>
             {m().newMail}
           </Button>
@@ -332,7 +310,7 @@ export function MailPane(props: {
           >
             <View class="flex-col gap-0.5">
               <Text class="px-2 py-1 text-[11px] font-semibold text-ink-muted uppercase">{m().viewUnified}</Text>
-              {unifiedRows.map((row) => {
+              {UNIFIED_MAIL_VIEWS.map((row) => {
                 const active = () =>
                   mailStore.selection().kind === "unified" &&
                   (mailStore.selection() as { kind: "unified"; view: string }).view === row.view;
@@ -347,7 +325,7 @@ export function MailPane(props: {
                   >
                     <Icon name={row.icon} size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
                     <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
-                      {row.label()}
+                      {row.label(m())}
                     </Text>
                   </View>
                 );
@@ -616,10 +594,10 @@ export function MailPane(props: {
                       <Button size="sm" variant="ghost" onPress={() => void openNewCompose({ replyMode: "forward", source: msg() })}>
                         {m().forward}
                       </Button>
-                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, folderActionableMessageIds(msg().id), { op: "archive" })}>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, actionableIds(msg().id), { op: "archive" })}>
                         {m().archive}
                       </Button>
-                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, folderActionableMessageIds(msg().id), { op: "move_trash" })}>
+                      <Button size="sm" variant="ghost" onPress={() => void mailStore.batchOp(runtime.client, actionableIds(msg().id), { op: "move_trash" })}>
                         {m().trash}
                       </Button>
                       <Button size="sm" variant="ghost" onPress={() => flagPickerOpen.set(!flagPickerOpen())}>
@@ -715,6 +693,9 @@ export function MailPane(props: {
                       </Text>
                     </View>
 
+                    {/* Attachments */}
+                    <MailAttachmentsBar attachments={msg().attachments} />
+
                     {/* Isolated HTML / Plain Body */}
                     <MailHtmlFrame
                       message={msg()}
@@ -760,5 +741,18 @@ export function MailPane(props: {
         onClose={() => settingsOpen.set(false)}
       />
     </View>
+      }
+    >
+      {(draftId) => (
+        <MailComposePane
+          draftId={draftId()}
+          page
+          onClose={() => {
+            if (props.onCloseCompose) props.onCloseCompose();
+            else runtime.closeMailCompose();
+          }}
+        />
+      )}
+    </If>
   );
 }

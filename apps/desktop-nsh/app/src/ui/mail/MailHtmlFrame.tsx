@@ -7,7 +7,9 @@
  *   per-message light-view override.
  * - Remote images stay blocked until user explicitly clicks Load or Trust Sender; when allowed
  *   by preference or trusted sender, any still-placeholdered images auto-load via the daemon proxy.
- * - Non-macOS / mobile cleanly renders the sanitized plain-text representation.
+ * - Renders inside `<WebView javaScriptEnabled={false}>` on both local macOS desktop (`WKWebView`)
+ *   and mobile/tablet web (opaque-origin sandboxed `<iframe srcdoc>` without `allow-scripts` or
+ *   `allow-same-origin`), with an optional plain-text toggle (`forcePlain`).
  */
 import { colorScheme, computed, effect, platform, Scroll, signal, Text, token, untracked, View, WebView } from "nsh";
 import type { MailMessageDetail } from "@real-bot/protocol";
@@ -31,12 +33,16 @@ export function MailHtmlFrame(props: {
   message: MailMessageDetail;
   /** In dark mode, render this message in original light appearance when true. */
   forceLight?: boolean;
+  /** When true, show the sanitized plain-text representation instead of HTML. */
+  forcePlain?: boolean;
   onLoadRemoteImages: () => void | Promise<void>;
   onTrustSender: (email: string) => void;
 }) {
   const glassCard = onGlassCard();
   const m = () => copy().mail;
-  const canUseWebView = () => platform.os === "macos" && runtime.client?.kind === "local";
+  const canUseWebView = () =>
+    !props.forcePlain &&
+    ((platform.os === "macos" && runtime.client?.kind === "local") || platform.os === "web");
   const blockedUrl = signal<string | null>(null);
   const loadingImages = signal(false);
   const autoLoadedIds = new Set<string>();
@@ -181,7 +187,7 @@ export function MailHtmlFrame(props: {
                     blockedUrl.set(navUrl);
                   }
                 }}
-                class="flex-1 min-h-0"
+                class="flex-1 min-h-0 w-full"
               />
             )}
           </Each>

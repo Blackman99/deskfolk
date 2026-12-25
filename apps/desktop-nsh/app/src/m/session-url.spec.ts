@@ -473,3 +473,22 @@ test("the project Git page is a session overlay in the URL and allows a preview 
     overlayApply({ kind: "git" }, { kind: "git" }, { ...ready, selectedId: null }),
   ).toEqual({ action: "set", overlay: { kind: "none" } });
 });
+
+test("the Mail page is a roster overlay (`?o=mail`) on narrow and hosted mobile layouts", () => {
+  expect(overlayFromUrl(at("?o=mail"))).toEqual({ kind: "mail" });
+  expect(overlayFromUrl(at("?o=mail"), true)).toEqual({ kind: "mail" });
+  expect(
+    overlayFromFlags({
+      settingsOpen: false,
+      sessionSettingsOpen: false,
+      profileBotId: null,
+      workspaceOpen: false,
+      workspaceSelected: null,
+      mailOpen: true,
+    }),
+  ).toEqual({ kind: "mail" });
+  expect(sessionUrl(at(""), view({ selectedId: null, overlay: { kind: "mail" } }), true)).toBe("/?o=mail");
+  expect(
+    overlayApply({ kind: "mail" }, { kind: "none" }, { ...ready, selectedId: null }),
+  ).toEqual({ action: "set", overlay: { kind: "mail" } });
+});

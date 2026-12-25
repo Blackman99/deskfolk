@@ -574,6 +574,7 @@ export function Sidebar(props: {
     !props.workspaceOpen &&
     !runtime.settingsOpen &&
     !runtime.routinesOpen &&
+    !runtime.mailOpen &&
     !runtime.spendOpen &&
     !runtime.terminalOpen &&
     !runtime.screenOpen &&
@@ -931,6 +932,7 @@ export function Sidebar(props: {
           archivedCount={archivedSessions().length}
           current={{
             routines: !props.workbench && runtime.routinesOpen,
+            mail: !props.workbench && runtime.mailOpen,
             spend: !props.workbench && runtime.spendOpen,
             usage: phone() ? viewingUsage() : !props.workbench && usageWidget.open,
             roles: viewingRoles(),

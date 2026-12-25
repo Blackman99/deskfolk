@@ -30,6 +30,8 @@ const ACCOUNT: MailAccount = {
   status: "connected",
   last_error: null,
   last_sync_at: null,
+  enabled: true,
+  revision: 1,
   created_at: "2026-12-20T00:00:00Z",
   updated_at: "2026-12-20T00:00:00Z",
 };
@@ -37,12 +39,12 @@ const ACCOUNT: MailAccount = {
 const FOLDER: MailFolder = {
   id: "fld-inbox",
   account_id: ACCOUNT.id,
-  remote_name: "INBOX",
+  path: "INBOX",
   name: "Inbox",
-  role: "inbox",
+  special_use: "inbox",
   delimiter: "/",
   uid_validity: 1,
-  highest_modseq: null,
+  sort_order: 1,
   unread_count: 1,
   total_count: 2,
 };
@@ -50,18 +52,21 @@ const FOLDER: MailFolder = {
 const THREADS: MailThreadSummary[] = [
   {
     thread_id: "thr-1",
-    account_id: ACCOUNT.id,
+    account_ids: [ACCOUNT.id],
+    folder_ids: [FOLDER.id],
     subject: "Welcome to Deskfolk Mail",
     snippet: "Testing resizable columns and translucent pane styling.",
     participants: [{ name: "Alice", address: "alice@example.com" }],
     latest_date_ms: Date.UTC(2026, 11, 24, 12, 0),
+    latest_message_id: "msg-1",
     message_count: 1,
     unread_count: 1,
+    is_flagged: true,
     flag_color: "blue",
-    has_attachments: false,
+    has_attachments: true,
     is_vip: true,
     is_muted: false,
-    has_reminder: false,
+    reminder_at: null,
     smime_state: "none",
   },
 ];
@@ -74,8 +79,6 @@ const MESSAGE: MailMessageDetail = {
   uid: 1,
   message_id: "<msg-1@example.com>",
   thread_id: "thr-1",
-  in_reply_to: null,
-  references: [],
   subject: "Welcome to Deskfolk Mail",
   from: [{ name: "Alice", address: "alice@example.com" }],
   to: [{ name: "Demo", address: "demo@example.com" }],
@@ -88,17 +91,37 @@ const MESSAGE: MailMessageDetail = {
   html_body: null,
   has_remote_images: false,
   remote_images_allowed: false,
-  flags: [],
+  is_unread: false,
+  is_flagged: true,
   flag_color: "blue",
-  has_attachments: false,
-  attachments: [],
+  is_answered: false,
+  is_forwarded: false,
+  is_muted: false,
+  is_vip: true,
+  reminder_at: null,
+  has_attachments: true,
+  attachments: [
+    {
+      id: "att-demo-1",
+      message_id: "msg-1",
+      part_id: "2",
+      cid: null,
+      filename: "quarterly-report.pdf",
+      mime_type: "application/pdf",
+      size: 24576,
+      is_inline: false,
+      downloaded: true,
+    },
+  ],
   smime_state: "none",
-  smime_detail: null,
-  size_bytes: 128,
+  smime: { state: "none" },
+  raw_headers: [],
+  body_fetched: true,
+  size: 128,
 };
 
 export default function MailPaneStory() {
-  const params = (host.params ?? {}) as { inPaneBody?: boolean; empty?: boolean };
+  const params = (host.params ?? {}) as { inPaneBody?: boolean; empty?: boolean; host?: "pane" | "page" };
   if (params.empty) {
     Reflect.set(mailStore, "loaded", true);
     mailStore.accounts.set([]);
@@ -111,13 +134,18 @@ export default function MailPaneStory() {
     mailStore.accounts.set([ACCOUNT]);
     mailStore.folders.set([FOLDER]);
     mailStore.threads.set(THREADS);
-    mailStore.activeThreadId.set("thr-1");
-    mailStore.activeMessages.set([MESSAGE]);
+    if (params.host === "page") {
+      mailStore.activeThreadId.set(null);
+      mailStore.activeMessages.set([]);
+    } else {
+      mailStore.activeThreadId.set("thr-1");
+      mailStore.activeMessages.set([MESSAGE]);
+    }
   }
 
   const body = (
     <View class="flex-1 min-h-0">
-      <MailPane />
+      <MailPane host={params.host} />
     </View>
   );
 

@@ -86,6 +86,7 @@ export interface RouteRuntime {
   readonly traceTaskId: string | null;
   readonly gitOpen: boolean;
   readonly routinesOpen: boolean;
+  readonly mailOpen?: boolean;
   readonly spendOpen: boolean;
   readonly terminalOpen: boolean;
   readonly screenOpen: boolean;
@@ -187,7 +188,7 @@ function sameQuery(a: URL, b: URL): boolean {
 const DIALOG_OVERLAYS = new Set(["settings", "session", "bot"]);
 
 /** The overlays that need nothing from the snapshot to be applied (`+page.svelte`). */
-const PLAIN_OVERLAYS = new Set(["none", "routines", "spend", "terminal", "screen", "usage", "archived", "roles", "livepages"]);
+const PLAIN_OVERLAYS = new Set(["none", "routines", "mail", "spend", "terminal", "screen", "usage", "archived", "roles", "livepages"]);
 
 export function overlayOf(rt: RouteRuntime): UrlOverlay {
   return overlayFromFlags({
@@ -200,6 +201,7 @@ export function overlayOf(rt: RouteRuntime): UrlOverlay {
     traceTaskId: rt.traceTaskId,
     gitOpen: rt.gitOpen,
     routinesOpen: rt.routinesOpen,
+    mailOpen: rt.mailOpen,
     spendOpen: rt.spendOpen,
     terminalOpen: rt.terminalOpen,
     screenOpen: rt.screenOpen,
@@ -244,7 +246,7 @@ export class PageRoute {
     const from = viewFromUrl(this.url(), true);
     if (from.selectedId) this.rt.selectedId = from.selectedId;
     // The calendar drops a file preview: seeding one and then clearing it would flash the pane.
-    if (from.overlay.kind !== "routines" && from.overlay.kind !== "spend" && from.overlay.kind !== "terminal") {
+    if (from.overlay.kind !== "routines" && from.overlay.kind !== "mail" && from.overlay.kind !== "spend" && from.overlay.kind !== "terminal") {
       // A file no attachment backs (`ATTACHMENT_UNNAMED`) is not named: nothing to open again.
       if (from.previewAttachmentId && from.previewAttachmentId !== ATTACHMENT_UNNAMED) this.rt.previewAttachmentId = from.previewAttachmentId;
     }

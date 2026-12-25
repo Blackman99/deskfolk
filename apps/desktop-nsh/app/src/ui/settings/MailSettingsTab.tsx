@@ -17,6 +17,7 @@ import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
 import { MailProviderLogo } from "../mail/MailProviderLogo";
+import { narrowWindow } from "../Modal";
 import { Select } from "../Select";
 import { Switch } from "../Switch";
 import { MailAdvancedSection } from "./MailAdvancedSection";
@@ -65,8 +66,10 @@ export function MailSettingsTab() {
   const setupClientSecret = signal("");
   const connecting = signal(false);
   const activeFlowId = signal<string | null>(null);
-  const otherOpen = signal(false);
+  const otherOpen = signal(runtime.hosted && mailStore.accounts().length === 0);
   const advancedOpen = signal(false);
+  const phone = () => narrowWindow();
+  const hasDefaultMailBridge = () => !runtime.hosted && Boolean(readShellBridge()?.invoke);
 
   let flowGeneration = 0;
 
@@ -234,7 +237,7 @@ export function MailSettingsTab() {
           <View class="flex-col gap-2">
             <Each of={mailStore.accounts()} key={(a) => a.id}>
               {(acc) => (
-                <View class="flex-row items-center justify-between gap-2 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
+                <View class={`p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line ${phone() ? "flex-col gap-2.5" : "flex-row items-center justify-between gap-2"}`}>
                   <View class="flex-row items-center gap-2.5 min-w-0 shrink">
                     <MailProviderLogo preset={acc().provider_preset} size={28} />
                     <View class="flex-col min-w-0 shrink">
@@ -244,7 +247,7 @@ export function MailSettingsTab() {
                       </Text>
                     </View>
                   </View>
-                  <View class="flex-row items-center gap-1.5 shrink-0">
+                  <View class="flex-row flex-wrap items-center gap-1.5 shrink-0">
                     <View class="w-[116px]">
                       <Select
                         testID={`mail-account-notify-${acc().id}`}
@@ -261,7 +264,7 @@ export function MailSettingsTab() {
                         }
                       />
                     </View>
-                    <If when={acc().auth_kind === "oauth_google" && (!acc().has_credential || acc().status === "auth_required" || acc().status === "error")}>
+                    <If when={!runtime.hosted && acc().auth_kind === "oauth_google" && (!acc().has_credential || acc().status === "auth_required" || acc().status === "error")}>
                       <Button
                         size="sm"
                         variant="primary"
@@ -296,99 +299,112 @@ export function MailSettingsTab() {
         </If>
 
         <If
-          when={connecting()}
+          when={runtime.hosted}
           else={
-            <View class="flex-row items-center justify-between gap-3 pt-1">
-              <View class="flex-row items-center gap-2 shrink-0">
-                <MailProviderLogo preset="gmail" size={24} />
-                <Button
-                  testID="mail-connect-google"
-                  size="md"
-                  variant="primary"
-                  onPress={() => void onPressConnectGoogle()}
-                >
-                  {mailStore.accounts().length > 0 ? m().connectAnotherGoogle : m().connectGoogle}
-                </Button>
-              </View>
-              <If when={googleConfigured()}>
-                <Text class="text-[12px] text-ink-muted shrink line-clamp-1">
-                  {googleCfg()?.source === "env" ? m().googleConfigSourceEnv : m().googleConfigSourceSaved}
-                </Text>
+            <>
+              <If
+                when={connecting()}
+                else={
+                  <View class={`pt-1 ${phone() ? "flex-col gap-2" : "flex-row items-center justify-between gap-3"}`}>
+                    <View class="flex-row items-center gap-2 shrink-0">
+                      <MailProviderLogo preset="gmail" size={24} />
+                      <Button
+                        testID="mail-connect-google"
+                        size="md"
+                        variant="primary"
+                        onPress={() => void onPressConnectGoogle()}
+                      >
+                        {mailStore.accounts().length > 0 ? m().connectAnotherGoogle : m().connectGoogle}
+                      </Button>
+                    </View>
+                    <If when={googleConfigured()}>
+                      <Text class="text-[12px] text-ink-muted shrink line-clamp-1">
+                        {googleCfg()?.source === "env" ? m().googleConfigSourceEnv : m().googleConfigSourceSaved}
+                      </Text>
+                    </If>
+                  </View>
+                }
+              >
+                <View testID="mail-google-connecting" class="flex-row items-center justify-between gap-3 px-3 py-2.5 rounded-(--radius-card-sm) bg-accent-tint border border-accent-border">
+                  <Text class="text-[13px] text-ink shrink">{m().connectingGoogle}</Text>
+                  <Button testID="mail-oauth-cancel" size="sm" variant="secondary" onPress={() => void cancelGoogleConnect()}>
+                    {m().cancel}
+                  </Button>
+                </View>
               </If>
-            </View>
+
+              {/* Inline one-time Google OAuth credential setup when not yet configured */}
+              <If when={googleSetupOpen() && !googleConfigured() && !connecting()}>
+                <View testID="mail-google-setup" class="flex-col gap-2.5 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
+                  <View class="flex-row flex-wrap items-center justify-between gap-2">
+                    <Text class="text-[13px] font-semibold text-ink">{m().googleSetupTitle}</Text>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      trailingIcon="external"
+                      onPress={() => void openExternalLink(GOOGLE_CONSOLE_URL)}
+                    >
+                      {m().openGoogleConsole}
+                    </Button>
+                  </View>
+                  <Text class="text-[12px] leading-[1.45] text-ink-muted">{m().googleSetupDesc}</Text>
+                  <Input
+                    testID="mail-google-client-id"
+                    value={setupClientId()}
+                    onChange={(e) => setupClientId.set(e.value)}
+                    placeholder={m().googleClientIdPlaceholder}
+                    class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+                  />
+                  <Input
+                    testID="mail-google-client-secret"
+                    value={setupClientSecret()}
+                    onChange={(e) => setupClientSecret.set(e.value)}
+                    placeholder={m().googleClientSecretPlaceholder}
+                    masked
+                    class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+                  />
+                  <View class="flex-row items-center justify-end gap-2 pt-0.5">
+                    <Button size="sm" variant="ghost" onPress={() => googleSetupOpen.set(false)}>
+                      {m().cancel}
+                    </Button>
+                    <Button
+                      testID="mail-google-save-connect"
+                      size="sm"
+                      variant="primary"
+                      disabled={!setupClientId().trim()}
+                      onPress={() => void saveAndConnectGoogle()}
+                    >
+                      {m().saveAndConnectGoogle}
+                    </Button>
+                  </View>
+                </View>
+              </If>
+            </>
           }
         >
-          <View testID="mail-google-connecting" class="flex-row items-center justify-between gap-3 px-3 py-2.5 rounded-(--radius-card-sm) bg-accent-tint border border-accent-border">
-            <Text class="text-[13px] text-ink shrink">{m().connectingGoogle}</Text>
-            <Button testID="mail-oauth-cancel" size="sm" variant="secondary" onPress={() => void cancelGoogleConnect()}>
-              {m().cancel}
-            </Button>
-          </View>
-        </If>
-
-        {/* Inline one-time Google OAuth credential setup when not yet configured */}
-        <If when={googleSetupOpen() && !googleConfigured() && !connecting()}>
-          <View testID="mail-google-setup" class="flex-col gap-2.5 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-[13px] font-semibold text-ink">{m().googleSetupTitle}</Text>
-              <Button
-                size="sm"
-                variant="ghost"
-                trailingIcon="external"
-                onPress={() => void openExternalLink(GOOGLE_CONSOLE_URL)}
-              >
-                {m().openGoogleConsole}
-              </Button>
-            </View>
-            <Text class="text-[12px] leading-[1.45] text-ink-muted">{m().googleSetupDesc}</Text>
-            <Input
-              testID="mail-google-client-id"
-              value={setupClientId()}
-              onChange={(e) => setupClientId.set(e.value)}
-              placeholder={m().googleClientIdPlaceholder}
-              class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
-            />
-            <Input
-              testID="mail-google-client-secret"
-              value={setupClientSecret()}
-              onChange={(e) => setupClientSecret.set(e.value)}
-              placeholder={m().googleClientSecretPlaceholder}
-              masked
-              class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
-            />
-            <View class="flex-row items-center justify-end gap-2 pt-0.5">
-              <Button size="sm" variant="ghost" onPress={() => googleSetupOpen.set(false)}>
-                {m().cancel}
-              </Button>
-              <Button
-                testID="mail-google-save-connect"
-                size="sm"
-                variant="primary"
-                disabled={!setupClientId().trim()}
-                onPress={() => void saveAndConnectGoogle()}
-              >
-                {m().saveAndConnectGoogle}
-              </Button>
-            </View>
+          <View testID="mail-remote-oauth-hint" class="px-3 py-2.5 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
+            <Text class="text-[12px] leading-[1.45] text-ink-muted">{m().remoteOAuthHint}</Text>
           </View>
         </If>
       </SettingsCard>
 
-      {/* Default Mail Reader */}
-      <SettingsCard>
-        <View class="flex-col">
-          <SettingsRow title={m().defaultMailTitle} desc={m().defaultMailDesc} last>
-            <Button
-              testID="mail-set-default-btn"
-              size="sm"
-              variant={isDefaultMail() ? "secondary" : "primary"}
-              onPress={() => void setAsDefaultMailApp()}
-            >
-              {isDefaultMail() ? m().alreadyDefaultMail : m().setAsDefaultMail}
-            </Button>
-          </SettingsRow>
-        </View>
-      </SettingsCard>
+      {/* Default Mail Reader (desktop shell only) */}
+      <If when={hasDefaultMailBridge()}>
+        <SettingsCard>
+          <View class="flex-col">
+            <SettingsRow title={m().defaultMailTitle} desc={m().defaultMailDesc} last>
+              <Button
+                testID="mail-set-default-btn"
+                size="sm"
+                variant={isDefaultMail() ? "secondary" : "primary"}
+                onPress={() => void setAsDefaultMailApp()}
+              >
+                {isDefaultMail() ? m().alreadyDefaultMail : m().setAsDefaultMail}
+              </Button>
+            </SettingsRow>
+          </View>
+        </SettingsCard>
+      </If>
 
       {/* Global Preferences */}
       <SettingsCard>

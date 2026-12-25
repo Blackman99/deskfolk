@@ -2,6 +2,7 @@ import { CONSULT_MEMBERS_MAX, ANNOTATION_REMOTE_CROP_BASE64_MAX, BOT_RUNNERS, BU
 import type { RemoteRequest } from "@real-bot/remote";
 import { HttpError } from "../errors";
 import { isUlid } from "../ids";
+import { registerMailRoutes } from "./mail-routes";
 
 type Check = (value: unknown) => boolean;
 type Fields = Record<string, Check>;
@@ -378,6 +379,8 @@ add("POST", "streams/watch", { id: streamId, from: offset }, ["id"]);
 add("POST", "streams/unwatch", { id: streamId }, ["id"]);
 // Live pages (ADR 0120): moving pages between open, closed and removed from the phone's list too.
 add("POST", "live-pages/state", { ids: v => Array.isArray(v) && v.length >= 1 && v.length <= 500 && v.every(id), state: one(...LIVE_PAGE_STATES) }, ["ids", "state"]);
+// Integrated mail client (ADR 0125): complete mail feature parity over Remote E2EE.
+registerMailRoutes(get, add);
 
 export function validateBusiness(request: RemoteRequest): void {
   try {

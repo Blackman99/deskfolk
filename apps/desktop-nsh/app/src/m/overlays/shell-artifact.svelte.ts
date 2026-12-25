@@ -332,6 +332,14 @@ export class ShellArtifact {
     else open();
   };
 
+  openMailFromUi = (): void => {
+    const runtime = this.getRuntime();
+    const workspacePane = this.getWorkspacePane();
+    const open = () => runtime.openMail();
+    if (runtime.workspaceOpen && workspacePane) workspacePane.requestCloseFromParent(open);
+    else open();
+  };
+
   openSpendFromUi = (): void => {
     const runtime = this.getRuntime();
     const workspacePane = this.getWorkspacePane();

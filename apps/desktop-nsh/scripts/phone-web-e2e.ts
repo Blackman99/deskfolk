@@ -59,6 +59,7 @@ import { ALLOWED_QUERY, certificate, RELAY_ROUTES, startCaddyEdge, startEdge } f
 import { buildPhoneSite, LOCAL_ONLY_CHUNKS, PHONE_OUT, VERSION_FILE } from "./phone-package";
 import { FORBIDDEN_PORTS, freePort } from "./phone-runtime";
 import { verifyPhoneLivePages } from "./phone-livepage-e2e";
+import { verifyPhoneMail } from "./phone-mail-e2e";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "../..");
@@ -202,7 +203,7 @@ async function startMac(certPath: string) {
   });
   const out = lines(child.stdout);
   const line = await out.next((l) => l.startsWith("{") && l.includes('"origin"'), 30_000);
-  const mac = JSON.parse(line) as { origin: string; token: string; dataDir: string; writerDirect: string; editorDirect: string; group: string; claudeProject: string; livePageNativeId: string; livePageHtmlId: string };
+  const mac = JSON.parse(line) as { origin: string; token: string; dataDir: string; writerDirect: string; editorDirect: string; group: string; claudeProject: string; livePageNativeId: string; livePageHtmlId: string; mailAccountId: string; mailThreadId: string };
   if (FORBIDDEN_PORTS.has(Number(new URL(mac.origin).port))) throw new Error("the Mac took a reserved port");
   const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     const res = await fetch(`${mac.origin}${path}`, {
@@ -1943,6 +1944,8 @@ try {
     await row.waitFor({ timeout: 10_000 });
     step("reloaded on the terminal page's address: the same shell, none started beside it, and Back leaves it running");
   }
+
+  await verifyPhoneMail({ page, origin, mailThreadId: mac.mailThreadId, row, testid, field, until, shownIn, back, shot, step });
 
   // A tablet's width, the same page (a new context would be a new device store, unpaired): the
   // hosted shell keeps the roster as a column beside one page, and never the desktop's workbench.

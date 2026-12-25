@@ -22,7 +22,7 @@ function buildMailBaseStyle(scheme: "light" | "dark", palette: MailThemePalette)
   // Important: never put `overflow-wrap: anywhere` on `html, body` — it inherits into `<th>`/`<td>`
   // and collapses auto-layout table columns to 1 character wide (e.g. GitHub Actions `Status`).
   return `<style>
-html{margin:0;padding:0;background-color:${palette.bg};}
+html{margin:0;padding:0;background-color:${palette.bg};-webkit-text-size-adjust:100%;text-size-adjust:100%;}
 body{margin:0;padding:16px 20px;background-color:${palette.bg};color:${palette.text};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;word-break:normal;overflow-wrap:break-word;}
 a{color:${palette.link};overflow-wrap:anywhere;}
 img{max-width:100%;height:auto;}
@@ -47,7 +47,8 @@ export function buildIsolatedMailHtml(
     ...palette,
   };
   const body = scheme === "dark" ? adaptMailHtmlForDarkMode(clean, resolvedPalette) : clean;
+  const viewportMeta = `<meta name="viewport" content="width=device-width,initial-scale=1">`;
   const colorMeta = `<meta name="color-scheme" content="${scheme}">`;
   const baseStyle = buildMailBaseStyle(scheme, resolvedPalette);
-  return `${MAIL_HTML_PREFIX}${colorMeta}${baseStyle}${body}`;
+  return `${MAIL_HTML_PREFIX}${viewportMeta}${colorMeta}${baseStyle}${body}`;
 }

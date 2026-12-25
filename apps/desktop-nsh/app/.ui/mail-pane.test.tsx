@@ -86,3 +86,33 @@ test("clicking Open Mail Settings from the empty mail pane opens the standalone 
   await app.waitFor("id:settings-mail-tab", { timeout: 10_000 });
   expect(app.shows("id:mail-connect-google")).toBe(true);
 });
+
+test("mobile mail page (390x844) supports mailbox picker sheet, rules, settings, and thread reader drill-down", async () => {
+  const app = await openStory("mail-pane", { width: 390, height: 844 }, { host: "page" });
+  await app.waitFor("id:mail-mobile-page", { timeout: 15_000 });
+  await app.waitFor("id:mail-mobile-list", { timeout: 10_000 });
+  expect(app.shows("id:mail-mailbox-picker-btn")).toBe(true);
+  expect(app.shows("id:mail-compose-btn")).toBe(true);
+  expect(app.shows("id:mail-search-input")).toBe(true);
+  expect(app.shows("id:mail-thread-row-thr-1")).toBe(true);
+
+  // Mailbox picker sheet lists unified views, accounts/folders, and rules/settings shortcuts.
+  await app.press("id:mail-mailbox-picker-btn");
+  await app.waitFor("id:mail-mailbox-sheet", { timeout: 10_000 });
+  expect(app.shows("id:mail-nav-unified:inbox")).toBe(true);
+  expect(app.shows("id:mail-sheet-rules")).toBe(true);
+  expect(app.shows("id:mail-sheet-settings")).toBe(true);
+
+  // Opening Rules from the mailbox sheet opens the phone-adapted rules modal.
+  await app.press("id:mail-sheet-rules");
+  await app.waitFor("id:mail-rules-modal", { timeout: 10_000 });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:mail-rules-modal", { state: "gone", timeout: 10_000 });
+
+  // Opening Mail Settings from the top bar opens the phone-adapted settings dialog.
+  await app.press("id:mail-settings-btn");
+  await app.waitFor("id:mail-settings-modal", { timeout: 10_000 });
+  await app.waitFor("id:settings-mail-tab", { timeout: 10_000 });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:mail-settings-modal", { state: "gone", timeout: 10_000 });
+});

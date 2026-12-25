@@ -56,7 +56,7 @@ export function MailOtherAccountForm() {
     preset.set(id);
     const found = MAIL_PROVIDER_PRESETS.find((p) => p.id === id);
     if (!found) return;
-    authKind.set(found.defaultAuthKind);
+    authKind.set(runtime.hosted && found.authKinds.includes("password") ? "password" : found.defaultAuthKind);
     if (found.imap.host) imapHost.set(found.imap.host);
     imapPort.set(String(found.imap.port));
     if (found.smtp.host) smtpHost.set(found.smtp.host);
@@ -169,24 +169,31 @@ export function MailOtherAccountForm() {
       <If
         when={authKind() === "password"}
         else={
-          <View class="flex-col gap-2">
-            <Input
-              value={oauthClientId()}
-              onChange={(e) => oauthClientId.set(e.value)}
-              placeholder="Custom OAuth Client ID (optional)"
-              class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
-            />
-            <Input
-              value={oauthClientSecret()}
-              onChange={(e) => oauthClientSecret.set(e.value)}
-              placeholder="OAuth Client Secret (optional)"
-              masked
-              class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
-            />
-            <Button size="sm" variant="secondary" disabled={busy()} onPress={() => void startOAuthSignIn()}>
-              {m().oauthSignIn}
-            </Button>
-          </View>
+          <If
+            when={runtime.hosted}
+            else={
+              <View class="flex-col gap-2">
+                <Input
+                  value={oauthClientId()}
+                  onChange={(e) => oauthClientId.set(e.value)}
+                  placeholder="Custom OAuth Client ID (optional)"
+                  class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+                />
+                <Input
+                  value={oauthClientSecret()}
+                  onChange={(e) => oauthClientSecret.set(e.value)}
+                  placeholder="OAuth Client Secret (optional)"
+                  masked
+                  class="h-8 px-2.5 text-[12px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+                />
+                <Button size="sm" variant="secondary" disabled={busy()} onPress={() => void startOAuthSignIn()}>
+                  {m().oauthSignIn}
+                </Button>
+              </View>
+            }
+          >
+            <Text class="text-[12px] leading-[1.45] text-ink-muted">{m().remoteOAuthHint}</Text>
+          </If>
         }
       >
         <Input

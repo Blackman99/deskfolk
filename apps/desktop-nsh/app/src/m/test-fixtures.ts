@@ -587,6 +587,25 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
       calls.push({ name: "closeRoutines", args: [] });
       runtime.routinesOpen = false;
     },
+    openMail: (opts?: { composeDraftId?: string | null }) => {
+      calls.push({ name: "openMail", args: opts ? [opts] : [] });
+      runtime.mailOpen = true;
+      if (opts?.composeDraftId !== undefined) runtime.mailComposeDraftId = opts.composeDraftId;
+    },
+    openMailCompose: (draftId: string) => {
+      calls.push({ name: "openMailCompose", args: [draftId] });
+      runtime.mailOpen = true;
+      runtime.mailComposeDraftId = draftId;
+    },
+    closeMailCompose: () => {
+      calls.push({ name: "closeMailCompose", args: [] });
+      runtime.mailComposeDraftId = null;
+    },
+    closeMail: () => {
+      calls.push({ name: "closeMail", args: [] });
+      runtime.mailComposeDraftId = null;
+      runtime.mailOpen = false;
+    },
     openSpend: () => {
       calls.push({ name: "openSpend", args: [] });
       runtime.spendOpen = true;
@@ -620,6 +639,8 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
     traceLine: null,
     rolesTarget: null,
     routinesOpen: false,
+    mailOpen: false,
+    mailComposeDraftId: null,
     spendOpen: false,
     spendRevision: 0,
     promptsRevision: 0,

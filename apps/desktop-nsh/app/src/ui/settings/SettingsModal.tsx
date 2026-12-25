@@ -409,8 +409,8 @@ export function SettingsModal(props: {
   effect(() => {
     if (activeTab() === "interface" && !interfaceTabVisible()) activeTab.set("general");
   });
-  /** Mail settings are desktop-only (not phone/hosted) and gated on daemon mail support (ADR 0125). */
-  const mailTabVisible = () => !phone() && !runtime.hosted && mailStore.supported();
+  /** Mail settings are available wherever the connected daemon supports integrated mail (ADR 0125). */
+  const mailTabVisible = () => mailStore.supported();
   effect(() => {
     if (activeTab() === "mail" && !mailTabVisible()) activeTab.set("general");
   });

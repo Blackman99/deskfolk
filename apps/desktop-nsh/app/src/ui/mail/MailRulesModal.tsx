@@ -56,7 +56,14 @@ export function MailRulesModal(props: {
 
   return (
     <If when={props.open}>
-      <Modal closeLabel={copy().common.close} onClose={props.onClose} title={props.mode === "smart" ? m().smartBoxTitle : m().rulesTitle}>
+      <Modal
+        testID="mail-rules-modal"
+        closeLabel={copy().common.close}
+        backLabel={copy().common.back}
+        pageOnPhone
+        onClose={props.onClose}
+        title={props.mode === "smart" ? m().smartBoxTitle : m().rulesTitle}
+      >
       <Scroll class="max-h-[540px] px-4 py-3">
         <View class="flex-col gap-3">
           {/* Existing items */}

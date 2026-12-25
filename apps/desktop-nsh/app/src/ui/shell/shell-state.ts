@@ -570,6 +570,7 @@ export function createShellState() {
   const mobileNavigationVisible = () =>
     !searchOpen() &&
     !runtime.routinesOpen &&
+    !runtime.mailOpen &&
     !runtime.spendOpen &&
     !runtime.terminalOpen &&
     !runtime.screenOpen &&
@@ -612,6 +613,7 @@ export function createShellState() {
         listPageOpen: runtime.listPage !== null,
         traceOpen: runtime.traceOpen,
         routinesOpen: runtime.routinesOpen,
+        mailOpen: runtime.mailOpen,
         spendOpen: runtime.spendOpen,
         threadOpen: runtime.threadOpen,
         workspaceOpen: runtime.workspaceOpen,
@@ -716,6 +718,8 @@ export function createShellState() {
     else if (runtime.listPage) runtime.listPage = null;
     else if (runtime.traceOpen) runtime.closeTrace();
     else if (runtime.routinesOpen) runtime.closeRoutines();
+    else if (runtime.mailComposeDraftId) runtime.closeMailCompose();
+    else if (runtime.mailOpen) runtime.closeMail();
     else if (runtime.spendOpen) runtime.closeSpend();
     else if (runtime.workspaceOpen) runtime.closeWorkspace();
     else if (runtime.gitOpen) runtime.closeGit();
@@ -746,6 +750,8 @@ export function createShellState() {
     else if (runtime.traceOpen && !artifact.artifactPreview) runtime.closeTrace();
     else if (runtime.gitOpen && !artifact.artifactPreview) runtime.closeGit();
     else if (runtime.routinesOpen) runtime.closeRoutines();
+    else if (runtime.mailComposeDraftId) runtime.closeMailCompose();
+    else if (runtime.mailOpen) runtime.closeMail();
     else if (runtime.spendOpen) runtime.closeSpend();
     else if (runtime.workspaceOpen) {
       if (workspacePane?.closeFind()) return true;
@@ -765,9 +771,10 @@ export function createShellState() {
   runtime.setNotificationIntentHandler((intent) => {
     artifact.guardNotificationNavigation(() => {
       if (intent.mailThreadId) {
-        if (wide() && !runtime.hosted && mailStore.supported()) {
-          workbench.openGuarded({ kind: "mail" });
-          void mailStore.openThread(runtime.client, intent.mailThreadId);
+        if (mailStore.supported()) {
+          if (wide()) workbench.openGuarded({ kind: "mail" });
+          else runtime.openMail();
+          void mailStore.ensureLoaded(runtime.client).then(() => mailStore.openThread(runtime.client, intent.mailThreadId!));
         }
         return;
       }

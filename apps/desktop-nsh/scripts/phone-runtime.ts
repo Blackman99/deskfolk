@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClaudeCodeStatus } from "@real-bot/protocol";
 import { AGENT_SDK_CLAUDE_CODE_VERSION } from "../../daemon/src/claude-code/status";
+import { ulid } from "../../daemon/src/ids";
+import { MailCacheDb } from "../../daemon/src/mail/cache-db";
 import { startRuntime } from "../../daemon/src/runtime";
 import { memoryKeyStore } from "../../daemon/src/secrets";
 
@@ -223,6 +225,70 @@ if (import.meta.main) {
       store.postMessage(claudeProject.id, { body: `项目第 ${n} 问：看一下第 ${n} 个模块` });
       store.insertAgentLine(claudeProject.id, { kind: "bot", body: `项目第 ${n} 答：\n\n${"- 一条较长的说明，写满一行还要折到下一行，好让这一行有些高度\n".repeat(3)}` });
     }
+    // Seed an integrated mail account + HTML/attachment message in INBOX so phone E2E verifies full mobile Mail over Remote E2EE (ADR 0125).
+    const mailAcc = (await api("POST", "/v1/mail/accounts", {
+      email: "me@example.com",
+      label: "Work Mail",
+      provider_preset: "custom",
+      auth_kind: "password",
+      imap: { host: "127.0.0.1", port: 993, tls: "tls", username: "me@example.com" },
+      smtp: { host: "127.0.0.1", port: 465, tls: "tls", username: "me@example.com" },
+      credential: "fixture-mail-pass",
+    })) as { id: string };
+    const mailFolderId = ulid();
+    const mailCache = new MailCacheDb(join(dataDir, "mail.sqlite"), join(dataDir, "mail-cache"));
+    try {
+      mailCache.upsertFolder({
+        id: mailFolderId,
+        account_id: mailAcc.id,
+        path: "INBOX",
+        delimiter: "/",
+        name: "Inbox",
+        special_use: "inbox",
+        uid_validity: 1,
+      });
+    } finally {
+      mailCache.close();
+    }
+    const emlPath = join(dataDir, "seed-welcome.eml");
+    const emlContent = [
+      "From: Alice Zhang <alice@example.com>",
+      "To: me@example.com",
+      "Subject: Q4 Mobile Mail Launch",
+      "Message-ID: <q4-mobile-mail@example.com>",
+      "Date: Thu, 24 Dec 2026 12:00:00 +0000",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="DF_MIXED"',
+      "",
+      "--DF_MIXED",
+      'Content-Type: multipart/alternative; boundary="DF_ALT"',
+      "",
+      "--DF_ALT",
+      'Content-Type: text/plain; charset="utf-8"',
+      "",
+      "Hi team, mobile mail is now live with full E2EE support.",
+      "--DF_ALT",
+      'Content-Type: text/html; charset="utf-8"',
+      "",
+      '<html><body><h2>Q4 Mobile Mail Launch</h2><p>HTML body rendered inside a <strong>zero-script</strong> sandbox.</p><img src="https://tracker.invalid/pixel.png" /></body></html>',
+      "--DF_ALT--",
+      "--DF_MIXED",
+      'Content-Type: text/plain; name="notes.txt"',
+      'Content-Disposition: attachment; filename="notes.txt"',
+      "",
+      "Release checklist attached.",
+      "--DF_MIXED--",
+      "",
+    ].join("\r\n");
+    writeFileSync(emlPath, emlContent);
+    await api("POST", "/v1/mail/import", {
+      account_id: mailAcc.id,
+      folder_id: mailFolderId,
+      format: "eml",
+      file_path: emlPath,
+    });
+    const mailThreads = (await api("GET", "/v1/mail/threads?view=unified:inbox")) as { items: Array<{ thread_id: string }> };
+    const mailThreadId = mailThreads.items[0]?.thread_id ?? "";
     console.log(
       JSON.stringify({
         origin: handle.origin,
@@ -234,6 +300,8 @@ if (import.meta.main) {
         claudeProject: claudeProject.id,
         livePageNativeId: nativeLivePage.id,
         livePageHtmlId: htmlLivePage.id,
+        mailAccountId: mailAcc.id,
+        mailThreadId,
       }),
     );
   } catch (error) {

@@ -159,6 +159,14 @@ export class OverlayState {
   #routinesOpen$s = state(false);
 	get routinesOpen() { return this.#routinesOpen$s.get(); }
 	set routinesOpen(value) { this.#routinesOpen$s.set(value); }
+  /** Integrated mail page on narrow/hosted layouts (ADR 0125). */
+  #mailOpen$s = state(false);
+	get mailOpen() { return this.#mailOpen$s.get(); }
+	set mailOpen(value) { this.#mailOpen$s.set(value); }
+  /** Active compose draft shown over the narrow/hosted mail page. */
+  #mailComposeDraftId$s = state<string | null>(null);
+	get mailComposeDraftId(): string | null { return this.#mailComposeDraftId$s.get(); }
+	set mailComposeDraftId(value: string | null) { this.#mailComposeDraftId$s.set(value); }
   /** The spend ledger, same shape as the calendar: one pane on the desktop, a page below 680. */
   #spendOpen$s = state(false);
 	get spendOpen() { return this.#spendOpen$s.get(); }
@@ -187,6 +195,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -211,6 +221,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -230,6 +242,8 @@ export class OverlayState {
     this.threadOpen = false;
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -273,6 +287,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.clearTrace();
     this.clearGit();
@@ -309,6 +325,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.clearTrace();
@@ -343,6 +361,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -407,6 +427,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -458,6 +480,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -540,6 +564,8 @@ export class OverlayState {
     this.host.closeSheets();
     this.threadOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -599,6 +625,8 @@ export class OverlayState {
     this.threadOpen = false;
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -629,6 +657,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -649,6 +679,8 @@ export class OverlayState {
     this.createGroupOpen = false;
     this.host.closeSessionSettings();
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -674,6 +706,8 @@ export class OverlayState {
     this.createGroupOpen = false;
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -693,6 +727,50 @@ export class OverlayState {
     this.routinesOpen = false;
   }
 
+  /**
+   * Open the integrated mail client (ADR 0125). Wide desktop windows open a workbench pane;
+   * narrow windows, phones, and hosted tablets open the full-screen mail page under `?o=mail`.
+   */
+  openMail(opts?: { composeDraftId?: string | null }): void {
+    if (opts?.composeDraftId && this.toPane({ kind: "mail-compose", draftId: opts.composeDraftId })) return;
+    if (!opts?.composeDraftId && this.toPane({ kind: "mail" })) return;
+    this.settingsOpen = false;
+    this.createBotOpen = false;
+    this.createProjectOpen = false;
+    this.createGroupOpen = false;
+    this.host.closeSessionSettings();
+    this.workspaceOpen = false;
+    this.routinesOpen = false;
+    this.spendOpen = false;
+    this.terminalOpen = false;
+    this.screenOpen = false;
+    this.listPage = null;
+    this.clearTrace();
+    this.clearGit();
+    this.threadOpen = false;
+    this.previewRelpath = null;
+    this.previewAttachmentId = null;
+    this.previewSessionId = null;
+    this.previewTaskId = null;
+    this.previewSiblings = null;
+    this.mailOpen = true;
+    if (opts?.composeDraftId !== undefined) this.mailComposeDraftId = opts.composeDraftId;
+  }
+
+  openMailCompose(draftId: string): void {
+    if (this.toPane({ kind: "mail-compose", draftId })) return;
+    this.openMail({ composeDraftId: draftId });
+  }
+
+  closeMailCompose(): void {
+    this.mailComposeDraftId = null;
+  }
+
+  closeMail(): void {
+    this.mailComposeDraftId = null;
+    this.mailOpen = false;
+  }
+
   /** The spend ledger. One pane, like the calendar; below the breakpoint it is a page. */
   openSpend(): void {
     this.settingsOpen = false;
@@ -702,6 +780,8 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.terminalOpen = false;
     this.screenOpen = false;
     this.listPage = null;
@@ -847,6 +927,8 @@ export class OverlayState {
       this.createGroupOpen = false;
       this.host.closeSessionSettings();
       this.workspaceOpen = false;
+      this.mailOpen = false;
+      this.mailComposeDraftId = null;
       this.spendOpen = false;
       this.terminalOpen = false;
       this.screenOpen = false;
@@ -861,6 +943,28 @@ export class OverlayState {
       this.routinesOpen = true;
       return;
     }
+    if (overlay.kind === "mail") {
+      this.settingsOpen = false;
+      this.createBotOpen = false;
+      this.createProjectOpen = false;
+      this.createGroupOpen = false;
+      this.host.closeSessionSettings();
+      this.workspaceOpen = false;
+      this.routinesOpen = false;
+      this.spendOpen = false;
+      this.terminalOpen = false;
+      this.screenOpen = false;
+      this.listPage = null;
+      this.clearTrace();
+      this.clearGit();
+      this.threadOpen = false;
+      this.previewRelpath = null;
+      this.previewAttachmentId = null;
+      this.previewTaskId = null;
+      this.previewSiblings = null;
+      this.mailOpen = true;
+      return;
+    }
     if (overlay.kind === "spend") {
       this.settingsOpen = false;
       this.createBotOpen = false;
@@ -869,6 +973,8 @@ export class OverlayState {
       this.host.closeSessionSettings();
       this.workspaceOpen = false;
       this.routinesOpen = false;
+      this.mailOpen = false;
+      this.mailComposeDraftId = null;
       this.terminalOpen = false;
       this.screenOpen = false;
       this.listPage = null;
@@ -890,6 +996,8 @@ export class OverlayState {
       this.host.closeSessionSettings();
       this.workspaceOpen = false;
       this.routinesOpen = false;
+      this.mailOpen = false;
+      this.mailComposeDraftId = null;
       this.spendOpen = false;
       this.clearTrace();
       this.clearGit();
@@ -917,6 +1025,8 @@ export class OverlayState {
     this.clearTrace();
     this.clearGit();
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -933,6 +1043,8 @@ export class OverlayState {
     this.clearGit();
     this.workspaceOpen = false;
     this.routinesOpen = false;
+    this.mailOpen = false;
+    this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
     this.screenOpen = false;

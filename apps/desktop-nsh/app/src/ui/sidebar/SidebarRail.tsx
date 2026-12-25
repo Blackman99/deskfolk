@@ -449,6 +449,7 @@ export function SidebarRail(props: {
         archivedCount={archivedCount()}
         current={{
           routines: !props.workbench && runtime.routinesOpen,
+          mail: !props.workbench && runtime.mailOpen,
           spend: !props.workbench && runtime.spendOpen,
           usage: !props.workbench && usageWidget.open,
           terminal: !props.workbench && runtime.terminalOpen,

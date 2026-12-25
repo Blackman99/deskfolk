@@ -37,6 +37,8 @@ import type { OfficeViewer as OfficeViewerView } from "./overlays/OfficeViewer";
 import type { MarkdownAnnotator as MarkdownAnnotatorView } from "./annotations/MarkdownAnnotator";
 import type { RemoteScreenView as RemoteScreenViewView } from "./overlays/RemoteScreenView";
 import type { GitPane as GitPaneView } from "./git/GitPane";
+import type { MailPane as MailPaneView } from "./mail/MailPane";
+import type { MailComposePane as MailComposePaneView } from "./mail/MailComposePane";
 import type { LivePageForm as LivePageFormView } from "./pages/blocks/LivePageForm";
 import type { LivePageFilterControl as LivePageFilterControlView } from "./pages/blocks/LivePageFilterControls";
 import type { SettingsModal as SettingsModalView } from "./settings/SettingsModal";
@@ -61,6 +63,8 @@ export const OfficeViewer = lazyView<PropsOf<typeof OfficeViewerView>>(() => imp
 export const MarkdownAnnotator = lazyView<PropsOf<typeof MarkdownAnnotatorView>>(() => import("./annotations/MarkdownAnnotator").then((m) => m.MarkdownAnnotator));
 export const RemoteScreenView = lazyView<PropsOf<typeof RemoteScreenViewView>>(() => import("./overlays/RemoteScreenView").then((m) => m.RemoteScreenView));
 export const GitPane = lazyView<PropsOf<typeof GitPaneView>>(() => import("./git/GitPane").then((m) => m.GitPane), { pending: GitPanePending });
+export const MailPane = lazyView<PropsOf<typeof MailPaneView>>(() => import("./mail/MailPane").then((m) => m.MailPane));
+export const MailComposePane = lazyView<PropsOf<typeof MailComposePaneView>>(() => import("./mail/MailComposePane").then((m) => m.MailComposePane));
 export const LivePageForm = lazyView<PropsOf<typeof LivePageFormView>>(() => import("./pages/blocks/LivePageForm").then((m) => m.LivePageForm));
 export const LivePageFilterControl = lazyView<PropsOf<typeof LivePageFilterControlView>>(() =>
   import("./pages/blocks/LivePageFilterControls").then((m) => m.LivePageFilterControl),

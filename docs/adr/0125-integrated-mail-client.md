@@ -29,7 +29,7 @@ On 2026-12-23 you asked Deskfolk to take over all features of the system email c
 
 5. **桌面工作台、手机端与 Bot 渐进安全边界 / Workbench panes, remote PWA, and staged Bot safety.**
    - 桌面工作台新增单例 `mail` 窗格与可多开的 `mail-compose` 窗格（标签参数只存 ID，不落盘主题或地址），入口在「工具」菜单与窗格 `+` 菜单；设置新增「邮箱」页；Dock 角标默认不计邮件未读。
-   - 手机端按 Remote E2EE 白名单提供浏览、阅读、轻量状态处理与纯文本回复；Web Push 严守无明文发件人/主题。
+   - 手机端按 Remote E2EE 白名单提供完整邮件功能（统一视图/多文件夹/智能邮箱、搜索筛选、沙箱无脚本 HTML 阅读、附件下载与 `.eml` 导出、写信/回复/转发/定时发送/撤销发送、7 色旗标、VIP、稍后提醒、规则、S/MIME、引用进对话及邮箱设置管理；桌面本机回环浏览器 OAuth 与系统默认程序注册仍保留桌面端）；Web Push 严守无明文发件人/主题。
    - Bot 协作按风险渐进开放：先支持用户手动「引用邮件到输入框」；按账号显式授权后方开放只读与写草稿工具；新增 `external_send` 权限类别（`read_only` 拒绝，其余含 `allow_all` 一律弹一次性批准卡且无「以后都直接干」）；一轮读过邮件正文后对后续 `shell`/写文件自动降权为先问，防 Prompt Injection；不通过 MCP 暴露邮件工具。
 
 ## Phase 0 实测记录 / Phase 0 spike verification (2026-12-23)

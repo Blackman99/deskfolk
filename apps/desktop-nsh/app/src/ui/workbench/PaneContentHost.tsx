@@ -41,8 +41,7 @@ import { WebPane } from "./WebPane";
 import { FileDropArchiveView } from "../filedrop/FileDropArchiveView";
 import { FileDropPane } from "../filedrop/FileDropPane";
 import { LivePageHtmlView } from "../pages/LivePageHtmlView";
-import { MailPane } from "../mail/MailPane";
-import { MailComposePane } from "../mail/MailComposePane";
+import { MailComposePane, MailPane } from "../lazy-views";
 import { LivePagePaneHead } from "../pages/LivePagePaneHead";
 import { knownLivePages, livePageRecordsFor } from "../../m/pages/livepage-lists.ts";
 

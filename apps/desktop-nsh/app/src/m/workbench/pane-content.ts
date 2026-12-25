@@ -326,6 +326,8 @@ export function overlayFromContent(content: PaneContent | null): UrlOverlay {
       return { kind: "workspace", selected: content.selected };
     case "routines":
       return { kind: "routines" };
+    case "mail":
+      return { kind: "mail" };
     case "spend":
       return { kind: "spend" };
     default:
@@ -351,6 +353,8 @@ export function contentFromOverlay(overlay: UrlOverlay, sessionId: string | null
       return { kind: "workspace", selected: overlay.selected };
     case "routines":
       return { kind: "routines" };
+    case "mail":
+      return { kind: "mail" };
     case "spend":
       return { kind: "spend" };
     default:

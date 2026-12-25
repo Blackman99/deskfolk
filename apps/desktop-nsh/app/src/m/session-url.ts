@@ -23,6 +23,7 @@ export const OVERLAY_WORKSPACE = "workspace";
 export const OVERLAY_TRACE = "trace";
 export const OVERLAY_GIT = "git";
 export const OVERLAY_ROUTINES = "routines";
+export const OVERLAY_MAIL = "mail";
 export const OVERLAY_SPEND = "spend";
 export const OVERLAY_TERMINAL = "terminal";
 /** The remote screen, a phone page. A link to it opens nothing in the Mac's own window. */
@@ -47,6 +48,7 @@ export type UrlOverlay =
   | { kind: "trace"; taskId: string | null }
   | { kind: "git" }
   | { kind: "routines" }
+  | { kind: "mail" }
   | { kind: "spend" }
   | { kind: "terminal" }
   | { kind: "screen" }
@@ -106,6 +108,7 @@ export function overlayFromUrl(url: URL, remote = false): UrlOverlay {
   if (raw === OVERLAY_TRACE) return { kind: "trace", taskId: sanitizeBotId(url.searchParams.get(TRACE_PARAM)) };
   if (raw === OVERLAY_GIT) return { kind: "git" };
   if (raw === OVERLAY_ROUTINES) return { kind: "routines" };
+  if (raw === OVERLAY_MAIL) return { kind: "mail" };
   if (raw === OVERLAY_SPEND) return { kind: "spend" };
   if (raw === OVERLAY_TERMINAL) return { kind: "terminal" };
   if (raw === OVERLAY_SCREEN) return remote ? { kind: "screen" } : { kind: "none" };
@@ -136,6 +139,8 @@ export function overlayFromFlags(flags: {
   gitOpen?: boolean;
   /** Optional so older flag objects keep compiling. Absent means the calendar is closed. */
   routinesOpen?: boolean;
+  /** Optional for the same reason. Absent means the mail page is closed. */
+  mailOpen?: boolean;
   /** Optional for the same reason. Absent means the spend ledger is closed. */
   spendOpen?: boolean;
   /** Optional for the same reason. Absent means the phone's terminal page is closed. */
@@ -155,6 +160,7 @@ export function overlayFromFlags(flags: {
   if (flags.screenOpen) return { kind: "screen" };
   if (flags.listPage) return { kind: flags.listPage };
   if (flags.routinesOpen) return { kind: "routines" };
+  if (flags.mailOpen) return { kind: "mail" };
   if (flags.workspaceOpen) {
     return { kind: "workspace", selected: sanitizePreviewPath(flags.workspaceSelected) };
   }
@@ -224,7 +230,7 @@ export function sessionUrl(current: URL, view: UrlView, remote = false): string 
 
   // The calendar, the ledger, the phone's terminal and the remote screen each replace the main column. A
   // preview beside one, or over it on a phone, would cover that page, so it does not carry a file.
-  const roster = view.overlay.kind === "routines" || view.overlay.kind === "spend" || view.overlay.kind === "terminal" || view.overlay.kind === "screen" || view.overlay.kind === "usage" || view.overlay.kind === "archived" || view.overlay.kind === "roles" || view.overlay.kind === "livepages";
+  const roster = view.overlay.kind === "routines" || view.overlay.kind === "mail" || view.overlay.kind === "spend" || view.overlay.kind === "terminal" || view.overlay.kind === "screen" || view.overlay.kind === "usage" || view.overlay.kind === "archived" || view.overlay.kind === "roles" || view.overlay.kind === "livepages";
   if (remote) {
     next.searchParams.delete(PREVIEW_PARAM);
     next.searchParams.delete(WORKSPACE_FILE_PARAM);
@@ -291,6 +297,9 @@ function writeOverlay(url: URL, overlay: UrlOverlay): void {
   }
   if (overlay.kind === "routines") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_ROUTINES);
+  }
+  if (overlay.kind === "mail") {
+    url.searchParams.set(OVERLAY_PARAM, OVERLAY_MAIL);
   }
   if (overlay.kind === "spend") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_SPEND);
@@ -371,7 +380,7 @@ export function overlayApply(
 }
 
 function resolveOverlay(wanted: UrlOverlay, ctx: OverlayContext): UrlOverlay | "wait" {
-  if (wanted.kind === "none" || wanted.kind === "settings" || wanted.kind === "routines" || wanted.kind === "spend" || wanted.kind === "terminal" || wanted.kind === "screen" || wanted.kind === "usage" || wanted.kind === "archived" || wanted.kind === "roles" || wanted.kind === "livepages") return wanted;
+  if (wanted.kind === "none" || wanted.kind === "settings" || wanted.kind === "routines" || wanted.kind === "mail" || wanted.kind === "spend" || wanted.kind === "terminal" || wanted.kind === "screen" || wanted.kind === "usage" || wanted.kind === "archived" || wanted.kind === "roles" || wanted.kind === "livepages") return wanted;
   if (wanted.kind === "workspace") {
     if (!ctx.snapshotReady) return "wait";
     if (!ctx.hasWorkspacePath) return { kind: "none" };

@@ -664,6 +664,14 @@ export class RemoteApi extends ApiBase<PendingRemote> {
   async githubImage(sessionId: string, url: string, signal?: AbortSignal): Promise<Blob> {
     return this.fileBlob(`/v1/project-sessions/${encodeURIComponent(sessionId)}/github/image`, { url }, undefined, { background: true, signal });
   }
+  /** Download a cached mail attachment over Remote E2EE (ADR 0125). */
+  async getMailAttachmentBlob(id: string, onProgress?: FileProgressHandler, options?: FileLoadOptions): Promise<Blob> {
+    return this.fileBlob(`/v1/mail/attachments/${encodeURIComponent(id)}`, undefined, onProgress, options);
+  }
+  /** Export a mail message as RFC 822 `.eml` over Remote E2EE (ADR 0125). */
+  async exportMailMessageBlob(id: string, signal?: AbortSignal): Promise<Blob> {
+    return this.fileBlob(`/v1/mail/messages/${encodeURIComponent(id)}/export.eml`, undefined, undefined, { signal });
+  }
   /** A file this page sent, read from here: those bytes already crossed the relay once. */
   private fromHere(blob: Blob, onProgress?: FileProgressHandler): Blob {
     onProgress?.({ loaded: blob.size, total: blob.size });

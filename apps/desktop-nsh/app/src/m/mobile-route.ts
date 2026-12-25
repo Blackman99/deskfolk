@@ -146,6 +146,7 @@ export type BackLayer =
   | "list-page"
   | "trace"
   | "routines"
+  | "mail"
   | "spend"
   | "thread"
   | "workspace"
@@ -171,6 +172,7 @@ export type LayerState = {
   listPageOpen: boolean;
   traceOpen: boolean;
   routinesOpen: boolean;
+  mailOpen?: boolean;
   spendOpen: boolean;
   threadOpen: boolean;
   workspaceOpen: boolean;
@@ -209,6 +211,7 @@ const LAYER_ORDER: ReadonlyArray<[BackLayer, keyof LayerState]> = [
   ["list-page", "listPageOpen"],
   ["trace", "traceOpen"],
   ["routines", "routinesOpen"],
+  ["mail", "mailOpen"],
   ["spend", "spendOpen"],
   ["thread", "threadOpen"],
   ["workspace", "workspaceOpen"],

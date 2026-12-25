@@ -41,7 +41,7 @@ import { ChatTabLabel } from "../chat/ChatTabLabel";
 import { PaneChatBar, type PaneBarAction } from "../chat/PaneChatBar";
 import { ProjectChat } from "../chat/ProjectChat";
 import { Icon } from "../Icon";
-import { GitPane } from "../lazy-views";
+import { GitPane, MailPane } from "../lazy-views";
 import { MobileNavigation } from "../MobileNavigation";
 import { Onboarding } from "../Onboarding";
 import { ArtifactPreview } from "../overlays/ArtifactPreview";
@@ -115,7 +115,7 @@ function ShellBody(props: { s: ShellState }) {
   provideMenuCommands(workbench.runMenuCommand);
   // Probe whether the connected daemon supports integrated mail (ADR 0125) so UI stays gated against older daemons.
   effect(() => {
-    const api = runtime.connection === "connected" && !runtime.hosted ? runtime.client : null;
+    const api = runtime.connection === "connected" ? runtime.client : null;
     untracked(() => void mailStore.probeSupport(api));
   });
 
@@ -141,7 +141,8 @@ function ShellBody(props: { s: ShellState }) {
         subject: parsed.subject,
         text_body: parsed.body,
       });
-      workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+      if (s.wide()) workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+      else runtime.openMailCompose(draft.id);
       return true;
     }
     if (trimmed.toLowerCase().startsWith("file://") && trimmed.toLowerCase().endsWith(".eml")) {
@@ -153,7 +154,8 @@ function ShellBody(props: { s: ShellState }) {
       const filePath = decodeURIComponent(trimmed.replace(/^file:\/\//i, ""));
       try {
         await api.importMailFile({ account_id: acc.id, format: "eml", file_path: filePath });
-        workbench.openGuarded({ kind: "mail" });
+        if (s.wide()) workbench.openGuarded({ kind: "mail" });
+        else runtime.openMail();
         void mailStore.refreshThreads(api);
         showToast(t().mail.importMbox);
       } catch (err) {
@@ -183,7 +185,8 @@ function ShellBody(props: { s: ShellState }) {
       subject: mailto.subject,
       text_body: mailto.body,
     });
-    workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+    if (s.wide()) workbench.openGuarded({ kind: "mail-compose", draftId: draft.id });
+    else runtime.openMailCompose(draft.id);
     return true;
   });
   cleanup(() => registerInAppMailtoHandler(null));
@@ -260,7 +263,7 @@ function ShellBody(props: { s: ShellState }) {
     void runtime.selectSession(sessionId);
   };
   /** A page covers the roster on a phone while one is open. */
-  const pageOpen = () => Boolean(runtime.routinesOpen || runtime.spendOpen || runtime.terminalOpen || runtime.screenOpen || runtime.gitOpen || runtime.webOpen || s.selected());
+  const pageOpen = () => Boolean(runtime.routinesOpen || runtime.mailOpen || runtime.spendOpen || runtime.terminalOpen || runtime.screenOpen || runtime.gitOpen || runtime.webOpen || s.selected());
   /** A phone's page covers the roster: its avatars' loops hold still under it (`LoopsHeld`). */
   const rosterCovered = () => !s.sidebarColumn() && pageOpen();
 
@@ -346,7 +349,7 @@ function ShellBody(props: { s: ShellState }) {
                     onOpenProjectGit={(session, view) => s.sessionMenu.handleMenuShowGit(session, view)}
                     onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                     onOpenRoutines={artifact.openRoutinesFromUi}
-                    onOpenMail={s.wide() && !runtime.hosted && mailStore.supported() ? () => workbench.openGuarded({ kind: "mail" }) : null}
+                    onOpenMail={mailStore.supported() ? (s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : artifact.openMailFromUi) : null}
                     onOpenSpend={artifact.openSpendFromUi}
                     workbench={s.wide()}
                     onNewTerminal={() => void workbench.openNewTerminal(null)}
@@ -382,7 +385,7 @@ function ShellBody(props: { s: ShellState }) {
                   onOpenSearch={s.openGlobalSearch}
                   onToggleWorkspace={artifact.toggleWorkspaceExplorer}
                   onOpenRoutines={artifact.openRoutinesFromUi}
-                  onOpenMail={s.wide() && !runtime.hosted && mailStore.supported() ? () => workbench.openGuarded({ kind: "mail" }) : null}
+                  onOpenMail={mailStore.supported() ? (s.wide() ? () => workbench.openGuarded({ kind: "mail" }) : artifact.openMailFromUi) : null}
                   onOpenSpend={artifact.openSpendFromUi}
                   workbench={s.wide()}
                   onNewTerminal={() => void workbench.openNewTerminal(null)}
@@ -519,23 +522,34 @@ function MainPages(props: { s: ShellState }) {
   const page = () =>
     runtime.routinesOpen
       ? "routines"
-      : runtime.spendOpen
-        ? "spend"
-        : runtime.terminalOpen
-          ? "terminal"
-          : runtime.screenOpen && runtime.client?.kind === "remote"
-            ? "screen"
-            : runtime.gitOpen
-              ? "git"
-              : runtime.webOpen
-                ? "web"
-                : s.selected()
-                  ? "chat"
-                  : null;
+      : runtime.mailOpen
+        ? "mail"
+        : runtime.spendOpen
+          ? "spend"
+          : runtime.terminalOpen
+            ? "terminal"
+            : runtime.screenOpen && runtime.client?.kind === "remote"
+              ? "screen"
+              : runtime.gitOpen
+                ? "git"
+                : runtime.webOpen
+                  ? "web"
+                  : s.selected()
+                    ? "chat"
+                    : null;
   return (
     <View class="flex-1 min-h-0 min-w-0">
       <If when={page() === "routines"}>
         <RoutineCalendar onClose={() => runtime.closeRoutines()} />
+      </If>
+      <If when={page() === "mail"}>
+        <MailPane
+          host="page"
+          composeDraftId={runtime.mailComposeDraftId}
+          onOpenCompose={(draftId) => runtime.openMailCompose(draftId)}
+          onCloseCompose={() => runtime.closeMailCompose()}
+          onClose={() => runtime.closeMail()}
+        />
       </If>
       <If when={page() === "spend"}>
         <SpendOverlay backLabel={t().common.back} />

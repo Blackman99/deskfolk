@@ -532,6 +532,34 @@ export class LocalApi extends ApiBase<PendingRequest> {
     return res.blob();
   }
 
+  /** Download a cached mail attachment (ADR 0125). */
+  async getMailAttachmentBlob(id: string, onProgress?: FileProgressHandler, options?: FileLoadOptions): Promise<Blob> {
+    const res = await fetch(`${this.endpoint.origin}/v1/mail/attachments/${encodeURIComponent(id)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${this.endpoint.token}` },
+      signal: options?.signal,
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as ErrorBody | null;
+      throw new ApiError(res.status, json?.error?.code ?? "not_found", json?.error?.message ?? "failed to fetch mail attachment");
+    }
+    return readResponseBlob(res, onProgress);
+  }
+
+  /** Export a mail message as RFC 822 `.eml` bytes (ADR 0125). */
+  async exportMailMessageBlob(id: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(`${this.endpoint.origin}/v1/mail/messages/${encodeURIComponent(id)}/export.eml`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${this.endpoint.token}` },
+      signal,
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as ErrorBody | null;
+      throw new ApiError(res.status, json?.error?.code ?? "failed", json?.error?.message ?? "failed to export message");
+    }
+    return res.blob();
+  }
+
   async mcpServers(): Promise<McpServer[]> {
     const page = await this.get<ListPage<McpServer>>("/v1/mcp-servers");
     return page.items;

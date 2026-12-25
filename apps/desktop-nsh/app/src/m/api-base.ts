@@ -1151,6 +1151,18 @@ export abstract class ApiBase<Row extends PendingRow> {
   mailLoadRemoteImages(messageId: string): Promise<{ html: string | null; loadedCount: number }> {
     return this.post(`/v1/mail/messages/${encodeURIComponent(messageId)}/load-remote-images`, {});
   }
+  mailFetchMessageBody(messageId: string): Promise<MailMessageDetail> {
+    return this.post<MailMessageDetail>(`/v1/mail/messages/${encodeURIComponent(messageId)}/fetch-body`, {});
+  }
+  rescheduleMailOutbox(id: string, scheduledAt: string): Promise<MailOutboxItem> {
+    return this.post<MailOutboxItem>(`/v1/mail/outbox/${encodeURIComponent(id)}/reschedule`, { scheduled_at: scheduledAt });
+  }
+  renameMailFolder(id: string, path: string): Promise<MailFolder> {
+    return this.patch<MailFolder>(`/v1/mail/folders/${encodeURIComponent(id)}`, { path });
+  }
+  deleteMailFolder(id: string): Promise<void> {
+    return this.request<void>("DELETE", `/v1/mail/folders/${encodeURIComponent(id)}`);
+  }
   mailSearch(q: string, accountId?: string): Promise<{ items: MailThreadSummary[] }> {
     const p = new URLSearchParams({ q });
     if (accountId) p.set("account_id", accountId);
