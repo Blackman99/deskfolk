@@ -221,6 +221,30 @@ test("a file from elsewhere opened in a project session has the project's tree b
   await phone.waitFor(`id:artifact-tree-row:${src}`, { timeout: LOAD_MS });
 });
 
+test("an inbox attachment bundle in a project session shows its inbox files instead of the project directory", async () => {
+  const params = { projectDir: seeded.projectDir, elsewhere: seeded.elsewhere };
+  const app = await openStory("artifacts", {}, params);
+  await app.waitFor("id:artifacts", { timeout: 15_000 });
+  await app.press("id:story-project-inbox");
+  await app.waitUntil(() => state(app).startsWith("state:project-inbox:"), { timeout: LOAD_MS });
+  const [first, second] = state(app).slice("state:project-inbox:".length).split(",");
+  expect(first).toBeTruthy();
+  expect(second).toBeTruthy();
+  // The tree shows the inbox bundle and both images, not the project directory's folders.
+  await app.waitFor("id:artifact-tree-column", { timeout: LOAD_MS });
+  await app.waitFor(`id:artifact-tree-row:${first}`, { timeout: LOAD_MS });
+  await app.waitFor(`id:artifact-tree-row:${second}`, { timeout: LOAD_MS });
+  const src = joinHostPath(seeded.projectDir, "src")!;
+  expect(app.shows(`id:artifact-tree-row:${src}`)).toBe(false);
+  // Clicking the second image selects it in the preview.
+  await app.press(`id:artifact-tree-row:${second}`);
+  await app.waitUntil(() => log(app).includes(`project-select:${second}`), { timeout: LOAD_MS });
+  // Switching to a single file from elsewhere still restores the project's tree.
+  await app.press("id:story-project-elsewhere");
+  await app.waitFor(`id:artifact-tree-row:${src}`, { timeout: LOAD_MS });
+  expect(app.shows(`id:artifact-tree-row:${first}`)).toBe(false);
+});
+
 test("the phone's list opens as a sheet and a picked file closes it", async () => {
   const app = await openStory("artifacts", { width: 420, height: 760 });
   await app.waitFor("id:artifacts", { timeout: 15_000 });

@@ -193,16 +193,45 @@ export default function Artifacts() {
   const projectFile = projectDir ? (joinHostPath(projectDir, "src/main.py") ?? "") : "";
   /** A file in neither the workspace nor the project, as an agent may cite from `~/Downloads`. */
   const elsewhere = String((host.params as { elsewhere?: string }).elsewhere ?? "");
-  /** What the project's preview shows: its own file, or the one from elsewhere. */
+  /** What the project's preview shows: its own file, the one from elsewhere, or a multi-file inbox bundle. */
   const projectShown = signal("");
+  const projectBundle = signal<Attachment[]>([]);
   const makeProject = async () => {
     const client = runtime.client;
     if (!client || !projectDir) return;
     try {
       const made = await client.createProjectSession({ dir: projectDir });
       await client.patchSession(made.id, { name: "artifacts" });
+      projectBundle.set([]);
+      projectShown.set("");
       part.set("project");
       state.set("project:made");
+    } catch (e) {
+      state.set(`error:${String(e)}`);
+    }
+  };
+  const makeProjectInbox = async () => {
+    state.set("uploading:project-inbox");
+    try {
+      const client = await waitClient();
+      let sessionId = (await mine())[0]?.id;
+      if (!sessionId) {
+        const created = await client.createProjectSession({ dir: projectDir });
+        await client.patchSession(created.id, { name: "artifacts" });
+        sessionId = created.id;
+      }
+      const message = await client.postMessage(sessionId, "two shots", {
+        attachments: [
+          new File([PNG], "shot-a.png", { type: "image/png" }),
+          new File([PNG], "shot-b.png", { type: "image/png" }),
+        ],
+      });
+      const atts = message.attachments ?? [];
+      if (atts.length < 2) throw new Error("expected 2 attachments");
+      projectBundle.set(atts);
+      projectShown.set(atts[0]!.workspace_relpath);
+      part.set("project");
+      state.set(`project-inbox:${atts.map((row) => row.workspace_relpath).join(",")}`);
     } catch (e) {
       state.set(`error:${String(e)}`);
     }
@@ -234,9 +263,11 @@ export default function Artifacts() {
         {button("story-make-project", "make project", () => void makeProject())}
         {button("story-read-project", "read project", () => void readProject())}
         {button("story-project-elsewhere", "elsewhere", () => {
+          projectBundle.set([]);
           projectShown.set(elsewhere);
           part.set("project");
         })}
+        {button("story-project-inbox", "project inbox", () => void makeProjectInbox())}
         {button("story-project-target", "agent line", () => projectTarget.set({ messageId: "agent-line", sessionId: "project", turnId: null, botId: null }))}
         {button("story-sheet", "sheet", () => sheet.set(!sheet()))}
         {button("story-no-tree", "no tree", () => noTree.set(!noTree()))}
@@ -278,7 +309,9 @@ export default function Artifacts() {
       <If when={part() === "project"}>
         <View class="flex-1 min-h-0">
           <ArtifactPreview
+            attachment={projectBundle().find((row) => row.workspace_relpath === (projectShown() || projectFile)) ?? null}
             relpath={projectShown() || projectFile}
+            siblings={projectBundle()}
             projectDir={projectDir}
             target={projectTarget()}
             api={runtime.client}

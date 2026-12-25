@@ -7,6 +7,7 @@ import type { MessengerApi } from "../messenger-api.ts";
 import { baseName, hostSeparator } from "../paths.ts";
 import { showToast } from "../toast.svelte.ts";
 import { absWorkspacePath, artifactKind, citedInWorkspace, isHostCitedPath, terminalDirFor } from "./artifacts.ts";
+import { isOutsideProjectBundle } from "./artifact-lookup.ts";
 import {
   folderOfPath,
   buildCitedPathTree,
@@ -141,12 +142,17 @@ export class ArtifactTreeSource {
   /**
    * Opened from a project session (ADR 0095), the tree is that session's directory, as in the
    * agent's own app, whatever file is on screen: one it cites from elsewhere (`~/Downloads/…`,
-   * `/tmp/…`, a picture you pasted) opens beside the project's tree too, with no row of its own
-   * in it (decision 29). Null for the explorer, a job's files and anything outside a project session.
+   * `/tmp/…`, a single file you sent) opens beside the project's tree too, with no row of its own
+   * in it (decision 29). The exception is a multi-file attachment bundle (or attached folder)
+   * outside the project — such as several images uploaded to `inbox/` and collapsed into one
+   * folder card — where the cited tree is the only way to reach its siblings. Null for the
+   * explorer, a job's files and anything outside a project session.
    */
   #projectRoot$s = derived(() => {
     if (this.#h.mode() === "workspace" || this.#h.taskId()) return null;
-    return dirKey(this.#h.projectDir() ?? "") || null;
+    const dir = dirKey(this.#h.projectDir() ?? "") || null;
+    if (!dir) return null;
+    return isOutsideProjectBundle(dir, this.#h.siblings()) ? null : dir;
   });
 	get projectRoot() { return this.#projectRoot$s.get(); }
   /**

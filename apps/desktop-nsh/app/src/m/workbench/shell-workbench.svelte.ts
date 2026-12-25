@@ -14,7 +14,7 @@ import type { Copy } from "../copy.ts";
 import type { MessengerRuntime } from "../runtime.svelte.ts";
 import { classifySession, youBotPeer } from "../sidebar/session-groups.ts";
 import { projectDirLabel } from "../sidebar/project-groups.ts";
-import { projectDirOf } from "../overlays/artifact-lookup.ts";
+import { isOutsideProjectBundle, projectDirOf } from "../overlays/artifact-lookup.ts";
 import { spendCopyFor } from "../spend/spend-copy.ts";
 import { orderTerminals, statusLabel, terminalNames } from "../overlays/terminals.ts";
 import { hideDesktopWindow, listenToWindow } from "../desktop-shell.ts";
@@ -385,8 +385,11 @@ export class ShellWorkbench {
         return t.pane.gitOf(suffix && suffix !== base ? `${base} · ${suffix}` : base);
       }
       case "preview":
-        // A project's sessions share its preview, so it goes by the project's name rather than one of theirs.
-        if (content.projectDir) return t.pane.projectFolderOf(projectDirLabel(content.projectDir));
+        // A project's sessions share its preview, so it goes by the project's name rather than one of theirs —
+        // except while it is showing an attachment bundle outside the project (such as multiple files in `inbox/`).
+        if (content.projectDir && !isOutsideProjectBundle(content.projectDir, content.siblings)) {
+          return t.pane.projectFolderOf(projectDirLabel(content.projectDir));
+        }
         return content.sessionId ? t.pane.artifactsOf(this.sessionName(content.sessionId)) : t.pane.title;
       case "web":
         return webTabMetaOf(tab.id)?.title?.trim() || content.title?.trim() || webUrlLabel(content.url) || t.pane.newWeb;
