@@ -687,6 +687,7 @@ struct SpareWeb {
 /// capabilities declare `webview`. An app without that grant (or one
 /// whose policy restricts nothing, a Rust app's, which says nothing about
 /// web views) never loads WebKit for it.
+#[allow(dead_code)] // Deskfolk: its one call is gone (vendor/patches/0003-skip-eager-warm-web.patch).
 pub(crate) fn warm_web_later(surface: &Surface) {
     thread_local! {
         static SCHEDULED: Cell<bool> = const { Cell::new(false) };
