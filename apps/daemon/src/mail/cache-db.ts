@@ -584,7 +584,47 @@ export class MailCacheDb {
       ],
     );
 
-    if (msg.attachments?.length) {
+    if (msg.body_fetched && msg.attachments) {
+      const actualId = this.db
+        .query<{ id: string }, [string, string, number]>(
+          "SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ?",
+        )
+        .get(msg.account_id, msg.folder_id, msg.uid)?.id ?? msg.id;
+      const prevRows = this.db
+        .query<{ id: string; local_path: string | null }, [string]>(
+          "SELECT id, local_path FROM attachments WHERE message_id = ?",
+        )
+        .all(actualId);
+      const nextPaths = new Set(msg.attachments.map((a) => a.local_path).filter((p): p is string => Boolean(p)));
+      this.db.run("DELETE FROM attachments WHERE message_id = ?", [actualId]);
+      for (const att of msg.attachments) {
+        this.db.run(
+          `INSERT INTO attachments (id, message_id, part_id, cid, filename, mime_type, size, is_inline, local_path, fetched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            att.id,
+            actualId,
+            att.part_id,
+            att.cid,
+            att.filename,
+            att.mime_type,
+            att.size,
+            att.is_inline ? 1 : 0,
+            att.local_path ?? null,
+            att.local_path ? Date.now() : null,
+          ],
+        );
+      }
+      for (const old of prevRows) {
+        if (old.local_path && !nextPaths.has(old.local_path) && existsSync(old.local_path)) {
+          try {
+            unlinkSync(old.local_path);
+          } catch {
+            // best-effort orphan cleanup
+          }
+        }
+      }
+    } else if (msg.attachments?.length) {
       const actualId = this.db
         .query<{ id: string }, [string, string, number]>(
           "SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ?",

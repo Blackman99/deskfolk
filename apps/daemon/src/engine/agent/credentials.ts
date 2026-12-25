@@ -12,6 +12,7 @@
 import { posix, win32 } from "node:path";
 import { asksKeychainForSecret, isKeychainPath } from "../../keychains";
 import { isAbsoluteHostPath, isWithinPath, workspaceRelative } from "../../workspace-paths";
+import { isProtectedAppDataPath, touchesProtectedAppData } from "./app-data-guard";
 
 /** What an agent hears when a call reaches one of your agents' own settings or credentials. */
 export const AGENT_CREDENTIALS_REFUSAL = "your local agents' own settings and credentials are off limits";
@@ -67,6 +68,7 @@ export function isAgentCredentialPath(abs: string, home: string, platform: NodeJ
   if (!isAbsoluteHostPath(abs, platform)) return false;
   const norm = platform === "win32" ? abs : posix.resolve(abs);
   if (isKeychainPath(norm, home, platform)) return true;
+  if (isProtectedAppDataPath(norm, home, platform)) return true;
   if (configDirs.some((dir) => ownReadableIn(dir, norm, platform))) return false;
   if (configDirs.some((dir) => isWithinPath(dir, norm, platform))) return true;
   const rel = homeRelative(abs, home, platform);
@@ -122,6 +124,7 @@ export function touchesAgentCredentials(command: string, home: string, platform:
   const names = new RegExp(`(?:${homes.join("|")})${sep}${own}(?:${entries})(?![A-Za-z0-9_-])`, win ? "i" : "");
   if (names.test(command)) return true;
   if (configDirs.some((dir) => namesDir(command, dir, home, platform, true))) return true;
+  if (touchesProtectedAppData(command, home, platform)) return true;
   return asksKeychainForSecret(command, platform);
 }
 
@@ -419,6 +422,7 @@ export function isAgentSecretPath(abs: string, home: string, platform: NodeJS.Pl
   const win = platform === "win32";
   const norm = win ? win32.normalize(abs) : posix.resolve(abs);
   if (isKeychainPath(norm, home, platform)) return true;
+  if (isProtectedAppDataPath(norm, home, platform)) return true;
   if (ownDirs.some((dir) => isWithinPath(dir, norm, platform))) return false;
   return isAgentCredentialPath(norm, home, platform, configDirs) && SECRET_FILE.test(nameOf(norm, win));
 }
@@ -488,6 +492,7 @@ export function namesAgentSecret(
   command: string, home: string, platform: NodeJS.Platform, configDirs: string[], ownDirs: string[],
   folders: { open: (abs: string) => boolean; read: (abs: string) => boolean; real: (abs: string) => string | null },
 ): boolean {
+  if (touchesProtectedAppData(command, home, platform)) return true;
   const mentions = agentFolderMentions(command, home, platform, configDirs);
   if (mentions.length === 0) return false;
   const win = platform === "win32";

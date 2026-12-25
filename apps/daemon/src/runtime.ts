@@ -31,6 +31,7 @@ import { isCompiledBinary } from "./platform";
 import { logStartup } from "./startup-log";
 import type { TurnEngine } from "./turn-engine";
 import { reconcilePrompts } from "./prompts/book";
+import { registerAppDataDir } from "./engine/agent/app-data-guard";
 
 type SocketData = { authed: boolean };
 
@@ -141,6 +142,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
   const { host, port: requestedPort } = parseBind(bind);
 
   ensureDataDir(options.dataDir);
+  const unregisterAppDataDir = registerAppDataDir(options.dataDir);
   const lifecycle = new RuntimeLifecycle(options.dataDir, options.supervisor ?? "none");
   if (lifecycle.kind === "standalone" && lifecycle.isStopped()) {
     throw new Error("runtime is stopped");
@@ -210,6 +212,7 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
       } catch {
         // boot failed before schema
       }
+      unregisterAppDataDir();
       removeDescriptor(options.dataDir);
       try {
         store?.close();

@@ -306,8 +306,8 @@ export function undoMailSend(ctx: StoreContext, id: string): MailOutboxItem {
 
 export function rescheduleMailOutbox(ctx: StoreContext, id: string, scheduledAt: string): MailOutboxItem {
   const row = requireOutboxRow(ctx, id);
-  if (row.state !== "scheduled" && row.state !== "draft") {
-    throw new HttpError(409, "conflict", `cannot reschedule in state ${row.state}`);
+  if (row.state !== "scheduled") {
+    throw new HttpError(409, "conflict", `cannot reschedule in state ${row.state}; only scheduled items may be rescheduled`);
   }
   const ts = Date.parse(scheduledAt);
   if (!Number.isFinite(ts) || ts <= Date.now()) {
@@ -320,9 +320,17 @@ export function rescheduleMailOutbox(ctx: StoreContext, id: string, scheduledAt:
   return getMailOutboxItem(ctx, id);
 }
 
-export function retryMailOutbox(ctx: StoreContext, id: string): MailOutboxItem {
+export function retryMailOutbox(
+  ctx: StoreContext,
+  id: string,
+  opts?: { forceAmbiguous?: boolean },
+): MailOutboxItem {
   const row = requireOutboxRow(ctx, id);
-  if (row.state !== "ambiguous_verify" && row.state !== "failed_retryable" && row.state !== "failed_permanent") {
+  const allowed =
+    row.state === "failed_retryable" ||
+    row.state === "failed_permanent" ||
+    (opts?.forceAmbiguous === true && row.state === "ambiguous_verify");
+  if (!allowed) {
     throw new HttpError(409, "conflict", `cannot retry in state ${row.state}`);
   }
   ctx.db.run(

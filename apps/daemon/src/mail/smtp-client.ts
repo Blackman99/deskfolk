@@ -25,6 +25,8 @@ export type SmtpSendResult =
   | { outcome: "failed_retryable"; error: string }
   | { outcome: "failed_permanent"; error: string };
 
+import { assertSafeEmailAddress } from "./mime";
+
 const CRLF = "\r\n";
 
 export function dotStuffMime(raw: Uint8Array): Uint8Array {
@@ -196,14 +198,22 @@ export class SmtpClient {
   }
 
   async sendMessage(from: string, recipients: string[], rawMime: Uint8Array): Promise<SmtpSendResult> {
+    let safeFrom: string;
+    let safeRecipients: string[];
+    try {
+      safeFrom = assertSafeEmailAddress(from, "MAIL FROM");
+      safeRecipients = recipients.map((r) => assertSafeEmailAddress(r, "RCPT TO"));
+    } catch (err) {
+      return { outcome: "failed_permanent", error: err instanceof Error ? err.message : String(err) };
+    }
     let dataSubmitted = false;
     try {
       await this.connectAndAuth();
-      const mailFrom = await this.cmd(`MAIL FROM:<${from}>`);
+      const mailFrom = await this.cmd(`MAIL FROM:<${safeFrom}>`);
       if (mailFrom.code >= 500) return { outcome: "failed_permanent", error: mailFrom.text };
       if (mailFrom.code >= 400) return { outcome: "failed_retryable", error: mailFrom.text };
 
-      for (const rcpt of recipients) {
+      for (const rcpt of safeRecipients) {
         const res = await this.cmd(`RCPT TO:<${rcpt}>`);
         if (res.code >= 500) return { outcome: "failed_permanent", error: `Recipient ${rcpt} rejected: ${res.text}` };
         if (res.code >= 400) return { outcome: "failed_retryable", error: `Recipient ${rcpt} deferred: ${res.text}` };

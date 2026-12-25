@@ -202,6 +202,10 @@ export type MailDraftAttachment = {
   mime_type: string;
   size: number;
   local_path: string;
+  /** Optional SHA-256 hex digest of the staged attachment snapshot, verified before send. */
+  sha256?: string | null;
+  /** Optional original workspace/project path (for approval card display only). */
+  source_path?: string | null;
 };
 
 export type MailOutboxItem = {

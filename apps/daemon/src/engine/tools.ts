@@ -443,7 +443,7 @@ export function createTools(deps: ToolsDeps): Tools {
         live.loop.push({
           role: "tool",
           tool_call_id: call.id,
-          content: serializeToolResult(payload, store.workspacePath(), workDir),
+          content: serializeToolResult(payload, store.workspacePath(), workDir, { noSpillover: call.name.startsWith("mail_") }),
         });
         posted = true;
         continue;
@@ -469,7 +469,7 @@ export function createTools(deps: ToolsDeps): Tools {
       live.loop.push({
         role: "tool",
         tool_call_id: call.id,
-        content: serializeToolResult(payload, store.workspacePath(), workDir),
+        content: serializeToolResult(payload, store.workspacePath(), workDir, { noSpillover: call.name.startsWith("mail_") }),
       });
     }
     if (store.filingBudget(turnId) >= 2) {

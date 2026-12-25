@@ -24,6 +24,7 @@ export function serializeToolResult(
   payload: unknown,
   workspace: string | null,
   workDir?: string | null,
+  opts?: { noSpillover?: boolean },
 ): string {
   let raw: string;
   try {
@@ -39,6 +40,12 @@ export function serializeToolResult(
   }
   const chars = codePointCount(raw);
   if (chars <= LIMIT) return raw;
+  if (opts?.noSpillover) {
+    return boundedResult(chars, payload, {
+      full_result_saved: false,
+      recovery_hint: "Sensitive mail tool output is kept in memory only and truncated to avoid writing raw mail into the shared workspace. Use offset/limit pagination to read further.",
+    });
+  }
   let recovery: Recovery;
   try {
     if (!workspace) throw new Error("workspace is not set");

@@ -545,9 +545,20 @@ export function parseMimeMessage(rawInput: Uint8Array | string): ParsedMimeMessa
 }
 
 export function stripHtmlToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+  // Strip HTML comments and hidden containers often used for invisible prompt injection.
+  let cleaned = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(head|title|style|script|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
+  // Iteratively drop elements with `hidden` attribute or invisible inline styles (display:none,
+  // visibility:hidden, opacity:0, font-size:0, max-height:0) up to 4 nesting passes.
+  const hiddenTag =
+    /<([a-z][a-z0-9-]*)\b[^>]*(?:\bhidden(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?|\bstyle\s*=\s*(?:"[^"]*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$)|max-height\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$))[^"]*"|'[^']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$)|max-height\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$))[^']*'))[^>]*>[\s\S]*?<\/\1>/gi;
+  for (let i = 0; i < 4; i++) {
+    const next = cleaned.replace(hiddenTag, " ");
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
@@ -557,19 +568,48 @@ export function stripHtmlToText(html: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
+    // Strip zero-width & Unicode bidi spoofing characters.
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
+const UNSAFE_HEADER_RE = /[\r\n\0]/;
+const SAFE_EMAIL_RE = /^[^\s<>@,;"'\\/\x00-\x1f\x7f]+@[^\s<>@,;"'\\/\x00-\x1f\x7f]+$/;
+
+/** Reject CR/LF/NUL/angle-bracket characters that could inject SMTP commands or RFC 5322 headers. */
+export function assertSafeEmailAddress(address: string, field = "address"): string {
+  const trimmed = address.trim();
+  if (!trimmed || UNSAFE_HEADER_RE.test(trimmed) || !SAFE_EMAIL_RE.test(trimmed)) {
+    throw new Error(`Invalid ${field}: contains illegal characters or malformed email address`);
+  }
+  const at = trimmed.indexOf("@");
+  const domain = trimmed.slice(at + 1);
+  if (!domain || (!domain.includes(".") && domain.toLowerCase() !== "localhost")) {
+    throw new Error(`Invalid ${field}: malformed domain`);
+  }
+  return trimmed;
+}
+
+function assertSafeHeaderToken(value: string, field: string): string {
+  if (UNSAFE_HEADER_RE.test(value)) {
+    throw new Error(`Invalid ${field}: header injection characters are not allowed`);
+  }
+  return value;
+}
+
 function encodeHeaderWord(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value)) return value;
-  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+  const safe = value.replace(/[\r\n\0]+/g, " ");
+  if (/^[\x20-\x7e]*$/.test(safe)) return safe;
+  return `=?UTF-8?B?${Buffer.from(safe, "utf8").toString("base64")}?=`;
 }
 
 function formatAddress(addr: MailAddress): string {
-  if (!addr.name.trim()) return addr.address;
-  return `${encodeHeaderWord(addr.name.trim())} <${addr.address}>`;
+  const cleanAddr = assertSafeEmailAddress(addr.address, "email address");
+  const cleanName = addr.name.replace(/[\r\n\0]+/g, " ").trim();
+  if (!cleanName) return cleanAddr;
+  return `${encodeHeaderWord(cleanName)} <${cleanAddr}>`;
 }
 
 function foldBase64(bytes: Uint8Array): string {
@@ -603,15 +643,15 @@ export function buildMimeParts(input: BuildMimeInput): { envelopeHeaders: string
   const envelopeHeaders: string[] = [
     `Date: ${(input.date ?? new Date()).toUTCString()}`,
     `From: ${formatAddress(input.from)}`,
-    `Message-ID: ${input.messageId}`,
+    `Message-ID: ${assertSafeHeaderToken(input.messageId, "Message-ID")}`,
     `Subject: ${encodeHeaderWord(input.subject)}`,
     `MIME-Version: 1.0`,
   ];
   if (input.to.length) envelopeHeaders.push(`To: ${input.to.map(formatAddress).join(", ")}`);
   if (input.cc?.length) envelopeHeaders.push(`Cc: ${input.cc.map(formatAddress).join(", ")}`);
   if (input.includeBccHeader && input.bcc?.length) envelopeHeaders.push(`Bcc: ${input.bcc.map(formatAddress).join(", ")}`);
-  if (input.inReplyTo) envelopeHeaders.push(`In-Reply-To: ${input.inReplyTo}`);
-  if (input.references?.length) envelopeHeaders.push(`References: ${input.references.join(" ")}`);
+  if (input.inReplyTo) envelopeHeaders.push(`In-Reply-To: ${assertSafeHeaderToken(input.inReplyTo, "In-Reply-To")}`);
+  if (input.references?.length) envelopeHeaders.push(`References: ${input.references.map((r) => assertSafeHeaderToken(r, "References")).join(" ")}`);
 
   const hasHtml = Boolean(input.htmlBody && input.htmlBody.trim().length > 0);
   const hasAtt = Boolean(input.attachments && input.attachments.length > 0);

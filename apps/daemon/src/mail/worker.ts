@@ -4,6 +4,7 @@
  * HTML sanitization, S/MIME crypto, rule evaluation, and `mail.sqlite` writes off the main daemon loop.
  * Credentials arrive exclusively over stdin NDJSON IPC and never enter argv or env.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -433,6 +434,7 @@ export class MailWorkerEngine {
     },
     smimeIdentities: WorkerSmimeIdentity[],
     trustedCertPems: string[],
+    existingMsgId?: string,
   ): CachedMessageInput {
     const cache = this.ensureCache();
     const outerParsed = parseMimeMessage(rawBytes);
@@ -500,7 +502,7 @@ export class MailWorkerEngine {
     }
 
     const sanitized = parsed.htmlBody ? sanitizeMailHtml(parsed.htmlBody, parsed.attachments, false) : null;
-    const msgId = ulid();
+    const msgId = existingMsgId ?? ulid();
     const effectiveDateMs = flags.internalDateMs ?? parsed.dateMs;
     const threadId = computeThreadId({
       accountId,
@@ -575,13 +577,26 @@ export class MailWorkerEngine {
       return { outcome: "failed_permanent", error: "S/MIME encryption cannot be used with Bcc recipients" };
     }
     const token = await this.resolveToken(req.account, req.secret);
-    const attachments = req.item.attachments
-      .filter((a) => existsSync(a.local_path))
-      .map((a) => ({
-        filename: a.filename,
-        mimeType: a.mime_type,
-        content: new Uint8Array(readFileSync(a.local_path)),
-      }));
+    const attachments: Array<{ filename: string; mimeType: string; content: Uint8Array }> = [];
+    for (const a of req.item.attachments) {
+      if (!a.local_path || !existsSync(a.local_path)) {
+        return {
+          outcome: "failed_permanent",
+          error: `Attachment missing on disk: ${a.filename}`,
+        };
+      }
+      const content = new Uint8Array(readFileSync(a.local_path));
+      if (a.sha256) {
+        const digest = createHash("sha256").update(content).digest("hex");
+        if (digest !== a.sha256) {
+          return {
+            outcome: "failed_permanent",
+            error: `Attachment hash mismatch (modified after staging): ${a.filename}`,
+          };
+        }
+      }
+      attachments.push({ filename: a.filename, mimeType: a.mime_type, content });
+    }
 
     const mimeInput = {
       from: { name: req.item.from_name, address: req.item.from_address },
@@ -792,6 +807,7 @@ export class MailWorkerEngine {
         },
         req.smimeIdentities,
         req.trustedCertPems,
+        rec.id,
       );
       cache.upsertMessage(msg);
       return { ok: true };

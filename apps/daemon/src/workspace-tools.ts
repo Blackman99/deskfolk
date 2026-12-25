@@ -7,9 +7,11 @@ import {
   statSync,
   unlinkSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ToolResult } from "./collab-tools";
 import { toolFail as fail } from "./tool-result";
+import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "./engine/agent/app-data-guard";
 import { atomicWrite, withFileLock } from "./file-integrity";
 import { HttpError } from "./errors";
 import { killProcessTree, toolShell } from "./platform";
@@ -136,6 +138,7 @@ function readFile(
 ): ToolResult {
   const input = requireString(args.path, "path");
   const classified = classifyPath(root, input);
+  if (isProtectedAppDataPath(classified.abs, homedir())) return fail("refused", APP_DATA_REFUSAL);
   if (ctx.signal.aborted) return fail("failed", "interrupted");
   try {
     const st = statSync(classified.abs);
@@ -187,6 +190,7 @@ function writeFile(
   const content = requireString(args.content, "content");
   const classified = classifyPath(root, input);
   const abs = classified.abs;
+  if (isProtectedAppDataPath(abs, homedir())) return fail("refused", APP_DATA_REFUSAL);
   if (existsAsDir(abs)) return fail("failed", "path is a directory");
   const stray = classified.zone === "inside" ? strayTicketFolder(root, classified.rel, ctx) : null;
   if (stray) return fail("invalid_args", stray);
@@ -233,6 +237,7 @@ function deleteFile(
   const input = requireString(args.path, "path");
   const recursive = args.recursive === true;
   const classified = classifyPath(root, input);
+  if (isProtectedAppDataPath(classified.abs, homedir())) return fail("refused", APP_DATA_REFUSAL);
   const pending = gateChange(opts, FILE_WRITE_KIND, classified.abs, `${FILE_WRITE_KIND} ${classified.abs}`, ctx, "delete_file", args);
   if (pending) return pending;
   if (ctx.signal.aborted) return fail("failed", "interrupted");
@@ -266,6 +271,7 @@ function listDir(
   const input = optionalString(args.path) ?? ".";
   const recursive = args.recursive === true;
   const classified = classifyPath(root, input);
+  if (isProtectedAppDataPath(classified.abs, homedir())) return fail("refused", APP_DATA_REFUSAL);
   if (ctx.signal.aborted) return fail("failed", "interrupted");
   try {
     const st = statSync(classified.abs);
@@ -297,6 +303,9 @@ async function runShell(
   // `/c/x` is `C:\x`, PowerShell's is `C:\c\x`.
   const shell = toolShell();
   const classified = classifyShell(root, command, cwd, undefined, shell.kind);
+  if (touchesProtectedAppData(command, homedir(), process.platform, [], classified.cwdAbs)) {
+    return fail("refused", APP_DATA_REFUSAL);
+  }
   // Ahead of approval and of every permission mode, allow_all too (ADR 0040 P1, fixture F-g): a
   // recursive search rooted at the whole home folder or at `/` is refused before it runs.
   if (shell.kind === "sh") {
