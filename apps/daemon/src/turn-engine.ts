@@ -51,6 +51,8 @@ import { createTools } from "./engine/tools";
 import { HttpError } from "./errors";
 import { measureModel, RECORDED_SHARE } from "./model-speed";
 import { isoNow } from "./ids";
+import type { MailService } from "./mail/service";
+import type { MailSupervisor } from "./mail/supervisor";
 import type { McpHost } from "./mcp-host";
 import { createOrganizer } from "./organizer";
 import type { UserLineReading } from "./line-reading";
@@ -235,6 +237,9 @@ export type TurnEngineOptions = {
   claudeCode?: ClaudeCodeProbe;
   /** Stands in for the Agent SDK's `query` in tests, so no Claude Code is started. */
   agentQuery?: AgentQuery;
+  /** Optional mail supervisor & service for authorized Bot mail tools (ADR 0126). */
+  mail?: MailSupervisor;
+  mailService?: MailService;
   /** Local agents other than Claude Code (ADR 0079): a test's drivers and resolver, so none is started for real. */
   agentDrivers?: import("./engine/agent-runner").AgentRunnerDeps["agentDrivers"];
   resolveAgent?: import("./engine/agent-runner").AgentRunnerDeps["resolveAgent"];
@@ -571,6 +576,8 @@ export function createTurnEngine(options: TurnEngineOptions): TurnEngine {
     occurred: core.occurred,
     wake,
     mcp,
+    mail: options.mail,
+    mailService: options.mailService,
     admission: options.admission,
     streams: options.streams,
     lives: core.lives,

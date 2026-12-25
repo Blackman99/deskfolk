@@ -32,6 +32,9 @@ import { carryContextLimit, claudeAssistantPromptTokens, claudeContextUsageField
 import { findClaudeSessionFile } from "./claude-code/sessions";
 import { inputQueue, LIMIT_ERRORS, SIGNED_OUT_ERRORS, userMessage, zodShape, type AgentToolBridge } from "./engine/agent-runner";
 import { CONSULT_SERVER, CONSULT_TOOL, CONSULT_WAIT_MS, type ConsultDesk } from "./project-consult";
+import { ulid } from "./ids";
+import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { isDeskfolkAppTool, isMailToolName } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { consultBrief } from "./project-consult-brief";
 import { outNote, pickClaudeAccount, seatOf, soonestBack } from "./claude-code/account-pick";
@@ -511,11 +514,53 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
     if (!existsSync(project.dir)) return fail(live, en ? `${project.dir} is no longer there` : `${project.dir} 已经不在了`);
     if (live.stopped) return;
 
-    // A consultant only looks (ADR 0116); every other session goes by the app's mode.
-    const permission = store.projectPermissionMode(live.sessionId);
+    // A consultant only looks (ADR 0116); every other session reads its permission dynamically so
+    // untrusted-mail tainting (ADR 0126) takes effect immediately on the very next tool call.
+    const effectivePermission = () =>
+      effectiveUntrustedMailPermissionMode(
+        store.projectPermissionMode(live.sessionId),
+        isProjectSessionTainted(live.sessionId),
+      );
     const consultant = project.parentId !== null;
-    // The consult tool (ADR 0116) for this run of a session of yours: gone with the run.
-    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId) ?? null);
+    const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
+      if (live.stopped) return "deny";
+      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+      const outcome = await new Promise<"allow" | "deny" | "timeout">((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const entry = {
+          approval,
+          resolve: (ans: Answer) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(ans === "allow" ? "allow" : "deny");
+          },
+        };
+        live.waiting.push(entry);
+        if (live.waiting.length === 1) update(live.runId, { status: "waiting_approval", approval });
+        if (timeoutMs && timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const idx = live.waiting.indexOf(entry);
+            if (idx >= 0) live.waiting.splice(idx, 1);
+            const next = live.waiting[0];
+            if (!live.stopped) {
+              update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+            }
+            resolve("timeout");
+          }, timeoutMs);
+        }
+      });
+      if (!live.stopped) {
+        const next = live.waiting[0];
+        update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+      }
+      return outcome;
+    };
+    // The app's own tools (ADR 0116 / ADR 0120 / ADR 0126) for this run of a session of yours: gone with the run.
+    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId, { waitApproval: waitAppApproval, isPlanMode: () => live.mode === "plan" }) ?? null);
     const configDirs = store.claudeCodeConfigDirs();
     const accountDir = project.configDir ?? (process.env.CLAUDE_CONFIG_DIR?.trim() || defaultConfigDir());
     // Its memory of this project and its saved plans, under the account it runs on: the things in there it may open.
@@ -548,11 +593,12 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
       // plan mode and read-only too. A subagent of Claude Code's asks no one.
       if (raw.tool_name === CONSULT_CALL && raw.agent_id) return deny(en ? "only the agent itself may ask a consultant, not a subagent" : "只有它自己能请参谋，子代理不行");
       if (raw.tool_name === SHOW_PAGE_CALL && raw.agent_id) return deny(en ? "only the agent itself may present a live page, not a subagent" : "只有它自己能展示活页，子代理不行");
-      const decision = APP_MCP_CALLS.has(raw.tool_name) && mount
+      if (isMailToolName(raw.tool_name, CONSULT_SERVER) && raw.agent_id) return deny(en ? "only the main agent may access mail tools, not a subagent" : "只有主代理能调用邮件工具，子代理不行");
+      const decision = (APP_MCP_CALLS.has(raw.tool_name) || isDeskfolkAppTool(raw.tool_name, CONSULT_SERVER)) && mount
         ? { kind: "allow" as const, effect: false, appName: raw.tool_name }
         : decideAgentCall({
           tool: raw.tool_name, input: toolInput, cwd: raw.cwd || project.dir, agentId: raw.agent_id ?? null,
-          mode: "work", workspace: project.dir, configDirs, memoryDirs, readableDirs, plan: { on: planning, dirs: planDirs }, background: !consultant, questions: true, permission,
+          mode: "work", workspace: project.dir, configDirs, memoryDirs, readableDirs, plan: { on: planning, dirs: planDirs }, background: !consultant, questions: true, permission: effectivePermission(),
         });
       if (decision.kind === "deny") return deny(decision.reason);
       if (TASK_TOOLS.has(raw.tool_name)) taskCalls.set(id, { tool: raw.tool_name, input: toolInput });
@@ -611,7 +657,7 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
       return { behavior: "allow", updatedInput: { ...toolInput, answers: answered } };
     };
     const canUseTool: CanUseTool = async (toolName, toolInput, options): Promise<PermissionResult> => {
-      if (APP_MCP_CALLS.has(toolName) && mount) return { behavior: "allow", updatedInput: toolInput };
+      if ((APP_MCP_CALLS.has(toolName) || isDeskfolkAppTool(toolName, CONSULT_SERVER)) && mount) return { behavior: "allow", updatedInput: toolInput };
       if (toolName === "AskUserQuestion") {
         live.asked.delete(options.toolUseID);
         return answerQuestions(toolInput);
@@ -621,11 +667,12 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
       if (!asked && live.mode === "plan") return { behavior: "deny", message: en ? PLAN_MODE_DENIED.en : PLAN_MODE_DENIED.zh };
       // Claude Code asking on its own (a protected file): answered by the mode, as for a Bot.
       if (!asked) {
-        const verdict = changeVerdict(permission);
+        const verdict = changeVerdict(effectivePermission());
         if (verdict === "allow") return { behavior: "allow", updatedInput: toolInput };
         if (verdict === "refuse") return { behavior: "deny", message: en ? "the permission mode is read-only" : "权限模式是只读" };
       }
-      const approval = asked ?? { kind_key: "agent-permission", target: options.blockedPath ?? toolName, summary: clip(`${toolName} ${options.title ?? options.description ?? JSON.stringify(toolInput)}`, 300) };
+      const rawApproval = asked ?? { kind_key: "agent-permission", target: options.blockedPath ?? toolName, summary: clip(`${toolName} ${options.title ?? options.description ?? JSON.stringify(toolInput)}`, 300) };
+      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
       const answer = await new Promise<Answer>((resolve) => {
         live.waiting.push({ approval, resolve });
         // Another call already asking keeps the card until it is answered.

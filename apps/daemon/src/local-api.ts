@@ -42,6 +42,7 @@ import { translateRoutes } from "./local-api/routes/translate";
 import { livePageRoutes } from "./local-api/routes/live-pages";
 import { mailRoutes } from "./local-api/routes/mail";
 import { systemRoutes } from "./local-api/routes/system";
+import { createMailService } from "./mail/service";
 import { MailSupervisor } from "./mail/supervisor";
 import type { LocalApi, LocalApiOptions, SocketData } from "./local-api/types";
 import { createMcpHost, persistMcpInspect, type McpHost } from "./mcp-host";
@@ -255,6 +256,14 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       publishLegacy(event);
     },
   });
+  const mailService = createMailService({
+    store: options.store,
+    mail,
+    publish: (event) => {
+      events.publish(event);
+      publishLegacy(event);
+    },
+  });
 
   function unwatchStream(id: string, watcher: string): void {
     const watching = streamWatchers.get(id);
@@ -334,12 +343,14 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
       ablation: options.ablation,
       claudeCode,
       agentQuery: options.agentQuery,
+      mail,
+      mailService,
     });
 
   // A project session's run (ADR 0095) does not outlive the daemon: one still marked live was cut.
   options.store.interruptLiveAgentRuns();
   const projects = createProjectRunners({ store: options.store, claudeCode, query: options.projectQuery, settleMs: options.projectSettleMs, onTool: publishTool,
-    completions: options.completions, streams, localEndpoint: options.localEndpoint,
+    completions: options.completions, streams, localEndpoint: options.localEndpoint, mail, mailService,
     ...(options.projectCodex ? { resolveCodex: options.projectCodex } : {}),
     ...(options.projectAgy ? { resolveAgy: options.projectAgy } : {}),
     ...(options.projectAgyVersion ? { agyVersion: options.projectAgyVersion } : {}),

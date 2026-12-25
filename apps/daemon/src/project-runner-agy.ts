@@ -41,6 +41,9 @@ import { continueNote, outOfUsageLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
+import { ulid } from "./ids";
+import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
 import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
@@ -201,7 +204,7 @@ export function agyActionOf(tool: Pick<Tool, "kind" | "title" | "rawInput" | "lo
   const raw = tool.rawInput;
   // The app's own consult call is never a shell command or a file read, whatever its arguments are
   // called (ADR 0116); any other MCP tool is read by what it names, as before.
-  if (APP_MCP_CALLS.has(tool.title)) return { appName: "other", vendorTool: tool.title, paths: [], cwd };
+  if (APP_MCP_CALLS.has(tool.title) || isDeskfolkAppTool(tool.title, CONSULT_SERVER)) return { appName: "other", vendorTool: tool.title, paths: [], cwd };
   const command = typeof raw.CommandLine === "string" ? raw.CommandLine : typeof raw.command === "string" ? raw.command : null;
   const where = typeof raw.Cwd === "string" && raw.Cwd ? raw.Cwd : cwd;
   const paths = tool.locations.length > 0 ? tool.locations : pathsOf(raw);
@@ -462,10 +465,51 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     live.rpc = rpc;
     live.exited = exited;
 
-    const permission = store.projectPermissionMode(live.sessionId);
-    // A session of yours gets the consult tool through a stdio shim; a consultant's run gets no tools of its own (ADR 0116).
+    const effectivePermission = () =>
+      effectiveUntrustedMailPermissionMode(
+        store.projectPermissionMode(live.sessionId),
+        isProjectSessionTainted(live.sessionId),
+      );
+    // A session of yours gets the app tools through a stdio shim; a consultant's run gets no tools of its own (ADR 0116).
     const consultant = project.parentId !== null;
-    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId) ?? null);
+    const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
+      if (live.stopped) return "deny";
+      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+      const outcome = await new Promise<"allow" | "deny" | "timeout">((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const entry = {
+          approval,
+          resolve: (ans: Answer) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(ans === "allow" ? "allow" : "deny");
+          },
+        };
+        live.waiting.push(entry);
+        if (live.waiting.length === 1) update(live.runId, { status: "waiting_approval", approval });
+        if (timeoutMs && timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const idx = live.waiting.indexOf(entry);
+            if (idx >= 0) live.waiting.splice(idx, 1);
+            const next = live.waiting[0];
+            if (!live.stopped) {
+              update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+            }
+            resolve("timeout");
+          }, timeoutMs);
+        }
+      });
+      if (!live.stopped) {
+        const next = live.waiting[0];
+        update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+      }
+      return outcome;
+    };
+    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId, { waitApproval: waitAppApproval, isPlanMode: () => live.mode === "plan" }) ?? null);
     const mcpServers = (() => {
       if (!mount) return [];
       const { command, args, env } = mount.stdio();
@@ -499,7 +543,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       const action = agyActionOf(tool, project.dir);
       const own = brain();
       // The consult tool of a session of yours always passes; a consultant only looks, so no MCP tool passes for it (ADR 0116).
-      if (mount && APP_MCP_CALLS.has(tool.title)) return { action, decision: { kind: "allow" as const, effect: false, appName: action.appName } };
+      if (mount && (APP_MCP_CALLS.has(tool.title) || isDeskfolkAppTool(tool.title, CONSULT_SERVER))) return { action, decision: { kind: "allow" as const, effect: false, appName: action.appName } };
       if (consultant && tool.title.startsWith(MCP_CALL)) {
         return { action, decision: { kind: "deny" as const, reason: en ? "a consultant only looks: it may not call tools" : "参谋只看不动：不能调用工具" } };
       }
@@ -513,7 +557,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       }
       // It cannot be asked first, so the agents' folders are judged file by file (ADR 0111 addendum 2026-11-24) and the
       // keychain item by item; a call already under way is not stopped over advice on how to make it (addendum 2026-11-26).
-      return { action, decision: decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission, openDirs: own, readableDirs: records, ownAgentDirs: [agyHomeDir(home)], ran }) };
+      return { action, decision: decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: own, readableDirs: records, ownAgentDirs: [agyHomeDir(home)], ran }) };
     };
 
     const ended = (tool: Tool, ok: boolean, exitCode?: number | null) => {

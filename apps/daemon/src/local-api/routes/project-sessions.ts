@@ -587,8 +587,15 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
   params = matchPath(path, "/v1/agent-runs/:id/:action");
   if (params && method === "POST" && ["approve", "deny", "stop"].includes(params.action!)) {
     const id = params.id!;
-    store.getAgentRun(id);
+    const current = store.getAgentRun(id);
     const action = params.action!;
+    if (action !== "stop") {
+      const reqBody = (ctx.input.body ?? {}) as Record<string, unknown>;
+      const expectedApprovalId = typeof reqBody.approval_id === "string" ? reqBody.approval_id.trim() : "";
+      if (expectedApprovalId && current.approval?.id && current.approval.id !== expectedApprovalId) {
+        throw new HttpError(409, "conflict", "approval card is no longer current");
+      }
+    }
     const run = action === "stop" ? projects.stop(id) : projects.answer(id, action === "approve");
     return jsonResponse(run, 200, null);
   }

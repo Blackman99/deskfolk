@@ -83,7 +83,13 @@ export type AgentRunStatus = "running" | "waiting_approval" | "completed" | "fai
  * mode (ADR 0098) it can also be the plan Claude Code asks you to approve: `kind_key` is
  * `PLAN_APPROVAL_KIND`, `summary` the plan as markdown, `target` the file it is saved in.
  */
-export type AgentRunApproval = { kind_key: string; target: string; summary: string };
+export type AgentRunApproval = {
+  /** Stable identifier for this approval card so concurrent desktop/phone answers never approve a later card. */
+  id?: string;
+  kind_key: string;
+  target: string;
+  summary: string;
+};
 
 /** The approval kind of a plan Claude Code presents in plan mode (ADR 0098). */
 export const PLAN_APPROVAL_KIND = "plan";

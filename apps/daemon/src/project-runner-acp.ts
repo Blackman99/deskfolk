@@ -61,6 +61,9 @@ import { rpcPeer, RpcError, type RpcPeer } from "./engine/agent/jsonrpc";
 import { decideAction, type AppAction } from "./engine/agent/policy";
 import { agentTrace } from "./engine/agent/trace";
 import { HttpError } from "./errors";
+import { ulid } from "./ids";
+import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { READ_ONLY_REFUSAL } from "./permission-gate";
 import {
@@ -208,7 +211,7 @@ type Live = {
   stopped: boolean;
   ending: boolean;
   prevDone: Promise<void> | null;
-  waiting: Waiting | null;
+  waiting: Waiting[];
   asks: QuestionDesk | null;
   tasks: Map<string, AgentTask>;
   inPrompt: boolean;
@@ -377,7 +380,7 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       stopped: false,
       ending: false,
       prevDone: lastDoneBySession.get(sessionId) ?? null,
-      waiting: null,
+      waiting: [],
       asks: null,
       tasks: new Map(),
       inPrompt: false,
@@ -422,9 +425,61 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       return;
     }
 
+    const waitApproval = (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<{ answer: Answer; words?: string; timedOut?: boolean }> =>
+      new Promise((resolve) => {
+        const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const entry: Waiting = {
+          approval,
+          resolve: (answer, words) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            const next = live.waiting[0];
+            if (!live.stopped) {
+              store.updateAgentRun(
+                live.runId,
+                next
+                  ? { status: "waiting_approval", approval: next.approval }
+                  : { status: (live.asks?.open().length ?? 0) > 0 ? "waiting_approval" : "running", approval: null },
+              );
+            }
+            resolve({ answer, words });
+          },
+        };
+        live.waiting.push(entry);
+        if (live.waiting.length === 1) store.updateAgentRun(live.runId, { status: "waiting_approval", approval });
+        if (timeoutMs && timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const idx = live.waiting.indexOf(entry);
+            if (idx >= 0) live.waiting.splice(idx, 1);
+            const next = live.waiting[0];
+            if (!live.stopped) {
+              store.updateAgentRun(
+                live.runId,
+                next
+                  ? { status: "waiting_approval", approval: next.approval }
+                  : { status: (live.asks?.open().length ?? 0) > 0 ? "waiting_approval" : "running", approval: null },
+              );
+            }
+            resolve({ answer: "deny", timedOut: true });
+          }, timeoutMs);
+        }
+      });
+
     let consultMount: ConsultMount | null = null;
     if (!isConsultant && deps.consult) {
-      consultMount = deps.consult.mount(live.sessionId, live.runId);
+      consultMount = deps.consult.mount(live.sessionId, live.runId, {
+        waitApproval: async (approval, timeoutMs) => {
+          const r = await waitApproval(approval, timeoutMs);
+          if (r.timedOut) return "timeout";
+          return r.answer === "allow" ? "allow" : "deny";
+        },
+        isPlanMode: () => profile.supportsPlan && (store.projectOf(live.sessionId)?.mode ?? null) === "plan",
+      });
     }
     const stdioMcp = consultMount ? consultMount.stdio() : null;
     const extraEnv = profile.buildEnv
@@ -452,7 +507,7 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
     });
     const asks = questionDesk(store, live.sessionId, (open) => {
       if (live.stopped) return;
-      store.updateAgentRun(live.runId, { status: open.length > 0 || live.waiting ? "waiting_approval" : "running", asks: open });
+      store.updateAgentRun(live.runId, { status: open.length > 0 || live.waiting.length > 0 ? "waiting_approval" : "running", asks: open });
     });
     live.asks = asks;
 
@@ -527,8 +582,8 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       const action = acpToolActionOf(tool, project.dir);
       const toolLower = tool.name.toLowerCase();
 
-      // App's own MCP tools (consult, show_page, describe_page): main user session only.
-      if (APP_TOOL_NAMES.has(toolLower)) {
+      // App's own MCP tools (consult, show_page, describe_page, mail_*): main user session only.
+      if (APP_TOOL_NAMES.has(toolLower) || isDeskfolkAppTool(toolLower, CONSULT_SERVER)) {
         if (isChild || isConsultant) {
           return { deny: true, action, reason: en() ? "only the main session may use Deskfolk tools" : "只有主会话能调用应用工具" };
         }
@@ -582,7 +637,10 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       }
 
       // Read-only / consultant mode: refuse unknown tools (`other`, e.g. `execute`).
-      const permMode = store.projectPermissionMode(live.sessionId);
+      const permMode = effectiveUntrustedMailPermissionMode(
+        store.projectPermissionMode(live.sessionId),
+        isProjectSessionTainted(live.sessionId),
+      );
       if (action.appName === "other") {
         if (isSearchOnlyExecute(tool)) return { allow: true };
         if (permMode === "read_only") return { deny: true, action, reason: READ_ONLY_REFUSAL };
@@ -609,19 +667,6 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       if (decision.kind === "deny") return { deny: true, action, reason: stopReason(decision, en()) };
       return { ask: true, action, approval: decision.approval };
     };
-
-    const waitApproval = (approval: AgentRunApproval): Promise<{ answer: Answer; words?: string }> =>
-      new Promise((resolve) => {
-        live.waiting = {
-          approval,
-          resolve: (answer, words) => {
-            live.waiting = null;
-            if (!live.stopped) store.updateAgentRun(live.runId, { status: "running", approval: null });
-            resolve({ answer, words });
-          },
-        };
-        store.updateAgentRun(live.runId, { status: "waiting_approval", approval });
-      });
 
     const handlePermission = async (params: Record<string, unknown>): Promise<unknown> => {
       const tc = (params.toolCall ?? {}) as Record<string, unknown>;
@@ -1096,8 +1141,8 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       const live = liveBySession.get(message.session_id);
       // If a plan card or question card is waiting, your line feeds back to it.
       if (live?.asks?.takeLine(message)) return;
-      if (live?.waiting?.approval.kind_key === PLAN_APPROVAL_KIND) {
-        live.waiting.resolve("revise", message.body);
+      if (live?.waiting[0]?.approval.kind_key === PLAN_APPROVAL_KIND) {
+        live.waiting.shift()!.resolve("revise", message.body);
         return;
       }
       const entry: Queued = { blocks: lineBlocks(store, message, en()), command: slashCommandOf(message.body), messageId: message.id };
@@ -1143,8 +1188,9 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
 
     answer(runId: string, allow: boolean) {
       const live = liveByRun.get(runId);
-      if (!live?.waiting) throw new HttpError(409, "conflict", "no approval is pending on this run");
-      live.waiting.resolve(allow ? "allow" : "deny");
+      const head = live?.waiting.shift();
+      if (!head) throw new HttpError(409, "conflict", "no approval is pending on this run");
+      head.resolve(allow ? "allow" : "deny");
       return store.getAgentRun(runId);
     },
 
@@ -1159,7 +1205,7 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       if (!live) return store.getAgentRun(runId);
       live.stopped = true;
       cancelTimers(live);
-      live.waiting?.resolve("deny");
+      for (const w of live.waiting.splice(0)) w.resolve("deny");
       live.asks?.close();
       if (live.acpSession && live.rpc && !live.rpc.closed) {
         live.rpc.notify("session/cancel", { sessionId: live.acpSession });
@@ -1224,7 +1270,7 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       for (const live of liveBySession.values()) {
         live.stopped = true;
         cancelTimers(live);
-        live.waiting?.resolve("deny");
+        for (const w of live.waiting.splice(0)) w.resolve("deny");
         live.asks?.close();
         live.wakeIdle?.();
         live.abort.abort();

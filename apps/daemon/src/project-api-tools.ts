@@ -7,6 +7,8 @@ import { agentRecordDirs } from "./engine/agent/credentials";
 import { decideAction, type AppAction } from "./engine/agent/policy";
 import { atomicWrite, fileEtag } from "./file-integrity";
 import { asksKeychainForSecret } from "./keychains";
+import type { AgentTool } from "./engine/agent-runner";
+import { isMailToolName } from "./project-app-tools";
 import { DESCRIBE_PAGE_MCP_SPEC, SHOW_PAGE_MCP_SPEC } from "./live-page-tool";
 import { recordLiveProc, signalGroup, stopGroup } from "./live-procs";
 import { killProcessTree, toolShell } from "./platform";
@@ -57,7 +59,7 @@ function toChatTool(
 }
 
 /** Builds the tool list offered to an endpoint project session (consultants get read tools; plan mode adds `submit_plan` and omits edits/shell). */
-export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: boolean; planMode?: boolean }): ChatTool[] {
+export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: boolean; bridgeTools?: readonly AgentTool[]; planMode?: boolean }): ChatTool[] {
   const planning = Boolean(opts.planMode && !opts.readOnly);
   const tools: ChatTool[] = [
     toChatTool(
@@ -222,11 +224,17 @@ export function endpointProjectTools(opts: { readOnly: boolean; hasConsult: bool
       properties: (schema.properties as Record<string, unknown>) ?? {},
       ...(Array.isArray(schema.required) ? { required: schema.required as string[] } : {}),
     });
-    tools.push(
-      toChatTool(CONSULT_TOOL_SPEC.name, CONSULT_TOOL_SPEC.description, asParams(CONSULT_TOOL_SPEC.inputSchema)),
-      toChatTool(DESCRIBE_PAGE_MCP_SPEC.name, DESCRIBE_PAGE_MCP_SPEC.description, asParams(DESCRIBE_PAGE_MCP_SPEC.inputSchema)),
-      toChatTool(SHOW_PAGE_MCP_SPEC.name, SHOW_PAGE_MCP_SPEC.description, asParams(SHOW_PAGE_MCP_SPEC.inputSchema)),
-    );
+    if (opts.bridgeTools && opts.bridgeTools.length > 0) {
+      for (const t of opts.bridgeTools) {
+        tools.push(toChatTool(t.name, t.description, asParams(t.inputSchema)));
+      }
+    } else {
+      tools.push(
+        toChatTool(CONSULT_TOOL_SPEC.name, CONSULT_TOOL_SPEC.description, asParams(CONSULT_TOOL_SPEC.inputSchema)),
+        toChatTool(DESCRIBE_PAGE_MCP_SPEC.name, DESCRIBE_PAGE_MCP_SPEC.description, asParams(DESCRIBE_PAGE_MCP_SPEC.inputSchema)),
+        toChatTool(SHOW_PAGE_MCP_SPEC.name, SHOW_PAGE_MCP_SPEC.description, asParams(SHOW_PAGE_MCP_SPEC.inputSchema)),
+      );
+    }
   }
 
   return tools;
@@ -285,13 +293,14 @@ export function decideEndpointTool(opts: {
   if (opts.planMode && !opts.readOnly && (action.appName === "write_file" || action.appName === "shell")) {
     return { kind: "deny", reason: "Plan mode is active: file edits and shell commands are disabled until the user approves the plan." };
   }
-  // App-internal read-only / interactive tools bypass filesystem policy.
+  // App-internal read-only / interactive / mail tools bypass filesystem policy (mail tools enforce their own policy).
   if (
     action.vendorTool === "ask_user" ||
     action.vendorTool === "submit_plan" ||
     action.vendorTool === "consult" ||
     action.vendorTool === "describe_page" ||
-    action.vendorTool === "show_page"
+    action.vendorTool === "show_page" ||
+    isMailToolName(action.vendorTool)
   ) {
     if (opts.readOnly && action.vendorTool !== "ask_user") {
       return { kind: "deny", reason: `tool ${action.vendorTool} is not available in read-only mode` };
@@ -365,6 +374,11 @@ export async function executeEndpointTool(
         return { ok: !res.isError, output: res.text };
       }
       default:
+        if (isMailToolName(name)) {
+          if (!ctx.consultMount) return errJson(`tool ${name} is not available here`);
+          const res = await ctx.consultMount.bridge.call(name, args);
+          return { ok: !res.isError, output: res.text };
+        }
         return errJson(`unknown tool: ${name}`);
     }
   } catch (error) {

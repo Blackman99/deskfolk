@@ -18,7 +18,11 @@ import { createCompletionsClient, type CompletionsClient } from "./completions";
 import { createCodexProjectRunner } from "./project-runner-codex";
 import { createEndpointProjectRunner } from "./project-runner-endpoint";
 import { createConsultDesk } from "./project-consult";
-import { createProjectRunner, type ProjectRunner, type ProjectRunnerDeps } from "./project-runner";
+import { clearProjectSessionTainted } from "./mail-tools/taint";
+import type { MailService } from "./mail/service";
+import type { MailSupervisor } from "./mail/supervisor";
+import type { ProjectRunner, ProjectRunnerDeps } from "./project-runner";
+import { createProjectRunner } from "./project-runner";
 import type { WakeWatch } from "./wake";
 import type { ShellStream } from "./workspace-tools";
 
@@ -49,6 +53,9 @@ export type ProjectRunnersDeps = ProjectRunnerDeps & {
   consultPollMs?: number;
   /** How long a consultant's call waits before saying it is still at it, whatever the asking agent; a test's is short. */
   consultWaitMs?: number;
+  /** Optional mail supervisor & service for authorized project-session mail tools (ADR 0126). */
+  mail?: MailSupervisor;
+  mailService?: MailService;
   /** Completion client, shell stream hub, and local-endpoint override for built-in `endpoint` project sessions. */
   completions?: CompletionsClient;
   streams?: ShellStream;
@@ -61,8 +68,14 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
   const { store } = deps;
   // Consultants (ADR 0116) run on these same runners: the desk reaches them through the whole.
   let whole: ProjectRunner | null = null;
-  const consult = createConsultDesk({ store, runner: () => whole!, ...(deps.consultPollMs !== undefined ? { pollMs: deps.consultPollMs } : {}),
-    ...(deps.consultWaitMs !== undefined ? { waitMs: deps.consultWaitMs } : {}) });
+  const consult = createConsultDesk({
+    store,
+    runner: () => whole!,
+    ...(deps.mail ? { mail: deps.mail } : {}),
+    ...(deps.mailService ? { mailService: deps.mailService } : {}),
+    ...(deps.consultPollMs !== undefined ? { pollMs: deps.consultPollMs } : {}),
+    ...(deps.consultWaitMs !== undefined ? { waitMs: deps.consultWaitMs } : {}),
+  });
   const runners: Record<ProjectAgent, ProjectRunner> = {
     claude_code: createProjectRunner({ ...deps, consult }),
     codex: createCodexProjectRunner({ store, consult, onTool: deps.onTool, ...(deps.resolveCodex ? { resolve: deps.resolveCodex } : {}) }),
@@ -119,6 +132,7 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
     },
     // Its consultants' records go with it (ADR 0116): each on its own agent, a Claude Code session's Antigravity one too.
     discardAgentSession: (sessionId) => {
+      clearProjectSessionTainted(sessionId);
       for (const consultant of store.consultantsOf(sessionId)) of(consultant).discardAgentSession?.(consultant);
       of(sessionId).discardAgentSession?.(sessionId);
     },

@@ -254,7 +254,7 @@ export function deleteMailOutboxItem(ctx: StoreContext, id: string): void {
 export function submitMailDraft(
   ctx: StoreContext,
   id: string,
-  options?: { scheduled_at?: string | null; skip_undo?: boolean },
+  options?: { scheduled_at?: string | null; skip_undo?: boolean; minUndoSeconds?: number },
 ): MailOutboxItem {
   const item = getMailOutboxItem(ctx, id);
   if (item.state !== "draft" && item.state !== "failed_permanent" && item.state !== "failed_retryable") {
@@ -276,7 +276,8 @@ export function submitMailDraft(
     return getMailOutboxItem(ctx, id);
   }
   const prefs = getMailPreferences(ctx);
-  const undoSec = options?.skip_undo ? 0 : prefs.undo_send_seconds;
+  const baseUndo = options?.skip_undo ? 0 : prefs.undo_send_seconds;
+  const undoSec = Math.max(baseUndo, options?.minUndoSeconds ?? 0);
   if (undoSec > 0) {
     const undoUntil = isoPlus(now, undoSec * 1000);
     ctx.db.run(

@@ -45,6 +45,9 @@ import { continueNote, outOfUsageLine, switchedLine } from "./project-limits";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
+import { ulid } from "./ids";
+import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
 import { projectCorrectionBody, type EditMessageResult } from "./store/message-edits";
@@ -372,11 +375,53 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
 
     // A consultant is asked for its view and only looks (ADR 0116): its permission is read-only and it has no `consult` of its own.
     const consultant = project.parentId !== null;
-    const permission = store.projectPermissionMode(live.sessionId);
-    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId) ?? null);
-    /** Deskfolk's own MCP tools (`consult`, `show_page`) for a session of yours; a consultant gets none. */
+    const effectivePermission = () =>
+      effectiveUntrustedMailPermissionMode(
+        store.projectPermissionMode(live.sessionId),
+        isProjectSessionTainted(live.sessionId),
+      );
+    const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
+      if (live.stopped) return "deny";
+      const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+      const outcome = await new Promise<"allow" | "deny" | "timeout">((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const entry = {
+          approval,
+          resolve: (ans: Answer) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(ans === "allow" ? "allow" : "deny");
+          },
+        };
+        live.waiting.push(entry);
+        if (live.waiting.length === 1) update(live.runId, { status: "waiting_approval", approval });
+        if (timeoutMs && timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const idx = live.waiting.indexOf(entry);
+            if (idx >= 0) live.waiting.splice(idx, 1);
+            const next = live.waiting[0];
+            if (!live.stopped) {
+              update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+            }
+            resolve("timeout");
+          }, timeoutMs);
+        }
+      });
+      if (!live.stopped) {
+        const next = live.waiting[0];
+        update(live.runId, next ? { status: "waiting_approval", approval: next.approval } : { status: live.questions.open().length > 0 ? "waiting_approval" : "running", approval: null });
+      }
+      return outcome;
+    };
+    const mount = consultant ? null : (deps.consult?.mount(live.sessionId, live.runId, { waitApproval: waitAppApproval, isPlanMode: () => live.mode === "plan" }) ?? null);
+    /** Deskfolk's own MCP tools (`consult`, `show_page`, `mail_*`) for a session of yours; a consultant gets none. */
     const APP_MCP_TOOLS = new Set([`mcp__${CONSULT_SERVER}__${CONSULT_TOOL}`, `mcp__${CONSULT_SERVER}__${SHOW_PAGE_TOOL}`, `mcp__${CONSULT_SERVER}__${DESCRIBE_PAGE_TOOL}`]);
-    const isConsultCall = (action: AppAction) => mount !== null && action.appName === "other" && APP_MCP_TOOLS.has(action.vendorTool);
+    const isConsultCall = (action: AppAction) =>
+      mount !== null && action.appName === "other" && (APP_MCP_TOOLS.has(action.vendorTool) || isDeskfolkAppTool(action.vendorTool, CONSULT_SERVER));
     const mcpServers = (() => {
       if (!mount) return [];
       const { command, args, env } = mount.stdio();
@@ -420,9 +465,9 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
       // A tool the app cannot tell (an MCP server's, one Grok added) may change anything: it goes as a change does.
       if (action.appName === "other") {
         if (planning) return { kind: "deny" as const, reason: en ? "plan mode is on: nothing changes before the plan is approved" : "计划模式开着：计划批准前什么都不改" };
-        return gateChange(permission, { kind: "allow", effect: true, appName: "other" }, { kind_key: TOOL_KIND, target: action.vendorTool, summary: `${TOOL_KIND} ${action.vendorTool}` });
+        return gateChange(effectivePermission(), { kind: "allow", effect: true, appName: "other" }, { kind_key: TOOL_KIND, target: action.vendorTool, summary: `${TOOL_KIND} ${action.vendorTool}` });
       }
-      return decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission, openDirs: own(sessionDir ? [sessionDir] : []), readableDirs: records });
+      return decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: own(sessionDir ? [sessionDir] : []), readableDirs: records });
     };
 
     /** Holds a call on your card; past `holdMs` Grok is told it waits, and a later yes lets its next try through. */

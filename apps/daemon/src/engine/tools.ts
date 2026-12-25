@@ -13,6 +13,8 @@ import type { ToolCall } from "../completions";
 import { isoNow } from "../ids";
 import { HttpError } from "../errors";
 import { attachPictures, fitsHop, pictureResultNote, type LoopPicture } from "../loop-pictures";
+import type { MailService } from "../mail/service";
+import type { MailSupervisor } from "../mail/supervisor";
 import type { McpHost } from "../mcp-host";
 import { inlineWorkspaceRefs } from "../mcp-workspace-refs";
 import { COLLAB_TOOL_NAMES, type ChatTool, type McpPromptGuide } from "../prompts";
@@ -107,6 +109,8 @@ export type ToolsDeps = {
   occurred: () => string;
   wake: WakeWatch;
   mcp: McpHost | undefined;
+  mail?: MailSupervisor;
+  mailService?: MailService;
   admission: TurnAdmission | undefined;
   streams: ShellStream | undefined;
   lives: Map<string, Live>;

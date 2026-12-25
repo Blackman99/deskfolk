@@ -40,6 +40,9 @@ import { isoNow } from "./ids";
 import type { ProjectRunner } from "./project-runner";
 import { AGENT_NAMES } from "./store/project-sessions";
 import type { Store } from "./store";
+import type { MailService } from "./mail/service";
+import type { MailSupervisor } from "./mail/supervisor";
+import type { ProjectAppToolHooks } from "./project-app-tools";
 import { DESCRIBE_PAGE_MCP_SPEC, DESCRIBE_PAGE_TOOL, SHOW_PAGE_MCP_SPEC, SHOW_PAGE_TOOL, executeShowPage } from "./live-page-tool";
 import { describeLivePageFormat } from "@real-bot/protocol/live-page-guide";
 
@@ -105,8 +108,8 @@ export type ConsultMount = {
 };
 
 export type ConsultDesk = {
-  /** The consult tool for a run of one of your sessions; null for a consultant's own run (it asks no one). */
-  mount(sessionId: string, runId: string): ConsultMount | null;
+  /** The app's own tools (`consult`, live pages, authorized mail tools) for a run of one of your sessions; null for a consultant's own run. */
+  mount(sessionId: string, runId: string, hooks?: ProjectAppToolHooks): ConsultMount | null;
   /** Stops a session's consultants (its run stopped, its history is cleared, it is deleted). */
   stopConsultants(sessionId: string): void;
   /** Stops the consultant a task asked; false for any other task. */
@@ -121,7 +124,14 @@ type Outcome =
   | { kind: "failed"; text: string }
   | { kind: "stopped"; text: string };
 
-export function createConsultDesk(deps: { store: Store; runner: () => ProjectRunner; pollMs?: number; waitMs?: number }): ConsultDesk {
+export function createConsultDesk(deps: {
+  store: Store;
+  runner: () => ProjectRunner;
+  mail?: MailSupervisor;
+  mailService?: MailService;
+  pollMs?: number;
+  waitMs?: number;
+}): ConsultDesk {
   const { store } = deps;
   const pollMs = deps.pollMs ?? POLL_MS;
   /** Each asking run's consultants: they stop once it ends. */
@@ -504,7 +514,7 @@ export function createConsultDesk(deps: { store: Store; runner: () => ProjectRun
   }
 
   return {
-    mount(sessionId, runId) {
+    mount(sessionId, runId, _hooks) {
       const project = store.projectOf(sessionId);
       if (!project || project.parentId) return null;
       const bridge: AgentToolBridge = {

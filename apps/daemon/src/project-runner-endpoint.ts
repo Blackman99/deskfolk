@@ -36,7 +36,8 @@ import {
 import type { ChatContentPart, ChatMessage, CompletionsClient, MappedUsage, ToolCall } from "./completions";
 import { continueNote, hopLimits, isRetriedFailure, replyFailure, retryNote } from "./hop-limits";
 import { HttpError } from "./errors";
-import { isoNow } from "./ids";
+import { isoNow, ulid } from "./ids";
+import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
 import { DEFAULT_BYTES_PER_TOKEN, promptBytes } from "./local-model";
 import { pictureMime } from "./loop-pictures";
 import { frameOf } from "./project-acp";
@@ -464,7 +465,12 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
         return;
       }
       const planMode = !readOnly && store.projectOf(live.sessionId)?.mode === "plan";
-      const tools = endpointProjectTools({ readOnly, hasConsult: Boolean(live.consultMount), planMode });
+      const tools = endpointProjectTools({
+        readOnly,
+        hasConsult: Boolean(live.consultMount),
+        bridgeTools: live.consultMount?.bridge.tools,
+        planMode,
+      });
       const systemPrompt = buildEndpointProjectPrompt({
         projectDir: project.dir,
         readOnly,
@@ -852,7 +858,10 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
     }
 
     const action = actionOfEndpointTool(call.name, args, projectDir);
-    const permission = store.projectPermissionMode(live.sessionId);
+    const permission = effectiveUntrustedMailPermissionMode(
+      store.projectPermissionMode(live.sessionId),
+      isProjectSessionTainted(live.sessionId),
+    );
     const decision = decideEndpointTool({
       action,
       projectDir,
@@ -975,7 +984,6 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
   function startRun(sessionId: string, first: QueuedLine): void {
     const run = store.createAgentRun(sessionId);
     const controller = new AbortController();
-    const consultMount = deps.consult?.mount(sessionId, run.id) ?? null;
     const questions = questionDesk(store, sessionId, (open) => {
       updateRun(run.id, {
         asks: open,
@@ -988,13 +996,36 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
       runId: run.id,
       controller,
       questions,
-      consultMount,
+      consultMount: null,
       queue: [first],
       approval: null,
       partial: "",
       stopped: false,
       done: Promise.resolve(),
     };
+    live.consultMount = deps.consult?.mount(sessionId, run.id, {
+      waitApproval: async (rawApproval, timeoutMs) => {
+        const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
+        const waitPromise = waitApproval(live, approval, null);
+        if (!timeoutMs || timeoutMs <= 0) {
+          const ans = await waitPromise;
+          if (!live.stopped) updateRun(live.runId, { status: "running", approval: null });
+          return ans.kind === "allow" ? "allow" : "deny";
+        }
+        const raced = await Promise.race([
+          waitPromise.then((ans) => (ans.kind === "allow" ? ("allow" as const) : ("deny" as const))),
+          new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutMs)),
+        ]);
+        if (raced === "timeout" && live.approval) {
+          live.approval = null;
+          if (!live.stopped) updateRun(live.runId, { status: "running", approval: null });
+        } else if (!live.stopped) {
+          updateRun(live.runId, { status: "running", approval: null });
+        }
+        return raced;
+      },
+      isPlanMode: () => store.projectOf(sessionId)?.mode === "plan",
+    }) ?? null;
 
     live.done = (async () => {
       try {
