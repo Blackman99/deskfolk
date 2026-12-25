@@ -6,7 +6,7 @@ import type { IconName } from "../Icon";
 
 export type CategoryKey = keyof NotificationPolicyCategories;
 
-export const CATEGORY_KEYS: readonly CategoryKey[] = ["approval", "ask", "failure", "interrupted", "reply", "routine_result"];
+export const CATEGORY_KEYS: readonly CategoryKey[] = ["approval", "ask", "failure", "interrupted", "reply", "routine_result", "mail"];
 
 /** The icon, and the box colours, of a category (`.category-icon-*`). */
 export const CATEGORY_LOOK: Record<CategoryKey, { icon: IconName; box: string; tint: string }> = {
@@ -16,6 +16,7 @@ export const CATEGORY_LOOK: Record<CategoryKey, { icon: IconName; box: string; t
   interrupted: { icon: "pause-circle", box: "bg-warn-bg", tint: "tint-warn" },
   reply: { icon: "message", box: "bg-accent-tint", tint: "tint-brand" },
   routine_result: { icon: "calendar-check", box: "bg-ok-bg", tint: "tint-ok" },
+  mail: { icon: "mail", box: "bg-accent-tint", tint: "tint-brand" },
 };
 
 export type CategoryRow = { key: CategoryKey; label: string; desc: string; checked: boolean };
@@ -31,6 +32,7 @@ export function categoryList(categories: NotificationPolicyCategories | undefine
     { key: "interrupted", label: n.catInterrupted, desc: en ? "An active conversation turn is interrupted" : "会话轮次被人工或系统中断时" },
     { key: "reply", label: n.catReply, desc: en ? "A message is directly addressed to you" : "收到专门面向你的新消息或回复时" },
     { key: "routine_result", label: n.catRoutineResult, desc: en ? "A scheduled routine completes and outputs" : "定时例程完成执行并产出结果时" },
+    { key: "mail", label: n.catMail, desc: en ? "New mail matches an account's alert scope or a mail reminder is due" : "收到符合账号提醒范围的新邮件或邮件提醒到期时" },
   ].map((row) => ({ ...row, key: row.key as CategoryKey, checked: categories?.[row.key as CategoryKey] ?? true }));
 }
 

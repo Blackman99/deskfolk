@@ -270,6 +270,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
 
   const threadMatch = matchPath(path, "/v1/mail/threads/:id");
   if (method === "GET" && threadMatch) {
+    store.markMailNotificationsRead(threadMatch.id!);
     const prefs = store.getMailPreferences();
     const messages = mail.getCache().getThreadMessages(threadMatch.id!, vipSet(), reminderMap(), trustedImgSet(), prefs.block_remote_images);
     return jsonResponse({ thread_id: threadMatch.id!, messages }, 200, null);
@@ -334,9 +335,12 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
       { accountId: string; folderId: string; folderPath: string; uidValidity: number | null; messageIds: string[]; uids: number[] }
     >();
     const touchedFolders = new Map<string, Set<string>>();
+    const touchedThreads = new Set<string>();
     for (const id of messageIds) {
       const snap = mail.getCache().getMessageSnapshot(id);
       if (!snap) continue;
+      const raw = mail.getCache().getMessageByIdRaw(id);
+      if (raw?.thread_id) touchedThreads.add(raw.thread_id);
       const key = `${snap.account_id}:${snap.folder_id}`;
       const grp = byAccountFolder.get(key) ?? {
         accountId: snap.account_id,
@@ -361,6 +365,17 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
           uid_validity: grp.uidValidity,
           uids: grp.uids,
         });
+      }
+    }
+    if (
+      op.op === "mark_read" ||
+      op.op === "archive" ||
+      op.op === "move_trash" ||
+      op.op === "mark_junk" ||
+      op.op === "delete_forever"
+    ) {
+      for (const threadId of touchedThreads) {
+        store.markMailNotificationsRead(threadId);
       }
     }
     for (const [accountId, fset] of touchedFolders.entries()) {

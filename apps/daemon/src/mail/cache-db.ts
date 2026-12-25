@@ -813,6 +813,12 @@ export class MailCacheDb {
     );
   }
 
+  isThreadMuted(threadId: string): boolean {
+    return Boolean(
+      this.db.query<{ one: number }, [string]>("SELECT 1 AS one FROM messages WHERE thread_id = ? AND is_muted = 1 LIMIT 1").get(threadId),
+    );
+  }
+
   /** Snapshot source folder path + UIDVALIDITY + UID BEFORE optimistic cache moves/deletes. */
   getMessageSnapshot(id: string): {
     id: string;

@@ -10,6 +10,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 
 - Desktop workbench: added a local-first integrated mail client (ADR 0125) supporting direct IMAP/SMTP and OAuth2 (PKCE) across iCloud, Gmail, Outlook/Microsoft 365, QQ, 163, enterprise, and custom servers, plus macOS system default mail handler registration for `mailto:` links and `.eml` files without bridging Apple Mail or requesting Full Disk Access.
 - Includes a unified inbox, per-account folder trees (with Modified UTF-7 decoding), 7-color Apple Mail flags, VIPs, Smart Mailboxes, Mail Rules, Undo Send, Scheduled Send, Remind Me, `.mbox`/`.eml` import & export, hybrid CJK/English FTS5 search, S/MIME signing & encryption (OpenSSL CMS with outer RFC 5322 header preservation and manual peer trust), zero-script offline-CSP HTML mail rendering with default remote-image blocking, and one-click Quote in Chat. All network I/O and cache indexing run in an isolated `--mail-sync` worker backed by a separate rebuildable `mail.sqlite` cache.
+- New mail and due mail reminders now raise system notifications. Each account chooses all new mail, VIPs only or none, and a mail category in Settings › Notifications turns them all off; quiet hours apply. Clicking one opens its thread, reading the thread clears it, and mail does not count on the Dock badge.
 
 ### Conversations
 

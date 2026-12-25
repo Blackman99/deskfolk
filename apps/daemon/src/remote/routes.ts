@@ -317,7 +317,7 @@ add("POST", "notifications/retention-notice/read", {});
 add("POST", "notifications/:id/acknowledge", { if_revision: v => typeof v === "number" && Number.isInteger(v) && v >= 0 }, ["if_revision"]);
 add("PUT", "sessions/:id/notification-preference", { muted: bool, if_revision: v => typeof v === "number" && Number.isInteger(v) && v >= 0 }, ["muted", "if_revision"]);
 add("POST", "notification-presence", { instance_id: string, visible: bool, focused: bool, session_id: nullable(id), at_latest: bool }, ["instance_id", "visible", "focused", "at_latest"]);
-add("PATCH", "notification-policy", { categories: object({ approval: bool, ask: bool, failure: bool, interrupted: bool, reply: bool, routine_result: bool }), quiet_hours: object({ enabled: bool, start: string, end: string, time_zone: string }), if_revision: v => typeof v === "number" && Number.isInteger(v) && v >= 0 }, ["if_revision"], true);
+add("PATCH", "notification-policy", { categories: object({ approval: bool, ask: bool, failure: bool, interrupted: bool, reply: bool, routine_result: bool, mail: bool }), quiet_hours: object({ enabled: bool, start: string, end: string, time_zone: string }), if_revision: v => typeof v === "number" && Number.isInteger(v) && v >= 0 }, ["if_revision"], true);
 add("PATCH", "notification-device", { badge: bool, sound: one("system"), preview: one("generic"), if_revision: v => typeof v === "number" && Number.isInteger(v) && v >= 0 }, ["if_revision"], true);
 // A built-in call's model (ADR 0055, 0077, 0079): an endpoint's, one of a local agent of yours, or null.
 const sideModel = nullable(v => object({ provider_id: id, model: string }, ["provider_id", "model"])(v) ||

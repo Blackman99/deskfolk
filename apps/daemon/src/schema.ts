@@ -1360,13 +1360,17 @@ CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   ordinal INTEGER NOT NULL UNIQUE,
   semantic_key TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL CHECK (kind IN ('approval', 'ask', 'failure', 'interrupted', 'reply', 'routine_result')),
+  kind TEXT NOT NULL CHECK (kind IN ('approval', 'ask', 'failure', 'interrupted', 'reply', 'routine_result', 'mail')),
   session_id TEXT REFERENCES sessions (id) ON DELETE CASCADE,
   message_id TEXT REFERENCES messages (id) ON DELETE CASCADE,
   turn_id TEXT REFERENCES turns (id) ON DELETE CASCADE,
   approval_id TEXT REFERENCES approvals (id) ON DELETE CASCADE,
   routine_id TEXT REFERENCES routines (id) ON DELETE SET NULL,
   routine_due_at TEXT,
+  mail_account_id TEXT,
+  mail_thread_id TEXT,
+  mail_title TEXT,
+  mail_summary TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT,
   terminal_at TEXT,
@@ -1397,11 +1401,13 @@ CREATE TABLE IF NOT EXISTS notification_policy (
   cat_interrupted INTEGER NOT NULL DEFAULT 1,
   cat_reply INTEGER NOT NULL DEFAULT 1,
   cat_routine_result INTEGER NOT NULL DEFAULT 1,
+  cat_mail INTEGER NOT NULL DEFAULT 1,
   quiet_enabled INTEGER NOT NULL DEFAULT 0,
   quiet_start TEXT NOT NULL DEFAULT '22:00',
   quiet_end TEXT NOT NULL DEFAULT '08:00',
   quiet_tz TEXT NOT NULL DEFAULT 'UTC'
 );
+-- Without cat_mail (its default is 1): this runs before the migrations, on a table that may not have it yet.
 INSERT OR IGNORE INTO notification_policy (singleton, revision, cat_approval, cat_ask, cat_failure, cat_interrupted, cat_reply, cat_routine_result, quiet_enabled, quiet_start, quiet_end, quiet_tz)
 VALUES (1, 1, 1, 1, 1, 1, 1, 1, 0, '22:00', '08:00', 'UTC');
 

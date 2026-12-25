@@ -425,6 +425,34 @@ describe("a database an earlier build created", () => {
     }
   });
 
+  test("a database from before mail notifications keeps its notifications and policy, and takes a mail one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "real-bot-migrate-"));
+    const file = join(dir, "state.sqlite");
+    try {
+      const old = new Database(file, { create: true, strict: true });
+      old.exec(readFileSync(join(FIXTURES, "schema-pre-mail-notifications.sql"), "utf8"));
+      old.run("UPDATE notification_policy SET revision = 7, cat_reply = 0");
+      old.run("INSERT INTO notifications (id, ordinal, semantic_key, kind, created_at, action_state) VALUES ('n1', 1, 'reply:1', 'reply', '2026-12-01T00:00:00.000Z', 'none')");
+      old.run("UPDATE notification_counters SET val = 1 WHERE name = 'ordinal'");
+      // Hangs off the notification with ON DELETE CASCADE: the table's rebuild must not reach it.
+      old.run(
+        `INSERT INTO notification_deliveries (delivery_id, receiver_id, channel, batch_key, upper_ordinal, click_ref, state, absolute_expires_at, created_at)
+         VALUES ('d1', 'r1', 'push', 'b1', 1, 'c1', 'accepted', 2, 1)`,
+      );
+      old.run("INSERT INTO notification_delivery_items (delivery_id, notification_id) VALUES ('d1', 'n1')");
+      old.close();
+
+      const store = new Store({ filename: file });
+      expect(store.getNotificationPolicy()).toMatchObject({ revision: 7, categories: { reply: false, mail: true } });
+      expect(store.getNotification("n1")).toMatchObject({ kind: "reply" });
+      expect(store.db.query("SELECT * FROM notification_delivery_items").all()).toHaveLength(1);
+      expect(store.createNotification({ semantic_key: "mail:1", kind: "mail", mail_thread_id: "t1" }).kind).toBe("mail");
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a database from before your words were kept gets what its transcript still holds, once, and the ledger's triggers", () => {
     const dir = mkdtempSync(join(tmpdir(), "real-bot-migrate-"));
     const file = join(dir, "state.sqlite");

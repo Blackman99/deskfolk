@@ -83,6 +83,8 @@ export type DisplayRenderParams = {
   approvalSummary?: string | null;
   failKind?: string | null;
   resolutionReason?: string | null;
+  mailTitle?: string | null;
+  mailSummary?: string | null;
 };
 
 export function renderNotificationDisplay(params: DisplayRenderParams): {
@@ -131,6 +133,11 @@ export function renderNotificationDisplay(params: DisplayRenderParams): {
         sanitizeSummaryText(params.bodySnippet || "日程已产生新结果"),
         160,
       );
+      return { title, summary };
+    }
+    case "mail": {
+      const title = truncateCodePoints(sanitizeSummaryText(params.mailTitle || "新邮件"), 80);
+      const summary = truncateCodePoints(sanitizeSummaryText(params.mailSummary || "收到一封新邮件"), 160);
       return { title, summary };
     }
     case "reply":

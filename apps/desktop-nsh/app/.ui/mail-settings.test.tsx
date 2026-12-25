@@ -28,6 +28,7 @@ test("settings › mail centers on Connect Google Account and keeps other provid
   expect(googleBtnLayout!.clipped).toBe(false);
 
   expect(app.shows("id:mail-set-default-btn")).toBe(true);
+  expect(app.shows("id:mail-notify-global-toggle")).toBe(true);
   expect(app.shows("id:mail-other-providers-toggle")).toBe(true);
   expect(app.shows("id:mail-advanced-toggle")).toBe(true);
   expect(app.shows("id:mail-other-providers-panel")).toBe(false);

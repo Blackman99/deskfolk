@@ -56,6 +56,7 @@ describe("notifications scheduler and presence (PR4)", () => {
         interrupted: true,
         reply: true,
         routine_result: true,
+        mail: true,
       },
       quiet_hours: {
         enabled: true,

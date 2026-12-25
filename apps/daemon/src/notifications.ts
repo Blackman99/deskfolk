@@ -175,7 +175,7 @@ function renderDesktopDeliveryContent(
 ): { title: string; body: string } {
   const isExcerptAllowed =
     dev.preview === "reply_excerpt" &&
-    (highest.kind === "reply" || highest.kind === "routine_result");
+    (highest.kind === "reply" || highest.kind === "routine_result" || highest.kind === "mail");
 
   let title: string;
   let body: string;
@@ -194,6 +194,8 @@ function renderDesktopDeliveryContent(
       body = candidateCount > 1 ? `有 ${candidateCount} 项待处理事项，打开查看` : "有任务执行失败，打开查看";
     } else if (highest.kind === "interrupted") {
       body = candidateCount > 1 ? `有 ${candidateCount} 项待处理事项，打开查看` : "有任务已中断，打开查看";
+    } else if (highest.kind === "mail") {
+      body = candidateCount > 1 ? `有 ${candidateCount} 封新邮件，打开查看` : "有新邮件，打开查看";
     } else {
       body = candidateCount > 1 ? `有 ${candidateCount} 条新通知` : "有新回复，打开查看";
     }
@@ -586,7 +588,14 @@ export class NotificationDeliveryScheduler {
 
     const highest = candidates.reduce((a, b) => (a.ordinal >= b.ordinal ? a : b));
     const singleSession = candidates.every((c) => c.session_id === highest.session_id);
-    const identifier = singleSession && highest.session_id ? `session:${highest.session_id}` : "host:all";
+    const singleMailThread =
+      Boolean(highest.target.mail_thread_id) &&
+      candidates.every((c) => c.target.mail_thread_id === highest.target.mail_thread_id);
+    const identifier = singleSession && highest.session_id
+      ? `session:${highest.session_id}`
+      : singleMailThread
+        ? `mail:${highest.target.mail_thread_id}`
+        : "host:all";
     const batchKey = `${identifier}:${deliveryId}`;
 
     const content = renderDesktopDeliveryContent(dev, highest, batchCount);
@@ -887,10 +896,12 @@ export class NotificationDeliveryScheduler {
         message_id: string | null;
         approval_id: string | null;
         turn_id: string | null;
+        mail_account_id: string | null;
+        mail_thread_id: string | null;
         kind: string;
         action_state: string;
       }, [string]>(`
-        SELECT n.id, n.session_id, n.message_id, n.approval_id, n.turn_id, n.kind, n.action_state
+        SELECT n.id, n.session_id, n.message_id, n.approval_id, n.turn_id, n.mail_account_id, n.mail_thread_id, n.kind, n.action_state
         FROM notification_delivery_items di
         JOIN notifications n ON n.id = di.notification_id
         WHERE di.delivery_id = ?
@@ -912,6 +923,15 @@ export class NotificationDeliveryScheduler {
           message_id: first.message_id,
           approval_id: first.approval_id,
           turn_id: first.turn_id,
+        },
+      };
+    }
+    if (first && first.mail_thread_id) {
+      return {
+        open_inbox: false,
+        target: {
+          mail_account_id: first.mail_account_id,
+          mail_thread_id: first.mail_thread_id,
         },
       };
     }
@@ -942,6 +962,17 @@ export class NotificationDeliveryScheduler {
           `)
           .get(sessionId)?.count ?? 0;
         if (activeCount === 0) {
+          remove.push(identifier);
+        }
+      } else if (identifier.startsWith("mail:")) {
+        const threadId = identifier.slice("mail:".length);
+        const unreadMail = this.store.db
+          .query<{ count: number }, [string]>(`
+            SELECT COUNT(*) as count FROM notifications
+            WHERE kind = 'mail' AND mail_thread_id = ? AND read_at IS NULL
+          `)
+          .get(threadId)?.count ?? 0;
+        if (unreadMail === 0) {
           remove.push(identifier);
         }
       } else if (identifier === "host:all") {

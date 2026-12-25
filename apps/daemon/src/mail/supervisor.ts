@@ -154,6 +154,50 @@ export class MailSupervisor {
       } catch {
         // ignore
       }
+    } else if (evt.type === "new_mail_notify") {
+      const p = evt.payload as {
+        account_id: string;
+        message_id: string;
+        thread_id: string;
+        sender: string;
+        subject: string;
+        snippet?: string;
+      };
+      this.emitMailNotification({
+        semanticKey: `mail:${p.message_id}`,
+        accountId: p.account_id,
+        threadId: p.thread_id,
+        title: `${p.sender || "新邮件"} · 新邮件`,
+        summary: p.subject || p.snippet || "收到一封新邮件",
+      });
+    }
+  }
+
+  private emitMailNotification(input: {
+    semanticKey: string;
+    accountId: string;
+    threadId: string;
+    title: string;
+    summary: string;
+  }): void {
+    try {
+      const account = this.store.listMailAccounts().find((a) => a.id === input.accountId);
+      if (account && account.notify_mode === "off") return;
+      const row = this.store.createNotification({
+        semantic_key: input.semanticKey,
+        kind: "mail",
+        action_state: "none",
+        mail_account_id: input.accountId,
+        mail_thread_id: input.threadId,
+        mail_title: input.title,
+        mail_summary: input.summary,
+      });
+      const item = this.store.getNotification(row.id);
+      if (item) {
+        this.publish({ event: "notification.upsert", occurred_at: isoNow(), ...item });
+      }
+    } catch {
+      // ignore duplicate or invalid mail notification
     }
   }
 
@@ -513,6 +557,15 @@ export class MailSupervisor {
       }
       const dueReminders = this.store.triggerDueMailReminders();
       if (dueReminders.length) {
+        for (const rem of dueReminders) {
+          this.emitMailNotification({
+            semanticKey: `mail_reminder:${rem.id}`,
+            accountId: rem.account_id,
+            threadId: rem.thread_id,
+            title: `稍后提醒 · ${rem.from_label || "邮件"}`,
+            summary: rem.subject || "你设置的邮件提醒已到期",
+          });
+        }
         this.publish({ event: "mail.meta.changed", occurred_at: isoNow(), area: "reminders" });
       }
       const dueOps = this.store.listDueMailPendingOps();

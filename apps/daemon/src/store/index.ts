@@ -1116,6 +1116,7 @@ export class Store {
   readonly updateNotificationActionState = this.bind(notifications.updateNotificationActionState);
   readonly markNotificationRead = this.bind(notifications.markNotificationRead);
   readonly markNotificationsReadBatch = this.bind(notifications.markNotificationsReadBatch);
+  readonly markMailNotificationsRead = this.bind(notifications.markMailNotificationsRead);
   readonly markNotificationsReadThroughMessage = this.bind(notifications.markNotificationsReadThroughMessage);
   readonly acknowledgeNotification = this.bind(notifications.acknowledgeNotification);
   readonly listNotifications = this.bindRead(notifications.listNotifications);

@@ -6,7 +6,8 @@ export type NotificationKind =
   | "failure"
   | "interrupted"
   | "reply"
-  | "routine_result";
+  | "routine_result"
+  | "mail";
 
 export type NotificationActionState = "none" | "open" | "resolved" | "voided";
 
@@ -27,6 +28,8 @@ export type NotificationTarget = {
   message_id?: string | null;
   approval_id?: string | null;
   turn_id?: string | null;
+  mail_account_id?: string | null;
+  mail_thread_id?: string | null;
 };
 
 export type NotificationItem = {
@@ -70,6 +73,7 @@ export type NotificationCategories = {
   interrupted: boolean;
   reply: boolean;
   routine_result: boolean;
+  mail: boolean;
 };
 
 export type QuietHours = {

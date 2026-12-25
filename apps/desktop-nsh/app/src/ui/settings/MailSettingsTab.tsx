@@ -8,6 +8,7 @@
  */
 import { cleanup, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
+import type { MailNotifyMode } from "@real-bot/protocol";
 import { readShellBridge } from "../../m/desktop-shell.ts";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { openExternalLink } from "../../m/open-link.ts";
@@ -77,6 +78,7 @@ export function MailSettingsTab() {
     untracked(() => {
       void mailStore.ensureLoaded(api);
       void mailStore.refreshOAuthConfig(api);
+      if (api && "getNotificationPolicy" in api) void runtime.loadNotificationPolicy().catch(() => undefined);
       const bridge = readShellBridge();
       if (bridge?.invoke) {
         void bridge
@@ -243,6 +245,22 @@ export function MailSettingsTab() {
                     </View>
                   </View>
                   <View class="flex-row items-center gap-1.5 shrink-0">
+                    <View class="w-[116px]">
+                      <Select
+                        testID={`mail-account-notify-${acc().id}`}
+                        size="sm"
+                        ariaLabel={m().notifyAccountsTitle}
+                        value={acc().notify_mode}
+                        options={[
+                          { value: "off", label: m().notifyModeOff },
+                          { value: "vip", label: m().notifyModeVip },
+                          { value: "all", label: m().notifyModeAll },
+                        ]}
+                        onChange={(next) =>
+                          void runtime.client?.patchMailAccount(acc().id, { notify_mode: next as MailNotifyMode })
+                        }
+                      />
+                    </View>
                     <If when={acc().auth_kind === "oauth_google" && (!acc().has_credential || acc().status === "auth_required" || acc().status === "error")}>
                       <Button
                         size="sm"
@@ -375,6 +393,18 @@ export function MailSettingsTab() {
       {/* Global Preferences */}
       <SettingsCard>
         <View class="flex-col">
+          <SettingsRow title={m().notifyGlobalLabel} desc={m().notifyGlobalDesc}>
+            <Switch
+              testID="mail-notify-global-toggle"
+              label={m().notifyGlobalLabel}
+              checked={runtime.notificationPolicy?.categories.mail ?? true}
+              onChange={(v) => {
+                if (runtime.notificationPolicy) {
+                  void runtime.patchNotificationPolicy({ categories: { mail: v } });
+                }
+              }}
+            />
+          </SettingsRow>
           <SettingsRow title={m().blockRemoteImagesLabel} desc={m().remoteImagesBlocked}>
             <Switch
               checked={mailStore.preferences().block_remote_images}

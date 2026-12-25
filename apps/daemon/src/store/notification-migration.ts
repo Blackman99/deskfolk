@@ -131,13 +131,17 @@ export function migrateNotifications(db: Database): void {
       id TEXT PRIMARY KEY,
       ordinal INTEGER NOT NULL UNIQUE,
       semantic_key TEXT NOT NULL UNIQUE,
-      kind TEXT NOT NULL CHECK (kind IN ('approval', 'ask', 'failure', 'interrupted', 'reply', 'routine_result')),
+      kind TEXT NOT NULL CHECK (kind IN ('approval', 'ask', 'failure', 'interrupted', 'reply', 'routine_result', 'mail')),
       session_id TEXT REFERENCES sessions (id) ON DELETE CASCADE,
       message_id TEXT REFERENCES messages (id) ON DELETE CASCADE,
       turn_id TEXT REFERENCES turns (id) ON DELETE CASCADE,
       approval_id TEXT REFERENCES approvals (id) ON DELETE CASCADE,
       routine_id TEXT REFERENCES routines (id) ON DELETE SET NULL,
       routine_due_at TEXT,
+      mail_account_id TEXT,
+      mail_thread_id TEXT,
+      mail_title TEXT,
+      mail_summary TEXT,
       created_at TEXT NOT NULL,
       read_at TEXT,
       terminal_at TEXT,
@@ -147,10 +151,12 @@ export function migrateNotifications(db: Database): void {
       revision INTEGER NOT NULL DEFAULT 1
     )
   `);
+  widenNotificationsForMail(db);
   db.run(`CREATE INDEX IF NOT EXISTS notifications_ordinal ON notifications (ordinal)`);
   db.run(`CREATE INDEX IF NOT EXISTS notifications_kind_action ON notifications (kind, action_state)`);
   db.run(`CREATE INDEX IF NOT EXISTS notifications_unread ON notifications (read_at, ordinal)`);
   db.run(`CREATE INDEX IF NOT EXISTS notifications_session ON notifications (session_id)`);
+  db.run(`CREATE INDEX IF NOT EXISTS notifications_mail_thread ON notifications (mail_thread_id) WHERE mail_thread_id IS NOT NULL`);
   db.run(`CREATE INDEX IF NOT EXISTS notifications_retention ON notifications (terminal_at, ordinal) WHERE action_state != 'open'`);
 
   db.run(`
@@ -171,15 +177,23 @@ export function migrateNotifications(db: Database): void {
       cat_interrupted INTEGER NOT NULL DEFAULT 1,
       cat_reply INTEGER NOT NULL DEFAULT 1,
       cat_routine_result INTEGER NOT NULL DEFAULT 1,
+      cat_mail INTEGER NOT NULL DEFAULT 1,
       quiet_enabled INTEGER NOT NULL DEFAULT 0,
       quiet_start TEXT NOT NULL DEFAULT '22:00',
       quiet_end TEXT NOT NULL DEFAULT '08:00',
       quiet_tz TEXT NOT NULL DEFAULT 'UTC'
     )
   `);
+  const policyCols = db
+    .query<{ name: string }, []>(`PRAGMA table_info(notification_policy)`)
+    .all()
+    .map((row) => row.name);
+  if (!policyCols.includes("cat_mail")) {
+    db.run(`ALTER TABLE notification_policy ADD COLUMN cat_mail INTEGER NOT NULL DEFAULT 1`);
+  }
   db.run(`
-    INSERT OR IGNORE INTO notification_policy (singleton, revision, cat_approval, cat_ask, cat_failure, cat_interrupted, cat_reply, cat_routine_result, quiet_enabled, quiet_start, quiet_end, quiet_tz)
-    VALUES (1, 1, 1, 1, 1, 1, 1, 1, 0, '22:00', '08:00', 'UTC')
+    INSERT OR IGNORE INTO notification_policy (singleton, revision, cat_approval, cat_ask, cat_failure, cat_interrupted, cat_reply, cat_routine_result, cat_mail, quiet_enabled, quiet_start, quiet_end, quiet_tz)
+    VALUES (1, 1, 1, 1, 1, 1, 1, 1, 1, 0, '22:00', '08:00', 'UTC')
   `);
 
   db.run(`
@@ -324,5 +338,59 @@ function markReadStaleMessagelessNotifications(db: Database): void {
 
   if (voided > 0 || alreadyRead > 0) {
     db.run("UPDATE notification_counters SET val = val + 1 WHERE name = 'cleanup_revision'");
+  }
+}
+
+/**
+ * Widens pre-mail `notifications` tables so `kind` accepts `'mail'` and adds the nullable mail
+ * metadata columns (`mail_account_id`, `mail_thread_id`, `mail_title`, `mail_summary`).
+ */
+function widenNotificationsForMail(db: Database): void {
+  const table = db
+    .query<{ sql: string }, []>(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'`)
+    .get()?.sql;
+  if (!table) return;
+  if (!table.includes("'mail'")) {
+    const widened = table.replace(
+      /\bkind\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*kind\s+IN\s*\(([^)]*)\)\s*\)/i,
+      (_match, kinds: string) => `kind TEXT NOT NULL CHECK (kind IN (${kinds.trim()}, 'mail'))`,
+    );
+    if (widened === table) throw new Error("notifications has a kind CHECK this migration does not know how to widen");
+    const createNew = widened.replace(/^CREATE TABLE\s+(?:"notifications"|notifications\b)/i, "CREATE TABLE notifications_new");
+    if (createNew === widened) throw new Error("notifications has a definition this migration does not know how to copy");
+    const own = db
+      .query<{ sql: string }, []>(
+        `SELECT sql FROM sqlite_master WHERE tbl_name = 'notifications' AND type IN ('index', 'trigger') AND sql IS NOT NULL`,
+      )
+      .all();
+    const columns = db
+      .query<{ name: string }, []>(`SELECT name FROM pragma_table_info('notifications')`)
+      .all()
+      .map((col) => `"${col.name}"`)
+      .join(", ");
+    const dangling = () => db.query(`PRAGMA foreign_key_check`).all().length;
+    db.run(`PRAGMA foreign_keys = OFF`);
+    db.run(`PRAGMA legacy_alter_table = ON`);
+    try {
+      db.transaction(() => {
+        const before = dangling();
+        db.run(createNew);
+        db.run(`INSERT INTO notifications_new (${columns}) SELECT ${columns} FROM notifications`);
+        db.run(`DROP TABLE notifications`);
+        db.run(`ALTER TABLE notifications_new RENAME TO notifications`);
+        for (const { sql } of own) db.run(sql);
+        if (dangling() > before) throw new Error("notifications rebuild broke a foreign key");
+      })();
+    } finally {
+      db.run(`PRAGMA legacy_alter_table = OFF`);
+      db.run(`PRAGMA foreign_keys = ON`);
+    }
+  }
+  const cols = db
+    .query<{ name: string }, []>(`PRAGMA table_info(notifications)`)
+    .all()
+    .map((row) => row.name);
+  for (const col of ["mail_account_id", "mail_thread_id", "mail_title", "mail_summary"]) {
+    if (!cols.includes(col)) db.run(`ALTER TABLE notifications ADD COLUMN ${col} TEXT`);
   }
 }

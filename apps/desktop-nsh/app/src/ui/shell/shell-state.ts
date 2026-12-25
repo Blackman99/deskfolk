@@ -14,6 +14,7 @@
 import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { FILE_DROP_SESSION_ID, type Bot, type SearchHit, type SessionSummary } from "@real-bot/protocol";
 import { copy, runtime } from "../../runtime";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { dangerCopy, dangerTarget, shouldDropConfirm } from "../../m/overlays/danger-confirm.ts";
 import { ShellDangerConfirm } from "../../m/overlays/danger-confirm.svelte.ts";
 import { ShellArtifact } from "../../m/overlays/shell-artifact.svelte.ts";
@@ -760,9 +761,16 @@ export function createShellState() {
     return true;
   }
 
-  // The notification a person clicked opens its conversation, through the file guard.
+  // The notification a person clicked opens its conversation or mail thread, through the file guard.
   runtime.setNotificationIntentHandler((intent) => {
     artifact.guardNotificationNavigation(() => {
+      if (intent.mailThreadId) {
+        if (wide() && !runtime.hosted && mailStore.supported()) {
+          workbench.openGuarded({ kind: "mail" });
+          void mailStore.openThread(runtime.client, intent.mailThreadId);
+        }
+        return;
+      }
       runtime.applyNotificationIntent(intent);
     });
   });

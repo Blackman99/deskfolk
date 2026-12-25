@@ -171,7 +171,7 @@ export function disconnectInbox(state: InboxState): InboxState {
 }
 
 export function shouldGroupWorkResults(item: NotificationItem): boolean {
-  return item.kind === "reply" || item.kind === "routine_result" || item.kind === "failure" || item.kind === "interrupted";
+  return item.kind === "reply" || item.kind === "routine_result" || item.kind === "mail" || item.kind === "failure" || item.kind === "interrupted";
 }
 
 export type InboxSection = { id: "needs-you" | "work"; items: NotificationItem[] };

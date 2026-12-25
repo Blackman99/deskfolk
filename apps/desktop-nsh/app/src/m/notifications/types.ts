@@ -76,6 +76,7 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   "interrupted",
   "reply",
   "routine_result",
+  "mail",
 ] as const;
 
 export const NOTIFICATION_FILTERS: readonly NotificationFilter[] = ["actionable", "unread", "all"] as const;
@@ -241,4 +242,5 @@ export const DEFAULT_POLICY_CATEGORIES: NotificationPolicyCategories = {
   interrupted: true,
   reply: true,
   routine_result: true,
+  mail: true,
 };

@@ -176,12 +176,13 @@ test("notifications: a category and the quiet hours change in the daemon; an una
   const app = await openStory("settings-prompts");
   await app.press("id:story-tab-notifications");
   await app.waitFor("id:notif-cat-reply", { timeout: 10_000 });
-  await app.waitUntil(() => app.texts().includes("6 / 6"), { timeout: 8000 });
+  expect(app.shows("id:notif-cat-mail")).toBe(true);
+  await app.waitUntil(() => app.texts().includes("7 / 7"), { timeout: 8000 });
   await app.press("id:notif-cat-reply");
-  await app.waitUntil(() => app.texts().includes("5 / 6"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().includes("6 / 7"), { timeout: 8000 });
   expect(await read(app, "probe-policy", "policy")).toContain('"reply":false');
   await app.press("id:notif-cat-reply");
-  await app.waitUntil(() => app.texts().includes("6 / 6"), { timeout: 8000 });
+  await app.waitUntil(() => app.texts().includes("7 / 7"), { timeout: 8000 });
   expect(await read(app, "probe-policy", "policy")).toContain('"reply":true');
   // Quiet hours: off, then on shows the two times and the zone.
   expect(app.shows("id:notif-quiet-times")).toBe(false);

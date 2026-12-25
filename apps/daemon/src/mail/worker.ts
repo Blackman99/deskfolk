@@ -89,7 +89,7 @@ export type MailWorkerResponse = {
 
 export type MailWorkerEvent = {
   kind: "evt";
-  type: "folder_changed" | "discovered_peer_cert" | "rule_reminder" | "oauth_token_rotated";
+  type: "folder_changed" | "discovered_peer_cert" | "rule_reminder" | "oauth_token_rotated" | "new_mail_notify";
   payload: Record<string, unknown>;
 };
 
@@ -330,6 +330,7 @@ export class MailWorkerEngine {
                 (ruleId, msgId) => cache.hasRuleApplied(ruleId, msgId),
               );
               for (const ruleId of evalRes.matchedRuleIds) cache.recordRuleApplied(ruleId, msgInput.id);
+              let suppressedByRule = false;
               for (const op of evalRes.ops) {
                 const targetPath = this.resolveTargetPath(req.account.id, op);
                 try {
@@ -338,6 +339,17 @@ export class MailWorkerEngine {
                   });
                   // Only apply local cache mutation after the server command succeeds.
                   this.applyOpLocally(cache, req.account.id, [msgInput.id], op);
+                  if (
+                    op.op === "mark_read" ||
+                    op.op === "archive" ||
+                    op.op === "move_trash" ||
+                    op.op === "mark_junk" ||
+                    op.op === "delete_forever" ||
+                    op.op === "move_folder" ||
+                    (op.op === "mute_thread" && op.muted)
+                  ) {
+                    suppressedByRule = true;
+                  }
                 } catch {
                   // Server op failed; leave local cache consistent with server state.
                 }
@@ -355,6 +367,34 @@ export class MailWorkerEngine {
                     delay_minutes: evalRes.reminderDelayMinutes,
                   },
                 });
+              }
+
+              // Emit system notification only for newly arrived incremental unread Inbox mail
+              // (never during initial historical backfill where `highUid === 0`).
+              if (
+                highUid > 0 &&
+                msgInput.is_unread &&
+                !suppressedByRule &&
+                req.account.notify_mode !== "off" &&
+                !cache.isThreadMuted(msgInput.thread_id)
+              ) {
+                const senderAddr = (msgInput.from[0]?.address ?? "").toLowerCase();
+                const matchesScope =
+                  req.account.notify_mode === "all" || (req.account.notify_mode === "vip" && vipSet.has(senderAddr));
+                if (matchesScope) {
+                  this.emitEvent({
+                    kind: "evt",
+                    type: "new_mail_notify",
+                    payload: {
+                      account_id: req.account.id,
+                      message_id: msgInput.id,
+                      thread_id: msgInput.thread_id,
+                      sender: msgInput.from[0]?.name || msgInput.from[0]?.address || req.account.label,
+                      subject: msgInput.subject || "(No subject)",
+                      snippet: msgInput.snippet || "",
+                    },
+                  });
+                }
               }
             }
           }

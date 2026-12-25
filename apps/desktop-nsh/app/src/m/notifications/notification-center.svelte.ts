@@ -591,6 +591,14 @@ export class NotificationCenter {
     }
     try {
       const res = await api.getDesktopClickTarget(clickRef);
+      if (res.target?.mail_thread_id) {
+        this.dispatchNotificationIntent({
+          mailThreadId: res.target.mail_thread_id,
+          mailAccountId: res.target.mail_account_id ?? null,
+          openInbox: false,
+        });
+        return;
+      }
       if (res.target?.session_id) {
         this.dispatchNotificationIntent({
           sessionId: res.target.session_id,

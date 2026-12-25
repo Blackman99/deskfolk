@@ -10,8 +10,14 @@ import {
   supportsWebLocks,
 } from "./tab-owner.ts";
 
-/** Where a notification, or an "inbox" broadcast, should take the person: a conversation, a message, or the inbox. */
-export type NotificationOpenIntent = { sessionId?: string | null; messageId?: string | null; openInbox: boolean };
+/** Where a notification, or an "inbox" broadcast, should take the person: a conversation, a message, a mail thread, or the inbox. */
+export type NotificationOpenIntent = {
+  sessionId?: string | null;
+  messageId?: string | null;
+  mailThreadId?: string | null;
+  mailAccountId?: string | null;
+  openInbox: boolean;
+};
 
 /**
  * What this sub-store reaches back into the runtime for: the connection loop a takeover has to

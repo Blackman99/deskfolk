@@ -11,14 +11,20 @@
  * and the test button is disabled with the native-test hint.
  */
 import { effect, signal, untracked, View } from "nsh";
+import type { MailNotifyMode } from "@real-bot/protocol";
 import { ApiError } from "../../m/api.ts";
+import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { classifyPushHealth } from "../../m/notifications/tab-owner.ts";
 import { pushPermission } from "../../m/remote/push.ts";
 import { copy, runtime } from "../../runtime";
-import { NotificationCategories } from "./notification-categories";
+import { Select } from "../Select";
+import { CardIcon, NotificationCategories } from "./notification-categories";
 import { NotificationDeviceCard } from "./notification-device";
 import { NotificationGotifyCard } from "./notification-gotify";
 import { NotificationQuietHours } from "../lazy-views";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsCardHeader } from "./SettingsCardHeader";
+import { SettingsRow } from "./SettingsRow";
 import { closeFeedback, testErrorText, type CategoryKey } from "./notification-view";
 
 export function NotificationSettings() {
@@ -50,7 +56,12 @@ export function NotificationSettings() {
     }
   }
   effect(() => {
-    if (runtime.connection === "connected") untracked(() => void loadPolicyAndDevice());
+    if (runtime.connection === "connected") {
+      untracked(() => {
+        void loadPolicyAndDevice();
+        if (mailStore.supported()) void mailStore.ensureLoaded(runtime.client);
+      });
+    }
   });
 
   const policy = () => runtime.notificationPolicy;
@@ -150,9 +161,48 @@ export function NotificationSettings() {
     }
   }
 
+  const mailNotifyOptions = () => [
+    { value: "off", label: t().mail.notifyModeOff },
+    { value: "vip", label: t().mail.notifyModeVip },
+    { value: "all", label: t().mail.notifyModeAll },
+  ];
+
   return (
     <View testID="notification-settings" class="flex-col gap-[14px]">
       <NotificationCategories policy={policy()} loading={policyLoading()} onToggle={(key) => void toggleCategory(key)} />
+      <If when={mailStore.supported() && mailStore.accounts().length > 0}>
+        <SettingsCard testID="notif-mail-accounts">
+          <SettingsCardHeader
+            title={t().mail.notifyAccountsTitle}
+            subtitle={t().mail.notifyAccountsDesc}
+            icon={<CardIcon name="mail" />}
+          />
+          <View class="flex-col border-t border-line-subtle">
+            <Each of={mailStore.accounts()} key={(acc) => acc.id}>
+              {(acc, idx) => (
+                <SettingsRow
+                  title={acc().label}
+                  desc={acc().email}
+                  last={idx() === mailStore.accounts().length - 1}
+                >
+                  <View class="w-[132px]">
+                    <Select
+                      testID={`notif-mail-mode-${acc().id}`}
+                      size="sm"
+                      disabled={policy() !== null && !policy()!.categories.mail}
+                      value={acc().notify_mode}
+                      options={mailNotifyOptions()}
+                      onChange={(next) =>
+                        void runtime.client?.patchMailAccount(acc().id, { notify_mode: next as MailNotifyMode })
+                      }
+                    />
+                  </View>
+                </SettingsRow>
+              )}
+            </Each>
+          </View>
+        </SettingsCard>
+      </If>
       <NotificationQuietHours
         policy={policy()}
         loading={policyLoading()}

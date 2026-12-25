@@ -35,6 +35,10 @@ export type NotificationRow = {
   approval_id: string | null;
   routine_id: string | null;
   routine_due_at: string | null;
+  mail_account_id: string | null;
+  mail_thread_id: string | null;
+  mail_title: string | null;
+  mail_summary: string | null;
   created_at: string;
   read_at: string | null;
   terminal_at: string | null;
@@ -54,6 +58,10 @@ export type NotificationCreateInput = {
   approval_id?: string | null;
   routine_id?: string | null;
   routine_due_at?: string | null;
+  mail_account_id?: string | null;
+  mail_thread_id?: string | null;
+  mail_title?: string | null;
+  mail_summary?: string | null;
   created_at?: string;
   action_state?: NotificationActionState;
   fail_kind?: string | null;
@@ -110,9 +118,10 @@ export function createNotification(
   ctx.db.run(
     `INSERT INTO notifications (
       id, ordinal, semantic_key, kind, session_id, message_id, turn_id, approval_id,
-      routine_id, routine_due_at, created_at, read_at, terminal_at, action_state,
+      routine_id, routine_due_at, mail_account_id, mail_thread_id, mail_title, mail_summary,
+      created_at, read_at, terminal_at, action_state,
       resolution_reason, fail_kind, revision
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 1)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, 1)`,
     [
       id,
       ordinal,
@@ -124,6 +133,10 @@ export function createNotification(
       input.approval_id ?? null,
       input.routine_id ?? null,
       input.routine_due_at ?? null,
+      input.mail_account_id ?? null,
+      input.mail_thread_id ?? null,
+      input.mail_title ?? null,
+      input.mail_summary ?? null,
       createdAt,
       actionState,
       input.fail_kind ?? null,
@@ -222,6 +235,17 @@ export function markNotificationRead(
     [now, id],
   );
   bumpCleanupRevision(ctx);
+}
+
+export function markMailNotificationsRead(ctx: StoreContext, threadId: string): void {
+  const now = isoNow();
+  const res = ctx.db.run(
+    `UPDATE notifications
+     SET read_at = COALESCE(read_at, ?), revision = revision + 1
+     WHERE kind = 'mail' AND mail_thread_id = ? AND read_at IS NULL`,
+    [now, threadId],
+  );
+  if (res.changes > 0) bumpCleanupRevision(ctx);
 }
 
 export function markNotificationsReadBatch(
@@ -441,6 +465,8 @@ export function hydrateNotification(
     approvalSummary,
     failKind: row.fail_kind,
     resolutionReason: row.resolution_reason,
+    mailTitle: row.mail_title,
+    mailSummary: row.mail_summary,
   });
 
   return {
@@ -467,6 +493,8 @@ export function hydrateNotification(
       message_id: row.message_id,
       approval_id: row.approval_id,
       turn_id: row.turn_id,
+      ...(row.mail_account_id ? { mail_account_id: row.mail_account_id } : {}),
+      ...(row.mail_thread_id ? { mail_thread_id: row.mail_thread_id } : {}),
     },
   };
 }
@@ -543,10 +571,11 @@ export function listNotifications(
 /**
  * What the badge counts: anything unread, plus approvals and asks still waiting on you. A seen
  * interruption or failure stays open for Continue, but with no inbox there is nowhere to dismiss
- * it, so it would hold the badge up forever.
+ * it, so it would hold the badge up forever. Mail notifications are excluded from the Dock badge
+ * by default per ADR 0125 Decision 5.
  */
 export const NEEDS_ATTENTION_SQL =
-  "(read_at IS NULL OR (action_state = 'open' AND kind IN ('approval', 'ask')))";
+  "(kind != 'mail' AND (read_at IS NULL OR (action_state = 'open' AND kind IN ('approval', 'ask'))))";
 
 const BOT_DIRECTS_SQL = `
   SELECT sp.session_id FROM session_participants sp
@@ -734,6 +763,7 @@ export function getNotificationPolicy(ctx: StoreContext): NotificationPolicy {
       cat_interrupted: number;
       cat_reply: number;
       cat_routine_result: number;
+      cat_mail: number;
       quiet_enabled: number;
       quiet_start: string;
       quiet_end: string;
@@ -751,6 +781,7 @@ export function getNotificationPolicy(ctx: StoreContext): NotificationPolicy {
         interrupted: true,
         reply: true,
         routine_result: true,
+        mail: true,
       },
       quiet_hours: {
         enabled: false,
@@ -770,6 +801,7 @@ export function getNotificationPolicy(ctx: StoreContext): NotificationPolicy {
       interrupted: Boolean(row.cat_interrupted),
       reply: Boolean(row.cat_reply),
       routine_result: Boolean(row.cat_routine_result),
+      mail: row.cat_mail !== undefined ? Boolean(row.cat_mail) : true,
     },
     quiet_hours: {
       enabled: Boolean(row.quiet_enabled),
@@ -819,7 +851,7 @@ export function updateNotificationPolicy(
     `UPDATE notification_policy
      SET revision = ?,
          cat_approval = ?, cat_ask = ?, cat_failure = ?, cat_interrupted = ?,
-         cat_reply = ?, cat_routine_result = ?,
+         cat_reply = ?, cat_routine_result = ?, cat_mail = ?,
          quiet_enabled = ?, quiet_start = ?, quiet_end = ?, quiet_tz = ?
      WHERE singleton = 1`,
     [
@@ -830,6 +862,7 @@ export function updateNotificationPolicy(
       updatedCategories.interrupted ? 1 : 0,
       updatedCategories.reply ? 1 : 0,
       updatedCategories.routine_result ? 1 : 0,
+      updatedCategories.mail ? 1 : 0,
       updatedQuiet.enabled ? 1 : 0,
       updatedQuiet.start,
       updatedQuiet.end,

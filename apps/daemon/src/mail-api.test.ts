@@ -205,6 +205,98 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
     });
   });
 
+  test("delivers mail notifications through desktop scheduler, keeps Dock badge clean, and resolves click to mail thread", async () => {
+    const store = new Store({ filename: ":memory:", endpointKey: memoryKeyStore() });
+    const api = createLocalApi({ store, token: "test-token", schedule: false, policyV1: true });
+    const req = (method: string, path: string, body?: unknown) =>
+      api.dispatchBusiness(
+        new Request(`http://127.0.0.1:17890${path}`, {
+          method,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        { deviceId: "local", requestId: ulid(), requireRevision: false },
+      );
+
+    try {
+      // Enable desktop notifications with reply_excerpt preview.
+      store.updateNotificationDevice("desktop", { if_revision: 0, enabled: true, preview: "reply_excerpt" });
+      expect(store.getNotificationPolicy().categories.mail).toBe(true);
+
+      const accRes = await req("POST", "/v1/mail/accounts", {
+        email: "notify@163.com",
+        provider_preset: "163",
+        notify_mode: "all",
+        credential: "secret",
+      });
+      expect(accRes.status).toBe(201);
+      const acc = (await accRes.json()) as { id: string; notify_mode: string };
+      expect(acc.notify_mode).toBe("all");
+
+      // Create a due mail reminder in the past; supervisor.tick() triggers a `mail` notification.
+      const past = new Date(Date.now() - 60_000).toISOString();
+      store.createMailReminder({
+        account_id: acc.id,
+        message_id: "m_rem_1",
+        thread_id: "thr_notify_1",
+        subject: "Quarterly report ready",
+        from_label: "Alice",
+        remind_at: past,
+      });
+      await api.mail.tick();
+
+      // ADR 0125 Decision 5: unread mail notifications do NOT inflate Dock badge attention_count.
+      expect(store.getNotificationSummary().attention_count).toBe(0);
+      expect(store.getNotificationSummary().unread_count).toBe(1);
+
+      // Desktop claim delivers the mail notification after the 2s batching window.
+      const claimRes = await req("POST", "/v1/notifications/desktop/claim", { owner_id: "owner-123456789012", permission: "granted" });
+      // Age the created_at past BATCHING_WINDOW_MS so immediate claim succeeds deterministically.
+      store.db.run(`UPDATE notifications SET created_at = ? WHERE kind = 'mail'`, [new Date(Date.now() - 5_000).toISOString()]);
+      expect(claimRes.status).toBe(204);
+
+      const claimedRes = await req("POST", "/v1/notifications/desktop/claim", { owner_id: "owner-123456789012", permission: "granted" });
+      expect(claimedRes.status).toBe(200);
+      const claimed = (await claimedRes.json()) as {
+        click_ref: string;
+        title: string;
+        body: string;
+        identifier: string;
+      };
+      expect(claimed.title).toContain("Alice");
+      expect(claimed.body).toContain("Quarterly report ready");
+      expect(claimed.identifier).toBe("mail:thr_notify_1");
+
+      // Clicking the notification resolves to the mail thread target.
+      const clickRes = await req("GET", `/v1/notifications/desktop/click/${claimed.click_ref}`);
+      expect(clickRes.status).toBe(200);
+      expect(await clickRes.json()).toEqual({
+        open_inbox: false,
+        target: { mail_account_id: acc.id, mail_thread_id: "thr_notify_1" },
+      });
+
+      // Opening the thread marks its mail notifications read and desktop reconcile removes its banner.
+      const threadRes = await req("GET", "/v1/mail/threads/thr_notify_1");
+      expect(threadRes.status).toBe(200);
+      expect(store.getNotificationSummary().unread_count).toBe(0);
+      const recRes = await req("POST", "/v1/notifications/desktop/reconcile", { identifiers: ["mail:thr_notify_1"] });
+      expect(recRes.status).toBe(200);
+      expect(await recRes.json()).toEqual({ remove_identifiers: ["mail:thr_notify_1"] });
+
+      // Toggling `categories.mail` off via PATCH /v1/notification-policy suppresses future mail alerts.
+      const policy = store.getNotificationPolicy();
+      const patchRes = await req("PATCH", "/v1/notification-policy", {
+        if_revision: policy.revision,
+        categories: { mail: false },
+      });
+      expect(patchRes.status).toBe(200);
+      expect(((await patchRes.json()) as { categories: { mail: boolean } }).categories.mail).toBe(false);
+    } finally {
+      await api.mail.close();
+      store.close();
+    }
+  });
+
   test("remote route whitelist keeps mail desktop-only until mobile mail UI exists", () => {
     expect(() =>
       validateBusiness({

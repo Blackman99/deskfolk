@@ -110,6 +110,8 @@ export function parseNotificationItem(value: unknown): NotificationItem | null {
   if (target.approval_id != null && targetApproval == null) return null;
   const targetTurn = target.turn_id == null ? null : isUlid(target.turn_id) ? target.turn_id : null;
   if (target.turn_id != null && targetTurn == null) return null;
+  const targetMailAccount = typeof target.mail_account_id === "string" && target.mail_account_id ? target.mail_account_id : null;
+  const targetMailThread = typeof target.mail_thread_id === "string" && target.mail_thread_id ? target.mail_thread_id : null;
   return {
     id: row.id,
     ordinal: row.ordinal,
@@ -132,7 +134,14 @@ export function parseNotificationItem(value: unknown): NotificationItem | null {
       title: clipCodes(display.title, MAX_TITLE),
       summary: clipCodes(display.summary, MAX_SUMMARY),
     },
-    target: { session_id: targetSession, message_id: targetMessage, approval_id: targetApproval, turn_id: targetTurn },
+    target: {
+      session_id: targetSession,
+      message_id: targetMessage,
+      approval_id: targetApproval,
+      turn_id: targetTurn,
+      ...(targetMailAccount ? { mail_account_id: targetMailAccount } : {}),
+      ...(targetMailThread ? { mail_thread_id: targetMailThread } : {}),
+    },
   };
 }
 
@@ -225,6 +234,7 @@ export function parseNotificationPolicy(value: unknown): NotificationPolicy | nu
       interrupted: typeof categories.interrupted === "boolean" ? categories.interrupted : DEFAULT_POLICY_CATEGORIES.interrupted,
       reply: typeof categories.reply === "boolean" ? categories.reply : DEFAULT_POLICY_CATEGORIES.reply,
       routine_result: typeof categories.routine_result === "boolean" ? categories.routine_result : DEFAULT_POLICY_CATEGORIES.routine_result,
+      mail: typeof categories.mail === "boolean" ? categories.mail : DEFAULT_POLICY_CATEGORIES.mail,
     },
     quiet_hours: { enabled: quiet.enabled === true, start, end, time_zone: timeZone },
   };

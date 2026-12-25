@@ -80,7 +80,7 @@ export function NotificationCategories(props: {
         title={t().notifications.sectionCategories}
         subtitle={t().notifications.categoriesSubtitle}
         icon={<CardIcon name="grid" />}
-        end={<If when={props.policy}><Badge tone="ok" testID="notif-cat-count">{`${active()} / 6`}</Badge></If>}
+        end={<If when={props.policy}><Badge tone="ok" testID="notif-cat-count">{`${active()} / ${rows().length}`}</Badge></If>}
       />
       <View class={`border-t border-line-subtle ${wide() ? "flex-row flex-wrap gap-x-5" : "flex-col"}`}>
         {() => rows().map((cat, at) => row(cat, at, rows().length))}
