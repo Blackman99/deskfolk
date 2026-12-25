@@ -23,7 +23,7 @@ import type {
 import type { MailFilterCondition, MailFilterGroup } from "@real-bot/protocol";
 import { normalizeThreadSubject } from "./threader";
 
-const CACHE_SCHEMA_VERSION = 2;
+const CACHE_SCHEMA_VERSION = 3;
 const SHORT_QUERY_SCAN_LIMIT = 10_000;
 const SUBJECT_THREAD_MAX_AGE_MS = 30 * 86_400_000;
 

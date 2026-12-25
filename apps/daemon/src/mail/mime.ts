@@ -36,25 +36,61 @@ export type ParsedMimeMessage = {
 
 const CHARSET_ALIASES: Record<string, string> = {
   utf8: "utf-8",
+  utf_8: "utf-8",
   "utf-8": "utf-8",
+  "unicode-1-1-utf-8": "utf-8",
   gb2312: "gb18030",
+  "gb_2312-80": "gb18030",
+  "gb2312-80": "gb18030",
+  csgb2312: "gb18030",
+  "euc-cn": "gb18030",
+  "cn-gb": "gb18030",
   gbk: "gb18030",
+  "x-gbk": "gb18030",
+  cp936: "gb18030",
+  ms936: "gb18030",
   gb18030: "gb18030",
   big5: "big5",
+  "big5-hkscs": "big5",
+  cp950: "big5",
   latin1: "windows-1252",
   "iso-8859-1": "windows-1252",
+  "iso8859-1": "windows-1252",
+  "iso_8859-1": "windows-1252",
   "us-ascii": "utf-8",
   ascii: "utf-8",
   shift_jis: "shift_jis",
+  "shift-jis": "shift_jis",
   sjis: "shift_jis",
+  "x-sjis": "shift_jis",
+  cp932: "shift_jis",
+  ms932: "shift_jis",
   "euc-jp": "euc-jp",
   "iso-2022-jp": "iso-2022-jp",
   "euc-kr": "euc-kr",
+  euc_kr: "euc-kr",
+  ks_c_5601_1987: "euc-kr",
+  "ks_c_5601-1987": "euc-kr",
+  cp949: "euc-kr",
   "windows-1252": "windows-1252",
+  utf16: "utf-16",
+  "utf-16": "utf-16",
+  utf16le: "utf-16le",
+  "utf-16le": "utf-16le",
+  utf16be: "utf-16be",
+  "utf-16be": "utf-16be",
 };
 
+function normalizeCharsetName(charset: string): string {
+  const cleaned = charset.split("*")[0]!.trim().replace(/^["']|["']$/g, "").toLowerCase();
+  return CHARSET_ALIASES[cleaned] ?? (cleaned || "utf-8");
+}
+
 export function decodeBytes(bytes: Uint8Array, charset = "utf-8"): string {
-  const normalized = CHARSET_ALIASES[charset.trim().toLowerCase()] ?? charset.trim().toLowerCase();
+  let normalized = normalizeCharsetName(charset);
+  if (normalized === "utf-16") {
+    normalized = bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-16le";
+  }
   try {
     return new TextDecoder(normalized, { fatal: false }).decode(bytes);
   } catch {
@@ -62,22 +98,53 @@ export function decodeBytes(bytes: Uint8Array, charset = "utf-8"): string {
   }
 }
 
-export function decodeQuotedPrintable(input: string, charset = "utf-8"): string {
-  const cleaned = input.replace(/=\r?\n/g, "");
-  const bytes: number[] = [];
-  for (let i = 0; i < cleaned.length; i++) {
-    const ch = cleaned[i]!;
-    if (ch === "=" && i + 2 < cleaned.length) {
-      const hex = cleaned.slice(i + 1, i + 3);
-      if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
-        bytes.push(parseInt(hex, 16));
-        i += 2;
+function hexNibble(b: number): number {
+  if (b >= 0x30 && b <= 0x39) return b - 0x30;
+  if (b >= 0x41 && b <= 0x46) return b - 0x41 + 10;
+  if (b >= 0x61 && b <= 0x66) return b - 0x61 + 10;
+  return -1;
+}
+
+/** Decode Quoted-Printable directly on raw bytes so literal 8-bit octets (e.g. UTF-8 0x80..0x9F) are preserved verbatim. */
+export function decodeQuotedPrintableToBytes(bytes: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (b === 0x3d) {
+      // Soft line break: `=` + optional horizontal whitespace + CRLF or LF (RFC 2045 §6.7).
+      let j = i + 1;
+      while (j < bytes.length && (bytes[j] === 0x20 || bytes[j] === 0x09)) j++;
+      if (j < bytes.length && bytes[j] === 0x0d && j + 1 < bytes.length && bytes[j + 1] === 0x0a) {
+        i = j + 1;
         continue;
       }
+      if (j < bytes.length && bytes[j] === 0x0a) {
+        i = j;
+        continue;
+      }
+      if (i + 2 < bytes.length) {
+        const hi = hexNibble(bytes[i + 1]!);
+        const lo = hexNibble(bytes[i + 2]!);
+        if (hi !== -1 && lo !== -1) {
+          out.push((hi << 4) | lo);
+          i += 2;
+          continue;
+        }
+      }
     }
-    bytes.push(cleaned.charCodeAt(i) & 0xff);
+    out.push(b);
   }
-  return decodeBytes(new Uint8Array(bytes), charset);
+  return new Uint8Array(out);
+}
+
+function rawStringToBytes(str: string): Uint8Array {
+  const out = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0xff;
+  return out;
+}
+
+export function decodeQuotedPrintable(input: string, charset = "utf-8"): string {
+  return decodeBytes(decodeQuotedPrintableToBytes(rawStringToBytes(input)), charset);
 }
 
 export function decodeBase64ToBytes(input: string): Uint8Array {
@@ -89,17 +156,56 @@ export function decodeBase64ToBytes(input: string): Uint8Array {
 export function decodeMimeWords(raw: string): string {
   // Collapse whitespace between adjacent encoded-words per RFC 2047 section 6.2.
   const collapsed = raw.replace(/\?=\s+=\?/g, "?==?");
-  return collapsed.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_full, charset: string, enc: string, text: string) => {
-    try {
-      if (enc.toUpperCase() === "B") {
-        return decodeBytes(decodeBase64ToBytes(text), charset);
-      }
-      const q = text.replace(/_/g, " ");
-      return decodeQuotedPrintable(q, charset);
-    } catch {
-      return text;
+  const wordRe = /=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g;
+  // Merge adjacent encoded-words sharing the same charset before decoding bytes so
+  // multi-byte characters split across word boundaries do not produce replacement chars.
+  let out = "";
+  let lastIndex = 0;
+  let pendingCharset: string | null = null;
+  let pendingChunks: Uint8Array[] = [];
+
+  const flush = () => {
+    if (!pendingChunks.length || pendingCharset === null) return;
+    const total = pendingChunks.reduce((sum, c) => sum + c.byteLength, 0);
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of pendingChunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
     }
-  });
+    out += decodeBytes(merged, pendingCharset);
+    pendingCharset = null;
+    pendingChunks = [];
+  };
+
+  let m: RegExpExecArray | null;
+  while ((m = wordRe.exec(collapsed)) !== null) {
+    if (m.index > lastIndex) {
+      flush();
+      out += collapsed.slice(lastIndex, m.index);
+    }
+    const charset = normalizeCharsetName(m[1]!);
+    const enc = m[2]!.toUpperCase();
+    const text = m[3]!;
+    try {
+      const chunk =
+        enc === "B"
+          ? decodeBase64ToBytes(text)
+          : decodeQuotedPrintableToBytes(rawStringToBytes(text.replace(/_/g, " ")));
+      if (pendingCharset !== null && pendingCharset !== charset) {
+        flush();
+      }
+      pendingCharset = charset;
+      pendingChunks.push(chunk);
+    } catch {
+      flush();
+      out += text;
+    }
+    lastIndex = m.index + m[0].length;
+  }
+  flush();
+  if (lastIndex < collapsed.length) out += collapsed.slice(lastIndex);
+  return out;
 }
 
 /** Parse RFC 5322 address headers into `{ name, address }[]`. */
@@ -142,22 +248,30 @@ export function parseAddressList(raw: string): MailAddress[] {
   return out;
 }
 
+function decodeHeaderBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252", { fatal: false }).decode(bytes);
+  }
+}
+
 function splitHeaderAndBody(raw: Uint8Array): { headerText: string; bodyBytes: Uint8Array } {
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === 13 && raw[i + 1] === 10 && raw[i + 2] === 13 && raw[i + 3] === 10) {
       return {
-        headerText: new TextDecoder("latin1").decode(raw.subarray(0, i)),
+        headerText: decodeHeaderBytes(raw.subarray(0, i)),
         bodyBytes: raw.subarray(i + 4),
       };
     }
     if (raw[i] === 10 && raw[i + 1] === 10) {
       return {
-        headerText: new TextDecoder("latin1").decode(raw.subarray(0, i)),
+        headerText: decodeHeaderBytes(raw.subarray(0, i)),
         bodyBytes: raw.subarray(i + 2),
       };
     }
   }
-  return { headerText: new TextDecoder("latin1").decode(raw), bodyBytes: new Uint8Array(0) };
+  return { headerText: decodeHeaderBytes(raw), bodyBytes: new Uint8Array(0) };
 }
 
 function parseHeaders(headerText: string): Array<{ name: string; value: string }> {
@@ -179,8 +293,39 @@ function headerValue(headers: Array<{ name: string; value: string }>, name: stri
   return headers.find((h) => h.name.toLowerCase() === lower)?.value ?? "";
 }
 
+function decodePercentEncoded(encoded: string, charset: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < encoded.length; i++) {
+    if (encoded[i] === "%" && i + 2 < encoded.length) {
+      const hi = hexNibble(encoded.charCodeAt(i + 1));
+      const lo = hexNibble(encoded.charCodeAt(i + 2));
+      if (hi !== -1 && lo !== -1) {
+        bytes.push((hi << 4) | lo);
+        i += 2;
+        continue;
+      }
+    }
+    bytes.push(encoded.charCodeAt(i) & 0xff);
+  }
+  return decodeBytes(new Uint8Array(bytes), charset || "utf-8");
+}
+
 function parseHeaderParams(raw: string): { main: string; params: Record<string, string> } {
-  const parts = raw.split(";");
+  const parts: string[] = [];
+  let cur = "";
+  let inQuote = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === '"' && raw[i - 1] !== "\\") inQuote = !inQuote;
+    if (ch === ";" && !inQuote) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur);
+
   const main = (parts[0] ?? "").trim().toLowerCase();
   const params: Record<string, string> = {};
   for (let i = 1; i < parts.length; i++) {
@@ -194,17 +339,13 @@ function parseHeaderParams(raw: string): { main: string; params: Record<string, 
     }
     params[key] = val;
   }
-  // Handle RFC 2231 `filename*=utf-8''...`
+  // Handle RFC 2231 `filename*=utf-8''...` (and non-UTF-8 charsets like GBK).
   for (const [k, v] of Object.entries(params)) {
     if (k.endsWith("*")) {
       const base = k.slice(0, -1);
       const m = /^([^']*)'[^']*'(.*)$/.exec(v);
       if (m) {
-        try {
-          params[base] = decodeURIComponent(m[2]!);
-        } catch {
-          params[base] = m[2]!;
-        }
+        params[base] = decodePercentEncoded(m[2]!, m[1] || "utf-8");
       }
     }
   }
@@ -214,41 +355,88 @@ function parseHeaderParams(raw: string): { main: string; params: Record<string, 
 function decodeTransferBytes(bodyBytes: Uint8Array, encoding: string): Uint8Array {
   const enc = encoding.trim().toLowerCase();
   if (enc === "base64") {
-    return decodeBase64ToBytes(new TextDecoder("latin1").decode(bodyBytes));
+    return decodeBase64ToBytes(Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength).toString("ascii"));
   }
   if (enc === "quoted-printable") {
-    const text = new TextDecoder("latin1").decode(bodyBytes).replace(/=\r?\n/g, "");
-    const out: number[] = [];
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === "=" && i + 2 < text.length && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
-        out.push(parseInt(text.slice(i + 1, i + 3), 16));
-        i += 2;
-      } else {
-        out.push(text.charCodeAt(i) & 0xff);
-      }
-    }
-    return new Uint8Array(out);
+    return decodeQuotedPrintableToBytes(bodyBytes);
   }
   return bodyBytes;
 }
 
+/**
+ * Split a MIME `multipart/*` body directly on raw `Uint8Array` boundaries.
+ * Never round-trips through `TextDecoder("latin1")`, which maps `0x80..0x9F` to
+ * Windows-1252 code points and corrupts 8-bit UTF-8/GBK bodies and binary parts.
+ */
 function splitMultipart(bodyBytes: Uint8Array, boundary: string): Uint8Array[] {
-  const latin = new TextDecoder("latin1").decode(bodyBytes);
-  const marker = `--${boundary}`;
-  const segments = latin.split(marker);
+  const buf = Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength);
+  const marker = Buffer.from(`--${boundary}`, "utf8");
   const parts: Uint8Array[] = [];
-  for (let i = 1; i < segments.length; i++) {
-    let seg = segments[i]!;
-    if (seg.startsWith("--")) break;
-    if (seg.startsWith("\r\n")) seg = seg.slice(2);
-    else if (seg.startsWith("\n")) seg = seg.slice(1);
-    if (seg.endsWith("\r\n")) seg = seg.slice(0, -2);
-    else if (seg.endsWith("\n")) seg = seg.slice(0, -1);
-    const bytes = new Uint8Array(seg.length);
-    for (let j = 0; j < seg.length; j++) bytes[j] = seg.charCodeAt(j) & 0xff;
-    parts.push(bytes);
+  let partStart = -1;
+  let searchFrom = 0;
+
+  while (searchFrom <= buf.length - marker.length) {
+    const idx = buf.indexOf(marker, searchFrom);
+    if (idx === -1) break;
+    if (idx > 0 && buf[idx - 1] !== 0x0a) {
+      searchFrom = idx + 1;
+      continue;
+    }
+    let after = idx + marker.length;
+    const isClosing = after + 1 < buf.length && buf[after] === 0x2d && buf[after + 1] === 0x2d;
+    if (!isClosing) {
+      while (after < buf.length && (buf[after] === 0x20 || buf[after] === 0x09)) after++;
+      const atEol =
+        after === buf.length ||
+        buf[after] === 0x0a ||
+        (buf[after] === 0x0d && (after + 1 === buf.length || buf[after + 1] === 0x0a));
+      if (!atEol) {
+        searchFrom = idx + 1;
+        continue;
+      }
+    }
+
+    if (partStart !== -1) {
+      let partEnd = idx;
+      if (partEnd >= partStart + 2 && buf[partEnd - 2] === 0x0d && buf[partEnd - 1] === 0x0a) {
+        partEnd -= 2;
+      } else if (partEnd >= partStart + 1 && buf[partEnd - 1] === 0x0a) {
+        partEnd -= 1;
+      }
+      parts.push(bodyBytes.subarray(partStart, partEnd));
+    }
+
+    if (isClosing) {
+      partStart = -1;
+      break;
+    }
+
+    if (after < buf.length && buf[after] === 0x0d && after + 1 < buf.length && buf[after + 1] === 0x0a) {
+      after += 2;
+    } else if (after < buf.length && buf[after] === 0x0a) {
+      after += 1;
+    }
+    partStart = after;
+    searchFrom = after;
   }
+
+  if (partStart !== -1 && partStart < bodyBytes.length) {
+    let partEnd = bodyBytes.length;
+    if (partEnd >= partStart + 2 && buf[partEnd - 2] === 0x0d && buf[partEnd - 1] === 0x0a) {
+      partEnd -= 2;
+    } else if (partEnd >= partStart + 1 && buf[partEnd - 1] === 0x0a) {
+      partEnd -= 1;
+    }
+    parts.push(bodyBytes.subarray(partStart, partEnd));
+  }
+
   return parts;
+}
+
+function sniffHtmlCharset(bytes: Uint8Array): string | null {
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 4096)).toString("latin1");
+  const m = /<meta\b[^>]*\bcharset\s*=\s*["']?\s*([a-z0-9._-]+)/i.exec(head);
+  return m?.[1]?.trim() || null;
 }
 
 /** Parse a complete raw RFC 5322 / MIME email into structured fields, bodies, and attachments. */
@@ -300,7 +488,13 @@ export function parseMimeMessage(rawInput: Uint8Array | string): ParsedMimeMessa
       return;
     }
     if (partCt.main === "text/html" && !isAttachment) {
-      htmlParts.push(decodeBytes(decodedBytes, partCt.params.charset || "utf-8"));
+      const headerCharset = partCt.params.charset?.trim();
+      const lowerHeaderCharset = headerCharset?.toLowerCase() ?? "";
+      const effectiveCharset =
+        headerCharset && lowerHeaderCharset !== "us-ascii" && lowerHeaderCharset !== "ascii"
+          ? headerCharset
+          : sniffHtmlCharset(decodedBytes) ?? headerCharset ?? "utf-8";
+      htmlParts.push(decodeBytes(decodedBytes, effectiveCharset));
       return;
     }
     if (isAttachment || filename || cidRaw) {
@@ -490,27 +684,68 @@ export function buildMimeMessage(input: BuildMimeInput): Uint8Array {
   return out;
 }
 
-/** Split an RFC 4155 `.mbox` stream into individual raw `.eml` messages. */
-export function splitMboxMessages(mboxBytes: Uint8Array): Uint8Array[] {
-  const text = new TextDecoder("latin1").decode(mboxBytes);
-  const lines = text.split(/\r?\n/);
-  const messages: Uint8Array[] = [];
-  let current: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith("From ") && current.length > 0) {
-      messages.push(latin1ToBytes(current.join("\r\n")));
-      current = [];
-      continue;
-    }
-    if (line.startsWith("From ") && current.length === 0) continue;
-    current.push(line.startsWith(">From ") ? line.slice(1) : line);
+const FROM_PREFIX = new Uint8Array([0x46, 0x72, 0x6f, 0x6d, 0x20]); // "From "
+const QUOTED_FROM_PREFIX = new Uint8Array([0x3e, 0x46, 0x72, 0x6f, 0x6d, 0x20]); // ">From "
+const CRLF_BYTES = new Uint8Array([0x0d, 0x0a]);
+
+function startsWithBytes(buf: Uint8Array, start: number, end: number, prefix: Uint8Array): boolean {
+  if (end - start < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (buf[start + i] !== prefix[i]) return false;
   }
-  if (current.length > 0) messages.push(latin1ToBytes(current.join("\r\n")));
-  return messages;
+  return true;
 }
 
-function latin1ToBytes(str: string): Uint8Array {
-  const out = new Uint8Array(str.length);
-  for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0xff;
+function joinByteLines(lines: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (let i = 0; i < lines.length; i++) {
+    total += lines[i]!.byteLength;
+    if (i > 0) total += 2;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) {
+      out.set(CRLF_BYTES, offset);
+      offset += 2;
+    }
+    out.set(lines[i]!, offset);
+    offset += lines[i]!.byteLength;
+  }
   return out;
+}
+
+/** Split an RFC 4155 `.mbox` stream into individual raw `.eml` messages without corrupting 8-bit octets. */
+export function splitMboxMessages(mboxBytes: Uint8Array): Uint8Array[] {
+  const messages: Uint8Array[] = [];
+  let current: Uint8Array[] = [];
+  let lineStart = 0;
+
+  const processLine = (start: number, end: number) => {
+    const trimmedEnd = end > start && mboxBytes[end - 1] === 0x0d ? end - 1 : end;
+    if (startsWithBytes(mboxBytes, start, trimmedEnd, FROM_PREFIX)) {
+      if (current.length > 0) {
+        messages.push(joinByteLines(current));
+        current = [];
+      }
+      return;
+    }
+    if (startsWithBytes(mboxBytes, start, trimmedEnd, QUOTED_FROM_PREFIX)) {
+      current.push(mboxBytes.subarray(start + 1, trimmedEnd));
+    } else {
+      current.push(mboxBytes.subarray(start, trimmedEnd));
+    }
+  };
+
+  for (let i = 0; i < mboxBytes.length; i++) {
+    if (mboxBytes[i] === 0x0a) {
+      processLine(lineStart, i);
+      lineStart = i + 1;
+    }
+  }
+  if (lineStart < mboxBytes.length) {
+    processLine(lineStart, mboxBytes.length);
+  }
+  if (current.length > 0) messages.push(joinByteLines(current));
+  return messages;
 }

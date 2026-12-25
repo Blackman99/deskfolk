@@ -519,12 +519,14 @@ export class MailSupervisor {
       if (dueOps.length) {
         await this.flushPendingOps().catch(() => undefined);
       }
-      // Periodic background incremental sync for enabled accounts every 60s.
+      // Periodic background incremental sync for enabled accounts every 60s
+      // (and immediately once after a cache rebuild leaves an account with 0 folders).
       const accounts = this.store.listMailAccounts();
       for (const acc of accounts) {
         if (!acc.enabled || acc.status === "auth_required" || acc.status === "paused") continue;
         const lastSync = this.lastAutoSyncAt.get(acc.id) ?? (acc.last_sync_at ? Date.parse(acc.last_sync_at) : 0);
-        if (nowMs - lastSync >= 60_000 && !this.syncInFlight.has(acc.id)) {
+        const cacheEmpty = !this.lastAutoSyncAt.has(acc.id) && this.getCache().listFolders(acc.id).length === 0;
+        if ((cacheEmpty || nowMs - lastSync >= 60_000) && !this.syncInFlight.has(acc.id)) {
           this.syncAccountInBackground(acc.id);
         }
       }

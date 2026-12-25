@@ -28,12 +28,31 @@ export type SmtpSendResult =
 const CRLF = "\r\n";
 
 export function dotStuffMime(raw: Uint8Array): Uint8Array {
-  const text = new TextDecoder("latin1").decode(raw);
-  const normalized = text.replace(/\r?\n/g, "\r\n").replace(/(^|\r\n)\./g, "$1..");
-  const ended = normalized.endsWith("\r\n") ? normalized : `${normalized}\r\n`;
-  const out = new Uint8Array(ended.length);
-  for (let i = 0; i < ended.length; i++) out[i] = ended.charCodeAt(i) & 0xff;
-  return out;
+  const out: number[] = [];
+  let atLineStart = true;
+  for (let i = 0; i < raw.length; i++) {
+    const b = raw[i]!;
+    if (atLineStart && b === 0x2e) {
+      out.push(0x2e);
+    }
+    if (b === 0x0d && i + 1 < raw.length && raw[i + 1] === 0x0a) {
+      out.push(0x0d, 0x0a);
+      i += 1;
+      atLineStart = true;
+      continue;
+    }
+    if (b === 0x0a) {
+      out.push(0x0d, 0x0a);
+      atLineStart = true;
+      continue;
+    }
+    out.push(b);
+    atLineStart = false;
+  }
+  if (out.length < 2 || out[out.length - 2] !== 0x0d || out[out.length - 1] !== 0x0a) {
+    out.push(0x0d, 0x0a);
+  }
+  return new Uint8Array(out);
 }
 
 export class SmtpClient {

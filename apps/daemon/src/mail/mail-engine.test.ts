@@ -9,6 +9,7 @@ import { decodeModifiedUtf7, encodeModifiedUtf7 } from "./imap-client";
 import { evaluateMailRules } from "./rules-engine";
 import { sanitizeMailHtml } from "./sanitizer";
 import { extractPkcs12, findOpensslBinary, smimeDecryptMime, smimeEncryptMime, smimeSignMime, smimeVerifyMime, wrapSmimeWithEnvelopeHeaders } from "./smime";
+import { dotStuffMime } from "./smtp-client";
 import { computeThreadId, normalizeThreadSubject } from "./threader";
 import { Store } from "../store";
 import { memoryKeyStore } from "../secrets";
@@ -69,6 +70,88 @@ describe("mail MIME, sanitizer, and threading (ADR 0125)", () => {
     expect(parseMimeMessage(split[0]!).subject).toBe("First");
     expect(parseMimeMessage(split[0]!).textBody).toContain("From someone quoted");
     expect(parseMimeMessage(split[1]!).subject).toBe("Second");
+  });
+
+  test("preserves 8-bit UTF-8 octets (0x80..0x9F) across multipart, quoted-printable, mbox, and SMTP dot-stuffing", () => {
+    const sample = "根据您的搜索，为您推荐 westlakedata1.site。* 需要帮助？请联系我们。客户编号： 711767509";
+    const binaryPayload = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x80, 0x82, 0x8c, 0x8e, 0x9a, 0x9c, 0x9f]);
+
+    // 1. Nested multipart/mixed > multipart/alternative with 8bit UTF-8, boundary prefix collision,
+    //    quoted-printable containing both soft breaks & literal 8-bit UTF-8, and raw binary attachment.
+    const rawParts = [
+      new TextEncoder().encode(
+        [
+          "From: GoDaddy <offers@godaddy.com>",
+          "To: user@example.com",
+          "Subject: 根据您的搜索，为您推荐",
+          'Content-Type: multipart/mixed; boundary="b"',
+          "",
+          "--b",
+          'Content-Type: multipart/alternative; boundary="b_inner"',
+          "",
+          "--b_inner",
+          'Content-Type: text/plain; charset="utf-8"',
+          "Content-Transfer-Encoding: 8bit",
+          "",
+          `${sample} (inline --b token)`,
+          "--b_inner",
+          'Content-Type: text/html; charset="utf-8"',
+          "Content-Transfer-Encoding: quoted-printable",
+          "",
+          `<h1>=E6=A0=B9=E6=8D=AE= \r\n=E6=82=A8=E7=9A=84搜索，为您推荐</h1><p>${sample}</p>`,
+          "--b_inner--",
+          "--b",
+          'Content-Type: application/octet-stream; name="raw.bin"',
+          'Content-Disposition: attachment; filename="raw.bin"',
+          "Content-Transfer-Encoding: binary",
+          "",
+          "",
+        ].join("\r\n"),
+      ),
+      binaryPayload,
+      new TextEncoder().encode("\r\n--b--\r\n"),
+    ];
+    const totalLen = rawParts.reduce((s, p) => s + p.byteLength, 0);
+    const rawMultipart = new Uint8Array(totalLen);
+    let off = 0;
+    for (const p of rawParts) {
+      rawMultipart.set(p, off);
+      off += p.byteLength;
+    }
+
+    const parsed = parseMimeMessage(rawMultipart);
+    expect(parsed.subject).toBe("根据您的搜索，为您推荐");
+    expect(parsed.textBody).toBe(`${sample} (inline --b token)`);
+    expect(parsed.htmlBody).toBe(`<h1>根据您的搜索，为您推荐</h1><p>${sample}</p>`);
+    expect(parsed.attachments).toHaveLength(1);
+    expect(Array.from(parsed.attachments[0]!.content)).toEqual(Array.from(binaryPayload));
+
+    // 2. HTML part without MIME charset falls back to <meta charset="gb2312">.
+    const gbkHead = new TextEncoder().encode(
+      'From: a@example.com\r\nSubject: GBK HTML\r\nContent-Type: text/html\r\n\r\n<meta charset="gb2312"><p>',
+    );
+    const gbkBody = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]); // "中文" in GBK/GB2312
+    const gbkTail = new TextEncoder().encode("</p>");
+    const gbkRaw = new Uint8Array(gbkHead.length + gbkBody.length + gbkTail.length);
+    gbkRaw.set(gbkHead, 0);
+    gbkRaw.set(gbkBody, gbkHead.length);
+    gbkRaw.set(gbkTail, gbkHead.length + gbkBody.length);
+    expect(parseMimeMessage(gbkRaw).htmlBody).toBe('<meta charset="gb2312"><p>中文</p>');
+
+    // 3. Adjacent RFC 2047 encoded-words splitting a 3-byte UTF-8 character across words.
+    expect(decodeMimeWords("=?UTF-8*zh-CN?Q?=E6=82?= =?UTF-8?Q?=A8=E7=9A=84?=")).toBe("您的");
+
+    // 4. splitMboxMessages preserves raw 8-bit UTF-8 octets in 0x80..0x9F.
+    const mboxRaw = new TextEncoder().encode(
+      `From offers@godaddy.com Mon Jan 1 00:00:00 2026\r\nFrom: offers@godaddy.com\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${sample}\r\n`,
+    );
+    const mboxMsgs = splitMboxMessages(mboxRaw);
+    expect(mboxMsgs).toHaveLength(1);
+    expect(parseMimeMessage(mboxMsgs[0]!).textBody).toBe(sample);
+
+    // 5. dotStuffMime preserves 8-bit UTF-8 octets and stuffs leading dots.
+    const stuffed = dotStuffMime(new TextEncoder().encode(`.leading\n${sample}`));
+    expect(new TextDecoder("utf-8").decode(stuffed)).toBe(`..leading\r\n${sample}\r\n`);
   });
 
   test("strips meta refresh, inline event handlers, javascript: hrefs, and resolves cid: inline images", () => {
