@@ -18,7 +18,7 @@ function site(): string {
   write("manifest.webmanifest", JSON.stringify({ id: "com.real-bot.desktop", name: "Deskfolk", display: "standalone", background_color: "#ffffff", icons: [] }));
   write(
     "index.html",
-    `<head>\n<link rel="manifest" href="manifest.webmanifest">\n<style></style>\n</head>\n<body>\n<script type="application/json" id="nsh-app">${JSON.stringify(CONFIG)}</script>\n<script type="module" src="nsh-start.0123456789.js"></script>\n</body>`,
+    `<head>\n<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">\n<link rel="manifest" href="manifest.webmanifest">\n<style></style>\n</head>\n<body>\n<script type="application/json" id="nsh-app">${JSON.stringify(CONFIG)}</script>\n<script type="module" src="nsh-start.0123456789.js"></script>\n</body>`,
   );
   write("app.0123456789.js", 'import("./Main.0123456789.js")');
   write("Main.0123456789.js", 'export const hosted = () => import("./local-discovery.2222222222.js")');
@@ -45,6 +45,7 @@ describe("the phone's package", () => {
       expect(read(dir, "sw.js")).toContain('importScripts("/media-stream.js")');
 
       const index = read(dir, "index.html");
+      expect(index).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">');
       expect(index).toContain('<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="apple-touch-icon.png">');
       for (const name of ["manifest.webmanifest", "index.html"]) {
         const plain = read(dir, name);
@@ -55,6 +56,7 @@ describe("the phone's package", () => {
       // Run again, it adds nothing more.
       addPhoneStatic(dir);
       expect(read(dir, "index.html").match(/rel="apple-touch-icon"/g)).toHaveLength(1);
+      expect(read(dir, "index.html").match(/interactive-widget=/g)).toHaveLength(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

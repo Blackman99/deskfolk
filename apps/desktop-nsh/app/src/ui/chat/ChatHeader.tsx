@@ -215,7 +215,7 @@ export function ChatHeader(props: {
     <View
       testID="chat-header"
       role="header"
-      class={`flex-row flex-wrap items-center justify-between bg-glass-header border-b border-line ${
+      class={`shrink-0 flex-row flex-wrap items-center justify-between bg-glass-header border-b border-line ${
         props.selected && narrow() ? "pl-[10px] min-h-[64px] items-stretch gap-0" : "px-[20px] py-[10px] min-h-[58px] gap-[12px]"
       }`}
     >

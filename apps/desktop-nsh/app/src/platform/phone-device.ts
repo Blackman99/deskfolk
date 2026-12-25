@@ -7,6 +7,7 @@
  */
 import { computed, keyboardFrame, platform, safeArea, signal, untracked } from "nsh";
 import { computeDockedComposerInsets, estimatePhoneCornerRadius, type ComposerInsets, type PhoneDeviceHints } from "../m/chat/phone-corner";
+import { installPageViewport, type PageViewportHandle } from "./page-viewport";
 
 type HighEntropyNavigator = Navigator & {
   userAgentData?: {
@@ -55,6 +56,26 @@ function requestModelHint(): void {
     .catch(() => undefined);
 }
 
+/** Soft keyboard open state tracked via `visualViewport` on web (`page-viewport.ts`). */
+const pageKeyboardOpen = signal(false);
+let pageViewport: PageViewportHandle | null = null;
+
+/**
+ * Installs `#app` ↔ `visualViewport` syncing on web pages so opening the soft keyboard never pushes
+ * the header off the top of the screen. Idempotent; no-op outside a browser page.
+ */
+export function installPhoneViewport(): void {
+  if (platform.os !== "web" || pageViewport) return;
+  pageViewport = installPageViewport({
+    isDesktop: () => platform.desktop,
+    onKeyboardChange: (open) => pageKeyboardOpen.set(open),
+  });
+  pageKeyboardOpen.set(pageViewport.keyboardOpen());
+}
+
+/** Reactive soft keyboard state: true when either NSH's `keyboardFrame()` or the page viewport reports it. */
+export const softKeyboardOpen = computed(() => !platform.desktop && (keyboardFrame().height > 0 || pageKeyboardOpen()));
+
 /** Reactive display bottom corner radius estimate (pt) for the current phone. */
 export const phoneCornerRadius = computed(() => (platform.desktop ? 0 : estimatePhoneCornerRadius(deviceHints())));
 
@@ -64,8 +85,9 @@ let lastRestingSafeBottom = 0;
 /** Reactive docked composer insets for a given composer width (`width` accessor, in pt). */
 export function dockedComposerInsets(width: () => number): () => ComposerInsets {
   requestModelHint();
+  installPhoneViewport();
   return computed(() => {
-    const kbOpen = keyboardFrame().height > 0;
+    const kbOpen = softKeyboardOpen();
     const safe = safeArea();
     if (!kbOpen) lastRestingSafeBottom = safe.bottom;
     return computeDockedComposerInsets({
@@ -82,10 +104,11 @@ export function dockedComposerInsets(width: () => number): () => ComposerInsets 
 /** Non-docked mobile safe-area edges (e.g. a phone rotated to landscape, wider than 480 pt). */
 export function floatingComposerSafeEdges(): { left: number; right: number; bottom: number } {
   if (platform.desktop) return { left: 0, right: 0, bottom: 0 };
+  installPhoneViewport();
   const safe = safeArea();
   return {
     left: Math.max(0, Math.round(safe.left)),
     right: Math.max(0, Math.round(safe.right)),
-    bottom: keyboardFrame().height > 0 ? 0 : Math.max(0, Math.round(safe.bottom)),
+    bottom: softKeyboardOpen() ? 0 : Math.max(0, Math.round(safe.bottom)),
   };
 }

@@ -17,6 +17,7 @@
  */
 import { cleanup, Clipboard, effect, Keyboard, keyboardFrame, safeArea, signal, Text, untracked, View } from "nsh";
 import type { Terminal as TerminalRow } from "@real-bot/protocol";
+import { softKeyboardOpen } from "../../platform/phone-device";
 import { arrowBytes, controlByte, pasteBytes } from "../../m/overlays/terminal-keys.ts";
 import { orderTerminals, pageTerminal, statusLabel, TERMINAL_KEY_ROWS, terminalNames, tildePath, type PhoneKey } from "../../m/overlays/terminals.ts";
 import type { TerminalHandle } from "../../NshTerminal";
@@ -154,7 +155,7 @@ export function TerminalPage() {
           .catch(() => undefined);
         return;
       case "keyboard":
-        if (keyboardFrame().height > 0) Keyboard.dismiss();
+        if (softKeyboardOpen()) Keyboard.dismiss();
         else terminal.focus();
         return;
     }
@@ -162,7 +163,7 @@ export function TerminalPage() {
 
   const keyLabel = (key: PhoneKey): string => {
     if (key.kind === "paste") return t().paste;
-    if (key.kind === "keyboard") return keyboardFrame().height > 0 ? t().hideKeyboard : t().showKeyboard;
+    if (key.kind === "keyboard") return softKeyboardOpen() ? t().hideKeyboard : t().showKeyboard;
     if (key.kind === "ctrl") return t().ctrl;
     return key.label;
   };

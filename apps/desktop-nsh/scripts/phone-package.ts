@@ -59,6 +59,16 @@ const ICONS = [
 ];
 
 const TOUCH_ICON = '<link rel="apple-touch-icon" href="apple-touch-icon.png">';
+/**
+ * Mobile browsers (Android Chrome 108+, Firefox Android) default to `interactive-widget=resizes-visual`,
+ * which keeps the layout viewport full-height when the soft keyboard opens and pans the visual
+ * viewport down to the focused composer, pushing the chat header off the top of the screen. Asking
+ * for `resizes-content` makes the browser shrink the layout viewport (`#app { position: fixed; inset: 0 }`)
+ * to the area above the keyboard natively; browsers that ignore it (iOS Safari) fall back to
+ * `src/platform/page-viewport.ts`.
+ */
+const VIEWPORT_META = /<meta\s+name="viewport"\s+content="([^"]*)"\s*\/?>/i;
+const INTERACTIVE_WIDGET = "interactive-widget=resizes-content";
 
 /**
  * The page's own rule over the NSH runtime's sheet. NSH gives every scroll view `overscroll-behavior:
@@ -218,6 +228,12 @@ export function addPhoneStatic(site: string, from: string = PHONE_ASSETS, dump: 
 
   const indexPath = join(site, "index.html");
   let index = dropLocalOnly(site, readFileSync(indexPath, "utf8"));
+  const viewportMeta = VIEWPORT_META.exec(index);
+  if (viewportMeta && !/\binteractive-widget\s*=/i.test(viewportMeta[1]!)) {
+    const content = viewportMeta[1]!.trim();
+    const next = content ? `${content}, ${INTERACTIVE_WIDGET}` : INTERACTIVE_WIDGET;
+    index = index.replace(viewportMeta[0], viewportMeta[0].replace(`content="${viewportMeta[1]}"`, `content="${next}"`));
+  }
   if (!index.includes(TOUCH_ICON)) {
     const manifestLink = /<link rel="manifest"[^>]*>/.exec(index);
     if (!manifestLink) throw new Error(`no manifest link in ${indexPath}: nsh package wrote another page than this expects`);

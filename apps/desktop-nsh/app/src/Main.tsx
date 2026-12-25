@@ -24,6 +24,7 @@ import { installMemoryPressure } from "./platform/memory-pressure";
 import { installNotificationClick } from "./platform/notification-click";
 import { pageBuildUpdates, reloadPage } from "./platform/page-build";
 import { pageRoute } from "./platform/page-route-install";
+import { installPhoneViewport } from "./platform/phone-device";
 import { keepAppWindow } from "./platform/viewport";
 import { linuxWheelProps } from "./platform/wheel";
 import { holdReloadedWindow, installWindowLife } from "./platform/window-life";
@@ -44,6 +45,8 @@ export function Main() {
   // (`platform/page-route.ts`). Seeded before the runtime connects, as the Svelte page does.
   // The window the app is in, whose size the app reads on Windows and Linux (`platform/viewport.ts`).
   keepAppWindow();
+  // Web on a phone: keeps `#app` aligned with `visualViewport` while a soft keyboard is open.
+  installPhoneViewport();
   // macOS: a dev reload's window waits unseen for the shell to put it in the old one's place.
   holdReloadedWindow();
   const route = runtime.hosted ? pageRoute() : null;
