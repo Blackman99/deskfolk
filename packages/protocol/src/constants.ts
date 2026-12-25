@@ -44,6 +44,9 @@ export function mailSmimeKeychainName(id: string): string {
   return `${MAIL_SMIME_KEYCHAIN_NAME}:${id}`;
 }
 
+/** Saved Google OAuth desktop app client secret in Keychain (ADR 0125). */
+export const MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME = "mail-oauth-google-secret" as const;
+
 export const MAIL_CACHE_DB_NAME = "mail.sqlite" as const;
 
 export type McpTransport = "stdio" | "http";

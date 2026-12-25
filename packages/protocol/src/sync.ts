@@ -166,7 +166,7 @@ export function isNonReceiptPath(path: string): boolean {
     || withoutQuery.startsWith("/v1/terminals/")
     || withoutQuery.startsWith("/v1/streams/")
     || /^\/v1\/mail\/accounts\/[^/]+\/(test|sync)$/.test(withoutQuery)
-    || withoutQuery.startsWith("/v1/mail/oauth/")
+    || (withoutQuery.startsWith("/v1/mail/oauth/") && withoutQuery !== "/v1/mail/oauth/config")
     || /^\/v1\/mail\/messages\/[^/]+\/(load-remote-images|fetch-body)$/.test(withoutQuery)
     || withoutQuery === "/v1/mail/import"
     || withoutQuery === "/v1/mail/folders"

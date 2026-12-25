@@ -18,6 +18,7 @@ import { HttpError } from "../../errors";
 import { emptyResponse, jsonResponse, matchPath } from "../../http";
 import { isoNow, ulid } from "../../ids";
 import { buildMimeMessage } from "../../mail/mime";
+import { envOAuthDefaults } from "../../mail/oauth";
 import { extractPkcs12, inspectX509Certificate } from "../../mail/smime";
 import type { CreateMailAccountInput, PatchMailAccountInput } from "../../store/mail-accounts";
 import type { CreateDraftInput, PatchDraftInput } from "../../store/mail-outbox";
@@ -102,29 +103,91 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     }
   }
 
-  // OAuth2 PKCE Flows -----------------------------------------------------------------------
+  // OAuth2 PKCE Flows & Saved OAuth App Config ----------------------------------------------
+  const buildOAuthConfigResponse = (savedGoogle: { client_id: string | null; has_client_secret: boolean }) => {
+    const envGoogle = envOAuthDefaults("oauth_google");
+    const envMs = envOAuthDefaults("oauth_microsoft");
+    const googleFromSaved = Boolean(savedGoogle.client_id);
+    const googleFromEnv = !googleFromSaved && Boolean(envGoogle.clientId);
+    return {
+      oauth_google: {
+        configured: googleFromSaved || googleFromEnv,
+        source: googleFromSaved ? ("saved" as const) : googleFromEnv ? ("env" as const) : ("none" as const),
+        client_id: googleFromSaved ? savedGoogle.client_id : googleFromEnv ? envGoogle.clientId : null,
+        has_client_secret: googleFromSaved ? savedGoogle.has_client_secret : Boolean(envGoogle.clientSecret),
+      },
+      oauth_microsoft: {
+        configured: Boolean(envMs.clientId),
+        source: envMs.clientId ? ("env" as const) : ("none" as const),
+        client_id: envMs.clientId || null,
+        has_client_secret: Boolean(envMs.clientSecret),
+      },
+    };
+  };
+
+  if (method === "GET" && path === "/v1/mail/oauth/config") {
+    return store.getSavedGoogleOAuthAppHydrated().then((savedGoogle) =>
+      jsonResponse(buildOAuthConfigResponse(savedGoogle), 200, null),
+    );
+  }
+
+  if (method === "PATCH" && path === "/v1/mail/oauth/config") {
+    const provider = body.provider ?? "oauth_google";
+    if (provider !== "oauth_google") {
+      throw new HttpError(422, "invalid_args", "only oauth_google saved config is supported");
+    }
+    const clientId = "client_id" in body ? (typeof body.client_id === "string" ? body.client_id : null) : undefined;
+    const clientSecret = "client_secret" in body ? (typeof body.client_secret === "string" ? body.client_secret : null) : undefined;
+    const saved = store.setSavedGoogleOAuthAppSync({ client_id: clientId, client_secret: clientSecret });
+    publish({ event: "mail.meta.changed", occurred_at: now, area: "preferences" });
+    return jsonResponse(buildOAuthConfigResponse(saved), 200, null);
+  }
+
   if (method === "POST" && path === "/v1/mail/oauth/start") {
     const provider = body.provider;
     if (provider !== "oauth_google" && provider !== "oauth_microsoft") {
       throw new HttpError(422, "invalid_args", "provider must be oauth_google or oauth_microsoft");
     }
-    try {
-      const flow = mail.oauth.start({
-        provider,
-        clientId: typeof body.client_id === "string" ? body.client_id : undefined,
-        clientSecret: typeof body.client_secret === "string" ? body.client_secret : undefined,
-        loginHint: typeof body.login_hint === "string" ? body.login_hint : undefined,
-      });
-      return jsonResponse({ id: flow.id, auth_url: flow.authUrl, status: flow.status, expires_at: flow.expiresAt }, 200, null);
-    } catch (err) {
-      throw new HttpError(422, "oauth_config_missing", err instanceof Error ? err.message : String(err));
-    }
+    const explicitClientId = typeof body.client_id === "string" && body.client_id.trim() ? body.client_id.trim() : undefined;
+    const explicitClientSecret = typeof body.client_secret === "string" && body.client_secret.trim() ? body.client_secret.trim() : undefined;
+    const loginHint = typeof body.login_hint === "string" ? body.login_hint : undefined;
+    return (async () => {
+      let resolvedClientId = explicitClientId;
+      let resolvedClientSecret = explicitClientSecret;
+      if (provider === "oauth_google" && (!resolvedClientId || !resolvedClientSecret)) {
+        const saved = await store.getSavedGoogleOAuthAppHydrated();
+        if (!resolvedClientId && saved.client_id) resolvedClientId = saved.client_id;
+        if (!resolvedClientSecret && saved.has_client_secret && (!explicitClientId || explicitClientId === saved.client_id)) {
+          resolvedClientSecret = (await store.getSavedGoogleOAuthSecret()) ?? undefined;
+        }
+      }
+      try {
+        const flow = mail.oauth.start({
+          provider,
+          clientId: resolvedClientId,
+          clientSecret: resolvedClientSecret,
+          loginHint,
+        });
+        return jsonResponse({ id: flow.id, auth_url: flow.authUrl, status: flow.status, expires_at: flow.expiresAt }, 200, null);
+      } catch (err) {
+        throw new HttpError(422, "oauth_config_missing", err instanceof Error ? err.message : String(err));
+      }
+    })();
   }
   const oauthStatus = matchPath(path, "/v1/mail/oauth/status/:id");
   if (method === "GET" && oauthStatus) {
     const flow = mail.oauth.get(oauthStatus.id!);
     if (!flow) throw new HttpError(404, "not_found", "OAuth flow not found");
-    return jsonResponse({ id: flow.id, status: flow.status, email: flow.email ?? null, error: flow.error ?? null }, 200, null);
+    return jsonResponse(
+      { id: flow.id, status: flow.status, email: flow.email ?? null, name: flow.name ?? null, error: flow.error ?? null },
+      200,
+      null,
+    );
+  }
+  const oauthCancel = matchPath(path, "/v1/mail/oauth/cancel/:id");
+  if (method === "POST" && oauthCancel) {
+    mail.oauth.cancel(oauthCancel.id!);
+    return jsonResponse({ ok: true }, 200, null);
   }
 
   // Folders ---------------------------------------------------------------------------------

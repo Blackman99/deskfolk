@@ -66,3 +66,9 @@ test("a window's interface report carries no receipt", () => {
   expect(isNonReceiptPath("/v1/interface")).toBe(false);
   expect(isNonReceiptPath("/v1/interface/revisions/01J0000000000000000000000B/undo")).toBe(false);
 });
+
+test("ephemeral mail OAuth flows carry no receipt while saved OAuth config does", () => {
+  expect(isNonReceiptPath("/v1/mail/oauth/start")).toBe(true);
+  expect(isNonReceiptPath("/v1/mail/oauth/cancel/01J0000000000000000000000B")).toBe(true);
+  expect(isNonReceiptPath("/v1/mail/oauth/config")).toBe(false);
+});

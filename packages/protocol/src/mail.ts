@@ -314,6 +314,18 @@ export type MailGlobalPreferences = {
   flag_names: Partial<Record<MailFlagColor, string>>;
 };
 
+export type MailOAuthProviderConfigSummary = {
+  configured: boolean;
+  source: "env" | "saved" | "none";
+  client_id: string | null;
+  has_client_secret: boolean;
+};
+
+export type MailOAuthConfigResponse = {
+  oauth_google: MailOAuthProviderConfigSummary;
+  oauth_microsoft: MailOAuthProviderConfigSummary;
+};
+
 export type MailQuoteRef = {
   account_id: string;
   message_id: string;

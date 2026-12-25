@@ -9,6 +9,7 @@ import type {
   MailFolder,
   MailGlobalPreferences,
   MailMessageDetail,
+  MailOAuthConfigResponse,
   MailOutboxItem,
   MailProviderPreset,
   MailReminder,
@@ -41,6 +42,7 @@ export class MailStore {
   readonly signatures = signal<MailSignature[]>([]);
   readonly reminders = signal<MailReminder[]>([]);
   readonly smimeCerts = signal<MailSmimeCert[]>([]);
+  readonly oauthConfig = signal<MailOAuthConfigResponse | null>(null);
   readonly preferences = signal<MailGlobalPreferences>({
     undo_send_seconds: 10,
     block_remote_images: true,
@@ -85,7 +87,7 @@ export class MailStore {
 
   async bootstrap(api: MessengerApi | null): Promise<void> {
     if (!api) return;
-    const [presets, accounts, folders, outbox, rules, smarts, vips, sigs, rems, certs, prefs] = await Promise.all([
+    const [presets, accounts, folders, outbox, rules, smarts, vips, sigs, rems, certs, prefs, oauthCfg] = await Promise.all([
       api.mailPresets().catch(() => ({ items: [] })),
       api.mailAccounts().catch(() => ({ items: [] })),
       api.mailFolders().catch(() => ({ items: [] })),
@@ -97,6 +99,7 @@ export class MailStore {
       api.mailReminders().catch(() => ({ items: [] })),
       api.mailSmimeCerts().catch(() => ({ items: [] })),
       api.mailPreferences().catch(() => this.preferences()),
+      api.mailOAuthConfig().catch(() => null),
     ]);
     this.presets.set(presets.items);
     this.accounts.set(accounts.items);
@@ -109,8 +112,16 @@ export class MailStore {
     this.reminders.set(rems.items);
     this.smimeCerts.set(certs.items);
     this.preferences.set(prefs);
+    this.oauthConfig.set(oauthCfg);
     this.loaded = true;
     await this.refreshThreads(api);
+  }
+
+  async refreshOAuthConfig(api: MessengerApi | null): Promise<MailOAuthConfigResponse | null> {
+    if (!api) return null;
+    const cfg = await api.mailOAuthConfig().catch(() => null);
+    if (cfg) this.oauthConfig.set(cfg);
+    return cfg;
   }
 
   async ensureLoaded(api: MessengerApi | null): Promise<void> {
@@ -257,7 +268,10 @@ export class MailStore {
         else if (event.area === "signatures") void api.mailSignatures().then((r) => this.signatures.set(r.items)).catch(() => undefined);
         else if (event.area === "reminders") void api.mailReminders().then((r) => this.reminders.set(r.items)).catch(() => undefined);
         else if (event.area === "smime") void api.mailSmimeCerts().then((r) => this.smimeCerts.set(r.items)).catch(() => undefined);
-        else if (event.area === "preferences") void api.mailPreferences().then((p) => this.preferences.set(p)).catch(() => undefined);
+        else if (event.area === "preferences") {
+          void api.mailPreferences().then((p) => this.preferences.set(p)).catch(() => undefined);
+          void api.mailOAuthConfig().then((c) => this.oauthConfig.set(c)).catch(() => undefined);
+        }
         break;
     }
   }

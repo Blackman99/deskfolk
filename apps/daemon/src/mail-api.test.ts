@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME } from "@real-bot/protocol";
 import { createLocalApi } from "./local-api";
+import { extractProfileFromIdToken } from "./mail/oauth";
 import { memoryKeyStore } from "./secrets";
 import { Store } from "./store";
 import { validateBusiness } from "./remote/routes";
@@ -119,6 +121,88 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
       await api.mail.close();
       store.close();
     }
+  });
+
+  test("persists Google OAuth desktop app config in DB + Keychain and uses it for one-click OAuth start", async () => {
+    const keys = memoryKeyStore();
+    const store = new Store({ filename: ":memory:", endpointKey: keys });
+    const api = createLocalApi({ store, token: "test-token", schedule: false });
+    const req = (method: string, path: string, body?: unknown) =>
+      api.dispatchBusiness(
+        new Request(`http://127.0.0.1:17890${path}`, {
+          method,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        { deviceId: "local", requestId: ulid(), requireRevision: false },
+      );
+
+    try {
+      const initialRes = await req("GET", "/v1/mail/oauth/config");
+      expect(initialRes.status).toBe(200);
+      const initial = (await initialRes.json()) as { oauth_google: { configured: boolean; source: string; client_id: string | null; has_client_secret: boolean } };
+      expect(initial.oauth_google.source === "none" || initial.oauth_google.source === "env").toBe(true);
+
+      const saveRes = await req("PATCH", "/v1/mail/oauth/config", {
+        provider: "oauth_google",
+        client_id: "123456.apps.googleusercontent.com",
+        client_secret: "GOCSPX-test-secret",
+      });
+      expect(saveRes.status).toBe(200);
+      const saved = (await saveRes.json()) as { oauth_google: { configured: boolean; source: string; client_id: string | null; has_client_secret: boolean } };
+      expect(saved.oauth_google).toEqual({
+        configured: true,
+        source: "saved",
+        client_id: "123456.apps.googleusercontent.com",
+        has_client_secret: true,
+      });
+      expect(await keys.get(MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME)).toBe("GOCSPX-test-secret");
+
+      // Starting Google OAuth without passing client_id picks up the saved config automatically
+      // and asks Google to show the account picker (`select_account consent`) for multi-account setups.
+      const startRes = await req("POST", "/v1/mail/oauth/start", { provider: "oauth_google" });
+      expect(startRes.status).toBe(200);
+      const flow = (await startRes.json()) as { id: string; auth_url: string; status: string };
+      expect(flow.status).toBe("pending");
+      expect(flow.auth_url).toContain("https://accounts.google.com/o/oauth2/v2/auth");
+      expect(flow.auth_url).toContain("client_id=123456.apps.googleusercontent.com");
+      expect(flow.auth_url).toContain("openid");
+      expect(new URL(flow.auth_url).searchParams.get("prompt")).toBe("select_account consent");
+
+      // Reconnecting a specific account passes login_hint and skips the account chooser.
+      const reconnectRes = await req("POST", "/v1/mail/oauth/start", { provider: "oauth_google", login_hint: "second@gmail.com" });
+      expect(reconnectRes.status).toBe(200);
+      const reconnectFlow = (await reconnectRes.json()) as { id: string; auth_url: string };
+      expect(new URL(reconnectFlow.auth_url).searchParams.get("login_hint")).toBe("second@gmail.com");
+      expect(new URL(reconnectFlow.auth_url).searchParams.get("prompt")).toBe("consent");
+      await req("POST", `/v1/mail/oauth/cancel/${reconnectFlow.id}`, {});
+
+      const cancelRes = await req("POST", `/v1/mail/oauth/cancel/${flow.id}`, {});
+      expect(cancelRes.status).toBe(200);
+      const statusRes = await req("GET", `/v1/mail/oauth/status/${flow.id}`);
+      expect(statusRes.status).toBe(200);
+      expect(((await statusRes.json()) as { status: string }).status).toBe("failed");
+
+      // Clearing client_id clears the Keychain secret as well.
+      const clearRes = await req("PATCH", "/v1/mail/oauth/config", {
+        provider: "oauth_google",
+        client_id: null,
+      });
+      expect(clearRes.status).toBe(200);
+      expect(await keys.get(MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME)).toBeNull();
+    } finally {
+      await api.mail.close();
+      store.close();
+    }
+  });
+
+  test("extractProfileFromIdToken parses email and display name", () => {
+    const header = Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({ email: "alice@gmail.com", name: "Alice Chen" })).toString("base64url");
+    expect(extractProfileFromIdToken(`${header}.${payload}.sig`)).toEqual({
+      email: "alice@gmail.com",
+      name: "Alice Chen",
+    });
   });
 
   test("remote route whitelist keeps mail desktop-only until mobile mail UI exists", () => {

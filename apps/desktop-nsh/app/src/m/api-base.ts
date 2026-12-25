@@ -12,6 +12,7 @@ import type {
   MailFolder,
   MailGlobalPreferences,
   MailMessageDetail,
+  MailOAuthConfigResponse,
   MailOutboxItem,
   MailProviderPreset,
   MailReminder,
@@ -1104,11 +1105,20 @@ export abstract class ApiBase<Row extends PendingRow> {
   syncMailAccount(id: string): Promise<{ started?: boolean; syncedFolders?: number; newMessages?: number }> {
     return this.post(`/v1/mail/accounts/${encodeURIComponent(id)}/sync`, {});
   }
+  mailOAuthConfig(): Promise<MailOAuthConfigResponse> {
+    return this.get<MailOAuthConfigResponse>("/v1/mail/oauth/config");
+  }
+  patchMailOAuthConfig(body: { provider?: "oauth_google"; client_id?: string | null; client_secret?: string | null }): Promise<MailOAuthConfigResponse> {
+    return this.patch<MailOAuthConfigResponse>("/v1/mail/oauth/config", body);
+  }
   startMailOAuth(body: { provider: "oauth_google" | "oauth_microsoft"; client_id?: string; client_secret?: string; login_hint?: string }): Promise<{ id: string; auth_url: string; status: string; expires_at: number }> {
     return this.post("/v1/mail/oauth/start", body);
   }
-  mailOAuthStatus(id: string): Promise<{ id: string; status: "pending" | "completed" | "failed"; email: string | null; error: string | null }> {
+  mailOAuthStatus(id: string): Promise<{ id: string; status: "pending" | "completed" | "failed"; email: string | null; name?: string | null; error: string | null }> {
     return this.get(`/v1/mail/oauth/status/${encodeURIComponent(id)}`);
+  }
+  cancelMailOAuth(id: string): Promise<{ ok: boolean }> {
+    return this.post(`/v1/mail/oauth/cancel/${encodeURIComponent(id)}`, {});
   }
   mailFolders(accountId?: string): Promise<{ items: MailFolder[] }> {
     const qs = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";

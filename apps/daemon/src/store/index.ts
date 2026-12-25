@@ -1170,6 +1170,11 @@ export class Store {
   readonly removeTrustedMailImageSender = this.bind(mailAccounts.removeTrustedMailImageSender);
   readonly getMailPreferences = this.bindRead(mailAccounts.getMailPreferences);
   readonly patchMailPreferences = this.bind(mailAccounts.patchMailPreferences);
+  readonly getSavedGoogleOAuthApp = this.bindRead(mailAccounts.getSavedGoogleOAuthApp);
+  readonly getSavedGoogleOAuthAppHydrated = this.bind(mailAccounts.getSavedGoogleOAuthAppHydrated, true);
+  readonly getSavedGoogleOAuthSecret = this.bind(mailAccounts.getSavedGoogleOAuthSecret, true);
+  readonly setSavedGoogleOAuthAppSync = this.bind(mailAccounts.setSavedGoogleOAuthAppSync);
+  readonly setSavedGoogleOAuthApp = this.bind(mailAccounts.setSavedGoogleOAuthApp, true);
   readonly listMailOutbox = this.bindRead(mailOutbox.listMailOutbox);
   readonly getMailOutboxItem = this.bindRead(mailOutbox.getMailOutboxItem);
   readonly createMailDraft = this.bind(mailOutbox.createMailDraft);

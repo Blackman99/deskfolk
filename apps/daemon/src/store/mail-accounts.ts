@@ -5,6 +5,7 @@ import {
   MAIL_AUTH_KINDS,
   MAIL_BOT_ACCESS_LEVELS,
   MAIL_NOTIFY_MODES,
+  MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME,
   MAIL_TLS_MODES,
   mailAuthKeychainName,
   mailPresetById,
@@ -497,4 +498,79 @@ export function patchMailPreferences(ctx: StoreContext, patch: Partial<MailGloba
     ],
   );
   return next;
+}
+
+// Saved Google OAuth App Credentials (client_id in DB, client_secret in Keychain) ---------
+
+export type SavedGoogleOAuthApp = {
+  client_id: string | null;
+  has_client_secret: boolean;
+};
+
+export function getSavedGoogleOAuthApp(ctx: StoreContext): SavedGoogleOAuthApp {
+  const row = ctx.db
+    .query<{ google_oauth_client_id: string | null }, []>(
+      "SELECT google_oauth_client_id FROM mail_preferences WHERE id = 1",
+    )
+    .get();
+  const planned = ctx.keyPlan?.find((op) => op.name === MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME);
+  const hasSecret = planned
+    ? planned.value.length > 0
+    : Boolean(ctx.keys.peek(MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME));
+  const clientId = row?.google_oauth_client_id?.trim() || null;
+  return {
+    client_id: clientId,
+    has_client_secret: hasSecret,
+  };
+}
+
+export async function getSavedGoogleOAuthAppHydrated(ctx: StoreContext): Promise<SavedGoogleOAuthApp> {
+  await ctx.keys.read(MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME);
+  return getSavedGoogleOAuthApp(ctx);
+}
+
+export async function getSavedGoogleOAuthSecret(ctx: StoreContext): Promise<string | null> {
+  const value = await ctx.keys.read(MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME);
+  return value && value.length > 0 ? value : null;
+}
+
+export function setSavedGoogleOAuthAppSync(
+  ctx: StoreContext,
+  input: { client_id?: string | null; client_secret?: string | null },
+): SavedGoogleOAuthApp {
+  const current = getSavedGoogleOAuthApp(ctx);
+  const nextClientId =
+    input.client_id !== undefined ? (input.client_id?.trim() || null) : current.client_id;
+  const clearing = nextClientId === null;
+  const prefs = getMailPreferences(ctx);
+  ctx.db.run(
+    `INSERT INTO mail_preferences (id, undo_send_seconds, block_remote_images, default_sync_days, attachment_cache_mb, thread_sort, flag_names_json, google_oauth_client_id, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       google_oauth_client_id = excluded.google_oauth_client_id,
+       updated_at = excluded.updated_at`,
+    [
+      prefs.undo_send_seconds,
+      prefs.block_remote_images ? 1 : 0,
+      prefs.default_sync_days,
+      prefs.attachment_cache_mb,
+      prefs.thread_sort,
+      JSON.stringify(prefs.flag_names),
+      nextClientId,
+      isoNow(),
+    ],
+  );
+  if (clearing) {
+    planKey(ctx, MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME, "");
+  } else if (input.client_secret !== undefined) {
+    planKey(ctx, MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME, input.client_secret?.trim() ?? "");
+  }
+  return getSavedGoogleOAuthApp(ctx);
+}
+
+export async function setSavedGoogleOAuthApp(
+  ctx: StoreContext,
+  input: { client_id?: string | null; client_secret?: string | null },
+): Promise<SavedGoogleOAuthApp> {
+  return keyMutation(ctx, () => setSavedGoogleOAuthAppSync(ctx, input));
 }

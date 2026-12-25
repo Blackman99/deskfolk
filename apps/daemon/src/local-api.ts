@@ -459,7 +459,7 @@ export function createLocalApi(options: LocalApiOptions): LocalApi {
           const plan: Array<{ name: string; value: string }> = [];
           const result = options.store.planKeys(plan, () => dispatch(request, url, options, (event) => events.push(event), engine, projects, mcp, parsed, scope, notificationScheduler, presence, gotify, mail));
           if (result instanceof Promise) throw new HttpError(422, "not_retryable", "this endpoint cannot use request receipts");
-          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : url.pathname === "/v1/notifications/gotify-config" ? "app_token" : url.pathname.startsWith("/v1/mail/accounts") ? "credential" : url.pathname.startsWith("/v1/mail/smime") ? "passphrase" : "api_key" });
+          for (const op of plan) keyOps.push({ ...op, field: op.value === "" ? "" : url.pathname.startsWith("/v1/credential-operations/") ? "value" : url.pathname === "/v1/settings" ? "endpoint_api_key" : url.pathname.startsWith("/v1/mcp-servers") ? "auth" : url.pathname === "/v1/notifications/gotify-config" ? "app_token" : url.pathname === "/v1/mail/oauth/config" ? "client_secret" : url.pathname.startsWith("/v1/mail/accounts") ? "credential" : url.pathname.startsWith("/v1/mail/smime") ? "passphrase" : "api_key" });
           options.store.afterCommit(() => {
             committed = true;
             for (const event of events) publish(event);

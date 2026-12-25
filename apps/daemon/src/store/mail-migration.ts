@@ -204,6 +204,7 @@ export function migrateMail(db: Database): void {
   ensureColumn(db, "mail_pending_ops", "uid_validity", "INTEGER");
   ensureColumn(db, "mail_pending_ops", "uids_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "mail_pending_ops", "next_retry_at", "TEXT");
+  ensureColumn(db, "mail_preferences", "google_oauth_client_id", "TEXT");
 }
 
 function ensureColumn(db: Database, table: string, column: string, defSql: string): void {

@@ -12,14 +12,16 @@ export type OAuthProviderConfig = {
   tokenEndpoint: string;
   scopes: string[];
   defaultClientId: string;
+  defaultClientSecret: string;
 };
 
 export const OAUTH_PROVIDERS: Record<"oauth_google" | "oauth_microsoft", OAuthProviderConfig> = {
   oauth_google: {
     authEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenEndpoint: "https://oauth2.googleapis.com/token",
-    scopes: ["https://mail.google.com/", "email", "profile"],
+    scopes: ["openid", "email", "profile", "https://mail.google.com/"],
     defaultClientId: process.env.DESKFOLK_GOOGLE_MAIL_CLIENT_ID ?? "",
+    defaultClientSecret: process.env.DESKFOLK_GOOGLE_MAIL_CLIENT_SECRET ?? "",
   },
   oauth_microsoft: {
     authEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -32,8 +34,22 @@ export const OAUTH_PROVIDERS: Record<"oauth_google" | "oauth_microsoft", OAuthPr
       "email",
     ],
     defaultClientId: process.env.DESKFOLK_MICROSOFT_MAIL_CLIENT_ID ?? "",
+    defaultClientSecret: process.env.DESKFOLK_MICROSOFT_MAIL_CLIENT_SECRET ?? "",
   },
 };
+
+export function envOAuthDefaults(provider: "oauth_google" | "oauth_microsoft"): { clientId: string; clientSecret: string } {
+  if (provider === "oauth_google") {
+    return {
+      clientId: (process.env.DESKFOLK_GOOGLE_MAIL_CLIENT_ID ?? OAUTH_PROVIDERS.oauth_google.defaultClientId).trim(),
+      clientSecret: (process.env.DESKFOLK_GOOGLE_MAIL_CLIENT_SECRET ?? OAUTH_PROVIDERS.oauth_google.defaultClientSecret).trim(),
+    };
+  }
+  return {
+    clientId: (process.env.DESKFOLK_MICROSOFT_MAIL_CLIENT_ID ?? OAUTH_PROVIDERS.oauth_microsoft.defaultClientId).trim(),
+    clientSecret: (process.env.DESKFOLK_MICROSOFT_MAIL_CLIENT_SECRET ?? OAUTH_PROVIDERS.oauth_microsoft.defaultClientSecret).trim(),
+  };
+}
 
 export type StoredOAuthCredential = {
   kind: "oauth";
@@ -47,7 +63,9 @@ export type PendingOAuthFlow = {
   provider: "oauth_google" | "oauth_microsoft";
   status: "pending" | "completed" | "failed";
   authUrl: string;
+  clientId: string;
   email?: string;
+  name?: string;
   credentialJson?: string;
   error?: string;
   expiresAt: number;
@@ -155,10 +173,12 @@ export class MailOAuthFlowManager {
     loginHint?: string;
   }): PendingOAuthFlow {
     const cfg = OAUTH_PROVIDERS[input.provider];
-    const clientId = input.clientId?.trim() || cfg.defaultClientId;
+    const envDefaults = envOAuthDefaults(input.provider);
+    const clientId = input.clientId?.trim() || envDefaults.clientId;
+    const clientSecret = input.clientSecret?.trim() || envDefaults.clientSecret;
     if (!clientId) {
       throw new Error(
-        `No OAuth Client ID configured for ${input.provider}. Provide a custom Client ID in Settings > Mail > Advanced or set DESKFOLK_*_MAIL_CLIENT_ID.`,
+        `No OAuth Client ID configured for ${input.provider}. Configure Google OAuth credentials in Settings > Mail or set DESKFOLK_*_MAIL_CLIENT_ID.`,
       );
     }
 
@@ -197,7 +217,7 @@ export class MailOAuthFlowManager {
             client_id: clientId,
             code_verifier: verifier,
           });
-          if (input.clientSecret?.trim()) body.set("client_secret", input.clientSecret.trim());
+          if (clientSecret) body.set("client_secret", clientSecret);
           const tokenRes = await fetch(cfg.tokenEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -217,10 +237,19 @@ export class MailOAuthFlowManager {
             kind: "oauth",
             refresh_token: tokenData.refresh_token,
             client_id: clientId,
-            ...(input.clientSecret?.trim() ? { client_secret: input.clientSecret.trim() } : {}),
+            ...(clientSecret ? { client_secret: clientSecret } : {}),
           };
+          const profile = extractProfileFromIdToken(tokenData.id_token);
+          let email = profile.email ?? input.loginHint;
+          let name = profile.name;
+          if (!email && input.provider === "oauth_google" && tokenData.access_token) {
+            const fetched = await fetchGoogleUserInfo(tokenData.access_token);
+            email = fetched.email ?? email;
+            name = fetched.name ?? name;
+          }
           flow.credentialJson = JSON.stringify(cred);
-          flow.email = extractEmailFromIdToken(tokenData.id_token) ?? input.loginHint;
+          flow.email = email;
+          flow.name = name;
           flow.status = "completed";
         } catch (exchangeErr) {
           flow.status = "failed";
@@ -236,6 +265,11 @@ export class MailOAuthFlowManager {
     });
 
     const redirectUri = `http://127.0.0.1:${server.port}/oauth/callback`;
+    const loginHint = input.loginHint?.trim();
+    // Always show Google's account picker when adding another account so multi-Google users can
+    // choose any signed-in profile; keep `consent` so Google reliably returns a refresh_token.
+    const prompt =
+      input.provider === "oauth_google" && !loginHint ? "select_account consent" : "consent";
     const authParams = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -245,15 +279,16 @@ export class MailOAuthFlowManager {
       code_challenge: challenge,
       code_challenge_method: "S256",
       access_type: "offline",
-      prompt: "consent",
+      prompt,
     });
-    if (input.loginHint?.trim()) authParams.set("login_hint", input.loginHint.trim());
+    if (loginHint) authParams.set("login_hint", loginHint);
 
     const flow: PendingOAuthFlow = {
       id,
       provider: input.provider,
       status: "pending",
       authUrl: `${cfg.authEndpoint}?${authParams.toString()}`,
+      clientId,
       expiresAt,
     };
     this.flows.set(id, flow);
@@ -271,6 +306,17 @@ export class MailOAuthFlowManager {
 
   get(id: string): PendingOAuthFlow | null {
     return this.flows.get(id) ?? null;
+  }
+
+  cancel(id: string): boolean {
+    const flow = this.flows.get(id);
+    if (!flow) return false;
+    if (flow.status === "pending") {
+      flow.status = "failed";
+      flow.error = "Authorization cancelled";
+    }
+    this.stopServer(id);
+    return true;
   }
 
   consumeCredential(id: string): string | null {
@@ -294,14 +340,34 @@ export class MailOAuthFlowManager {
   }
 }
 
-function extractEmailFromIdToken(jwt?: string): string | undefined {
-  if (!jwt) return undefined;
+export function extractProfileFromIdToken(jwt?: string): { email?: string; name?: string } {
+  if (!jwt) return {};
   const parts = jwt.split(".");
-  if (parts.length < 2) return undefined;
+  if (parts.length < 2) return {};
   try {
-    const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as { email?: string; preferred_username?: string };
-    return payload.email ?? payload.preferred_username;
+    const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as {
+      email?: string;
+      preferred_username?: string;
+      name?: string;
+    };
+    return {
+      email: payload.email ?? payload.preferred_username,
+      name: payload.name,
+    };
   } catch {
-    return undefined;
+    return {};
+  }
+}
+
+async function fetchGoogleUserInfo(accessToken: string): Promise<{ email?: string; name?: string }> {
+  try {
+    const res = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return {};
+    const data = (await res.json()) as { email?: string; name?: string };
+    return { email: data.email, name: data.name };
+  } catch {
+    return {};
   }
 }
