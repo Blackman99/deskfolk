@@ -62,11 +62,16 @@ test("clicking Settings in the mail pane toolbar opens standalone mail settings 
   await app.waitFor("id:mail-settings-modal", { timeout: 10_000 });
   await app.waitFor("id:settings-mail-tab", { timeout: 10_000 });
   expect(app.shows("id:mail-connect-google")).toBe(true);
+  expect(app.shows("id:mail-provider-logo-gmail")).toBe(true);
+  expect(app.shows("id:mail-provider-logo-lark_mail")).toBe(true);
   expect(app.shows("id:mail-other-providers-toggle")).toBe(true);
   expect(app.shows("id:mail-advanced-toggle")).toBe(true);
 
   await app.press("id:mail-other-providers-toggle");
   await app.waitFor("id:mail-other-providers-panel");
+  expect(app.shows("id:mail-provider-logo-icloud")).toBe(true);
+  await app.type("id:mail-add-email", "alice@163.com");
+  await app.waitUntil(() => app.shows("id:mail-provider-logo-163"));
 
   await app.keyboard.press("escape");
   await app.waitFor("id:mail-settings-modal", { state: "gone", timeout: 10_000 });

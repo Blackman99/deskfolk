@@ -46,6 +46,10 @@ describe("mail protocol helpers (ADR 0125)", () => {
     expect(detectMailPresetForEmail("user@outlook.com")?.defaultAuthKind).toBe("oauth_microsoft");
     expect(detectMailPresetForEmail("user@qq.com")?.id).toBe("qq");
     expect(detectMailPresetForEmail("user@unknown-corp.example")).toBeNull();
+    expect(mailPresetById("feishu_mail")?.imap.host).toBe("imap.feishu.cn");
+    expect(mailPresetById("feishu_mail")?.smtp.host).toBe("smtp.feishu.cn");
+    expect(mailPresetById("lark_mail")?.imap).toEqual({ host: "imap.larksuite.com", port: 993, tls: "tls" });
+    expect(mailPresetById("lark_mail")?.smtp).toEqual({ host: "smtp.larksuite.com", port: 465, tls: "tls" });
     expect(mailPresetById("custom")?.id).toBe("custom");
   });
 

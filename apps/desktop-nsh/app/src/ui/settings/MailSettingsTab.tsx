@@ -15,6 +15,7 @@ import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Icon } from "../Icon";
+import { MailProviderLogo } from "../mail/MailProviderLogo";
 import { Select } from "../Select";
 import { Switch } from "../Switch";
 import { MailAdvancedSection } from "./MailAdvancedSection";
@@ -232,11 +233,14 @@ export function MailSettingsTab() {
             <Each of={mailStore.accounts()} key={(a) => a.id}>
               {(acc) => (
                 <View class="flex-row items-center justify-between gap-2 p-3 rounded-(--radius-card-sm) bg-sidebar-bg border border-line">
-                  <View class="flex-col min-w-0 shrink">
-                    <Text class="text-[13px] font-semibold text-ink line-clamp-1">{acc().label}</Text>
-                    <Text class="text-[12px] text-ink-muted line-clamp-1">
-                      {acc().email} · {acc().provider_preset} · {acc().status}
-                    </Text>
+                  <View class="flex-row items-center gap-2.5 min-w-0 shrink">
+                    <MailProviderLogo preset={acc().provider_preset} size={28} />
+                    <View class="flex-col min-w-0 shrink">
+                      <Text class="text-[13px] font-semibold text-ink line-clamp-1">{acc().label}</Text>
+                      <Text class="text-[12px] text-ink-muted line-clamp-1">
+                        {acc().email} · {acc().provider_preset} · {acc().status}
+                      </Text>
+                    </View>
                   </View>
                   <View class="flex-row items-center gap-1.5 shrink-0">
                     <If when={acc().auth_kind === "oauth_google" && (!acc().has_credential || acc().status === "auth_required" || acc().status === "error")}>
@@ -277,15 +281,17 @@ export function MailSettingsTab() {
           when={connecting()}
           else={
             <View class="flex-row items-center justify-between gap-3 pt-1">
-              <Button
-                testID="mail-connect-google"
-                size="md"
-                variant="primary"
-                icon="mail"
-                onPress={() => void onPressConnectGoogle()}
-              >
-                {mailStore.accounts().length > 0 ? m().connectAnotherGoogle : m().connectGoogle}
-              </Button>
+              <View class="flex-row items-center gap-2 shrink-0">
+                <MailProviderLogo preset="gmail" size={24} />
+                <Button
+                  testID="mail-connect-google"
+                  size="md"
+                  variant="primary"
+                  onPress={() => void onPressConnectGoogle()}
+                >
+                  {mailStore.accounts().length > 0 ? m().connectAnotherGoogle : m().connectGoogle}
+                </Button>
+              </View>
               <If when={googleConfigured()}>
                 <Text class="text-[12px] text-ink-muted shrink line-clamp-1">
                   {googleCfg()?.source === "env" ? m().googleConfigSourceEnv : m().googleConfigSourceSaved}

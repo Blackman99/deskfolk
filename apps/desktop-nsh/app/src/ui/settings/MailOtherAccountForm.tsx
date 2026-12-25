@@ -15,6 +15,7 @@ import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { Select } from "../Select";
+import { MailProviderLogo } from "../mail/MailProviderLogo";
 
 const OTHER_PRESETS = MAIL_PROVIDER_PRESETS.filter((p) => p.id !== "gmail");
 
@@ -28,6 +29,7 @@ const PRESET_LABELS: Record<MailProviderPresetId, string> = {
   exmail: "腾讯企业邮",
   alimail: "阿里企业邮",
   feishu_mail: "飞书邮箱",
+  lark_mail: "Lark Mail",
   fastmail: "Fastmail",
   custom: "自定义 IMAP / SMTP",
 };
@@ -133,6 +135,7 @@ export function MailOtherAccountForm() {
         size="sm"
         value={preset()}
         options={MAIL_PROVIDER_PRESETS.map((p) => ({ value: p.id, label: PRESET_LABELS[p.id] ?? p.id.toUpperCase() }))}
+        renderLeading={(value) => <MailProviderLogo preset={value} size={18} />}
         onChange={(v) => applyPreset(v as MailProviderPresetId)}
       />
       <If when={currentPreset().authKinds.length > 1}>

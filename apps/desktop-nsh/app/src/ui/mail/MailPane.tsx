@@ -29,6 +29,7 @@ import { GitSplitHandle } from "../git/GitSplitHandle";
 import { onGlassCard, SEAM_BORDER, SEAM_LINE, SUNKEN_GLASS } from "../glass";
 import { Icon } from "../Icon";
 import { MailHtmlFrame } from "./MailHtmlFrame";
+import { MailProviderLogo } from "./MailProviderLogo";
 import { MailRulesModal } from "./MailRulesModal";
 import { MailSettingsModal } from "./MailSettingsModal";
 
@@ -385,8 +386,11 @@ export function MailPane(props: {
                   const accFolders = () => mailStore.folders().filter((f) => f.account_id === acc().id);
                   return (
                     <View class="flex-col gap-0.5 mb-2">
-                      <View class="flex-row items-center justify-between px-2 py-1">
-                        <Text class="text-[12px] font-semibold text-ink-secondary line-clamp-1">{acc().label}</Text>
+                      <View class="flex-row items-center justify-between gap-2 px-2 py-1">
+                        <View class="flex-row items-center gap-1.5 min-w-0 shrink">
+                          <MailProviderLogo preset={acc().provider_preset} size={16} />
+                          <Text class="text-[12px] font-semibold text-ink-secondary min-w-0 shrink line-clamp-1">{acc().label}</Text>
+                        </View>
                         <If when={acc().status === "auth_required" || acc().status === "error"}>
                           <View class="w-2 h-2 rounded-full bg-danger shrink-0" />
                         </If>

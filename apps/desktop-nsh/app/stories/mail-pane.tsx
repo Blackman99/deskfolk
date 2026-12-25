@@ -10,23 +10,26 @@ import { MailPane } from "../src/ui/mail/MailPane";
 
 const ACCOUNT: MailAccount = {
   id: "acc-demo",
-  label: "Demo Mail",
+  label: "Demo Lark Mail",
   email: "demo@example.com",
-  provider: "custom",
+  provider_preset: "lark_mail",
   auth_kind: "password",
-  imap_host: "imap.example.com",
-  imap_port: 993,
-  imap_tls: "implicit",
-  smtp_host: "smtp.example.com",
-  smtp_port: 465,
-  smtp_tls: "implicit",
-  username: "demo@example.com",
-  enabled: true,
-  bot_access: "none",
+  imap: { host: "imap.larksuite.com", port: 993, tls: "tls", username: "demo@example.com" },
+  smtp: { host: "smtp.larksuite.com", port: 465, tls: "tls", username: "demo@example.com" },
+  aliases: [],
   sync_days: 90,
+  notify_mode: "all",
+  use_system_proxy: false,
+  server_auto_saves_sent: true,
+  requires_imap_id: false,
+  bot_access: "none",
+  allowed_bot_ids: [],
+  default_signature_id: null,
+  default_smime_cert_id: null,
+  has_credential: true,
   status: "connected",
-  last_sync_at: null,
   last_error: null,
+  last_sync_at: null,
   created_at: "2026-12-20T00:00:00Z",
   updated_at: "2026-12-20T00:00:00Z",
 };
@@ -97,12 +100,14 @@ const MESSAGE: MailMessageDetail = {
 export default function MailPaneStory() {
   const params = (host.params ?? {}) as { inPaneBody?: boolean; empty?: boolean };
   if (params.empty) {
+    Reflect.set(mailStore, "loaded", true);
     mailStore.accounts.set([]);
     mailStore.folders.set([]);
     mailStore.threads.set([]);
     mailStore.activeThreadId.set(null);
     mailStore.activeMessages.set([]);
   } else {
+    Reflect.set(mailStore, "loaded", true);
     mailStore.accounts.set([ACCOUNT]);
     mailStore.folders.set([FOLDER]);
     mailStore.threads.set(THREADS);

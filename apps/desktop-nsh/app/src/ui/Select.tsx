@@ -5,7 +5,7 @@
  * the Svelte component's options (strings or `{ value, label, hint, group, disabled }`, `emptyLabel`,
  * `clearable`, `size`, `error`).
  */
-import { platform, signal, Text, View } from "nsh";
+import { platform, signal, Text, View, type JSX } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { normalizeOptions, type SelectOption } from "../m/select-options.ts";
 import { copy } from "../runtime";
@@ -33,6 +33,8 @@ export function Select(props: {
   closeLabel?: string;
   /** Empty-list text. */
   noOptionsLabel?: string;
+  /** Optional leading graphic (e.g. a brand logo tile) rendered before each option and trigger label. */
+  renderLeading?: (value: string) => JSX.Element | null;
   onChange?: (value: string) => void;
   testID?: string;
 }) {
@@ -80,13 +82,16 @@ export function Select(props: {
       }
       renderItem={(item) => (
         <View class="flex-row items-center justify-between gap-2 flex-1 min-w-0">
-          <Text class={`flex-1 line-clamp-1 text-ink group-selected:text-brand group-selected:font-semibold ${phone() ? "text-[15px]" : "text-[13px]"}`}>
-            {item.title}
-            <If when={options()[item.index]?.hint}>
-              {(hint) => <Text class="ml-3 text-[11px] font-normal text-ink-muted">{`  ${hint()}`}</Text>}
-            </If>
-          </Text>
-          <Icon name="check" size={12} class="tint-brand opacity-0 group-selected:opacity-100" />
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <If when={props.renderLeading}>{(lead) => lead()(item.value)}</If>
+            <Text class={`flex-1 line-clamp-1 text-ink group-selected:text-brand group-selected:font-semibold ${phone() ? "text-[15px]" : "text-[13px]"}`}>
+              {item.title}
+              <If when={options()[item.index]?.hint}>
+                {(hint) => <Text class="ml-3 text-[11px] font-normal text-ink-muted">{`  ${hint()}`}</Text>}
+              </If>
+            </Text>
+          </View>
+          <Icon name="check" size={12} class="tint-brand opacity-0 group-selected:opacity-100 shrink-0" />
         </View>
       )}
       trigger={
@@ -95,13 +100,18 @@ export function Select(props: {
           class={`cursor-pointer select-none disabled:cursor-default flex-row items-center justify-between gap-2 w-full bg-input-bg border rounded-(--radius-md) hover:border-line-hover hover:bg-line-subtle focus-visible:border-field-focus-border disabled:opacity-[0.45] disabled:bg-line-subtle ${open() ? "border-field-focus-border" : props.error ? "border-danger-line" : "border-line"} ${sm() ? "px-[10px] py-[6px]" : "px-3 py-2"}`}
           style={{ boxShadow: props.disabled ? undefined : shadow("xs") }}
         >
-          <Text class={`flex-1 line-clamp-1 ${sm() ? "text-[13px]" : "text-[14px]"} ${isPlaceholder() ? "text-ink-muted font-normal" : "text-ink font-medium"}`}>
-            {label()}
-            <If when={selected()?.hint}>
-              {(hint) => <Text class={`font-normal text-ink-muted ${sm() ? "text-[11px]" : "text-[12px]"}`}>{`  ${hint()}`}</Text>}
-            </If>
-          </Text>
-          <Icon name="chevron-down" size={12} class={open() ? "tint-brand rotate-180" : "tint-ink-muted"} />
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Each of={props.renderLeading && selected() ? [selected()!.value] : []} key={(v: string) => v}>
+              {(val) => props.renderLeading!(val())}
+            </Each>
+            <Text class={`flex-1 line-clamp-1 ${sm() ? "text-[13px]" : "text-[14px]"} ${isPlaceholder() ? "text-ink-muted font-normal" : "text-ink font-medium"}`}>
+              {label()}
+              <If when={selected()?.hint}>
+                {(hint) => <Text class={`font-normal text-ink-muted ${sm() ? "text-[11px]" : "text-[12px]"}`}>{`  ${hint()}`}</Text>}
+              </If>
+            </Text>
+          </View>
+          <Icon name="chevron-down" size={12} class={`${open() ? "tint-brand rotate-180" : "tint-ink-muted"} shrink-0`} />
         </View>
       }
     />
