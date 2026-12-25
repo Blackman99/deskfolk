@@ -17,6 +17,7 @@ const PANES = [
   { open: "id:wb-new-pane-usage", root: "id:usage-tab", solid: "#f7f9f9ff" },
   { open: "id:wb-new-pane-routines", root: "id:routine-calendar", solid: "#ffffffff" },
   { open: "id:wb-new-pane-roles", root: "id:roles-page", solid: "#ffffffff" },
+  { open: "id:wb-new-pane-mail", root: "id:mail-pane", solid: "#ffffffff" },
 ];
 
 /** Opens each pane from the empty pane, checks its ground, and puts it away again. */

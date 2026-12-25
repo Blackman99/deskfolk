@@ -10,6 +10,8 @@ export function GitSplitHandle(props: {
   testID: string;
   label: string;
   enabled?: boolean;
+  /** Optional override for the 1px divider line class (e.g. `SEAM_LINE` on glass cards). */
+  lineClass?: string;
   onDragStart: () => void;
   onDragDelta: (delta: number) => void;
   onDragEnd: () => void;
@@ -38,7 +40,7 @@ export function GitSplitHandle(props: {
 
   if (props.axis === "horizontal") {
     return (
-      <View class="h-px bg-line shrink-0" style={{ zIndex: 5 }}>
+      <View class={`h-px ${props.lineClass ?? "bg-line"} shrink-0`} style={{ zIndex: 5 }}>
         <View
           role="button"
           testID={props.testID}
@@ -59,7 +61,7 @@ export function GitSplitHandle(props: {
   }
 
   return (
-    <View class="w-px bg-line shrink-0" style={{ zIndex: 5 }}>
+    <View class={`w-px ${props.lineClass ?? "bg-line"} shrink-0`} style={{ zIndex: 5 }}>
       <View
         role="button"
         testID={props.testID}

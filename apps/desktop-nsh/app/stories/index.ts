@@ -58,6 +58,7 @@ export const stories: Record<string, Story> = {
   "git-changes": () => import("./git-changes"),
   "git-picker": () => import("./git-picker"),
   "git-github": () => import("./git-github"),
+  "mail-pane": () => import("./mail-pane"),
   livepage: () => import("./livepage"),
   "livepage-golden": () => import("./livepage-golden"),
 };

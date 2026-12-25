@@ -8,17 +8,29 @@
  * - Right reading pane: Thread conversation view with isolated `MailHtmlFrame`, Reply/Reply-All/Forward,
  *   Archive/Trash/Flag/Remind Me/VIP/Quote-to-Chat actions, and S/MIME verification status.
  */
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { MAIL_FLAG_COLORS, type MailFlagColor, type MailMessageDetail } from "@real-bot/protocol";
+import {
+  clampMailListDrag,
+  clampMailSidebarDrag,
+  loadMailListWidth,
+  loadMailSidebarWidth,
+  resolveMailColumns,
+  saveMailListWidth,
+  saveMailSidebarWidth,
+} from "../../m/mail/mail-layout.ts";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
 import { EmptyState } from "../EmptyState";
+import { GitSplitHandle } from "../git/GitSplitHandle";
+import { onGlassCard, SEAM_BORDER, SEAM_LINE, SUNKEN_GLASS } from "../glass";
 import { Icon } from "../Icon";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { MailRulesModal } from "./MailRulesModal";
+import { MailSettingsModal } from "./MailSettingsModal";
 
 const FLAG_DOT_CLASS: Record<MailFlagColor, string> = {
   red: "bg-[#ef4444]",
@@ -44,9 +56,27 @@ export function MailPane(props: {
   onQuoteToChat?: (markdown: string) => void;
   onOpenSettings?: () => void;
 }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
+  const seamBorder = () => (glassCard() ? SEAM_BORDER : "border-line");
+  const seamLine = () => (glassCard() ? SEAM_LINE : "bg-line");
+  const sunken = () => (glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg");
+
   const m = () => copy().mail;
   const rulesModal = signal<null | "rules" | "smart">(null);
+  const settingsOpen = signal(false);
   const flagPickerOpen = signal(false);
+
+  const openMailSettings = () => {
+    settingsOpen.set(true);
+  };
+
+  const splitWidth = signal(Number.POSITIVE_INFINITY);
+  const sidebarPreferred = signal(loadMailSidebarWidth());
+  const listPreferred = signal(loadMailListWidth());
+  const columns = computed(() => resolveMailColumns(sidebarPreferred(), listPreferred(), splitWidth()));
+  let dragOriginSidebar = 0;
+  let dragOriginList = 0;
 
   effect(() => {
     void mailStore.ensureLoaded(runtime.client);
@@ -59,7 +89,7 @@ export function MailPane(props: {
     const api = runtime.client;
     const accounts = mailStore.accounts();
     if (!api || accounts.length === 0) {
-      props.onOpenSettings?.();
+      openMailSettings();
       return;
     }
     const src = init?.source;
@@ -175,9 +205,9 @@ export function MailPane(props: {
   ];
 
   return (
-    <View testID="mail-pane" class="flex-1 min-h-0 flex-col bg-pane">
+    <View testID="mail-pane" class={`flex-1 min-h-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       {/* Top toolbar */}
-      <View class="flex-row items-center justify-between gap-2 px-3 py-2 border-b border-line">
+      <View class={`flex-row items-center justify-between gap-2 px-3 py-2 border-b ${seamBorder()}`}>
         <View class="flex-row items-center gap-2">
           <Button testID="mail-compose-btn" size="sm" variant="primary" onPress={() => void openNewCompose()}>
             {m().newMail}
@@ -198,7 +228,7 @@ export function MailPane(props: {
             {m().smartBoxTitle}
           </Button>
         </View>
-        <View class="flex-row items-center gap-2 flex-1 max-w-[360px]">
+        <View class="flex-row items-center gap-2 flex-1 max-w-[420px]">
           <Input
             testID="mail-search-input"
             value={mailStore.searchQuery()}
@@ -207,8 +237,17 @@ export function MailPane(props: {
               void mailStore.refreshThreads(runtime.client);
             }}
             placeholder={m().searchPlaceholder}
-            class="flex-1 h-7 px-2.5 text-[12px] bg-sidebar-bg border border-line rounded-(--radius-control-sm) text-ink"
+            class={`flex-1 h-7 px-2.5 text-[12px] ${sunken()} border ${seamBorder()} rounded-(--radius-control-sm) text-ink`}
           />
+          <Button
+            testID="mail-settings-btn"
+            size="sm"
+            variant="ghost"
+            icon="settings"
+            onPress={openMailSettings}
+          >
+            {m().mailSettingsButton}
+          </Button>
         </View>
       </View>
 
@@ -216,7 +255,7 @@ export function MailPane(props: {
       <If when={pendingUndo().length > 0}>
         <Each of={pendingUndo()} key={(item) => item.id}>
           {(item) => (
-            <View testID="mail-undo-banner" class="flex-row items-center justify-between px-4 py-2 bg-accent-tint border-b border-line">
+            <View testID="mail-undo-banner" class={`flex-row items-center justify-between px-4 py-2 bg-accent-tint border-b ${seamBorder()}`}>
               <Text class="text-[12px] font-medium text-brand">
                 {m().undoSendBanner}: {item().subject || "(No subject)"}
               </Text>
@@ -270,21 +309,24 @@ export function MailPane(props: {
               title={m().emptyAccountsTitle}
               hint={m().emptyAccountsDesc}
             >
-              <If when={props.onOpenSettings}>
-                {(open) => (
-                  <Button testID="mail-empty-open-settings" variant="primary" onPress={() => open()()}>
-                    {m().openSettings}
-                  </Button>
-                )}
-              </If>
+              <Button testID="mail-empty-open-settings" variant="primary" onPress={openMailSettings}>
+                {m().openSettings}
+              </Button>
             </EmptyState>
           </View>
         }
       >
         {/* Main 3-column split */}
-        <View class="flex-1 min-h-0 flex-row">
+        <View
+          class="flex-1 min-h-0 flex-row"
+          onLayout={(e) => splitWidth.set(e.bounds.size.width || Number.POSITIVE_INFINITY)}
+        >
           {/* Column 1: Mailboxes & Smart Mailboxes */}
-          <Scroll testID="mail-sidebar" class="w-[205px] shrink-0 border-r border-line px-2 py-2">
+          <Scroll
+            testID="mail-sidebar"
+            class={`shrink-0 px-2 py-2 ${sunken()}`}
+            style={{ width: columns().sidebar }}
+          >
             <View class="flex-col gap-0.5">
               <Text class="px-2 py-1 text-[11px] font-semibold text-ink-muted uppercase">{m().viewUnified}</Text>
               {unifiedRows.map((row) => {
@@ -383,9 +425,27 @@ export function MailPane(props: {
             </View>
           </Scroll>
 
+          <GitSplitHandle
+            axis="vertical"
+            testID="mail-sidebar-split"
+            label={m().resizeSidebar}
+            lineClass={seamLine()}
+            onDragStart={() => {
+              dragOriginSidebar = columns().sidebar;
+            }}
+            onDragDelta={(dx) => {
+              sidebarPreferred.set(clampMailSidebarDrag(dragOriginSidebar + dx, columns().list, splitWidth()));
+            }}
+            onDragEnd={() => saveMailSidebarWidth(sidebarPreferred())}
+          />
+
           {/* Column 2: Thread List */}
-          <View testID="mail-thread-list" class="w-[290px] shrink-0 border-r border-line flex-col min-h-0">
-            <View class="flex-row items-center gap-1.5 px-2.5 py-1.5 border-b border-line">
+          <View
+            testID="mail-thread-list"
+            class="shrink-0 flex-col min-h-0"
+            style={{ width: columns().list }}
+          >
+            <View class={`flex-row items-center gap-1.5 px-2.5 py-1.5 border-b ${seamBorder()}`}>
               <Button
                 size="sm"
                 variant={mailStore.filterUnread() ? "primary" : "ghost"}
@@ -421,7 +481,7 @@ export function MailPane(props: {
                           props.onOpenCompose?.(item().id);
                         }
                       }}
-                      class="cursor-pointer flex-col gap-1 px-3 py-2.5 border-b border-line hover:bg-row-hover"
+                      class={`cursor-pointer flex-col gap-1 px-3 py-2.5 border-b ${seamBorder()} hover:bg-row-hover`}
                     >
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="text-[12px] font-semibold text-brand">[{item().state}]</Text>
@@ -476,7 +536,7 @@ export function MailPane(props: {
                         role="button"
                         testID={`mail-thread-row-${thread().thread_id}`}
                         onPress={() => void mailStore.openThread(runtime.client, thread().thread_id)}
-                        class={`cursor-pointer flex-col gap-0.5 px-3 py-2.5 border-b border-line ${
+                        class={`cursor-pointer flex-col gap-0.5 px-3 py-2.5 border-b ${seamBorder()} ${
                           selected() ? "bg-accent-tint" : "hover:bg-row-hover"
                         }`}
                       >
@@ -509,6 +569,20 @@ export function MailPane(props: {
             </Scroll>
           </View>
 
+          <GitSplitHandle
+            axis="vertical"
+            testID="mail-list-split"
+            label={m().resizeList}
+            lineClass={seamLine()}
+            onDragStart={() => {
+              dragOriginList = columns().list;
+            }}
+            onDragDelta={(dx) => {
+              listPreferred.set(clampMailListDrag(dragOriginList + dx, columns().sidebar, splitWidth()));
+            }}
+            onDragEnd={() => saveMailListWidth(listPreferred())}
+          />
+
           {/* Column 3: Thread Detail Reader */}
           <View testID="mail-reader" class="flex-1 min-w-0 min-h-0 flex-col">
             <If
@@ -526,7 +600,7 @@ export function MailPane(props: {
                 return (
                   <View class="flex-1 min-h-0 flex-col">
                     {/* Reader Action Bar */}
-                    <View class="flex-row flex-wrap items-center gap-1.5 px-4 py-2 border-b border-line">
+                    <View class={`flex-row flex-wrap items-center gap-1.5 px-4 py-2 border-b ${seamBorder()}`}>
                       <Button size="sm" variant="secondary" onPress={() => void openNewCompose({ replyMode: "reply", source: msg() })}>
                         {m().reply}
                       </Button>
@@ -572,7 +646,7 @@ export function MailPane(props: {
 
                     {/* 7-Color Apple Mail Flag Picker */}
                     <If when={flagPickerOpen()}>
-                      <View class="flex-row items-center gap-2 px-4 py-1.5 bg-sidebar-bg border-b border-line">
+                      <View class={`flex-row items-center gap-2 px-4 py-1.5 ${sunken()} border-b ${seamBorder()}`}>
                         {MAIL_FLAG_COLORS.map((color) => (
                           <View
                             role="button"
@@ -600,11 +674,11 @@ export function MailPane(props: {
                     </If>
 
                     {/* Subject & S/MIME Header */}
-                    <View class="px-4 py-3 border-b border-line flex-col gap-1">
+                    <View class={`px-4 py-3 border-b ${seamBorder()} flex-col gap-1`}>
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="text-[16px] font-semibold text-ink">{msg().subject || "(No subject)"}</Text>
                         <If when={msg().smime_state !== "none"}>
-                          <View class="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-sidebar-bg border border-line">
+                          <View class={`flex-row items-center gap-1 px-2 py-0.5 rounded-full ${sunken()} border ${seamBorder()}`}>
                             <Icon
                               name={msg().smime_state === "signed_valid" || msg().smime_state === "signed_and_encrypted" ? "shield-check" : "lock"}
                               size={12}
@@ -660,6 +734,10 @@ export function MailPane(props: {
         open={rulesModal() !== null}
         mode={rulesModal() ?? "rules"}
         onClose={() => rulesModal.set(null)}
+      />
+      <MailSettingsModal
+        open={settingsOpen()}
+        onClose={() => settingsOpen.set(false)}
       />
     </View>
   );

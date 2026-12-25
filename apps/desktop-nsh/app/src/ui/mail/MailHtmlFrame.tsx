@@ -12,6 +12,7 @@ import { buildIsolatedMailHtml } from "../../m/mail/mail-html.ts";
 import { openExternalLink } from "../../m/open-link.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
+import { onGlassCard, SEAM_BORDER, SUNKEN_GLASS } from "../glass";
 import { Icon } from "../Icon";
 
 export function MailHtmlFrame(props: {
@@ -19,6 +20,7 @@ export function MailHtmlFrame(props: {
   onLoadRemoteImages: () => void;
   onTrustSender: (email: string) => void;
 }) {
+  const glassCard = onGlassCard();
   const m = () => copy().mail;
   const canUseWebView = () => platform.os === "macos" && runtime.client?.kind === "local";
   const blockedUrl = signal<string | null>(null);
@@ -79,7 +81,7 @@ export function MailHtmlFrame(props: {
 
       <If when={blockedUrl()}>
         {(url) => (
-          <View testID="mail-blocked-link-bar" class="flex-row items-center justify-between gap-2 px-3 py-1.5 bg-sidebar-bg border-b border-line">
+          <View testID="mail-blocked-link-bar" class={`flex-row items-center justify-between gap-2 px-3 py-1.5 ${glassCard() ? SUNKEN_GLASS : "bg-sidebar-bg"} border-b ${glassCard() ? SEAM_BORDER : "border-line"}`}>
             <Text class="text-[12px] text-ink-secondary min-w-0 shrink line-clamp-1">{url()}</Text>
             <View class="flex-row items-center gap-2 shrink-0">
               <Button

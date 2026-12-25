@@ -1,0 +1,83 @@
+import { expect, test } from "nsh/test";
+import {
+  MAIL_LIST_DEFAULT,
+  MAIL_LIST_MIN,
+  MAIL_LIST_WIDTH_KEY,
+  MAIL_SIDEBAR_DEFAULT,
+  MAIL_SIDEBAR_MIN,
+  MAIL_SIDEBAR_WIDTH_KEY,
+} from "../src/m/mail/mail-layout.ts";
+import { openStory } from "./fixture";
+
+test("dragging both mail pane dividers resizes, clamps, and persists column widths", async () => {
+  const app = await openStory("mail-pane", { width: 1120, height: 720 });
+  await app.waitFor("id:mail-sidebar-split", { timeout: 15_000 });
+  await app.waitFor("id:mail-list-split", { timeout: 15_000 });
+
+  expect(Math.round(app.layout("id:mail-sidebar")!.width)).toBe(MAIL_SIDEBAR_DEFAULT);
+  expect(Math.round(app.layout("id:mail-thread-list")!.width)).toBe(MAIL_LIST_DEFAULT);
+
+  // Drag left divider right by +80px -> sidebar widens and persists.
+  await app.drag("id:mail-sidebar-split", { x: 80 });
+  const widenedSidebar = Number(app.storage()[MAIL_SIDEBAR_WIDTH_KEY]);
+  expect(widenedSidebar).toBeGreaterThanOrEqual(MAIL_SIDEBAR_DEFAULT + 60);
+  expect(widenedSidebar).toBeLessThanOrEqual(MAIL_SIDEBAR_DEFAULT + 100);
+  expect(Math.round(app.layout("id:mail-sidebar")!.width)).toBe(widenedSidebar);
+
+  // Drag left divider far left -> clamps to MAIL_SIDEBAR_MIN.
+  await app.drag("id:mail-sidebar-split", { x: -400 });
+  expect(Number(app.storage()[MAIL_SIDEBAR_WIDTH_KEY])).toBe(MAIL_SIDEBAR_MIN);
+
+  // Drag middle divider right by +90px -> thread list widens and persists.
+  await app.drag("id:mail-list-split", { x: 90 });
+  const widenedList = Number(app.storage()[MAIL_LIST_WIDTH_KEY]);
+  expect(widenedList).toBeGreaterThanOrEqual(MAIL_LIST_DEFAULT + 70);
+  expect(widenedList).toBeLessThanOrEqual(MAIL_LIST_DEFAULT + 110);
+  expect(Math.round(app.layout("id:mail-thread-list")!.width)).toBe(widenedList);
+
+  // Drag middle divider far left -> clamps to MAIL_LIST_MIN.
+  await app.drag("id:mail-list-split", { x: -400 });
+  expect(Number(app.storage()[MAIL_LIST_WIDTH_KEY])).toBe(MAIL_LIST_MIN);
+
+  // Reopening restores persisted widths for both columns.
+  const reopened = await openStory("mail-pane", {
+    width: 1120,
+    height: 720,
+    storage: {
+      [MAIL_SIDEBAR_WIDTH_KEY]: "260",
+      [MAIL_LIST_WIDTH_KEY]: "360",
+    },
+  });
+  await reopened.waitFor("id:mail-sidebar-split", { timeout: 15_000 });
+  expect(Math.round(reopened.layout("id:mail-sidebar")!.width)).toBe(260);
+  expect(Math.round(reopened.layout("id:mail-thread-list")!.width)).toBe(360);
+});
+
+test("clicking Settings in the mail pane toolbar opens standalone mail settings directly", async () => {
+  const app = await openStory("mail-pane", { width: 1120, height: 720 });
+  await app.waitFor("id:mail-settings-btn", { timeout: 15_000 });
+  expect(app.shows("id:mail-settings-modal")).toBe(false);
+
+  await app.press("id:mail-settings-btn");
+  await app.waitFor("id:mail-settings-modal", { timeout: 10_000 });
+  await app.waitFor("id:settings-mail-tab", { timeout: 10_000 });
+  expect(app.shows("id:mail-connect-google")).toBe(true);
+  expect(app.shows("id:mail-other-providers-toggle")).toBe(true);
+  expect(app.shows("id:mail-advanced-toggle")).toBe(true);
+
+  await app.press("id:mail-other-providers-toggle");
+  await app.waitFor("id:mail-other-providers-panel");
+
+  await app.keyboard.press("escape");
+  await app.waitFor("id:mail-settings-modal", { state: "gone", timeout: 10_000 });
+});
+
+test("clicking Open Mail Settings from the empty mail pane opens the standalone dialog", async () => {
+  const app = await openStory("mail-pane", { width: 1120, height: 720 }, { empty: true });
+  await app.waitFor("id:mail-empty-open-settings", { timeout: 15_000 });
+
+  await app.press("id:mail-empty-open-settings");
+  await app.waitFor("id:mail-settings-modal", { timeout: 10_000 });
+  await app.waitFor("id:settings-mail-tab", { timeout: 10_000 });
+  expect(app.shows("id:mail-connect-google")).toBe(true);
+});

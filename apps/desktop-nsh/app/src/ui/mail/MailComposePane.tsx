@@ -10,6 +10,7 @@ import { mailStore } from "../../m/mail/mail-store.svelte.ts";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
+import { onGlassCard, SEAM_BORDER, SUNKEN_GLASS } from "../glass";
 import { Icon } from "../Icon";
 import { Select } from "../Select";
 import { Switch } from "../Switch";
@@ -27,6 +28,10 @@ function formatEmailsInput(list: MailAddress[]): string {
 }
 
 export function MailComposePane(props: { draftId: string; onClose?: () => void }) {
+  /** On a glass card (`glass.ts`) this leaves its ground to the card. */
+  const glassCard = onGlassCard();
+  const seamBorder = () => (glassCard() ? SEAM_BORDER : "border-line");
+  const fieldSurface = () => (glassCard() ? `${SUNKEN_GLASS} ${SEAM_BORDER}` : "bg-input-bg border-line");
   const m = () => copy().mail;
   const draft = signal<MailOutboxItem | null>(null);
   const toText = signal("");
@@ -134,9 +139,9 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
     mailStore.accounts().map((a) => ({ value: a.id, label: `${a.label} <${a.email}>` }));
 
   return (
-    <View testID="mail-compose-pane" class="flex-1 min-h-0 flex-col bg-pane">
+    <View testID="mail-compose-pane" class={`flex-1 min-h-0 flex-col ${glassCard() ? "" : "bg-pane"}`}>
       {/* Header actions */}
-      <View class="flex-row items-center justify-between gap-2 px-4 py-2.5 border-b border-line">
+      <View class={`flex-row items-center justify-between gap-2 px-4 py-2.5 border-b ${seamBorder()}`}>
         <View class="flex-row items-center gap-2">
           <Icon name="send" size={16} class="tint-brand" />
           <Text class="text-[14px] font-semibold text-ink">{subject().trim() || m().composeTitle}</Text>
@@ -164,14 +169,14 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
       </View>
 
       <If when={showSchedule()}>
-        <View class="flex-row items-center gap-2 px-4 py-2 bg-input-bg border-b border-line">
+        <View class={`flex-row items-center gap-2 px-4 py-2 ${glassCard() ? SUNKEN_GLASS : "bg-input-bg"} border-b ${seamBorder()}`}>
           <Text class="text-[12px] text-ink-secondary">{m().scheduleSend} (ISO, e.g. 2026-12-24T09:00:00Z):</Text>
           <Input
             testID="mail-compose-schedule-input"
             value={scheduleIso()}
             onChange={(e) => scheduleIso.set(e.value)}
             placeholder="2026-12-24T09:00:00Z"
-            class="flex-1 h-7 px-2 text-[12px] bg-pane border border-line rounded-(--radius-control-sm) text-ink"
+            class={`flex-1 h-7 px-2 text-[12px] ${glassCard() ? SUNKEN_GLASS : "bg-pane"} border ${seamBorder()} rounded-(--radius-control-sm) text-ink`}
           />
           <Button size="sm" variant="primary" disabled={!scheduleIso().trim() || busy()} onPress={() => void handleSend(scheduleIso().trim())}>
             {m().send}
@@ -221,7 +226,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               value={toText()}
               onChange={(e) => toText.set(e.value)}
               placeholder="alice@example.com, bob@example.com"
-              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+              class={`flex-1 h-8 px-2.5 text-[13px] ${fieldSurface()} border rounded-(--radius-control-sm) text-ink`}
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -230,7 +235,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-cc"
               value={ccText()}
               onChange={(e) => ccText.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+              class={`flex-1 h-8 px-2.5 text-[13px] ${fieldSurface()} border rounded-(--radius-control-sm) text-ink`}
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -239,7 +244,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-bcc"
               value={bccText()}
               onChange={(e) => bccText.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+              class={`flex-1 h-8 px-2.5 text-[13px] ${fieldSurface()} border rounded-(--radius-control-sm) text-ink`}
             />
           </View>
           <View class="flex-row items-center gap-2">
@@ -248,7 +253,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
               testID="mail-compose-subject"
               value={subject()}
               onChange={(e) => subject.set(e.value)}
-              class="flex-1 h-8 px-2.5 text-[13px] bg-input-bg border border-line rounded-(--radius-control-sm) text-ink"
+              class={`flex-1 h-8 px-2.5 text-[13px] ${fieldSurface()} border rounded-(--radius-control-sm) text-ink`}
             />
           </View>
 
@@ -281,7 +286,7 @@ export function MailComposePane(props: { draftId: string; onClose?: () => void }
             onChange={(e) => body.set(e.value)}
             placeholder={m().bodyPlaceholder}
             multiline
-            class="min-h-[280px] p-3 text-[14px] leading-[22px] bg-input-bg border border-line rounded-(--radius-card-sm) text-ink"
+            class={`min-h-[280px] p-3 text-[14px] leading-[22px] ${fieldSurface()} border rounded-(--radius-card-sm) text-ink`}
           />
         </View>
       </Scroll>
