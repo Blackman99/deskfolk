@@ -232,6 +232,9 @@ export async function startRuntime(options: RuntimeOptions): Promise<RuntimeHand
   };
 
   const serveOptions = {
+    // Bun cuts a request that has sent nothing for 10 s by default. Some answers here take longer (a
+    // model, a mail server, `gh`), each with a time limit of its own where it needs one.
+    idleTimeout: 0,
     fetch(request: Request, srv: Bun.Server<SocketData>) {
       if (api) return api.fetch(request, srv);
       const url = new URL(request.url);
