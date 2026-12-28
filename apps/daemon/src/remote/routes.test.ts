@@ -529,6 +529,10 @@ test("integrated mail client routes are whitelisted over remote with strict boun
   ok({ method: "POST", path: `/v1/mail/messages/${id}/load-remote-images`, body: {} });
   ok({ method: "POST", path: `/v1/mail/messages/${id}/fetch-body`, body: {} });
   ok({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: [id], op: { op: "set_flag", color: "orange" } } });
+  ok({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: { view: "unified:inbox" } });
+  ok({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: { view: "unified:inbox", account_id: id } });
+  ok({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: { account_id: id, folder_id: id } });
+  ok({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: { smart_mailbox_id: id } });
   ok({ method: "GET", path: `/v1/mail/attachments/${id}` });
   ok({ method: "GET", path: "/v1/mail/search", query: { q: "from:alice is:unread", limit: "50" } });
   ok({ method: "GET", path: "/v1/mail/contacts", query: { q: "alice" } });
@@ -536,6 +540,8 @@ test("integrated mail client routes are whitelisted over remote with strict boun
   bad({ method: "GET", path: "/v1/mail/threads/bad/path" });
   bad({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: ["not-ulid"], op: { op: "archive" } } });
   bad({ method: "POST", path: "/v1/mail/messages/batch", body: { message_ids: [id], op: { op: "nuke" } } });
+  bad({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: {} });
+  bad({ method: "POST", path: "/v1/mail/messages/mark-all-read", body: { view: "unified:unknown" } });
 
   // Drafts & Outbox
   ok({ method: "GET", path: "/v1/mail/outbox", query: { states: "draft,scheduled" } });

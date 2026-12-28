@@ -25,9 +25,17 @@ import type { MessengerApi } from "../messenger-api.ts";
 import { mailInboxUnreadCount } from "./mail-unread.ts";
 
 export type MailSelection =
-  | { kind: "unified"; view: string; flagColor?: MailFlagColor }
+  | { kind: "unified"; view: string; accountId?: string; flagColor?: MailFlagColor }
   | { kind: "folder"; accountId: string; folderId: string }
   | { kind: "smart"; smartMailboxId: string };
+
+export type MailMarkAllReadScope = {
+  view?: string;
+  accountId?: string;
+  folderId?: string;
+  smartMailboxId?: string;
+  flagColor?: MailFlagColor;
+};
 
 export class MailStore {
   readonly presets = signal<MailProviderPreset[]>([]);
@@ -169,7 +177,12 @@ export class MailStore {
         hasAttachment: this.filterAttachment(),
       };
       if (sel.kind === "unified") {
-        const res = await api.mailThreads({ view: sel.view, flagColor: sel.flagColor, ...common });
+        const res = await api.mailThreads({
+          view: sel.view,
+          accountId: sel.accountId,
+          flagColor: sel.flagColor,
+          ...common,
+        });
         this.threads.set(res.items);
       } else if (sel.kind === "folder") {
         const res = await api.mailThreads({ accountId: sel.accountId, folderId: sel.folderId, ...common });
@@ -227,6 +240,34 @@ export class MailStore {
     if (tid) {
       const res = await api.mailThread(tid).catch(() => null);
       if (res) this.activeMessages.set(res.messages);
+    }
+  }
+
+  async markAllRead(api: MessengerApi | null, scope: MailMarkAllReadScope): Promise<{ ok: boolean; count: number }> {
+    if (!api) return { ok: false, count: 0 };
+    const res = await api.mailMarkAllRead(scope);
+    await Promise.all([
+      api.mailFolders().then((r) => this.folders.set(r.items)).catch(() => undefined),
+      this.refreshThreads(api),
+    ]);
+    const tid = this.activeThreadId();
+    if (tid && res.count > 0) {
+      const detail = await api.mailThread(tid).catch(() => null);
+      if (detail) this.activeMessages.set(detail.messages);
+    }
+    return res;
+  }
+
+  async syncAccount(api: MessengerApi | null, accountId: string): Promise<void> {
+    if (!api) return;
+    this.syncing.set(true);
+    try {
+      await api.syncMailAccount(accountId).catch(() => undefined);
+      const folders = await api.mailFolders().catch(() => ({ items: this.folders() }));
+      this.folders.set(folders.items);
+      await this.refreshThreads(api);
+    } finally {
+      this.syncing.set(false);
     }
   }
 

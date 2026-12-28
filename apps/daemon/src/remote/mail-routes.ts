@@ -9,6 +9,7 @@ import {
   MAIL_FLAG_COLORS,
   MAIL_NOTIFY_MODES,
   MAIL_TLS_MODES,
+  MAIL_UNIFIED_VIEWS,
   isValidMailFilterGroup,
   isValidMailRuleActions,
 } from "@real-bot/protocol";
@@ -211,6 +212,19 @@ export function registerMailRoutes(get: GetRoute, add: AddRoute): void {
   add("POST", "mail/messages/:id/load-remote-images", {});
   add("POST", "mail/messages/:id/fetch-body", {});
   add("POST", "mail/messages/batch", { message_ids: list(id, 500), op: mailBatchOp }, ["message_ids", "op"]);
+  add(
+    "POST",
+    "mail/messages/mark-all-read",
+    {
+      view: one(...MAIL_UNIFIED_VIEWS),
+      account_id: id,
+      folder_id: id,
+      smart_mailbox_id: id,
+      flag_color: flagColor,
+    },
+    [],
+    true,
+  );
   get("mail/attachments/:id");
 
   // Search & Contacts

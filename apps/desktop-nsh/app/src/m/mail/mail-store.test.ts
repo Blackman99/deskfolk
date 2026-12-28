@@ -136,3 +136,52 @@ test("openThread optimistically decrements inboxUnread and batchOp refreshes fol
   await store.batchOp(api, ["m2"], { op: "mark_read" });
   expect(store.inboxUnread()).toBe(0);
 });
+
+test("select forwards per-account inbox scope and markAllRead refreshes folders and threads", async () => {
+  const threadQueries: Array<Record<string, unknown>> = [];
+  const markCalls: Array<Record<string, unknown>> = [];
+  let f1Unread = 3;
+  let f2Unread = 2;
+  const api = {
+    mailThreads: async (params: Record<string, unknown>) => {
+      threadQueries.push(params);
+      return { items: [] };
+    },
+    mailFolders: async () => ({
+      items: [makeFolder("f1", "a1", "inbox", f1Unread), makeFolder("f2", "a2", "inbox", f2Unread)],
+    }),
+    mailMarkAllRead: async (scope: Record<string, unknown>) => {
+      markCalls.push(scope);
+      if (scope.accountId === "a1") {
+        const count = f1Unread;
+        f1Unread = 0;
+        return { ok: true, count };
+      }
+      const count = f1Unread + f2Unread;
+      f1Unread = 0;
+      f2Unread = 0;
+      return { ok: true, count };
+    },
+  } as unknown as MessengerApi;
+
+  const store = new MailStore();
+  store.accounts.set([makeAccount("a1", true), makeAccount("a2", true)]);
+  store.folders.set([makeFolder("f1", "a1", "inbox", 3), makeFolder("f2", "a2", "inbox", 2)]);
+  expect(store.inboxUnread()).toBe(5);
+
+  await store.select(api, { kind: "unified", view: "unified:inbox", accountId: "a1" });
+  expect(threadQueries.at(-1)?.view).toBe("unified:inbox");
+  expect(threadQueries.at(-1)?.accountId).toBe("a1");
+
+  const r1 = await store.markAllRead(api, { view: "unified:inbox", accountId: "a1" });
+  expect(r1).toEqual({ ok: true, count: 3 });
+  expect(store.inboxUnread()).toBe(2);
+
+  const r2 = await store.markAllRead(api, { view: "unified:inbox" });
+  expect(r2).toEqual({ ok: true, count: 2 });
+  expect(store.inboxUnread()).toBe(0);
+  expect(markCalls).toEqual([
+    { view: "unified:inbox", accountId: "a1" },
+    { view: "unified:inbox" },
+  ]);
+});

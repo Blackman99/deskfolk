@@ -120,3 +120,73 @@ test("mobile mail page (390x844) supports mailbox picker sheet, rules, settings,
   await app.keyboard.press("escape");
   await app.waitFor("id:mail-settings-modal", { state: "gone", timeout: 10_000 });
 });
+
+test("Apple Mail-style INBOX expands per account and right-click marks All Inboxes, per-account Inbox, and category folders read", async () => {
+  const app = await openStory("mail-pane", { width: 1120, height: 720 }, { multiAccount: true });
+  await app.waitFor("id:mail-nav-unified:inbox", { timeout: 15_000 });
+
+  // All Inboxes shows combined unread (2 + 1 = 3) and expands per-account Inboxes underneath by default.
+  expect(app.shows("id:mail-nav-unified:inbox >> text:3")).toBe(true);
+  expect(app.shows("id:mail-nav-inbox-account-acc-work")).toBe(true);
+  expect(app.shows("id:mail-nav-inbox-account-acc-work >> text:2")).toBe(true);
+  expect(app.shows("id:mail-nav-inbox-account-acc-personal")).toBe(true);
+  expect(app.shows("id:mail-nav-inbox-account-acc-personal >> text:1")).toBe(true);
+
+  // Disclosure chevron collapses and re-expands per-account Inboxes.
+  await app.press("id:mail-inbox-toggle");
+  await app.waitFor("id:mail-nav-inbox-account-acc-work", { state: "gone", timeout: 5_000 });
+  await app.press("id:mail-inbox-toggle");
+  await app.waitFor("id:mail-nav-inbox-account-acc-work", { timeout: 5_000 });
+
+  // Clicking a nested account Inbox filters the thread list to that account's Inbox.
+  await app.press("id:mail-nav-inbox-account-acc-work");
+  await app.waitFor("id:mail-thread-row-thr-work-1", { timeout: 5_000 });
+  expect(app.shows("id:mail-thread-row-thr-personal-1")).toBe(false);
+
+  // Right-click a single account's Inbox -> Mark All as Read clears only that account's Inbox.
+  await app.rightClick("id:mail-nav-inbox-account-acc-work");
+  await app.waitFor("id:mail-mailbox-context-menu", { timeout: 5_000 });
+  await app.press("id:mail-context-mark-all-read");
+  await app.waitFor("id:mail-mailbox-context-menu", { state: "gone", timeout: 5_000 });
+  await app.waitUntil(() => app.shows("id:mail-nav-unified:inbox >> text:1"), { timeout: 5_000 });
+  expect(app.shows("id:mail-nav-inbox-account-unread-acc-work")).toBe(false);
+  expect(app.shows("id:mail-nav-inbox-account-unread-acc-personal")).toBe(true);
+  expect(app.shows("id:mail-folder-unread-fld-work-cat")).toBe(true);
+
+  // Right-click an individual account category folder -> Mark All as Read clears that folder.
+  await app.rightClick("id:mail-folder-fld-work-cat");
+  await app.waitFor("id:mail-mailbox-context-menu", { timeout: 5_000 });
+  await app.press("id:mail-context-mark-all-read");
+  await app.waitFor("id:mail-mailbox-context-menu", { state: "gone", timeout: 5_000 });
+  await app.waitFor("id:mail-folder-unread-fld-work-cat", { state: "gone", timeout: 5_000 });
+  expect(app.shows("id:mail-nav-unified:inbox >> text:1")).toBe(true);
+
+  // Right-click All Inboxes -> Mark All as Read clears all remaining inbox unread messages.
+  await app.rightClick("id:mail-nav-unified:inbox");
+  await app.waitFor("id:mail-mailbox-context-menu", { timeout: 5_000 });
+  await app.press("id:mail-context-mark-all-read");
+  await app.waitFor("id:mail-mailbox-context-menu", { state: "gone", timeout: 5_000 });
+  await app.waitFor("id:mail-nav-inbox-unread", { state: "gone", timeout: 5_000 });
+  expect(app.shows("id:mail-nav-inbox-account-unread-acc-personal")).toBe(false);
+});
+
+test("mobile mail mailbox picker shows per-account Inboxes under All Inboxes and supports Mark All as Read", async () => {
+  const app = await openStory("mail-pane", { width: 390, height: 844 }, { host: "page", multiAccount: true });
+  await app.waitFor("id:mail-mailbox-picker-btn", { timeout: 15_000 });
+
+  await app.press("id:mail-mailbox-picker-btn");
+  await app.waitFor("id:mail-mailbox-sheet", { timeout: 10_000 });
+  expect(app.shows("id:mail-nav-inbox-account-acc-work")).toBe(true);
+  expect(app.shows("id:mail-nav-inbox-account-acc-personal")).toBe(true);
+
+  // Pick Work Mail's Inbox from under All Inboxes and mark it all read.
+  await app.press("id:mail-nav-inbox-account-acc-work");
+  await app.waitFor("id:mail-mailbox-sheet", { state: "gone", timeout: 10_000 });
+  await app.waitFor("id:mail-mobile-mark-all-read", { timeout: 10_000 });
+  await app.press("id:mail-mobile-mark-all-read");
+
+  await app.press("id:mail-mailbox-picker-btn");
+  await app.waitFor("id:mail-mailbox-sheet", { timeout: 10_000 });
+  await app.waitUntil(() => app.shows("id:mail-nav-unified:inbox >> text:1"), { timeout: 5_000 });
+  expect(app.shows("id:mail-nav-inbox-account-unread-acc-work")).toBe(false);
+});

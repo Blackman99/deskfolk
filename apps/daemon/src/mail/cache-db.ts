@@ -648,8 +648,17 @@ export class MailCacheDb {
       params.push(patch.is_muted ? 1 : 0);
     }
     if (!sets.length) return;
-    const marks = messageIds.map(() => "?").join(", ");
-    this.db.run(`UPDATE messages SET ${sets.join(", ")} WHERE id IN (${marks})`, [...params, ...messageIds]);
+    const setSql = sets.join(", ");
+    // Chunk updates so large mark-all-read operations never exceed SQLite's bound-parameter limit.
+    const chunkSize = 500;
+    const tx = this.db.transaction(() => {
+      for (let i = 0; i < messageIds.length; i += chunkSize) {
+        const chunk = messageIds.slice(i, i + chunkSize);
+        const marks = chunk.map(() => "?").join(", ");
+        this.db.run(`UPDATE messages SET ${setSql} WHERE id IN (${marks})`, [...params, ...chunk]);
+      }
+    });
+    tx();
   }
 
   moveLocalMessages(messageIds: string[], targetFolderId: string, targetRole: MailSpecialUse): void {
@@ -685,6 +694,97 @@ export class MailCacheDb {
 
   // Queries ---------------------------------------------------------------------------------
 
+  private buildScopeClauses(
+    options: {
+      view?: MailUnifiedView | string;
+      accountId?: string;
+      accountIds?: string[];
+      folderId?: string;
+      smartFilter?: MailFilterGroup;
+      vipEmails?: Set<string>;
+      reminderMap?: Map<string, string>;
+      onlyUnread?: boolean;
+      onlyFlagged?: boolean;
+      onlyWithAttachments?: boolean;
+      flagColor?: MailFlagColor;
+    },
+    alias = "",
+  ): { empty: boolean; clauses: string[]; params: Array<string | number> } {
+    const col = (name: string) => (alias ? `${alias}.${name}` : name);
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.accountId) {
+      clauses.push(`${col("account_id")} = ?`);
+      params.push(options.accountId);
+    } else if (options.accountIds !== undefined) {
+      if (options.accountIds.length === 0) return { empty: true, clauses, params };
+      clauses.push(`${col("account_id")} IN (${options.accountIds.map(() => "?").join(", ")})`);
+      params.push(...options.accountIds);
+    }
+    if (options.folderId) {
+      clauses.push(`${col("folder_id")} = ?`);
+      params.push(options.folderId);
+    } else if (options.view) {
+      switch (options.view) {
+        case "unified:inbox":
+          clauses.push(`${col("folder_role")} = 'inbox'`);
+          break;
+        case "unified:flagged":
+          clauses.push(`${col("is_flagged")} = 1`);
+          break;
+        case "unified:sent":
+          clauses.push(`${col("folder_role")} = 'sent'`);
+          break;
+        case "unified:drafts":
+          clauses.push(`${col("folder_role")} = 'drafts'`);
+          break;
+        case "unified:junk":
+          clauses.push(`${col("folder_role")} = 'junk'`);
+          break;
+        case "unified:trash":
+          clauses.push(`${col("folder_role")} = 'trash'`);
+          break;
+        case "unified:vip": {
+          const vips = [...(options.vipEmails ?? [])];
+          if (vips.length === 0) return { empty: true, clauses, params };
+          const vipLikes = vips.map(() => `${col("from_text")} LIKE ?`).join(" OR ");
+          clauses.push(`(${vipLikes}) AND ${col("folder_role")} NOT IN ('trash', 'junk')`);
+          params.push(...vips.map((e) => `%${e.toLowerCase()}%`));
+          break;
+        }
+        case "unified:reminders": {
+          const ids = [...(options.reminderMap?.keys() ?? [])];
+          if (ids.length === 0) return { empty: true, clauses, params };
+          clauses.push(`${col("id")} IN (${ids.map(() => "?").join(", ")})`);
+          params.push(...ids);
+          break;
+        }
+        case "unified:all":
+        default:
+          clauses.push(`${col("folder_role")} NOT IN ('trash', 'junk')`);
+          break;
+      }
+    }
+
+    if (options.smartFilter) {
+      const compiled = compileFilterGroupSql(options.smartFilter, options.vipEmails ?? new Set(), alias);
+      if (compiled.sql) {
+        clauses.push(`(${compiled.sql})`);
+        params.push(...compiled.params);
+      }
+    }
+    if (options.onlyUnread) clauses.push(`${col("is_unread")} = 1`);
+    if (options.onlyFlagged) clauses.push(`${col("is_flagged")} = 1`);
+    if (options.flagColor) {
+      clauses.push(`${col("flag_color")} = ?`);
+      params.push(options.flagColor);
+    }
+    if (options.onlyWithAttachments) clauses.push(`${col("has_attachments")} = 1`);
+
+    return { empty: false, clauses, params };
+  }
+
   listThreads(options: {
     view?: MailUnifiedView | string;
     accountId?: string;
@@ -699,74 +799,10 @@ export class MailCacheDb {
     limit?: number;
     offset?: number;
   }): MailThreadSummary[] {
-    const clauses: string[] = [];
-    const params: Array<string | number> = [];
+    const scope = this.buildScopeClauses(options);
+    if (scope.empty) return [];
 
-    if (options.accountId) {
-      clauses.push("account_id = ?");
-      params.push(options.accountId);
-    }
-    if (options.folderId) {
-      clauses.push("folder_id = ?");
-      params.push(options.folderId);
-    } else if (options.view) {
-      switch (options.view) {
-        case "unified:inbox":
-          clauses.push("folder_role = 'inbox'");
-          break;
-        case "unified:flagged":
-          clauses.push("is_flagged = 1");
-          break;
-        case "unified:sent":
-          clauses.push("folder_role = 'sent'");
-          break;
-        case "unified:drafts":
-          clauses.push("folder_role = 'drafts'");
-          break;
-        case "unified:junk":
-          clauses.push("folder_role = 'junk'");
-          break;
-        case "unified:trash":
-          clauses.push("folder_role = 'trash'");
-          break;
-        case "unified:vip": {
-          const vips = [...(options.vipEmails ?? [])];
-          if (vips.length === 0) return [];
-          const vipLikes = vips.map(() => "from_text LIKE ?").join(" OR ");
-          clauses.push(`(${vipLikes}) AND folder_role NOT IN ('trash', 'junk')`);
-          params.push(...vips.map((e) => `%${e.toLowerCase()}%`));
-          break;
-        }
-        case "unified:reminders": {
-          const ids = [...(options.reminderMap?.keys() ?? [])];
-          if (ids.length === 0) return [];
-          clauses.push(`id IN (${ids.map(() => "?").join(", ")})`);
-          params.push(...ids);
-          break;
-        }
-        case "unified:all":
-        default:
-          clauses.push("folder_role NOT IN ('trash', 'junk')");
-          break;
-      }
-    }
-
-    if (options.smartFilter) {
-      const compiled = compileFilterGroupSql(options.smartFilter, options.vipEmails ?? new Set());
-      if (compiled.sql) {
-        clauses.push(`(${compiled.sql})`);
-        params.push(...compiled.params);
-      }
-    }
-    if (options.onlyUnread) clauses.push("is_unread = 1");
-    if (options.onlyFlagged) clauses.push("is_flagged = 1");
-    if (options.flagColor) {
-      clauses.push("flag_color = ?");
-      params.push(options.flagColor);
-    }
-    if (options.onlyWithAttachments) clauses.push("has_attachments = 1");
-
-    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const where = scope.clauses.length ? `WHERE ${scope.clauses.join(" AND ")}` : "";
     const limit = Math.min(200, Math.max(1, options.limit ?? 80));
     const offset = Math.max(0, options.offset ?? 0);
 
@@ -774,9 +810,51 @@ export class MailCacheDb {
       .query<MessageRow, Array<string | number>>(
         `SELECT * FROM messages ${where} ORDER BY date_ms DESC LIMIT ? OFFSET ?`,
       )
-      .all(...params, limit * 4, offset);
+      .all(...scope.params, limit * 4, offset);
 
     return groupRowsToThreads(rows, options.vipEmails ?? new Set(), options.reminderMap ?? new Map()).slice(0, limit);
+  }
+
+  /** List all unread messages matching a mailbox/view/folder/smart-box scope with folder metadata for IMAP sync. */
+  listUnreadMessageSnapshots(options: {
+    view?: MailUnifiedView | string;
+    accountId?: string;
+    accountIds?: string[];
+    folderId?: string;
+    smartFilter?: MailFilterGroup;
+    vipEmails?: Set<string>;
+    reminderMap?: Map<string, string>;
+    flagColor?: MailFlagColor;
+  }): Array<{
+    id: string;
+    account_id: string;
+    folder_id: string;
+    folder_path: string;
+    uid_validity: number | null;
+    uid: number;
+    thread_id: string;
+  }> {
+    const scope = this.buildScopeClauses({ ...options, onlyUnread: true }, "m");
+    if (scope.empty) return [];
+    const where = scope.clauses.length ? `WHERE ${scope.clauses.join(" AND ")}` : "";
+    return this.db
+      .query<
+        {
+          id: string;
+          account_id: string;
+          folder_id: string;
+          folder_path: string;
+          uid_validity: number | null;
+          uid: number;
+          thread_id: string;
+        },
+        Array<string | number>
+      >(
+        `SELECT m.id, m.account_id, m.folder_id, f.path AS folder_path, f.uid_validity, m.uid, m.thread_id
+         FROM messages m JOIN folders f ON f.id = m.folder_id
+         ${where}`,
+      )
+      .all(...scope.params);
   }
 
   getThreadMessages(
@@ -1144,11 +1222,11 @@ function groupRowsToThreads(rows: MessageRow[], vipEmails: Set<string>, reminder
   });
 }
 
-function compileFilterGroupSql(group: MailFilterGroup, vipEmails: Set<string>): { sql: string; params: Array<string | number> } {
+function compileFilterGroupSql(group: MailFilterGroup, vipEmails: Set<string>, alias = ""): { sql: string; params: Array<string | number> } {
   const parts: string[] = [];
   const params: Array<string | number> = [];
   for (const cond of group.conditions) {
-    const compiled = compileConditionSql(cond, vipEmails);
+    const compiled = compileConditionSql(cond, vipEmails, alias);
     if (compiled) {
       parts.push(`(${compiled.sql})`);
       params.push(...compiled.params);
@@ -1159,44 +1237,46 @@ function compileFilterGroupSql(group: MailFilterGroup, vipEmails: Set<string>): 
   return { sql: parts.join(glue), params };
 }
 
-function compileConditionSql(cond: MailFilterCondition, vipEmails: Set<string>): { sql: string; params: Array<string | number> } | null {
+function compileConditionSql(cond: MailFilterCondition, vipEmails: Set<string>, alias = ""): { sql: string; params: Array<string | number> } | null {
+  const col = (name: string) => (alias ? `${alias}.${name}` : name);
   const valStr = String(cond.value ?? "").toLowerCase();
-  const textOp = (col: string): { sql: string; params: Array<string | number> } => {
-    if (cond.op === "equals") return { sql: `lower(${col}) = ?`, params: [valStr] };
-    if (cond.op === "not_equals") return { sql: `lower(${col}) != ?`, params: [valStr] };
-    if (cond.op === "starts_with") return { sql: `lower(${col}) LIKE ?`, params: [`${valStr}%`] };
-    if (cond.op === "ends_with") return { sql: `lower(${col}) LIKE ?`, params: [`%${valStr}`] };
-    if (cond.op === "not_contains") return { sql: `lower(${col}) NOT LIKE ?`, params: [`%${valStr}%`] };
-    return { sql: `lower(${col}) LIKE ?`, params: [`%${valStr}%`] };
+  const textOp = (name: string): { sql: string; params: Array<string | number> } => {
+    const c = col(name);
+    if (cond.op === "equals") return { sql: `lower(${c}) = ?`, params: [valStr] };
+    if (cond.op === "not_equals") return { sql: `lower(${c}) != ?`, params: [valStr] };
+    if (cond.op === "starts_with") return { sql: `lower(${c}) LIKE ?`, params: [`${valStr}%`] };
+    if (cond.op === "ends_with") return { sql: `lower(${c}) LIKE ?`, params: [`%${valStr}`] };
+    if (cond.op === "not_contains") return { sql: `lower(${c}) NOT LIKE ?`, params: [`%${valStr}%`] };
+    return { sql: `lower(${c}) LIKE ?`, params: [`%${valStr}%`] };
   };
   switch (cond.field) {
     case "from": return textOp("from_text");
     case "to": return textOp("to_text");
     case "cc": return textOp("cc_text");
-    case "any_recipient": return { sql: `(to_text LIKE ? OR cc_text LIKE ?)`, params: [`%${valStr}%`, `%${valStr}%`] };
+    case "any_recipient": return { sql: `(${col("to_text")} LIKE ? OR ${col("cc_text")} LIKE ?)`, params: [`%${valStr}%`, `%${valStr}%`] };
     case "subject": return textOp("subject");
     case "body": return textOp("text_body");
-    case "account_id": return { sql: cond.op === "not_equals" ? "account_id != ?" : "account_id = ?", params: [String(cond.value ?? "")] };
-    case "folder_role": return { sql: cond.op === "not_equals" ? "folder_role != ?" : "folder_role = ?", params: [String(cond.value ?? "")] };
-    case "is_unread": return { sql: cond.op === "is_false" ? "is_unread = 0" : "is_unread = 1", params: [] };
-    case "is_flagged": return { sql: cond.op === "is_false" ? "is_flagged = 0" : "is_flagged = 1", params: [] };
-    case "flag_color": return { sql: "flag_color = ?", params: [String(cond.value ?? "")] };
-    case "has_attachment": return { sql: cond.op === "is_false" ? "has_attachments = 0" : "has_attachments = 1", params: [] };
-    case "is_encrypted": return { sql: "smime_state IN ('encrypted', 'signed_and_encrypted')", params: [] };
-    case "is_signed": return { sql: "smime_state IN ('signed_valid', 'signed_untrusted', 'signed_and_encrypted')", params: [] };
+    case "account_id": return { sql: cond.op === "not_equals" ? `${col("account_id")} != ?` : `${col("account_id")} = ?`, params: [String(cond.value ?? "")] };
+    case "folder_role": return { sql: cond.op === "not_equals" ? `${col("folder_role")} != ?` : `${col("folder_role")} = ?`, params: [String(cond.value ?? "")] };
+    case "is_unread": return { sql: cond.op === "is_false" ? `${col("is_unread")} = 0` : `${col("is_unread")} = 1`, params: [] };
+    case "is_flagged": return { sql: cond.op === "is_false" ? `${col("is_flagged")} = 0` : `${col("is_flagged")} = 1`, params: [] };
+    case "flag_color": return { sql: `${col("flag_color")} = ?`, params: [String(cond.value ?? "")] };
+    case "has_attachment": return { sql: cond.op === "is_false" ? `${col("has_attachments")} = 0` : `${col("has_attachments")} = 1`, params: [] };
+    case "is_encrypted": return { sql: `${col("smime_state")} IN ('encrypted', 'signed_and_encrypted')`, params: [] };
+    case "is_signed": return { sql: `${col("smime_state")} IN ('signed_valid', 'signed_untrusted', 'signed_and_encrypted')`, params: [] };
     case "is_vip": {
       const list = [...vipEmails];
       if (!list.length) return { sql: cond.op === "is_false" ? "1 = 1" : "1 = 0", params: [] };
-      const likes = list.map(() => "from_text LIKE ?").join(" OR ");
+      const likes = list.map(() => `${col("from_text")} LIKE ?`).join(" OR ");
       return { sql: cond.op === "is_false" ? `NOT (${likes})` : likes, params: list.map((e) => `%${e.toLowerCase()}%`) };
     }
     case "received_within_days": {
       const days = Math.max(1, Number(cond.value ?? 7));
-      return { sql: "date_ms >= ?", params: [Date.now() - days * 86_400_000] };
+      return { sql: `${col("date_ms")} >= ?`, params: [Date.now() - days * 86_400_000] };
     }
     case "size_gt_kb": {
       const kb = Math.max(1, Number(cond.value ?? 100));
-      return { sql: "size > ?", params: [kb * 1024] };
+      return { sql: `${col("size")} > ?`, params: [kb * 1024] };
     }
     default:
       return null;

@@ -1148,6 +1148,21 @@ export abstract class ApiBase<Row extends PendingRow> {
   mailBatchOp(messageIds: string[], op: MailBatchOp): Promise<{ ok: boolean; count: number }> {
     return this.post("/v1/mail/messages/batch", { message_ids: messageIds, op });
   }
+  mailMarkAllRead(scope: {
+    view?: string;
+    accountId?: string;
+    folderId?: string;
+    smartMailboxId?: string;
+    flagColor?: MailFlagColor;
+  }): Promise<{ ok: boolean; count: number }> {
+    const body: Record<string, unknown> = {};
+    if (scope.view) body.view = scope.view;
+    if (scope.accountId) body.account_id = scope.accountId;
+    if (scope.folderId) body.folder_id = scope.folderId;
+    if (scope.smartMailboxId) body.smart_mailbox_id = scope.smartMailboxId;
+    if (scope.flagColor) body.flag_color = scope.flagColor;
+    return this.post("/v1/mail/messages/mark-all-read", body);
+  }
   mailLoadRemoteImages(messageId: string): Promise<{ html: string | null; loadedCount: number }> {
     return this.post(`/v1/mail/messages/${encodeURIComponent(messageId)}/load-remote-images`, {});
   }

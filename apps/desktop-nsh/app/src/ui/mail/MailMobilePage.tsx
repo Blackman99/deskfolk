@@ -30,6 +30,7 @@ import {
   formatMailDate,
   formatQuoteToChatMarkdown,
   mailSelectionTitle,
+  markAllReadScopeForSelection,
   nextMorningNineIso,
 } from "./mail-helpers";
 
@@ -215,7 +216,20 @@ export function MailMobilePage(props: {
     }
     return [];
   };
-  const currentTitle = () => mailSelectionTitle(mailStore.selection(), m(), mailStore.folders(), mailStore.smartMailboxes());
+  const currentTitle = () =>
+    mailSelectionTitle(mailStore.selection(), m(), mailStore.folders(), mailStore.smartMailboxes(), mailStore.accounts());
+  const currentMarkAllScope = () => markAllReadScopeForSelection(mailStore.selection());
+
+  async function markCurrentViewAllRead(): Promise<void> {
+    const scope = currentMarkAllScope();
+    if (!scope) return;
+    try {
+      const res = await mailStore.markAllRead(runtime.client, scope);
+      showToast(res.count > 0 ? m().markedAllReadToast(res.count) : m().noUnreadToMarkToast);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), { tone: "error" });
+    }
+  }
   const activeMessage = (): MailMessageDetail | null => {
     const list = mailStore.activeMessages();
     if (!list.length) return null;
@@ -370,40 +384,52 @@ export function MailMobilePage(props: {
                         </Button>
                       </If>
                     </View>
-                    <View class="flex-row items-center gap-1.5">
-                      <Button
-                        testID="mail-filter-unread"
-                        size="sm"
-                        variant={mailStore.filterUnread() ? "primary" : "secondary"}
-                        onPress={() => {
-                          mailStore.filterUnread.set(!mailStore.filterUnread());
-                          void mailStore.refreshThreads(runtime.client);
-                        }}
-                      >
-                        {m().unreadOnly}
-                      </Button>
-                      <Button
-                        testID="mail-filter-flagged"
-                        size="sm"
-                        variant={mailStore.filterFlagged() ? "primary" : "secondary"}
-                        onPress={() => {
-                          mailStore.filterFlagged.set(!mailStore.filterFlagged());
-                          void mailStore.refreshThreads(runtime.client);
-                        }}
-                      >
-                        {m().flaggedOnly}
-                      </Button>
-                      <Button
-                        testID="mail-filter-attachment"
-                        size="sm"
-                        variant={mailStore.filterAttachment() ? "primary" : "secondary"}
-                        onPress={() => {
-                          mailStore.filterAttachment.set(!mailStore.filterAttachment());
-                          void mailStore.refreshThreads(runtime.client);
-                        }}
-                      >
-                        {m().hasAttachmentOnly}
-                      </Button>
+                    <View class="flex-row items-center justify-between gap-1.5">
+                      <View class="flex-row items-center gap-1.5">
+                        <Button
+                          testID="mail-filter-unread"
+                          size="sm"
+                          variant={mailStore.filterUnread() ? "primary" : "secondary"}
+                          onPress={() => {
+                            mailStore.filterUnread.set(!mailStore.filterUnread());
+                            void mailStore.refreshThreads(runtime.client);
+                          }}
+                        >
+                          {m().unreadOnly}
+                        </Button>
+                        <Button
+                          testID="mail-filter-flagged"
+                          size="sm"
+                          variant={mailStore.filterFlagged() ? "primary" : "secondary"}
+                          onPress={() => {
+                            mailStore.filterFlagged.set(!mailStore.filterFlagged());
+                            void mailStore.refreshThreads(runtime.client);
+                          }}
+                        >
+                          {m().flaggedOnly}
+                        </Button>
+                        <Button
+                          testID="mail-filter-attachment"
+                          size="sm"
+                          variant={mailStore.filterAttachment() ? "primary" : "secondary"}
+                          onPress={() => {
+                            mailStore.filterAttachment.set(!mailStore.filterAttachment());
+                            void mailStore.refreshThreads(runtime.client);
+                          }}
+                        >
+                          {m().hasAttachmentOnly}
+                        </Button>
+                      </View>
+                      <If when={currentMarkAllScope() !== null}>
+                        <Button
+                          testID="mail-mobile-mark-all-read"
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => void markCurrentViewAllRead()}
+                        >
+                          {m().markAllRead}
+                        </Button>
+                      </If>
                     </View>
                   </View>
 

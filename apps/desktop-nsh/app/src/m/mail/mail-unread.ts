@@ -21,3 +21,16 @@ export function mailInboxUnreadCount(
   }
   return total;
 }
+
+/** Total unread messages in Inbox folders (`special_use === "inbox"`) for a single account. */
+export function mailAccountInboxUnreadCount(
+  folders: readonly MailFolder[],
+  accountId: string,
+): number {
+  let total = 0;
+  for (const folder of folders) {
+    if (folder.account_id !== accountId || folder.special_use !== "inbox") continue;
+    if (folder.unread_count > 0) total += folder.unread_count;
+  }
+  return total;
+}

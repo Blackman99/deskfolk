@@ -21,7 +21,6 @@ import {
   saveMailSidebarWidth,
 } from "../../m/mail/mail-layout.ts";
 import { mailStore } from "../../m/mail/mail-store.svelte.ts";
-import { unreadBadge } from "../../m/sidebar/unread";
 import { showToast } from "../../m/toast.svelte.ts";
 import { copy, runtime } from "../../runtime";
 import { Button } from "../Button";
@@ -35,16 +34,15 @@ import { MailAttachmentsBar } from "./MailAttachmentsBar";
 import { MailComposePane } from "./MailComposePane";
 import { MailHtmlFrame } from "./MailHtmlFrame";
 import { MailMobilePage } from "./MailMobilePage";
-import { MailProviderLogo } from "./MailProviderLogo";
 import { MailRulesModal } from "./MailRulesModal";
 import { MailSettingsModal } from "./MailSettingsModal";
+import { MailSidebar } from "./MailSidebar";
 import {
   buildReplyDraftInput,
   FLAG_DOT_CLASS,
   folderActionableMessageIds,
   formatMailDate,
   formatQuoteToChatMarkdown,
-  UNIFIED_MAIL_VIEWS,
 } from "./mail-helpers";
 
 export function MailPane(props: {
@@ -304,118 +302,7 @@ function MailDesktopPane(props: {
           onLayout={(e) => splitWidth.set(e.bounds.size.width || Number.POSITIVE_INFINITY)}
         >
           {/* Column 1: Mailboxes & Smart Mailboxes */}
-          <Scroll
-            testID="mail-sidebar"
-            class={`shrink-0 px-2 py-2 ${sunken()}`}
-            style={{ width: columns().sidebar }}
-          >
-            <View class="flex-col gap-0.5">
-              <Text class="px-2 py-1 text-[11px] font-semibold text-ink-muted uppercase">{m().viewUnified}</Text>
-              {UNIFIED_MAIL_VIEWS.map((row) => {
-                const active = () =>
-                  mailStore.selection().kind === "unified" &&
-                  (mailStore.selection() as { kind: "unified"; view: string }).view === row.view;
-                return (
-                  <View
-                    role="button"
-                    testID={`mail-nav-${row.view}`}
-                    onPress={() => void mailStore.select(runtime.client, { kind: "unified", view: row.view })}
-                    class={`cursor-pointer flex-row items-center justify-between gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
-                      active() ? "bg-accent-tint" : "hover:bg-row-hover"
-                    }`}
-                  >
-                    <View class="flex-row items-center gap-2 min-w-0 shrink">
-                      <Icon name={row.icon} size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
-                      <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
-                        {row.label(m())}
-                      </Text>
-                    </View>
-                    <If when={row.view === "unified:inbox" && mailStore.inboxUnread() > 0}>
-                      <Text testID="mail-nav-inbox-unread" class="text-[11px] font-semibold text-brand shrink-0">
-                        {unreadBadge(mailStore.inboxUnread())}
-                      </Text>
-                    </If>
-                  </View>
-                );
-              })}
-
-              {/* Smart Mailboxes */}
-              <If when={mailStore.smartMailboxes().length > 0}>
-                <Text class="px-2 pt-3 pb-1 text-[11px] font-semibold text-ink-muted uppercase">{m().smartMailboxes}</Text>
-                <Each of={mailStore.smartMailboxes()} key={(b) => b.id}>
-                  {(box) => {
-                    const active = () =>
-                      mailStore.selection().kind === "smart" &&
-                      (mailStore.selection() as { kind: "smart"; smartMailboxId: string }).smartMailboxId === box().id;
-                    return (
-                      <View
-                        role="button"
-                        onPress={() => void mailStore.select(runtime.client, { kind: "smart", smartMailboxId: box().id })}
-                        class={`cursor-pointer flex-row items-center gap-2 px-2.5 py-1.5 rounded-(--radius-control-sm) ${
-                          active() ? "bg-accent-tint" : "hover:bg-row-hover"
-                        }`}
-                      >
-                        <Icon name="filter" size={16} class={active() ? "tint-brand" : "tint-ink-secondary"} />
-                        <Text class={`text-[13px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
-                          {box().name}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </If>
-
-              {/* Accounts & Folders */}
-              <Text class="px-2 pt-3 pb-1 text-[11px] font-semibold text-ink-muted uppercase">{m().accountsSection}</Text>
-              <Each of={mailStore.accounts()} key={(a) => a.id}>
-                {(acc) => {
-                  const accFolders = () => mailStore.folders().filter((f) => f.account_id === acc().id);
-                  return (
-                    <View class="flex-col gap-0.5 mb-2">
-                      <View class="flex-row items-center justify-between gap-2 px-2 py-1">
-                        <View class="flex-row items-center gap-1.5 min-w-0 shrink">
-                          <MailProviderLogo preset={acc().provider_preset} size={16} />
-                          <Text class="text-[12px] font-semibold text-ink-secondary min-w-0 shrink line-clamp-1">{acc().label}</Text>
-                        </View>
-                        <If when={acc().status === "auth_required" || acc().status === "error"}>
-                          <View class="w-2 h-2 rounded-full bg-danger shrink-0" />
-                        </If>
-                      </View>
-                      <Each of={accFolders()} key={(f) => f.id}>
-                        {(folder) => {
-                          const active = () =>
-                            mailStore.selection().kind === "folder" &&
-                            (mailStore.selection() as { kind: "folder"; folderId: string }).folderId === folder().id;
-                          return (
-                            <View
-                              role="button"
-                              onPress={() =>
-                                void mailStore.select(runtime.client, {
-                                  kind: "folder",
-                                  accountId: acc().id,
-                                  folderId: folder().id,
-                                })
-                              }
-                              class={`cursor-pointer flex-row items-center justify-between gap-2 pl-4 pr-2 py-1 rounded-(--radius-control-sm) ${
-                                active() ? "bg-accent-tint" : "hover:bg-row-hover"
-                              }`}
-                            >
-                              <Text class={`text-[12px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
-                                {folder().name}
-                              </Text>
-                              <If when={folder().unread_count > 0}>
-                                <Text class="text-[11px] font-semibold text-brand">{String(folder().unread_count)}</Text>
-                              </If>
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </Scroll>
+          <MailSidebar width={columns().sidebar} surfaceClass={sunken()} />
 
           <GitSplitHandle
             axis="vertical"

@@ -545,7 +545,17 @@ export class ImapClient {
 
   async applyUidOp(uids: number[], op: MailBatchOp, targetFolderPath?: string, options?: { gmailArchiveRemoveFromInbox?: boolean }): Promise<void> {
     if (!uids.length) return;
-    const set = uids.join(",");
+    if (op.op === "mute_thread") return;
+    // Chunk large UID sets so IMAP command lines stay well under RFC 2683 server length limits.
+    const chunkSize = 200;
+    for (let i = 0; i < uids.length; i += chunkSize) {
+      await this.applyUidOpChunk(uids.slice(i, i + chunkSize), op, targetFolderPath, options);
+    }
+  }
+
+  private async applyUidOpChunk(uids: number[], op: MailBatchOp, targetFolderPath?: string, options?: { gmailArchiveRemoveFromInbox?: boolean }): Promise<void> {
+    if (!uids.length) return;
+    const set = compressUidSet(uids);
     switch (op.op) {
       case "mark_read":
         await this.requireOk(`UID STORE ${set} +FLAGS.SILENT (\\Seen)`, "mark_read");
@@ -687,4 +697,25 @@ export class ImapClient {
       this.socket = null;
     }
   }
+}
+
+/** Sort and compact ascending UID runs into RFC 3501 sequence-set ranges (e.g. `1:4,7,9:12`). */
+export function compressUidSet(uids: readonly number[]): string {
+  const sorted = [...new Set(uids.filter((u) => Number.isInteger(u) && u > 0))].sort((a, b) => a - b);
+  if (!sorted.length) return "";
+  const ranges: string[] = [];
+  let start = sorted[0]!;
+  let prev = start;
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i]!;
+    if (cur === prev + 1) {
+      prev = cur;
+    } else {
+      ranges.push(start === prev ? String(start) : `${start}:${prev}`);
+      start = cur;
+      prev = cur;
+    }
+  }
+  ranges.push(start === prev ? String(start) : `${start}:${prev}`);
+  return ranges.join(",");
 }

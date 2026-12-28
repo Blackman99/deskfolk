@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MAIL_OAUTH_GOOGLE_SECRET_KEYCHAIN_NAME } from "@real-bot/protocol";
 import { createLocalApi } from "./local-api";
+import { compressUidSet } from "./mail/imap-client";
 import { extractProfileFromIdToken } from "./mail/oauth";
 import { memoryKeyStore } from "./secrets";
 import { Store } from "./store";
@@ -291,6 +292,128 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
       });
       expect(patchRes.status).toBe(200);
       expect(((await patchRes.json()) as { categories: { mail: boolean } }).categories.mail).toBe(false);
+    } finally {
+      await api.mail.close();
+      store.close();
+    }
+  });
+
+  test("mark-all-read clears unread across All Inboxes, per-account Inbox, individual category folders, and Smart Mailboxes", async () => {
+    const store = new Store({ filename: ":memory:", endpointKey: memoryKeyStore() });
+    const api = createLocalApi({ store, token: "test-token", schedule: false });
+    const req = (method: string, path: string, body?: unknown) =>
+      api.dispatchBusiness(
+        new Request(`http://127.0.0.1:17890${path}`, {
+          method,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        { deviceId: "local", requestId: ulid(), requireRevision: false },
+      );
+
+    try {
+      const a1 = (await (await req("POST", "/v1/mail/accounts", { email: "work@example.com", label: "Work", provider_preset: "gmail", credential: "pw1" })).json()) as { id: string };
+      const a2 = (await (await req("POST", "/v1/mail/accounts", { email: "home@example.com", label: "Home", provider_preset: "icloud", credential: "pw2" })).json()) as { id: string };
+      const a3 = (await (await req("POST", "/v1/mail/accounts", { email: "off@example.com", label: "Disabled", provider_preset: "qq", enabled: false, credential: "pw3" })).json()) as { id: string };
+
+      const cache = api.mail.getCache();
+      const f1Inbox = cache.upsertFolder({ id: ulid(), account_id: a1.id, path: "INBOX", delimiter: "/", name: "Inbox", special_use: "inbox", uid_validity: 10 });
+      const f1Promo = cache.upsertFolder({ id: ulid(), account_id: a1.id, path: "INBOX/Promotions", delimiter: "/", name: "Promotions", special_use: "custom", uid_validity: 11 });
+      const f2Inbox = cache.upsertFolder({ id: ulid(), account_id: a2.id, path: "INBOX", delimiter: "/", name: "Inbox", special_use: "inbox", uid_validity: 20 });
+      const f2Junk = cache.upsertFolder({ id: ulid(), account_id: a2.id, path: "Junk", delimiter: "/", name: "Junk", special_use: "junk", uid_validity: 21 });
+      const f3Inbox = cache.upsertFolder({ id: ulid(), account_id: a3.id, path: "INBOX", delimiter: "/", name: "Inbox", special_use: "inbox", uid_validity: 30 });
+
+      const seedMsg = (accountId: string, folderId: string, folderRole: "inbox" | "custom" | "junk", uid: number, subject: string, isUnread = true) => {
+        const id = ulid();
+        cache.upsertMessage({
+          id,
+          account_id: accountId,
+          folder_id: folderId,
+          folder_role: folderRole,
+          uid,
+          message_id: `<${id}@example.com>`,
+          thread_id: `thr_${id}`,
+          from: [{ name: "Sender", address: "sender@example.com" }],
+          to: [{ name: "Me", address: "me@example.com" }],
+          cc: [],
+          bcc: [],
+          reply_to: [],
+          subject,
+          snippet: subject,
+          date_ms: Date.now() - uid * 1000,
+          size: 128,
+          is_unread: isUnread,
+          is_flagged: false,
+          flag_color: null,
+          is_answered: false,
+          is_forwarded: false,
+          is_muted: false,
+          has_attachments: false,
+          smime_state: "none",
+          text_body: subject,
+          html_body: null,
+          has_remote_images: false,
+          raw_headers: [],
+          body_fetched: true,
+        });
+        return id;
+      };
+
+      seedMsg(a1.id, f1Inbox.id, "inbox", 101, "Work inbox 1");
+      seedMsg(a1.id, f1Inbox.id, "inbox", 102, "Work inbox 2");
+      seedMsg(a1.id, f1Inbox.id, "inbox", 103, "Work inbox already read", false);
+      seedMsg(a1.id, f1Promo.id, "custom", 201, "Promo deal 1");
+      seedMsg(a1.id, f1Promo.id, "custom", 202, "Promo deal 2");
+      seedMsg(a2.id, f2Inbox.id, "inbox", 301, "Home inbox 1");
+      seedMsg(a2.id, f2Junk.id, "junk", 401, "Spam 1");
+      seedMsg(a3.id, f3Inbox.id, "inbox", 501, "Disabled account inbox");
+
+      // Validation errors
+      expect((await req("POST", "/v1/mail/messages/mark-all-read", {})).status).toBe(422);
+      expect((await req("POST", "/v1/mail/messages/mark-all-read", { view: "unified:bogus" })).status).toBe(422);
+      expect((await req("POST", "/v1/mail/messages/mark-all-read", { smart_mailbox_id: ulid() })).status).toBe(404);
+
+      // 1. Mark all read in a single account's custom category folder
+      const promoRes = await req("POST", "/v1/mail/messages/mark-all-read", { account_id: a1.id, folder_id: f1Promo.id });
+      expect(promoRes.status).toBe(200);
+      expect(await promoRes.json()).toEqual({ ok: true, count: 2 });
+      expect(cache.getFolder(f1Promo.id)?.unread_count).toBe(0);
+      expect(cache.getFolder(f1Inbox.id)?.unread_count).toBe(2);
+      expect(cache.getFolder(f2Inbox.id)?.unread_count).toBe(1);
+
+      // 2. Mark all read in a single account's Inbox (unified:inbox + account_id)
+      const workInboxRes = await req("POST", "/v1/mail/messages/mark-all-read", { view: "unified:inbox", account_id: a1.id });
+      expect(workInboxRes.status).toBe(200);
+      expect(await workInboxRes.json()).toEqual({ ok: true, count: 2 });
+      expect(cache.getFolder(f1Inbox.id)?.unread_count).toBe(0);
+      expect(cache.getFolder(f2Inbox.id)?.unread_count).toBe(1);
+
+      // Pending IMAP ops were enqueued for Work's folders with the exact UIDs
+      const pendingWork = store.listMailPendingOps(a1.id);
+      expect(pendingWork.length).toBe(2);
+      expect(pendingWork.map((p) => p.uids.sort((x, y) => x - y))).toEqual([
+        [201, 202],
+        [101, 102],
+      ]);
+
+      // 3. Mark all read in All Inboxes (unified:inbox): clears enabled accounts' inboxes, skips disabled accounts & Junk
+      seedMsg(a1.id, f1Inbox.id, "inbox", 104, "Work inbox new");
+      const allInboxRes = await req("POST", "/v1/mail/messages/mark-all-read", { view: "unified:inbox" });
+      expect(allInboxRes.status).toBe(200);
+      expect(await allInboxRes.json()).toEqual({ ok: true, count: 2 });
+      expect(cache.getFolder(f1Inbox.id)?.unread_count).toBe(0);
+      expect(cache.getFolder(f2Inbox.id)?.unread_count).toBe(0);
+      expect(cache.getFolder(f2Junk.id)?.unread_count).toBe(1);
+      expect(cache.getFolder(f3Inbox.id)?.unread_count).toBe(1);
+
+      // Repeating when already 0 unread returns count 0 cleanly
+      const noopRes = await req("POST", "/v1/mail/messages/mark-all-read", { view: "unified:inbox" });
+      expect(noopRes.status).toBe(200);
+      expect(await noopRes.json()).toEqual({ ok: true, count: 0 });
+
+      // UID range compaction helper
+      expect(compressUidSet([10, 1, 2, 3, 5, 7, 8, 9, 3])).toBe("1:3,5,7:10");
+      expect(compressUidSet([])).toBe("");
     } finally {
       await api.mail.close();
       store.close();

@@ -1,11 +1,15 @@
 /**
  * Mobile mailbox, smart mailbox, and account folder switcher (`BottomSheet`, ADR 0125).
+ * Mirrors Apple Mail's hierarchy: primary `All Inboxes` entry expands to list each enabled
+ * account's Inbox underneath, followed by unified views, smart mailboxes, and per-account folders.
  */
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { mailStore, type MailSelection } from "../../m/mail/mail-store.svelte.ts";
+import { mailAccountInboxUnreadCount } from "../../m/mail/mail-unread.ts";
 import { unreadBadge } from "../../m/sidebar/unread";
 import { copy } from "../../runtime";
 import { BottomSheet, SheetItem, SheetSeparator } from "../BottomSheet";
+import { Icon } from "../Icon";
 import { MailProviderLogo } from "./MailProviderLogo";
 import { UNIFIED_MAIL_VIEWS } from "./mail-helpers";
 
@@ -18,11 +22,20 @@ export function MailMailboxPickerSheet(props: {
   onOpenSettings: () => void;
 }) {
   const m = () => copy().mail;
+  const inboxExpanded = signal(true);
+  const enabledAccounts = () => mailStore.accounts().filter((a) => a.enabled);
+  const hasSubInboxes = () => enabledAccounts().length > 0;
+  const otherUnifiedViews = UNIFIED_MAIL_VIEWS.slice(1);
 
   function pick(next: MailSelection): void {
     props.onClose();
     props.onSelect(next);
   }
+
+  const inboxActive = () => {
+    const s = mailStore.selection();
+    return s.kind === "unified" && s.view === "unified:inbox" && !s.accountId;
+  };
 
   return (
     <If when={props.open}>
@@ -30,23 +43,87 @@ export function MailMailboxPickerSheet(props: {
         <View class="flex-col">
           {/* Unified Views */}
           <Text class="px-3 pt-1 pb-1 text-[11px] font-semibold text-ink-muted uppercase">{m().viewUnified}</Text>
-          {UNIFIED_MAIL_VIEWS.map((row) => {
-            const active = () =>
-              mailStore.selection().kind === "unified" &&
-              (mailStore.selection() as { kind: "unified"; view: string }).view === row.view;
+
+          {/* Primary INBOX with expandable per-account sub-inboxes */}
+          <View class="flex-row items-center">
+            <If when={hasSubInboxes()}>
+              <View
+                role="button"
+                testID="mail-inbox-toggle"
+                accessibilityLabel={inboxExpanded() ? m().collapseInboxAccounts : m().expandInboxAccounts}
+                onPress={() => inboxExpanded.set(!inboxExpanded())}
+                class="cursor-pointer select-none pl-2 pr-1 h-11 items-center justify-center shrink-0"
+              >
+                <Icon
+                  name={inboxExpanded() ? "chevron-down" : "chevron-right"}
+                  size={16}
+                  class={inboxActive() ? "tint-brand" : "tint-ink-muted"}
+                />
+              </View>
+            </If>
+            <View class="flex-1 min-w-0">
+              <SheetItem
+                testID="mail-nav-unified:inbox"
+                icon="mail"
+                label={m().viewInbox}
+                active={inboxActive()}
+                trailing={
+                  mailStore.inboxUnread() > 0 ? (
+                    <View testID="mail-nav-inbox-unread" class="px-2 py-0.5 rounded-full bg-accent-tint">
+                      <Text class="text-[11px] font-semibold text-brand">{unreadBadge(mailStore.inboxUnread())}</Text>
+                    </View>
+                  ) : undefined
+                }
+                onPress={() => pick({ kind: "unified", view: "unified:inbox" })}
+              />
+            </View>
+          </View>
+
+          <If when={hasSubInboxes() && inboxExpanded()}>
+            <Each of={enabledAccounts()} key={(a) => a.id}>
+              {(acc) => {
+                const unread = () => mailAccountInboxUnreadCount(mailStore.folders(), acc().id);
+                const active = () => {
+                  const s = mailStore.selection();
+                  return s.kind === "unified" && s.view === "unified:inbox" && s.accountId === acc().id;
+                };
+                return (
+                  <View
+                    role="button"
+                    testID={`mail-nav-inbox-account-${acc().id}`}
+                    onPress={() => pick({ kind: "unified", view: "unified:inbox", accountId: acc().id })}
+                    class={`cursor-pointer select-none flex-row items-center justify-between gap-2 pl-9 pr-3 min-h-[42px] rounded-(--radius-control-sm) ${
+                      active() ? "bg-accent-tint" : "active:bg-row-hover"
+                    }`}
+                  >
+                    <View class="flex-row items-center gap-2 min-w-0 shrink">
+                      <MailProviderLogo preset={acc().provider_preset} size={16} />
+                      <Text class={`text-[14px] min-w-0 shrink line-clamp-1 ${active() ? "font-semibold text-brand" : "text-ink"}`}>
+                        {acc().label}
+                      </Text>
+                    </View>
+                    <If when={unread() > 0}>
+                      <View testID={`mail-nav-inbox-account-unread-${acc().id}`} class="px-2 py-0.5 rounded-full bg-accent-tint shrink-0">
+                        <Text class="text-[11px] font-semibold text-brand">{unreadBadge(unread())}</Text>
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </If>
+
+          {otherUnifiedViews.map((row) => {
+            const active = () => {
+              const s = mailStore.selection();
+              return s.kind === "unified" && s.view === row.view && !s.accountId;
+            };
             return (
               <SheetItem
                 testID={`mail-nav-${row.view}`}
                 icon={row.icon}
                 label={row.label(m())}
                 active={active()}
-                trailing={
-                  row.view === "unified:inbox" && mailStore.inboxUnread() > 0 ? (
-                    <View testID="mail-nav-inbox-unread" class="px-2 py-0.5 rounded-full bg-accent-tint">
-                      <Text class="text-[11px] font-semibold text-brand">{unreadBadge(mailStore.inboxUnread())}</Text>
-                    </View>
-                  ) : undefined
-                }
                 onPress={() => pick({ kind: "unified", view: row.view })}
               />
             );

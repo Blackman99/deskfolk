@@ -1,9 +1,9 @@
 /**
  * Pure presentation & action helpers shared by desktop `MailPane` and mobile `MailMobilePage` (ADR 0125).
  */
-import type { MailFlagColor, MailFolder, MailMessageDetail, MailSmartMailbox } from "@real-bot/protocol";
+import type { MailAccount, MailFlagColor, MailFolder, MailMessageDetail, MailSmartMailbox } from "@real-bot/protocol";
 import type { Copy } from "../../m/copy.ts";
-import type { MailSelection } from "../../m/mail/mail-store.svelte.ts";
+import type { MailMarkAllReadScope, MailSelection } from "../../m/mail/mail-store.svelte.ts";
 import type { IconName } from "../Icon";
 
 export const FLAG_DOT_CLASS: Record<MailFlagColor, string> = {
@@ -49,8 +49,13 @@ export function mailSelectionTitle(
   m: Copy["mail"],
   folders: readonly MailFolder[],
   smartMailboxes: readonly MailSmartMailbox[],
+  accounts: readonly MailAccount[] = [],
 ): string {
   if (selection.kind === "unified") {
+    if (selection.view === "unified:inbox" && selection.accountId) {
+      const acc = accounts.find((a) => a.id === selection.accountId);
+      return acc ? `${m.inboxShort} · ${acc.label}` : m.viewInbox;
+    }
     const found = UNIFIED_MAIL_VIEWS.find((row) => row.view === selection.view);
     return found ? found.label(m) : m.viewInbox;
   }
@@ -58,6 +63,22 @@ export function mailSelectionTitle(
     return folders.find((f) => f.id === selection.folderId)?.name ?? m.title;
   }
   return smartMailboxes.find((b) => b.id === selection.smartMailboxId)?.name ?? m.smartMailboxes;
+}
+
+/** Resolve the mark-all-read API scope for the active mailbox selection (null for outbox-only scheduled view). */
+export function markAllReadScopeForSelection(selection: MailSelection): MailMarkAllReadScope | null {
+  if (selection.kind === "unified") {
+    if (selection.view === "unified:scheduled") return null;
+    return {
+      view: selection.view,
+      ...(selection.accountId ? { accountId: selection.accountId } : {}),
+      ...(selection.flagColor ? { flagColor: selection.flagColor } : {}),
+    };
+  }
+  if (selection.kind === "folder") {
+    return { accountId: selection.accountId, folderId: selection.folderId };
+  }
+  return { smartMailboxId: selection.smartMailboxId };
 }
 
 /** Messages in the active thread belonging to the currently viewed folder/role (so Archive/Trash never touches Sent copies). */
@@ -70,11 +91,12 @@ export function folderActionableMessageIds(
   if (selection.kind === "folder") {
     filtered = messages.filter((x) => x.folder_id === selection.folderId);
   } else if (selection.kind === "unified") {
-    if (selection.view === "unified:inbox") filtered = messages.filter((x) => x.folder_role === "inbox");
-    else if (selection.view === "unified:junk") filtered = messages.filter((x) => x.folder_role === "junk");
-    else if (selection.view === "unified:trash") filtered = messages.filter((x) => x.folder_role === "trash");
-    else if (selection.view === "unified:sent") filtered = messages.filter((x) => x.folder_role === "sent");
-    else filtered = messages.filter((x) => x.folder_role !== "sent");
+    if (selection.accountId) filtered = filtered.filter((x) => x.account_id === selection.accountId);
+    if (selection.view === "unified:inbox") filtered = filtered.filter((x) => x.folder_role === "inbox");
+    else if (selection.view === "unified:junk") filtered = filtered.filter((x) => x.folder_role === "junk");
+    else if (selection.view === "unified:trash") filtered = filtered.filter((x) => x.folder_role === "trash");
+    else if (selection.view === "unified:sent") filtered = filtered.filter((x) => x.folder_role === "sent");
+    else filtered = filtered.filter((x) => x.folder_role !== "sent");
   }
   const ids = filtered.map((x) => x.id);
   return ids.length ? ids : [fallbackId];

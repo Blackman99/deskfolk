@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   MAIL_PROVIDER_PRESETS,
+  MAIL_UNIFIED_VIEWS,
   isMailFlagColor,
   toMailOutboxEventSummary,
   type MailBatchOp,
@@ -313,6 +314,108 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
         "Content-Disposition": `attachment; filename="${encodeURIComponent(detail.subject || detail.id)}.eml"`,
       },
     });
+  }
+
+  if (method === "POST" && path === "/v1/mail/messages/mark-all-read") {
+    const view = typeof body.view === "string" && body.view.length > 0 ? body.view : undefined;
+    const accountId = typeof body.account_id === "string" && body.account_id.length > 0 ? body.account_id : undefined;
+    const folderId = typeof body.folder_id === "string" && body.folder_id.length > 0 ? body.folder_id : undefined;
+    const smartId = typeof body.smart_mailbox_id === "string" && body.smart_mailbox_id.length > 0 ? body.smart_mailbox_id : undefined;
+    const flagParam = typeof body.flag_color === "string" ? body.flag_color : undefined;
+    if (!view && !accountId && !folderId && !smartId) {
+      throw new HttpError(422, "invalid_args", "view, account_id, folder_id, or smart_mailbox_id is required");
+    }
+    if (view && !(MAIL_UNIFIED_VIEWS as readonly string[]).includes(view)) {
+      throw new HttpError(422, "invalid_args", `unknown mail view: ${view}`);
+    }
+    if (flagParam !== undefined && !isMailFlagColor(flagParam)) {
+      throw new HttpError(422, "invalid_args", `unknown flag color: ${flagParam}`);
+    }
+    const smart = smartId ? store.listMailSmartMailboxes().find((s) => s.id === smartId) : undefined;
+    if (smartId && !smart) {
+      throw new HttpError(404, "not_found", "smart mailbox not found");
+    }
+    const accounts = store.listMailAccounts();
+    const accountSet = new Set(accounts.map((a) => a.id));
+    const enabledAccountIds =
+      !accountId && !folderId && accounts.length > 0
+        ? accounts.filter((a) => a.enabled).map((a) => a.id)
+        : undefined;
+
+    const unread = mail.getCache().listUnreadMessageSnapshots({
+      view: smart ? undefined : view,
+      accountId,
+      accountIds: enabledAccountIds,
+      folderId,
+      smartFilter: smart?.filter,
+      vipEmails: vipSet(),
+      reminderMap: reminderMap(),
+      flagColor: isMailFlagColor(flagParam) ? (flagParam as MailFlagColor) : undefined,
+    });
+    if (!unread.length) {
+      return jsonResponse({ ok: true, count: 0 }, 200, null);
+    }
+
+    const byAccountFolder = new Map<
+      string,
+      {
+        accountId: string;
+        folderId: string;
+        folderPath: string;
+        uidValidity: number | null;
+        messageIds: string[];
+        remoteItems: Array<{ id: string; uid: number }>;
+      }
+    >();
+    const touchedFolders = new Map<string, Set<string>>();
+    const touchedThreads = new Set<string>();
+    for (const row of unread) {
+      if (row.thread_id) touchedThreads.add(row.thread_id);
+      const key = `${row.account_id}:${row.folder_id}`;
+      const grp = byAccountFolder.get(key) ?? {
+        accountId: row.account_id,
+        folderId: row.folder_id,
+        folderPath: row.folder_path,
+        uidValidity: row.uid_validity,
+        messageIds: [],
+        remoteItems: [],
+      };
+      grp.messageIds.push(row.id);
+      if (row.uid > 0) grp.remoteItems.push({ id: row.id, uid: row.uid });
+      byAccountFolder.set(key, grp);
+      const fset = touchedFolders.get(row.account_id) ?? new Set<string>();
+      fset.add(row.folder_id);
+      touchedFolders.set(row.account_id, fset);
+    }
+
+    const markReadOp: MailBatchOp = { op: "mark_read" };
+    for (const grp of byAccountFolder.values()) {
+      mail.getCache().applyLocalFlags(grp.messageIds, { is_unread: false });
+      if (grp.remoteItems.length > 0 && accountSet.has(grp.accountId)) {
+        const chunkSize = 500;
+        for (let i = 0; i < grp.remoteItems.length; i += chunkSize) {
+          const chunk = grp.remoteItems.slice(i, i + chunkSize);
+          store.enqueueMailPendingOp(
+            grp.accountId,
+            chunk.map((c) => c.id),
+            markReadOp,
+            {
+              source_folder_path: grp.folderPath,
+              uid_validity: grp.uidValidity,
+              uids: chunk.map((c) => c.uid),
+            },
+          );
+        }
+      }
+    }
+    for (const threadId of touchedThreads) {
+      store.markMailNotificationsRead(threadId);
+    }
+    for (const [accId, fset] of touchedFolders.entries()) {
+      publish({ event: "mail.folder.changed", occurred_at: now, account_id: accId, folder_ids: [...fset] });
+    }
+    void mail.flushPendingOps().catch(() => undefined);
+    return jsonResponse({ ok: true, count: unread.length }, 200, null);
   }
 
   const msgMatch = matchPath(path, "/v1/mail/messages/:id");

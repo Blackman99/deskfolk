@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MailAccount, MailFolder, MailSpecialUse } from "@real-bot/protocol";
-import { mailInboxUnreadCount } from "./mail-unread.ts";
+import { mailAccountInboxUnreadCount, mailInboxUnreadCount } from "./mail-unread.ts";
 
 function folder(id: string, accountId: string, specialUse: MailSpecialUse, unreadCount: number): MailFolder {
   return {
@@ -84,5 +84,16 @@ describe("mailInboxUnreadCount", () => {
   test("returns 0 when no unread messages exist", () => {
     expect(mailInboxUnreadCount([])).toBe(0);
     expect(mailInboxUnreadCount([folder("f-inbox-1", "a1", "inbox", 0)], [account("a1", true)])).toBe(0);
+  });
+
+  test("mailAccountInboxUnreadCount sums only the specified account's Inbox folders", () => {
+    const folders = [
+      folder("f-inbox-1", "a1", "inbox", 4),
+      folder("f-custom-1", "a1", "custom", 9),
+      folder("f-inbox-2", "a2", "inbox", 7),
+    ];
+    expect(mailAccountInboxUnreadCount(folders, "a1")).toBe(4);
+    expect(mailAccountInboxUnreadCount(folders, "a2")).toBe(7);
+    expect(mailAccountInboxUnreadCount(folders, "a3")).toBe(0);
   });
 });
