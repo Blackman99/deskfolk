@@ -327,7 +327,7 @@ export function overlayFromContent(content: PaneContent | null): UrlOverlay {
     case "routines":
       return { kind: "routines" };
     case "mail":
-      return { kind: "mail" };
+      return content.threadId ? { kind: "mail", threadId: content.threadId } : { kind: "mail" };
     case "spend":
       return { kind: "spend" };
     default:
@@ -354,7 +354,7 @@ export function contentFromOverlay(overlay: UrlOverlay, sessionId: string | null
     case "routines":
       return { kind: "routines" };
     case "mail":
-      return { kind: "mail" };
+      return overlay.threadId ? { kind: "mail", threadId: overlay.threadId } : { kind: "mail" };
     case "spend":
       return { kind: "spend" };
     default:

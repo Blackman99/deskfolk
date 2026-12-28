@@ -619,6 +619,8 @@ export class MessengerRuntime {
   set routinesOpen(value: boolean) { this.overlayState.routinesOpen = value; }
   get mailOpen(): boolean { return this.overlayState.mailOpen; }
   set mailOpen(value: boolean) { this.overlayState.mailOpen = value; }
+  get mailThreadId(): string | null { return this.overlayState.mailThreadId; }
+  set mailThreadId(value: string | null) { this.overlayState.mailThreadId = value; }
   get mailComposeDraftId(): string | null { return this.overlayState.mailComposeDraftId; }
   set mailComposeDraftId(value: string | null) { this.overlayState.mailComposeDraftId = value; }
   get spendOpen(): boolean { return this.overlayState.spendOpen; }
@@ -687,9 +689,10 @@ export class MessengerRuntime {
   closeWorkspace(): void { this.overlayState.closeWorkspace(); }
   openRoutines(): void { this.overlayState.openRoutines(); }
   closeRoutines(): void { this.overlayState.closeRoutines(); }
-  openMail(opts?: { composeDraftId?: string | null }): void { this.overlayState.openMail(opts); }
+  openMail(opts?: { composeDraftId?: string | null; threadId?: string | null }): void { this.overlayState.openMail(opts); }
   openMailCompose(draftId: string): void { this.overlayState.openMailCompose(draftId); }
   closeMailCompose(): void { this.overlayState.closeMailCompose(); }
+  closeMailThread(): void { this.overlayState.closeMailThread(); }
   closeMail(): void { this.overlayState.closeMail(); }
   openSpend(): void { this.overlayState.openSpend(); }
   closeSpend(): void { this.overlayState.closeSpend(); }

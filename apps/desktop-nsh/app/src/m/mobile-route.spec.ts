@@ -194,9 +194,15 @@ test("the routine calendar is a screen of its own, between the trace and the thr
 
 test("the mail page is a screen of its own, beside the calendar and spend", () => {
   const mail: UrlView = { ...roster, overlay: { kind: "mail" } };
+  const threadA: UrlView = { ...roster, overlay: { kind: "mail", threadId: "thr_a" } };
+  const threadB: UrlView = { ...roster, overlay: { kind: "mail", threadId: "thr_b" } };
   expect(routeLayers(mail)).toEqual(["mail"]);
+  expect(routeLayers(threadA)).toEqual(["mail", "mail-thread:thr_a"]);
   expect(routeStep(roster, mail)).toBe("deeper");
   expect(routeStep(mail, roster)).toBe("shallower");
+  expect(routeStep(mail, threadA)).toBe("deeper");
+  expect(routeStep(threadA, mail)).toBe("shallower");
+  expect(routeStep(threadA, threadB)).toBe("swap");
   expect(topLayer(layers({ mailOpen: true, workspaceOpen: true }))).toBe("mail");
   expect(topLayer(layers({ mailOpen: true, toolsMenuOpen: true }))).toBe("tools-menu");
 });

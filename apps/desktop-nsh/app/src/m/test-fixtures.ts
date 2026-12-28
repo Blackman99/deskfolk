@@ -587,9 +587,10 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
       calls.push({ name: "closeRoutines", args: [] });
       runtime.routinesOpen = false;
     },
-    openMail: (opts?: { composeDraftId?: string | null }) => {
+    openMail: (opts?: { composeDraftId?: string | null; threadId?: string | null }) => {
       calls.push({ name: "openMail", args: opts ? [opts] : [] });
       runtime.mailOpen = true;
+      if (opts?.threadId !== undefined) runtime.mailThreadId = opts.threadId;
       if (opts?.composeDraftId !== undefined) runtime.mailComposeDraftId = opts.composeDraftId;
     },
     openMailCompose: (draftId: string) => {
@@ -601,9 +602,14 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
       calls.push({ name: "closeMailCompose", args: [] });
       runtime.mailComposeDraftId = null;
     },
+    closeMailThread: () => {
+      calls.push({ name: "closeMailThread", args: [] });
+      runtime.mailThreadId = null;
+    },
     closeMail: () => {
       calls.push({ name: "closeMail", args: [] });
       runtime.mailComposeDraftId = null;
+      runtime.mailThreadId = null;
       runtime.mailOpen = false;
     },
     openSpend: () => {
@@ -640,6 +646,7 @@ export function fakeRuntime(over: Partial<Snapshot> = {}, stubs: Record<string, 
     rolesTarget: null,
     routinesOpen: false,
     mailOpen: false,
+    mailThreadId: null,
     mailComposeDraftId: null,
     spendOpen: false,
     spendRevision: 0,

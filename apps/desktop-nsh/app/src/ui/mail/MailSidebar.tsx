@@ -7,7 +7,7 @@
  *   or individual account folder opens `MailMailboxContextMenu` ("Mark All as Read", etc.).
  */
 import { Scroll, signal, Text, View, type ContextMenuEvent } from "nsh";
-import { mailStore, type MailMarkAllReadScope } from "../../m/mail/mail-store.svelte.ts";
+import { mailStore, type MailMarkAllReadScope, type MailSelection } from "../../m/mail/mail-store.svelte.ts";
 import { mailAccountInboxUnreadCount } from "../../m/mail/mail-unread.ts";
 import { unreadBadge } from "../../m/sidebar/unread";
 import { readStored, writeStored } from "../../m/storage.ts";
@@ -28,11 +28,17 @@ function loadInboxExpanded(): boolean {
 export function MailSidebar(props: {
   width: number;
   surfaceClass: string;
+  onSelectMailbox?: () => void;
 }) {
   const m = () => copy().mail;
   const inboxExpanded = signal(loadInboxExpanded());
   const collapsedAccounts = signal<ReadonlySet<string>>(new Set());
   const contextMenu = signal<MailMailboxMenuTarget | null>(null);
+
+  function selectMailbox(next: MailSelection): void {
+    props.onSelectMailbox?.();
+    void mailStore.select(runtime.client, next);
+  }
 
   const enabledAccounts = () => mailStore.accounts().filter((a) => a.enabled);
   const hasSubInboxes = () => enabledAccounts().length > 0;
@@ -123,7 +129,7 @@ export function MailSidebar(props: {
             <View
               role="button"
               testID="mail-nav-unified:inbox"
-              onPress={() => void mailStore.select(runtime.client, { kind: "unified", view: "unified:inbox" })}
+              onPress={() => selectMailbox({ kind: "unified", view: "unified:inbox" })}
               class={`cursor-pointer select-none flex-1 min-w-0 flex-row items-center justify-between gap-2 ${
                 hasSubInboxes() ? "pl-1" : "pl-2.5"
               } pr-2.5 py-1.5`}
@@ -156,7 +162,7 @@ export function MailSidebar(props: {
                     role="button"
                     testID={`mail-nav-inbox-account-${acc().id}`}
                     onPress={() =>
-                      void mailStore.select(runtime.client, {
+                      selectMailbox({
                         kind: "unified",
                         view: "unified:inbox",
                         accountId: acc().id,
@@ -210,7 +216,7 @@ export function MailSidebar(props: {
               <View
                 role="button"
                 testID={`mail-nav-${row.view}`}
-                onPress={() => void mailStore.select(runtime.client, { kind: "unified", view: row.view })}
+                onPress={() => selectMailbox({ kind: "unified", view: row.view })}
                 onContextMenu={
                   supportsMarkAll
                     ? (e) =>
@@ -247,7 +253,7 @@ export function MailSidebar(props: {
                   <View
                     role="button"
                     testID={`mail-smart-${box().id}`}
-                    onPress={() => void mailStore.select(runtime.client, { kind: "smart", smartMailboxId: box().id })}
+                    onPress={() => selectMailbox({ kind: "smart", smartMailboxId: box().id })}
                     onContextMenu={(e) =>
                       openMenu(e, {
                         label: box().name,
@@ -319,7 +325,7 @@ export function MailSidebar(props: {
                             role="button"
                             testID={`mail-folder-${folder().id}`}
                             onPress={() =>
-                              void mailStore.select(runtime.client, {
+                              selectMailbox({
                                 kind: "folder",
                                 accountId: acc().id,
                                 folderId: folder().id,

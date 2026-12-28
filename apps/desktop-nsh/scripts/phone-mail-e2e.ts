@@ -49,9 +49,13 @@ export async function verifyPhoneMail(d: PhoneMailE2eDeps): Promise<void> {
   await testid(page, "mail-nav-unified:inbox").click();
   await until("mailbox sheet dismissed", 5_000, async () => (await testid(page, "mail-mailbox-sheet").count()) === 0);
 
-  // 3. Open thread -> verify sandboxed zero-script HTML iframe, remote image banner, attachment chip
+  // 3. Open thread -> verify URL `?o=mail&k=<threadId>`, sandboxed zero-script HTML iframe, remote image banner, attachment chip
   await testid(page, `mail-thread-row-${mailThreadId}`).click();
   await testid(page, "mail-reader").waitFor({ timeout: 10_000 });
+  await until("mail thread address `?o=mail&k=<id>`", 5_000, () => {
+    const u = new URL(page.url());
+    return u.searchParams.get("o") === "mail" && u.searchParams.get("k") === mailThreadId;
+  });
   await testid(page, "mail-attachments-bar").waitFor({ timeout: 10_000 });
   await until("attachment notes.txt shown", 5_000, () => shownIn(page, "mail-attachments-bar", "notes.txt"));
   await testid(page, "mail-remote-images-banner").waitFor({ timeout: 10_000 });
@@ -108,6 +112,9 @@ export async function verifyPhoneMail(d: PhoneMailE2eDeps): Promise<void> {
   await testid(page, "mail-settings-btn").click();
   await testid(page, "mail-settings-modal").waitFor({ timeout: 10_000 });
   await testid(page, "mail-remote-oauth-hint").waitFor({ timeout: 10_000 });
+  await until("mail settings modal history entry", 5_000, () =>
+    page.evaluate(() => ((history.state as { nsh?: number } | null)?.nsh ?? 0) >= 1),
+  );
   await back();
   await until("mail settings dialog closed by Back", 10_000, async () => (await testid(page, "mail-settings-modal").count()) === 0);
 
@@ -117,4 +124,17 @@ export async function verifyPhoneMail(d: PhoneMailE2eDeps): Promise<void> {
   await row.waitFor({ timeout: 10_000 });
   if (!page.url().startsWith(origin)) throw new Error(`leaving Mail left the page for ${page.url()}`);
   step("mail settings verified on phone and exited Mail cleanly back to the roster");
+
+  // 7. Gotify notification deep-link (`/?o=mail&k=<threadId>`) lands directly on the email content page
+  await page.goto(`${origin}/?o=mail&k=${encodeURIComponent(mailThreadId)}`, { waitUntil: "domcontentloaded" });
+  await testid(page, "mail-reader").waitFor({ timeout: 20_000 });
+  await until("deep-linked mail attachment shown", 10_000, () => shownIn(page, "mail-attachments-bar", "notes.txt"));
+  await back();
+  await until("Back from deep-linked mail reader steps to mail list", 10_000, async () =>
+    (await testid(page, "mail-reader").count()) === 0 && (await testid(page, "mail-mobile-list").count()) > 0,
+  );
+  await testid(page, "mail-page-back").click();
+  await until("mail page closed back to roster after deep-link", 10_000, async () => (await testid(page, "mail-mobile-page").count()) === 0);
+  await row.waitFor({ timeout: 10_000 });
+  step("opened Gotify mail deep-link (`/?o=mail&k=<threadId>`) straight into email reader and stepped back cleanly");
 }

@@ -719,6 +719,7 @@ export function createShellState() {
     else if (runtime.traceOpen) runtime.closeTrace();
     else if (runtime.routinesOpen) runtime.closeRoutines();
     else if (runtime.mailComposeDraftId) runtime.closeMailCompose();
+    else if (runtime.mailThreadId) runtime.closeMailThread();
     else if (runtime.mailOpen) runtime.closeMail();
     else if (runtime.spendOpen) runtime.closeSpend();
     else if (runtime.workspaceOpen) runtime.closeWorkspace();
@@ -751,6 +752,7 @@ export function createShellState() {
     else if (runtime.gitOpen && !artifact.artifactPreview) runtime.closeGit();
     else if (runtime.routinesOpen) runtime.closeRoutines();
     else if (runtime.mailComposeDraftId) runtime.closeMailCompose();
+    else if (runtime.mailThreadId) runtime.closeMailThread();
     else if (runtime.mailOpen) runtime.closeMail();
     else if (runtime.spendOpen) runtime.closeSpend();
     else if (runtime.workspaceOpen) {
@@ -772,9 +774,12 @@ export function createShellState() {
     artifact.guardNotificationNavigation(() => {
       if (intent.mailThreadId) {
         if (mailStore.supported()) {
-          if (wide()) workbench.openGuarded({ kind: "mail" });
-          else runtime.openMail();
-          void mailStore.ensureLoaded(runtime.client).then(() => mailStore.openThread(runtime.client, intent.mailThreadId!));
+          if (wide()) {
+            workbench.openGuarded({ kind: "mail" });
+            void mailStore.ensureLoaded(runtime.client).then(() => mailStore.openThread(runtime.client, intent.mailThreadId!));
+          } else {
+            runtime.openMail({ threadId: intent.mailThreadId });
+          }
         }
         return;
       }

@@ -197,11 +197,14 @@ export class MailStore {
   }
 
   async openThread(api: MessengerApi | null, threadId: string): Promise<void> {
+    const switching = this.activeThreadId() !== threadId;
     this.activeThreadId.set(threadId);
+    if (switching) this.activeMessages.set([]);
     if (!api) return;
     this.loadingThread.set(true);
     try {
       const res = await api.mailThread(threadId);
+      if (this.activeThreadId() !== threadId) return;
       this.activeMessages.set(res.messages);
       // Automatically mark unread messages read on open.
       const unreadMsgs = res.messages.filter((m) => m.is_unread);
@@ -211,7 +214,7 @@ export class MailStore {
           .mailBatchOp(unreadIds, { op: "mark_read" })
           .then(() => true)
           .catch(() => false);
-        if (ok) {
+        if (ok && this.activeThreadId() === threadId) {
           this.activeMessages.set(res.messages.map((m) => ({ ...m, is_unread: false })));
           this.threads.set(this.threads().map((t) => (t.thread_id === threadId ? { ...t, unread_count: 0 } : t)));
           const dec = new Map<string, number>();
@@ -225,7 +228,9 @@ export class MailStore {
         }
       }
     } finally {
-      this.loadingThread.set(false);
+      if (this.activeThreadId() === threadId || this.activeThreadId() === null) {
+        this.loadingThread.set(false);
+      }
     }
   }
 

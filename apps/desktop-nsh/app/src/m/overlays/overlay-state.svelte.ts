@@ -163,6 +163,10 @@ export class OverlayState {
   #mailOpen$s = state(false);
 	get mailOpen() { return this.#mailOpen$s.get(); }
 	set mailOpen(value) { this.#mailOpen$s.set(value); }
+  /** Active email thread shown on the narrow/hosted mail page (`?o=mail&k=<thread_id>`). */
+  #mailThreadId$s = state<string | null>(null);
+	get mailThreadId(): string | null { return this.#mailThreadId$s.get(); }
+	set mailThreadId(value: string | null) { this.#mailThreadId$s.set(value); }
   /** Active compose draft shown over the narrow/hosted mail page. */
   #mailComposeDraftId$s = state<string | null>(null);
 	get mailComposeDraftId(): string | null { return this.#mailComposeDraftId$s.get(); }
@@ -196,6 +200,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -222,6 +227,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -243,6 +249,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -288,6 +295,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.clearTrace();
@@ -326,6 +334,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -362,6 +371,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -428,6 +438,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -481,6 +492,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -565,6 +577,7 @@ export class OverlayState {
     this.threadOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -626,6 +639,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -658,6 +672,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -680,6 +695,7 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -707,6 +723,7 @@ export class OverlayState {
     this.host.closeSessionSettings();
     this.workspaceOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -731,9 +748,9 @@ export class OverlayState {
    * Open the integrated mail client (ADR 0125). Wide desktop windows open a workbench pane;
    * narrow windows, phones, and hosted tablets open the full-screen mail page under `?o=mail`.
    */
-  openMail(opts?: { composeDraftId?: string | null }): void {
+  openMail(opts?: { composeDraftId?: string | null; threadId?: string | null }): void {
     if (opts?.composeDraftId && this.toPane({ kind: "mail-compose", draftId: opts.composeDraftId })) return;
-    if (!opts?.composeDraftId && this.toPane({ kind: "mail" })) return;
+    if (!opts?.composeDraftId && this.toPane({ kind: "mail", ...(opts?.threadId ? { threadId: opts.threadId } : {}) })) return;
     this.settingsOpen = false;
     this.createBotOpen = false;
     this.createProjectOpen = false;
@@ -754,6 +771,7 @@ export class OverlayState {
     this.previewTaskId = null;
     this.previewSiblings = null;
     this.mailOpen = true;
+    if (opts?.threadId !== undefined) this.mailThreadId = opts.threadId;
     if (opts?.composeDraftId !== undefined) this.mailComposeDraftId = opts.composeDraftId;
   }
 
@@ -766,8 +784,13 @@ export class OverlayState {
     this.mailComposeDraftId = null;
   }
 
+  closeMailThread(): void {
+    this.mailThreadId = null;
+  }
+
   closeMail(): void {
     this.mailComposeDraftId = null;
+    this.mailThreadId = null;
     this.mailOpen = false;
   }
 
@@ -781,6 +804,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.terminalOpen = false;
     this.screenOpen = false;
@@ -928,6 +952,7 @@ export class OverlayState {
       this.host.closeSessionSettings();
       this.workspaceOpen = false;
       this.mailOpen = false;
+      this.mailThreadId = null;
       this.mailComposeDraftId = null;
       this.spendOpen = false;
       this.terminalOpen = false;
@@ -963,6 +988,7 @@ export class OverlayState {
       this.previewTaskId = null;
       this.previewSiblings = null;
       this.mailOpen = true;
+      this.mailThreadId = overlay.threadId ?? null;
       return;
     }
     if (overlay.kind === "spend") {
@@ -974,6 +1000,7 @@ export class OverlayState {
       this.workspaceOpen = false;
       this.routinesOpen = false;
       this.mailOpen = false;
+      this.mailThreadId = null;
       this.mailComposeDraftId = null;
       this.terminalOpen = false;
       this.screenOpen = false;
@@ -997,6 +1024,7 @@ export class OverlayState {
       this.workspaceOpen = false;
       this.routinesOpen = false;
       this.mailOpen = false;
+      this.mailThreadId = null;
       this.mailComposeDraftId = null;
       this.spendOpen = false;
       this.clearTrace();
@@ -1026,6 +1054,7 @@ export class OverlayState {
     this.clearGit();
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;
@@ -1044,6 +1073,7 @@ export class OverlayState {
     this.workspaceOpen = false;
     this.routinesOpen = false;
     this.mailOpen = false;
+    this.mailThreadId = null;
     this.mailComposeDraftId = null;
     this.spendOpen = false;
     this.terminalOpen = false;

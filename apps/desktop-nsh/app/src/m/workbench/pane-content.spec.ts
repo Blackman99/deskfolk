@@ -140,6 +140,10 @@ test("a pane and the old flags describe the same overlay", () => {
       flags: { settingsOpen: false, sessionSettingsOpen: false, profileBotId: null, workspaceOpen: false, workspaceSelected: null, routinesOpen: true },
     },
     {
+      content: { kind: "mail", threadId: "thr_abc" },
+      flags: { settingsOpen: false, sessionSettingsOpen: false, profileBotId: null, workspaceOpen: false, workspaceSelected: null, mailOpen: true, mailThreadId: "thr_abc" },
+    },
+    {
       content: { kind: "spend" },
       flags: { settingsOpen: false, sessionSettingsOpen: false, profileBotId: null, workspaceOpen: false, workspaceSelected: null, spendOpen: true },
     },
@@ -167,6 +171,8 @@ test("a deep link becomes the pane it asks for", () => {
     ],
     [{ kind: "workspace", selected: null }, null, { kind: "workspace", selected: null }],
     [{ kind: "routines" }, null, { kind: "routines" }],
+    [{ kind: "mail" }, null, { kind: "mail" }],
+    [{ kind: "mail", threadId: "thr_abc" }, null, { kind: "mail", threadId: "thr_abc" }],
     [{ kind: "spend" }, null, { kind: "spend" }],
     // The phone's terminal page is not a desktop tab, so a link to it names no pane.
     [{ kind: "terminal" }, null, null],
@@ -188,6 +194,8 @@ test("round tripping an overlay through a pane keeps what the URL carried", () =
     { kind: "trace", taskId: "task-1" },
     { kind: "workspace", selected: "work/a.md" },
     { kind: "routines" },
+    { kind: "mail" },
+    { kind: "mail", threadId: "thr_abc" },
     { kind: "spend" },
   ];
   for (const overlay of overlays) {

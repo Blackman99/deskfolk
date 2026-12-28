@@ -8,7 +8,7 @@
  * - Right reading pane: Thread conversation view with isolated `MailHtmlFrame`, Reply/Reply-All/Forward,
  *   Archive/Trash/Flag/Remind Me/VIP/Quote-to-Chat actions, and S/MIME verification status.
  */
-import { colorScheme, computed, effect, safeArea, Scroll, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { MAIL_FLAG_COLORS, type MailMessageDetail } from "@real-bot/protocol";
 import {
@@ -47,6 +47,8 @@ import {
 
 export function MailPane(props: {
   host?: "pane" | "page";
+  threadId?: string | null;
+  onSelectThread?: (threadId: string | null) => void;
   onClose?: () => void;
   composeDraftId?: string | null;
   onCloseCompose?: () => void;
@@ -54,12 +56,43 @@ export function MailPane(props: {
   onQuoteToChat?: (markdown: string) => void;
   onOpenSettings?: () => void;
 }) {
+  // Sync URL/overlay-driven mail thread selection (`?o=mail&k=<threadId>`) when rendered as a page,
+  // so both mobile and wide hosted views open deep-linked threads (e.g. from Gotify) directly.
+  let syncedThreadId: string | null | undefined;
+  effect(() => {
+    if (props.host !== "page") return;
+    const tid = props.threadId ?? null;
+    const api = runtime.connection === "connected" ? runtime.client : null;
+    if (!tid) {
+      if (syncedThreadId !== null) {
+        syncedThreadId = null;
+        untracked(() => {
+          if (mailStore.activeThreadId()) {
+            mailStore.activeThreadId.set(null);
+            mailStore.activeMessages.set([]);
+          }
+        });
+      }
+      return;
+    }
+    if (!api) return;
+    const active = untracked(() => mailStore.activeThreadId());
+    if (syncedThreadId !== tid || active !== tid) {
+      syncedThreadId = tid;
+      untracked(() => {
+        void mailStore.openThread(api, tid).catch(() => undefined);
+      });
+    }
+  });
+
   return (
     <If
       when={props.host === "page" && narrowWindow()}
       else={<MailDesktopPane {...props} />}
     >
       <MailMobilePage
+        threadId={props.threadId}
+        onSelectThread={props.onSelectThread}
         onClose={props.onClose}
         onOpenCompose={props.onOpenCompose}
         onCloseCompose={props.onCloseCompose}
@@ -72,6 +105,8 @@ export function MailPane(props: {
 
 function MailDesktopPane(props: {
   host?: "pane" | "page";
+  threadId?: string | null;
+  onSelectThread?: (threadId: string | null) => void;
   onClose?: () => void;
   composeDraftId?: string | null;
   onCloseCompose?: () => void;
@@ -302,7 +337,11 @@ function MailDesktopPane(props: {
           onLayout={(e) => splitWidth.set(e.bounds.size.width || Number.POSITIVE_INFINITY)}
         >
           {/* Column 1: Mailboxes & Smart Mailboxes */}
-          <MailSidebar width={columns().sidebar} surfaceClass={sunken()} />
+          <MailSidebar
+            width={columns().sidebar}
+            surfaceClass={sunken()}
+            onSelectMailbox={props.onSelectThread ? () => props.onSelectThread?.(null) : undefined}
+          />
 
           <GitSplitHandle
             axis="vertical"
@@ -414,7 +453,10 @@ function MailDesktopPane(props: {
                       <View
                         role="button"
                         testID={`mail-thread-row-${thread().thread_id}`}
-                        onPress={() => void mailStore.openThread(runtime.client, thread().thread_id)}
+                        onPress={() => {
+                          if (props.onSelectThread) props.onSelectThread(thread().thread_id);
+                          else void mailStore.openThread(runtime.client, thread().thread_id);
+                        }}
                         class={`cursor-pointer flex-col gap-0.5 px-3 py-2.5 border-b ${seamBorder()} ${
                           selected() ? "bg-accent-tint" : "hover:bg-row-hover"
                         }`}

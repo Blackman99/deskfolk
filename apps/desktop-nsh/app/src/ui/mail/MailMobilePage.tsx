@@ -35,6 +35,8 @@ import {
 } from "./mail-helpers";
 
 export function MailMobilePage(props: {
+  threadId?: string | null;
+  onSelectThread?: (threadId: string | null) => void;
   onClose?: () => void;
   onOpenCompose?: (draftId: string) => void;
   onCloseCompose?: () => void;
@@ -52,12 +54,12 @@ export function MailMobilePage(props: {
   const plainBodyMsgId = signal<string | null>(null);
   const selectedMsgId = signal<string | null>(null);
   const fetchingBody = signal(false);
-  const readerOpen = signal(Boolean(mailStore.activeThreadId()));
+  const readerOpen = signal(Boolean(props.onSelectThread ? props.threadId : mailStore.activeThreadId()));
 
-  // Keep readerOpen synced when an external trigger (e.g. notification tap) opens a thread.
+  // Keep readerOpen synced when an external trigger (URL deep-link, Back, or notification tap) opens or closes a thread.
   effect(() => {
-    const tid = mailStore.activeThreadId();
-    if (tid) untracked(() => readerOpen.set(true));
+    const tid = props.onSelectThread ? (props.threadId ?? null) : mailStore.activeThreadId();
+    untracked(() => readerOpen.set(Boolean(tid)));
   });
 
   effect(() => {
@@ -99,7 +101,9 @@ export function MailMobilePage(props: {
   cleanup(
     holdLevels({
       name: "mail-mobile",
-      depth: () => (readerOpen() ? 1 : 0) + (composeId() ? 1 : 0),
+      // When `onSelectThread` is provided (page host), the open thread is carried in the URL
+      // (`?o=mail&k=<threadId>`) rather than as a `#l1` fragment level; only Compose uses a level.
+      depth: () => (props.onSelectThread ? 0 : readerOpen() ? 1 : 0) + (composeId() ? 1 : 0),
       inModal: false,
       stepOut,
     }),
@@ -129,13 +133,19 @@ export function MailMobilePage(props: {
   }
 
   function openThread(threadId: string): void {
+    if (props.onSelectThread) {
+      props.onSelectThread(threadId);
+      readerOpen.set(true);
+      return;
+    }
     stepInto(() => {
       readerOpen.set(true);
-      void mailStore.openThread(runtime.client, threadId);
+      void mailStore.openThread(runtime.client, threadId).catch(() => undefined);
     });
   }
 
   function closeReader(): void {
+    if (props.onSelectThread) props.onSelectThread(null);
     readerOpen.set(false);
     mailStore.activeThreadId.set(null);
     mailStore.activeMessages.set([]);

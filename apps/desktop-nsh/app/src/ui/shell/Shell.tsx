@@ -545,6 +545,8 @@ function MainPages(props: { s: ShellState }) {
       <If when={page() === "mail"}>
         <MailPane
           host="page"
+          threadId={runtime.mailThreadId}
+          onSelectThread={(tid) => (runtime.mailThreadId = tid)}
           composeDraftId={runtime.mailComposeDraftId}
           onOpenCompose={(draftId) => runtime.openMailCompose(draftId)}
           onCloseCompose={() => runtime.closeMailCompose()}

@@ -474,9 +474,12 @@ test("the project Git page is a session overlay in the URL and allows a preview 
   ).toEqual({ action: "set", overlay: { kind: "none" } });
 });
 
-test("the Mail page is a roster overlay (`?o=mail`) on narrow and hosted mobile layouts", () => {
+test("the Mail page is a roster overlay (`?o=mail`) with optional thread deep-link (`&k=<id>`)", () => {
   expect(overlayFromUrl(at("?o=mail"))).toEqual({ kind: "mail" });
   expect(overlayFromUrl(at("?o=mail"), true)).toEqual({ kind: "mail" });
+  expect(overlayFromUrl(at("?o=mail&k=thr_abc123"))).toEqual({ kind: "mail", threadId: "thr_abc123" });
+  expect(overlayFromUrl(at("?o=mail&k=thr_abc123"), true)).toEqual({ kind: "mail", threadId: "thr_abc123" });
+  expect(overlayFromUrl(at("?o=mail&k=bad/path"), true)).toEqual({ kind: "mail" });
   expect(
     overlayFromFlags({
       settingsOpen: false,
@@ -487,8 +490,32 @@ test("the Mail page is a roster overlay (`?o=mail`) on narrow and hosted mobile 
       mailOpen: true,
     }),
   ).toEqual({ kind: "mail" });
+  expect(
+    overlayFromFlags({
+      settingsOpen: false,
+      sessionSettingsOpen: false,
+      profileBotId: null,
+      workspaceOpen: false,
+      workspaceSelected: null,
+      mailOpen: true,
+      mailThreadId: "thr_abc123",
+    }),
+  ).toEqual({ kind: "mail", threadId: "thr_abc123" });
   expect(sessionUrl(at(""), view({ selectedId: null, overlay: { kind: "mail" } }), true)).toBe("/?o=mail");
+  expect(
+    sessionUrl(at(""), view({ selectedId: null, overlay: { kind: "mail", threadId: "thr_abc123" } }), true),
+  ).toBe("/?o=mail&k=thr_abc123");
+  expect(
+    sessionUrl(at("?o=mail&k=thr_abc123"), view({ selectedId: null, overlay: { kind: "mail" } }), true),
+  ).toBe("/?o=mail");
+  expect(sessionUrl(at("?o=mail&k=thr_abc123"), view({ selectedId: null, overlay: { kind: "none" } }), true)).toBe("/");
+  expect(overlaysEqual({ kind: "mail" }, { kind: "mail", threadId: null })).toBe(true);
+  expect(overlaysEqual({ kind: "mail" }, { kind: "mail", threadId: "thr_abc123" })).toBe(false);
+  expect(overlaysEqual({ kind: "mail", threadId: "thr_1" }, { kind: "mail", threadId: "thr_2" })).toBe(false);
   expect(
     overlayApply({ kind: "mail" }, { kind: "none" }, { ...ready, selectedId: null }),
   ).toEqual({ action: "set", overlay: { kind: "mail" } });
+  expect(
+    overlayApply({ kind: "mail", threadId: "thr_abc123" }, { kind: "mail" }, { ...ready, selectedId: null }),
+  ).toEqual({ action: "set", overlay: { kind: "mail", threadId: "thr_abc123" } });
 });

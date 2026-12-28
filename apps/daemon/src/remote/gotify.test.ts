@@ -411,4 +411,63 @@ describe("Gotify push config & delivery", () => {
     service.close();
     store.close();
   });
+
+  test("generates mail thread deep-link click URL for mail notifications", async () => {
+    const { store } = makeStore();
+    seedRelayOrigin(store, "https://relay.example.com/");
+    await store.updateGotifyConfig({
+      if_revision: 1,
+      enabled: true,
+      server_url: "https://gotify.example.com",
+      app_token: "A-mail-token",
+    });
+
+    const sent: GotifyMessagePayload[] = [];
+    let clock = Date.now();
+    const service = new GotifyPushService({
+      store,
+      now: () => clock,
+      fetch: async (_input, init) => {
+        sent.push(JSON.parse(String(init?.body)) as GotifyMessagePayload);
+        return new Response(JSON.stringify({ id: sent.length }), { status: 200 });
+      },
+    });
+
+    store.createNotification({
+      semantic_key: "mail:acc-1:thr_0123456789abcdef0123:msg-1",
+      kind: "mail",
+      action_state: "none",
+      mail_account_id: "acc-1",
+      mail_thread_id: "thr_0123456789abcdef0123",
+      mail_title: "Alice",
+      mail_summary: "Q4 Mobile Mail Launch — Let's ship today.",
+    });
+
+    clock += 3_000;
+    await service.flush();
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.title).toBe("Alice");
+    expect(sent[0]!.message).toContain("Q4 Mobile Mail Launch");
+    expect(sent[0]!.extras?.["client::notification"].click.url).toBe(
+      "https://relay.example.com/?o=mail&k=thr_0123456789abcdef0123",
+    );
+
+    // Mail notification without thread_id falls back to the Mail overlay root.
+    store.createNotification({
+      semantic_key: "mail:acc-1:no-thread",
+      kind: "mail",
+      action_state: "none",
+      mail_account_id: "acc-1",
+      mail_title: "Mail",
+      mail_summary: "New email arrived",
+    });
+    clock += 15_000;
+    await service.flush();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.extras?.["client::notification"].click.url).toBe("https://relay.example.com/?o=mail");
+
+    service.close();
+    store.close();
+  });
 });

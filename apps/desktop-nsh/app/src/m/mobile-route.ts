@@ -35,6 +35,10 @@ function overlayLayers(overlay: UrlOverlay): string[] {
     // The file open inside the workspace is its own screen: closing it keeps the workspace.
     return overlay.selected ? ["workspace", `workspace-file:${overlay.selected}`] : ["workspace"];
   }
+  if (overlay.kind === "mail") {
+    // The email thread open inside Mail is its own screen: closing it returns to the thread list.
+    return overlay.threadId ? ["mail", `mail-thread:${overlay.threadId}`] : ["mail"];
+  }
   return [overlay.kind];
 }
 
@@ -48,8 +52,8 @@ export function routeLayers(view: UrlView): string[] {
   return layers;
 }
 
-/** The screens that show one file, where picking another file is not going anywhere. */
-const FILE_LAYERS = ["preview:", "attachment:", "workspace-file:"];
+/** The screens that show one file or thread, where picking another is not going deeper. */
+const FILE_LAYERS = ["preview:", "attachment:", "workspace-file:", "mail-thread:"];
 
 function fileLayer(layer: string): string | null {
   return FILE_LAYERS.find((prefix) => layer.startsWith(prefix)) ?? null;

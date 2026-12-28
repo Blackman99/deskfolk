@@ -108,6 +108,8 @@ function fakeRuntime(): FakeRuntime {
     traceTaskId: null as string | null,
     gitOpen: false,
     routinesOpen: false,
+    mailOpen: false,
+    mailThreadId: null as string | null,
     spendOpen: false,
     terminalOpen: false,
     screenOpen: false,
@@ -120,6 +122,8 @@ function fakeRuntime(): FakeRuntime {
       rt.profileBotId = overlay.kind === "bot" ? overlay.botId : null;
       rt.traceOpen = overlay.kind === "trace";
       rt.gitOpen = overlay.kind === "git";
+      rt.mailOpen = overlay.kind === "mail";
+      rt.mailThreadId = overlay.kind === "mail" ? (overlay.threadId ?? null) : null;
       rt.listPage = overlay.kind === "usage" || overlay.kind === "archived" || overlay.kind === "roles" || overlay.kind === "livepages" ? overlay.kind : null;
     },
     async selectSession(id: string) {
@@ -767,5 +771,53 @@ test("livepages list page: opening a live page pushes `a=file`, Back returns to 
 
   page.press();
   expect(rt.listPage).toBe(null);
+  expect(path(route.address())).toBe("/");
+});
+
+test("mail thread deep-link (`/?o=mail&k=<id>`): seeds thread directly, Back steps to mail list then roster", () => {
+  let rtRef: FakeRuntime | null = null;
+  const { page, rt, route, write } = setup(`${ORIGIN}/?o=mail&k=thr_1`, "navigate", {
+    backFromFloor() {
+      if (rtRef!.mailThreadId) {
+        rtRef!.mailThreadId = null;
+        return true;
+      }
+      if (rtRef!.mailOpen) {
+        rtRef!.mailOpen = false;
+        return true;
+      }
+      return false;
+    },
+  });
+  rtRef = rt;
+  expect(rt.mailOpen).toBe(true);
+  expect(rt.mailThreadId).toBe("thr_1");
+  write();
+  expect(path(route.address())).toBe("/?o=mail&k=thr_1");
+
+  // Back from deep-linked thread hits the floor and steps out to the Mail list (`/?o=mail`).
+  page.press();
+  expect(rt.mailOpen).toBe(true);
+  expect(rt.mailThreadId).toBe(null);
+  expect(path(route.address())).toBe("/?o=mail");
+
+  // Opening a thread from the list pushes `/?o=mail&k=thr_2`; Back returns to `/?o=mail`.
+  rt.mailThreadId = "thr_2";
+  write();
+  expect(path(route.address())).toBe("/?o=mail&k=thr_2");
+  // Switching to another thread replaces the current entry instead of stacking.
+  rt.mailThreadId = "thr_3";
+  write();
+  expect(path(route.address())).toBe("/?o=mail&k=thr_3");
+  expect(page.entries.map(path).slice(-2)).toEqual(["/?o=mail", "/?o=mail&k=thr_3"]);
+
+  page.press();
+  expect(rt.mailOpen).toBe(true);
+  expect(rt.mailThreadId).toBe(null);
+  expect(path(route.address())).toBe("/?o=mail");
+
+  // Next Back closes Mail to the roster.
+  page.press();
+  expect(rt.mailOpen).toBe(false);
   expect(path(route.address())).toBe("/");
 });

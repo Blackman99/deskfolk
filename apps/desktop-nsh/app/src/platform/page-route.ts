@@ -29,7 +29,7 @@
  * Back and stayed open would have NSH push its entry again with no press, and Chromium's history
  * intervention then passes over every entry of the page: the next Back on a phone left the app.
  */
-import { ATTACHMENT_UNNAMED, attachmentFromUrl, overlayApply, overlayFromFlags, overlayFromUrl, selectionFromUrl, sessionFromUrl, sessionUrl, viewFromUrl, type ListPageKind, type UrlOverlay, type UrlView } from "../m/session-url.ts";
+import { ATTACHMENT_UNNAMED, attachmentFromUrl, overlayApply, overlayFromFlags, overlayFromUrl, overlaysEqual, selectionFromUrl, sessionFromUrl, sessionUrl, viewFromUrl, type ListPageKind, type UrlOverlay, type UrlView } from "../m/session-url.ts";
 import { planUrlNavigation, routeStep, stackAfter } from "../m/mobile-route.ts";
 
 /** Where the floor's entry is: the first entry's address with this fragment. */
@@ -87,6 +87,7 @@ export interface RouteRuntime {
   readonly gitOpen: boolean;
   readonly routinesOpen: boolean;
   readonly mailOpen?: boolean;
+  readonly mailThreadId?: string | null;
   readonly spendOpen: boolean;
   readonly terminalOpen: boolean;
   readonly screenOpen: boolean;
@@ -202,6 +203,7 @@ export function overlayOf(rt: RouteRuntime): UrlOverlay {
     gitOpen: rt.gitOpen,
     routinesOpen: rt.routinesOpen,
     mailOpen: rt.mailOpen,
+    mailThreadId: rt.mailThreadId,
     spendOpen: rt.spendOpen,
     terminalOpen: rt.terminalOpen,
     screenOpen: rt.screenOpen,
@@ -447,7 +449,7 @@ export class PageRoute {
   applyOverlay(url: URL): void {
     const wanted = overlayFromUrl(url, true);
     if (PLAIN_OVERLAYS.has(wanted.kind)) {
-      if (overlayOf(this.rt).kind !== wanted.kind) this.rt.applyOverlay(wanted);
+      if (!overlaysEqual(overlayOf(this.rt), wanted)) this.rt.applyOverlay(wanted);
       return;
     }
     const selectedId = this.rt.selectedId;

@@ -12,8 +12,13 @@ export const PREVIEW_PARAM = "p";
 export const OVERLAY_PARAM = "o";
 export const OVERLAY_BOT_PARAM = "b";
 export const WORKSPACE_FILE_PARAM = "w";
-/** The job a trace overlay is showing. Absent means the session's most recent one. */
+/** The job a trace overlay is showing (`?o=trace&k=<task_id>`). Absent means the session's most recent one. */
 export const TRACE_PARAM = "k";
+/**
+ * The email thread open in the mail overlay (`?o=mail&k=<thread_id>`). Reuses `k` (already in the
+ * production edge's query allowlist `s|o|b|a|k`) since `o=mail` and `o=trace` are mutually exclusive.
+ */
+export const MAIL_THREAD_PARAM = "k";
 export const ATTACHMENT_PARAM = "a";
 
 export const OVERLAY_SETTINGS = "settings";
@@ -48,7 +53,7 @@ export type UrlOverlay =
   | { kind: "trace"; taskId: string | null }
   | { kind: "git" }
   | { kind: "routines" }
-  | { kind: "mail" }
+  | { kind: "mail"; threadId?: string | null }
   | { kind: "spend" }
   | { kind: "terminal" }
   | { kind: "screen" }
@@ -108,7 +113,10 @@ export function overlayFromUrl(url: URL, remote = false): UrlOverlay {
   if (raw === OVERLAY_TRACE) return { kind: "trace", taskId: sanitizeBotId(url.searchParams.get(TRACE_PARAM)) };
   if (raw === OVERLAY_GIT) return { kind: "git" };
   if (raw === OVERLAY_ROUTINES) return { kind: "routines" };
-  if (raw === OVERLAY_MAIL) return { kind: "mail" };
+  if (raw === OVERLAY_MAIL) {
+    const threadId = sanitizeBotId(url.searchParams.get(MAIL_THREAD_PARAM));
+    return threadId ? { kind: "mail", threadId } : { kind: "mail" };
+  }
   if (raw === OVERLAY_SPEND) return { kind: "spend" };
   if (raw === OVERLAY_TERMINAL) return { kind: "terminal" };
   if (raw === OVERLAY_SCREEN) return remote ? { kind: "screen" } : { kind: "none" };
@@ -141,6 +149,8 @@ export function overlayFromFlags(flags: {
   routinesOpen?: boolean;
   /** Optional for the same reason. Absent means the mail page is closed. */
   mailOpen?: boolean;
+  /** Optional for the same reason. Non-empty opens that email thread inside `?o=mail&k=<id>`. */
+  mailThreadId?: string | null;
   /** Optional for the same reason. Absent means the spend ledger is closed. */
   spendOpen?: boolean;
   /** Optional for the same reason. Absent means the phone's terminal page is closed. */
@@ -160,7 +170,10 @@ export function overlayFromFlags(flags: {
   if (flags.screenOpen) return { kind: "screen" };
   if (flags.listPage) return { kind: flags.listPage };
   if (flags.routinesOpen) return { kind: "routines" };
-  if (flags.mailOpen) return { kind: "mail" };
+  if (flags.mailOpen) {
+    const threadId = sanitizeBotId(flags.mailThreadId);
+    return threadId ? { kind: "mail", threadId } : { kind: "mail" };
+  }
   if (flags.workspaceOpen) {
     return { kind: "workspace", selected: sanitizePreviewPath(flags.workspaceSelected) };
   }
@@ -174,6 +187,7 @@ export function overlaysEqual(a: UrlOverlay, b: UrlOverlay): boolean {
   if (a.kind === "bot" && b.kind === "bot") return a.botId === b.botId;
   if (a.kind === "workspace" && b.kind === "workspace") return a.selected === b.selected;
   if (a.kind === "trace" && b.kind === "trace") return a.taskId === b.taskId;
+  if (a.kind === "mail" && b.kind === "mail") return (a.threadId ?? null) === (b.threadId ?? null);
   return true;
 }
 
@@ -268,6 +282,7 @@ function writeOverlay(url: URL, overlay: UrlOverlay): void {
   url.searchParams.delete(OVERLAY_BOT_PARAM);
   url.searchParams.delete(WORKSPACE_FILE_PARAM);
   url.searchParams.delete(TRACE_PARAM);
+  url.searchParams.delete(MAIL_THREAD_PARAM);
   if (overlay.kind === "settings") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_SETTINGS);
     return;
@@ -300,6 +315,8 @@ function writeOverlay(url: URL, overlay: UrlOverlay): void {
   }
   if (overlay.kind === "mail") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_MAIL);
+    if (overlay.threadId) url.searchParams.set(MAIL_THREAD_PARAM, overlay.threadId);
+    return;
   }
   if (overlay.kind === "spend") {
     url.searchParams.set(OVERLAY_PARAM, OVERLAY_SPEND);

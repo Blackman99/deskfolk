@@ -3,7 +3,8 @@
  *
  * Delivers detailed notifications (Bot/session title, status, short excerpt) directly from the
  * execution host to the user's own Gotify server over HTTPS, with a `client::notification` click
- * URL pointing straight at the relevant conversation (`<relay_origin>/?s=<session_id>`).
+ * URL pointing straight at the relevant conversation (`<relay_origin>/?s=<session_id>`) or email
+ * thread (`<relay_origin>/?o=mail&k=<thread_id>`).
  */
 import {
   USER_MEMBER,
@@ -85,17 +86,33 @@ export function pickPrimaryNotification(items: readonly NotificationItem[]): Not
 }
 
 /**
- * Resolves the deep-link URL for a notification's session.
- * Bot↔Bot direct sessions are not top-level sidebar items, so they jump to their `origin_session_id`
- * when one exists; regular direct, group and project sessions open straight via `/?s=<session_id>`.
+ * Resolves the deep-link URL for a notification's target.
+ * - Mail notifications jump straight to their email thread (`/?o=mail&k=<thread_id>`), or Mail (`/?o=mail`)
+ *   if no valid thread id is attached. Reuses `k` so it passes the relay edge's `s|o|b|a|k` query rule.
+ * - Bot↔Bot direct sessions are not top-level sidebar items, so they jump to their `origin_session_id`
+ *   when one exists; regular direct, group and project sessions open straight via `/?s=<session_id>`.
  */
 export function resolveGotifyClickUrl(
   store: Store,
-  sessionId: string | null | undefined,
+  target:
+    | Pick<NotificationItem, "kind" | "session_id" | "target">
+    | string
+    | null
+    | undefined,
   relayOrigin: string | null,
 ): string | null {
   if (!relayOrigin) return null;
   const base = relayOrigin.replace(/\/+$/, "");
+  if (target && typeof target === "object") {
+    const mailThreadId = target.target?.mail_thread_id?.trim() || null;
+    if (mailThreadId && /^[0-9A-Za-z._-]+$/.test(mailThreadId)) {
+      return `${base}/?o=mail&k=${encodeURIComponent(mailThreadId)}`;
+    }
+    if (target.kind === "mail") {
+      return `${base}/?o=mail`;
+    }
+  }
+  const sessionId = typeof target === "string" ? target : target?.session_id;
   if (!sessionId) return `${base}/`;
   let targetSessionId = sessionId;
   const session = store.db
@@ -125,7 +142,7 @@ export function renderGotifyPayload(
   const title = truncateCodePoints(primary.display.title || "Deskfolk", 80);
   const summary = truncateCodePoints(primary.display.summary || "有待处理事项，打开查看", 140);
   const message = items.length > 1 ? `${summary}（等 ${items.length} 项）` : summary;
-  const clickUrl = resolveGotifyClickUrl(store, primary.session_id, relayOrigin);
+  const clickUrl = resolveGotifyClickUrl(store, primary, relayOrigin);
   return {
     title,
     message,
