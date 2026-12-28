@@ -217,4 +217,14 @@ describe("page-viewport", () => {
 
     handle.dispose();
   });
+
+  test("ignores small non-keyboard visual/layout gaps (e.g. Android edge-to-edge bottom chin)", () => {
+    const h = fakeHost({ width: 448, height: 923, layoutHeight: 947 });
+    const handle = installPageViewport({ realm: h.realm });
+
+    expect(h.style).toEqual({ top: "", bottom: "", height: "" });
+    expect(handle.keyboardOpen()).toBe(false);
+
+    handle.dispose();
+  });
 });

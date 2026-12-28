@@ -158,7 +158,11 @@ export function installPageViewport(options: {
     }
 
     const visualGap = layoutHeight - visualHeight;
-    const shrunk = visualGap > 1;
+    // Only override `#app`'s `inset: 0` when the visual viewport is shrunk by a soft keyboard
+    // (`>= SOFT_KEYBOARD_MIN_DROP`) or panned (`offsetTop > 0.5`). Small non-keyboard gaps (e.g. a
+    // ~24px Android Chrome edge-to-edge bottom chin or subpixel rounding) must leave `#app` pinned
+    // to `inset: 0` so it never pulls short of the bottom edge or zeroes out `safeArea().bottom`.
+    const shrunk = visualGap >= SOFT_KEYBOARD_MIN_DROP;
     const shifted = offsetTop > 0.5;
 
     if (!shrunk && !shifted) {

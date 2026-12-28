@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
-import { addPhoneStatic as addWith, APP_NATIVE_GATE, APP_PDF_GATE, checkFirstScreen, CODE_COLOURS_DATA, PAGE_STYLE, PHONE_ASSETS, PHONE_STATIC, siteVersion, VERSION_FILE } from "./phone-package";
+import { addPhoneStatic as addWith, APP_NATIVE_GATE, APP_PDF_GATE, checkFirstScreen, CODE_COLOURS_DATA, DARK_SURFACE_COLOR, DARK_THEME_COLOR, PAGE_STYLE, PHONE_ASSETS, PHONE_STATIC, siteVersion, VERSION_FILE } from "./phone-package";
 
 const CONFIG = { id: "com.real-bot.desktop", code: "app.0123456789.js", chunks: { "Main.js": "Main.0123456789.js", "local-api.js": "local-api.1111111111.js", "local-discovery.js": "local-discovery.2222222222.js" } };
 
@@ -15,10 +15,10 @@ function site(): string {
     writeFileSync(join(dir, `${name}.br`), brotliCompressSync(Buffer.from(text)));
     writeFileSync(join(dir, `${name}.gz`), gzipSync(Buffer.from(text)));
   };
-  write("manifest.webmanifest", JSON.stringify({ id: "com.real-bot.desktop", name: "Deskfolk", display: "standalone", background_color: "#ffffff", icons: [] }));
+  write("manifest.webmanifest", JSON.stringify({ id: "com.real-bot.desktop", name: "Deskfolk", display: "standalone", background_color: "#ffffff", theme_color: "#ffffff", icons: [] }));
   write(
     "index.html",
-    `<head>\n<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">\n<link rel="manifest" href="manifest.webmanifest">\n<style></style>\n</head>\n<body>\n<script type="application/json" id="nsh-app">${JSON.stringify(CONFIG)}</script>\n<script type="module" src="nsh-start.0123456789.js"></script>\n</body>`,
+    `<head>\n<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">\n<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">\n<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">\n<link rel="manifest" href="manifest.webmanifest">\n<style></style>\n</head>\n<body>\n<script type="application/json" id="nsh-app">${JSON.stringify(CONFIG)}</script>\n<script type="module" src="nsh-start.0123456789.js"></script>\n</body>`,
   );
   write("app.0123456789.js", 'import("./Main.0123456789.js")');
   write("Main.0123456789.js", 'export const hosted = () => import("./local-discovery.2222222222.js")');
@@ -73,9 +73,15 @@ describe("the phone's package", () => {
       expect(manifest.name).toBe(installed.name);
       expect(manifest.short_name).toBe(installed.short_name);
       expect(manifest.icons.map((icon: { src: string }) => icon.src)).toEqual(["icon-192.png", "icon-512.png"]);
-      // What NSH wrote and the Svelte page had no say in stays.
+      // What NSH wrote and the Svelte page had no say in stays, except static white manifest colors
+      // which lock Android WebAPK navigation bars white in dark mode.
       expect(manifest.display).toBe("standalone");
-      expect(manifest.background_color).toBe("#ffffff");
+      expect(manifest.background_color).toBeUndefined();
+      expect(manifest.theme_color).toBeUndefined();
+
+      const index = read(dir, "index.html");
+      expect(index).toContain(`<meta name="theme-color" content="${DARK_THEME_COLOR}" media="(prefers-color-scheme: dark)">`);
+      expect(PAGE_STYLE).toContain(`background: ${DARK_SURFACE_COLOR}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

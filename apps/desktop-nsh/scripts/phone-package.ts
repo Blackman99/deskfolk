@@ -69,17 +69,26 @@ const TOUCH_ICON = '<link rel="apple-touch-icon" href="apple-touch-icon.png">';
  */
 const VIEWPORT_META = /<meta\s+name="viewport"\s+content="([^"]*)"\s*\/?>/i;
 const INTERACTIVE_WIDGET = "interactive-widget=resizes-content";
+/** Matches `theme.json` (`light.pane` / `dark.sidebar-bg` & `dark.pane`), kept aligned with `page-appearance.ts`. */
+export const DARK_THEME_COLOR = "#13191c";
+export const LIGHT_SURFACE_COLOR = "#ffffff";
+export const DARK_SURFACE_COLOR = "#192125";
+const DARK_THEME_COLOR_META = /<meta\s+name="theme-color"\s+content="[^"]*"\s+media="\(prefers-color-scheme:\s*dark\)"\s*\/?>/i;
 
 /**
- * The page's own rule over the NSH runtime's sheet. NSH gives every scroll view `overscroll-behavior:
- * contain` on both axes, so a scroll view inside the conversation keeps a swipe it cannot take: a code
- * block or a table, which scroll only sideways, a vertical one; a command's output or its card, short
- * enough to have nothing to scroll, any. Chrome latches the swipe on it, it cannot move, and the
- * conversation around it stays put. A scroll view inside another goes back to `auto`, so what it
- * cannot take passes on to the one around it; the outermost keeps `contain`, so nothing reaches the
- * page. Two classes, over the runtime's one, wherever its sheet sits in the cascade.
+ * The page's own rules over the NSH runtime's sheet:
+ * - Match the root `html, body` surface to Deskfolk's pane color in both light and dark modes (over
+ *   NSH's generic `#ffffff` / `#000000`), so Android edge-to-edge bottom bars or viewport resizes
+ *   never expose a stark white strip under the dark navigation bar or composer.
+ * - NSH gives every scroll view `overscroll-behavior: contain` on both axes, so a scroll view
+ *   inside the conversation keeps a swipe it cannot take: a code block or a table, which scroll
+ *   only sideways, a vertical one; a command's output or its card, short enough to have nothing to
+ *   scroll, any. Chrome latches the swipe on it, it cannot move, and the conversation around it
+ *   stays put. A scroll view inside another goes back to `auto`, so what it cannot take passes on
+ *   to the one around it; the outermost keeps `contain`, so nothing reaches the page. Two classes,
+ *   over the runtime's one, wherever its sheet sits in the cascade.
  */
-export const PAGE_STYLE = '<style id="deskfolk-page">.nsh-scroll .nsh-scroll { overscroll-behavior: auto; }</style>';
+export const PAGE_STYLE = `<style id="deskfolk-page">html, body { background: ${LIGHT_SURFACE_COLOR}; } @media (prefers-color-scheme: dark) { html, body { background: ${DARK_SURFACE_COLOR}; } } .nsh-scroll .nsh-scroll { overscroll-behavior: auto; }</style>`;
 const PAGE_STYLE_TAG = /<style id="deskfolk-page">[^<]*<\/style>\n?/;
 const PARAMS = /\n?<script type="application\/json" id="nsh-params">[^<]*<\/script>/;
 const APP_CONFIG = /<script type="application\/json" id="nsh-app">([^<]*)<\/script>/;
@@ -100,10 +109,27 @@ function files(dir: string, prefix = ""): string[] {
   });
 }
 
-/** The manifest as the page was first installed: its identity and icons over what NSH wrote. */
+/**
+ * The manifest as the page was first installed: its identity and icons over what NSH wrote.
+ * Drops NSH's static `#ffffff` `background_color` and `theme_color`: in Android Chrome WebAPKs
+ * (Pixel standalone PWAs), static light manifest colors get baked into the bottom system
+ * navigation bar (with dark gesture pill) even in Dark Mode while `<meta name="theme-color">`
+ * darkens only the top status bar. Omitting them lets Android fall back to its day/night system
+ * defaults and follow the page's media-queried `<meta name="theme-color">` and runtime theme sync.
+ */
 function phoneManifest(written: Record<string, unknown>, from: string): Record<string, unknown> {
   const installed = JSON.parse(readFileSync(join(from, "manifest.webmanifest"), "utf8")) as Record<string, unknown>;
-  return { ...written, id: installed.id, name: installed.name, short_name: installed.short_name, description: installed.description, icons: ICONS };
+  const next: Record<string, unknown> = {
+    ...written,
+    id: installed.id,
+    name: installed.name,
+    short_name: installed.short_name,
+    description: installed.description,
+    icons: ICONS,
+  };
+  delete next.background_color;
+  delete next.theme_color;
+  return next;
 }
 
 /** The runtime data the page fetches for the code colours (`nsh_core::runtime_data`, `highlight.rs`). */
@@ -234,6 +260,7 @@ export function addPhoneStatic(site: string, from: string = PHONE_ASSETS, dump: 
     const next = content ? `${content}, ${INTERACTIVE_WIDGET}` : INTERACTIVE_WIDGET;
     index = index.replace(viewportMeta[0], viewportMeta[0].replace(`content="${viewportMeta[1]}"`, `content="${next}"`));
   }
+  index = index.replace(DARK_THEME_COLOR_META, `<meta name="theme-color" content="${DARK_THEME_COLOR}" media="(prefers-color-scheme: dark)">`);
   if (!index.includes(TOUCH_ICON)) {
     const manifestLink = /<link rel="manifest"[^>]*>/.exec(index);
     if (!manifestLink) throw new Error(`no manifest link in ${indexPath}: nsh package wrote another page than this expects`);
