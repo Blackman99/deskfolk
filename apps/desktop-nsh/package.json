@@ -20,7 +20,7 @@
     "@real-bot/protocol": "workspace:*",
     "@real-bot/remote": "workspace:*",
     "fflate": "^0.8.4",
-    "marked": "^18.4.2"
+    "marked": "^18.4.4"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.14.6",

@@ -17,20 +17,20 @@
   },
   "dependencies": {
     "@real-bot/protocol": "workspace:*",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "sanitize-html": "^2.19.0"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.11",
     "@sveltejs/kit": "^2.70.4",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/sanitize-html": "^2.16.2",
     "playwright": "^1.66.1",
-    "svelte": "^5.62.0",
-    "svelte-check": "^4.8.1",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   }
 }
