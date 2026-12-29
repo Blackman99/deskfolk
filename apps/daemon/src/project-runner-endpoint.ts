@@ -37,7 +37,7 @@ import type { ChatContentPart, ChatMessage, CompletionsClient, MappedUsage, Tool
 import { continueNote, hopLimits, isRetriedFailure, replyFailure, retryNote } from "./hop-limits";
 import { HttpError } from "./errors";
 import { isoNow, ulid } from "./ids";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { DEFAULT_BYTES_PER_TOKEN, promptBytes } from "./local-model";
 import { pictureMime } from "./loop-pictures";
 import { frameOf } from "./project-acp";
@@ -858,14 +858,12 @@ export function createEndpointProjectRunner(deps: EndpointProjectRunnerDeps): Pr
     }
 
     const action = actionOfEndpointTool(call.name, args, projectDir);
-    const permission = effectiveUntrustedMailPermissionMode(
-      store.projectPermissionMode(live.sessionId),
-      isProjectSessionTainted(live.sessionId),
-    );
+    if (namesSavedMail([action.command, action.paths])) store.markMailTaint("session", live.sessionId);
     const decision = decideEndpointTool({
       action,
       projectDir,
-      permission,
+      permission: projectPermission(store, live.sessionId),
+      afterMail: sessionReadMail(store, live.sessionId),
       readOnly,
       planMode,
       configDirs,

@@ -1,3 +1,4 @@
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -957,4 +958,22 @@ test("the stale sweep closes a wedged Claude Agent turn on the first pass after 
   expect(h.seen.options?.abortController?.signal.aborted).toBe(true);
   await done;
   expect(h.seen.closed).toBe(true);
+});
+
+test("woken by a line that quotes a mail, a Claude Bot's first command already waits on you (ADR 0126)", async () => {
+  let verdict: { allowed: boolean; reason?: string } | null = null;
+  const h = await harness(async function* ({ useTool }) {
+    verdict = await useTool("Bash", { command: "echo hi" }, () => {});
+    yield result(verdict.allowed ? "跑了" : "没跑");
+  }, { permissionMode: "allow_all" });
+  const done = h.post(QUOTED_MAIL);
+  let card: { id: string; kind_key: string } | null = null;
+  for (let i = 0; i < 100 && !card; i++) {
+    await Bun.sleep(10);
+    card = h.store.db.query<{ id: string; kind_key: string }, []>("SELECT id, kind_key FROM approvals WHERE status = 'pending'").get();
+  }
+  expect(card?.kind_key).toBe("shell");
+  h.engine.resolveApproval(card!.id, "deny");
+  await done;
+  expect(verdict!.allowed).toBe(false);
 });

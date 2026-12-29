@@ -36,8 +36,6 @@ export type Live = {
   inbox: InboxEntry[];
   /** The turn has been seen working on its ticket (moved it from todo to doing); it happens once. */
   ticketWorking?: boolean;
-  /** True once this turn has read untrusted external email (or inherited taint from a mail-tainted message). */
-  taintedByUntrustedMail?: boolean;
   interrupt: boolean;
   burned: boolean;
   partial: string;

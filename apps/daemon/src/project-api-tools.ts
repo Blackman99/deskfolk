@@ -284,6 +284,8 @@ export function decideEndpointTool(opts: {
   configDirs: string[];
   accounts?: (runner: "claude_code" | "grok") => string[];
   home?: string;
+  /** The session read mail from outside (ADR 0126). */
+  afterMail?: boolean;
 }): AgentDecision {
   const home = opts.home ?? homedir();
   const { action } = opts;
@@ -314,6 +316,7 @@ export function decideEndpointTool(opts: {
     configDirs: opts.configDirs,
     readableDirs: agentRecordDirs(home, opts.accounts ?? (() => []), process.platform),
     permission: opts.readOnly ? "read_only" : opts.permission,
+    afterMail: opts.afterMail ?? false,
   });
 }
 

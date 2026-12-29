@@ -46,11 +46,7 @@ import {
   executeMailTool,
   mailToolDefToAgentTool,
 } from "./mail-tools";
-import {
-  effectiveUntrustedMailPermissionMode,
-  isProjectSessionTainted,
-  markProjectSessionTainted,
-} from "./mail-tools/taint";
+import { projectPermission, sessionReadMail } from "./mail-tools/taint";
 import type { MailService } from "./mail/service";
 import type { MailSupervisor } from "./mail/supervisor";
 import { isMailToolName, type ProjectAppToolHooks } from "./project-app-tools";
@@ -532,17 +528,15 @@ export function createConsultDesk(deps: {
       if (!project || project.parentId) return null;
       const locale = store.settingsCached().locale === "en" ? "en" : "zh";
       const makeMailCaller = () => {
-        const tainted = isProjectSessionTainted(sessionId);
-        const baseMode = store.projectPermissionMode(sessionId);
         return {
           surface: "project" as const,
           actorId: project.dir,
           sessionId,
           agentKind: project.agent,
-          permissionMode: effectiveUntrustedMailPermissionMode(baseMode, tainted),
+          permissionMode: projectPermission(store, sessionId),
           isPlanMode: hooks?.isPlanMode?.() ?? store.projectOf(sessionId)?.mode === "plan",
           isConsultant: false,
-          tainted,
+          tainted: sessionReadMail(store, sessionId),
           rootDir: project.dir,
         };
       };
@@ -575,7 +569,7 @@ export function createConsultDesk(deps: {
               mail: deps.mail,
               service: deps.mailService,
               caller: makeMailCaller(),
-              markTainted: () => markProjectSessionTainted(sessionId),
+              markTainted: () => store.markMailTaint("session", sessionId),
             });
             if (res.waitApproval) {
               const reqId = typeof res.data?.request_id === "string" ? res.data.request_id : null;
@@ -596,13 +590,7 @@ export function createConsultDesk(deps: {
                     : fail(ran.error?.message ?? "approved mail action failed");
                 }
                 if (outcome === "deny") {
-                  if (reqId) {
-                    try {
-                      store.decideMailActionRequest(reqId, "rejected");
-                    } catch {
-                      // already decided
-                    }
-                  }
+                  res.waitApproval.denied?.();
                   return fail("User denied this mail action.");
                 }
               }

@@ -12,9 +12,9 @@ Status: accepted 2026-12-25. Amends Decision 5 of [ADR 0125](0125-integrated-mai
 ## 决定 / Decisions
 
 1. **前置安全加固（Phase 0，先于工具开放） / Pre-tool security hardening.**
-   - 保护 Deskfolk 自身数据目录敏感条目（`local-api.json`、`mail.sqlite*`、`mail-cache/`、`mail-smime/`、`dev-remote/`），在 `app-data-guard.ts`、`credentials.ts`、`workspace-tools.ts` 中硬拒绝文件/软链/shell 读取，同时保留 `<dataDir>/inbox/`（用户附件）与开发者只读检查 `state.sqlite`。
-   - `mime.ts` 与 `smtp-client.ts` 严格拒绝收件地址及协议头中的 `\r`/`\n`/`\0`/`<`/`>`，杜绝 SMTP 与 RFC 5322 头注入；`stripHtmlToText` 剥离隐藏 CSS（`display:none`、`visibility:hidden`、`opacity:0`、`font-size:0`、`hidden`）、HTML 注释与零宽/双向控制字符。
-   - `mail-outbox.ts` 禁止 `reschedule` 接受 `draft` 态、禁止 `retry` 盲目重试 `ambiguous_verify`；`worker.ts` 发信时任何声明附件缺失或 SHA-256 不匹配一律永久失败（绝不静默丢弃）；`cache-db.ts` 重拉正文幂等替换附件并清理孤儿文件；`tool-results.ts` 对 `mail_*` 启用 `noSpillover: true`，杜绝原始邮件落盘进共享工作区 `tool-results/`。
+   - Deskfolk 数据目录里的接口令牌、邮件缓存、附件和 S/MIME 文件，以及整个目录本身，Agent 的文件工具和写明路径的命令都被拒绝；`inbox/`、日志和 `state.sqlite` 写出完整路径能读。规则和边界见 ADR 0125 的补记：它提高门槛，不是沙箱。
+   - `mime.ts` 与 `smtp-client.ts` 严格拒绝收件地址及协议头中的 `\r`/`\n`/`\0`/`<`/`>`，杜绝 SMTP 与 RFC 5322 头注入；HTML 转文字去掉发件人藏起来的内容、注释和零宽/双向控制字符，拿不准的留着（`mail/html-text.ts`）。
+   - `mail-outbox.ts` 禁止 `reschedule` 接受 `draft` 态；结果不明（`ambiguous_verify`）的信 Agent 不能重发，你自己在那一行按「发送」可以；`worker.ts` 发信时任何声明附件缺失或 SHA-256 不匹配一律永久失败（绝不静默丢弃）；`cache-db.ts` 重拉正文幂等替换附件并清理孤儿文件；`tool-results.ts` 对 `mail_*` 启用 `noSpillover: true`，杜绝原始邮件落盘进共享工作区 `tool-results/`。
 
 2. **独立分端授权表 `mail_agent_grants` 与手机端只紧不松 / Separate `mail_agent_grants` table and tighten-only mobile E2EE.**
    - 新建 `mail_agent_grants(account_id, surface)`（不重建 `mail_accounts`，避免 `ON DELETE CASCADE` 误伤子表），一次性幂等回填旧 `bot_access` 列。
@@ -37,3 +37,20 @@ Status: accepted 2026-12-25. Amends Decision 5 of [ADR 0125](0125-integrated-mai
 6. **内容哈希持久化审批 + 白名单免确认发信 / Content-hashed durable approvals & allowlisted auto-send.**
    - 需审批的 `mail_send` / `mail_manage` 写入 `mail_action_requests` 并绑定 `content_sha256`。审批期间草稿一旦被修改或删除，所有待决请求自动标为 `invalidated`（防 TOCTOU）。项目会话工具在守护进程内短等审批卡（90 秒），超时后平滑返回 `pending_approval` 与 `request_id`，留在「设置 › 邮箱」待用户随时确认。项目审批接口支持 `approval_id` 校验防多端误批，ACP Runner 升级为 FIFO 审批队列。
    - 免逐封确认发信取最严规则：仅当未处只读/计划模式/停住、权限非 `ask_first`、账号已开 `send_without_card`、**全部收件人**命中白名单（禁止公共邮箱域整域通配）、未超每小时额度、非回复自动/邮件列表邮件、且「未污染或（无附件且非转发）」时才免卡直发，并**强制保留 ≥ 30 秒撤销发送窗口**。
+
+## 补记 / Addendum (2026-12-28)
+
+合入前逐条核对后改的地方。
+
+1. **「读过外部邮件」记在库里，跟着话走 / The mark of outside mail is stored, and travels with the words.** 原来记在进程内存里，重启就没了；Bot 的最终回复、委派出去的活、审查意见也不带它，另一个 Bot 照做时不会问。现在是 `mail_taints` 表（`store/mail-taint.ts`），由写消息、排收件、开轮次的地方统一交接：
+   - 一轮读了邮件，它写的每条消息、交给别人的活都带标记；谁被这些话叫醒或中途听到，谁就带上。引用了邮件的消息，从叫醒的第一步起就算。
+   - 同一个计划里同一件活的后续轮次接着带；没有计划的对话里，只有被中断的那一轮交给接手的那一轮。你另起的下一句话是干净的。
+   - 项目会话一直带到历史清空。打开存下来的附件（`mail-attachments/`、`.deskfolk/mail/`）也算读信，每种 Agent 都一样。
+2. **读过之后，打开网页也先问 / After that, opening a page asks too.** 网址本身就能把邮件内容带出去。连同会留到这一轮之后的改动（记忆、技能、日程、Bot 资料、模型设置）和外部 MCP 的非只读调用，都用 `after-mail` 这种卡，只决定这一次。加端点、加 MCP、改提示词仍用它们自己的卡。
+3. **卡上写全要发出去的东西 / The card shows all that goes out.** 批准绑定的是整封信的哈希，卡上却只有纯文本的前 1600 字。现在写明发件人显示名；HTML 版本和纯文本不一样时把它的文字也写出来；列出链接指向哪里；没显示完的写明还有多少字。规则、智能邮箱和屏蔽名单的卡写名字，不写 id。
+4. **你写的草稿是你的 / A draft you wrote is yours.** 草稿记着是谁写的（`drafted_by`）。Agent 不能改、删或撤回你写的草稿；要发它，不管名单怎么设都先问你。
+5. **一个账号的授权只到这个账号 / A grant reaches its own account only.** 联系人只从授权账号的邮件里找；别的账号的规则改不了也删不了。
+6. **转发带上原信 / A forward carries the mail.** 原来只有「Fwd:」标题。原文加在正文下面（不带原附件），并按读过邮件处理。
+7. **按下的是哪张卡就是哪张 / A press answers the card it was made on.** 项目会话的卡带编号，邮件卡过期换成下一张时，迟到的一按会被退回。卡上拒绝了，「设置 › 邮箱」里同一条也不再等着。
+
+没做的：同一段 Bot 对话里，你另起的一句话会开一轮干净的，但它仍能看到前面的聊天记录，其中可能有上一轮转述的邮件内容。

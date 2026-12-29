@@ -339,6 +339,8 @@ export type MailOutboxItem = {
   attempts: number;
   last_error: string | null;
   created_by_bot_id: string | null;
+  /** Which agent wrote the draft (ADR 0126); null when you did. */
+  drafted_by: MailGrantSurface | null;
   created_at: string;
   updated_at: string;
 };

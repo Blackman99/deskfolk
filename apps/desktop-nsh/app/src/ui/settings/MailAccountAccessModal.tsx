@@ -133,7 +133,7 @@ export function MailAccountAccessModal(props: { account: MailAccount; onClose: (
         </If>
 
         {/* Capabilities */}
-        <View class="flex-col rounded-(--radius-card-sm) bg-sidebar-bg border border-line px-3">
+        <View class="flex-col rounded-(--radius-card-sm) bg-sidebar-bg border border-line px-3 pb-2.5">
           <SettingsRow title={m().grantReadLabel} desc={m().grantReadDesc}>
             <Switch
               testID="mail-grant-read"
@@ -302,7 +302,7 @@ export function MailAccountAccessModal(props: { account: MailAccount; onClose: (
                   </Button>
                 </View>
               </If>
-              <SettingsRow title={m().grantHourlyLimitLabel} desc={m().grantAutoSendDesc} last>
+              <SettingsRow title={m().grantHourlyLimitLabel} desc={m().grantHourlyLimitDesc} last>
                 <View class="w-[100px]">
                   <Select
                     testID="mail-grant-hourly-limit"
@@ -321,7 +321,7 @@ export function MailAccountAccessModal(props: { account: MailAccount; onClose: (
         </View>
 
         {/* Ungated Agents Read Opt-In (Antigravity / ZCode) */}
-        <View class="flex-col rounded-(--radius-card-sm) bg-sidebar-bg border border-line px-3">
+        <View class="flex-col rounded-(--radius-card-sm) bg-sidebar-bg border border-line px-3 pb-2.5">
           <SettingsRow title={m().grantUngatedReadLabel} desc={m().grantUngatedReadDesc} last>
             <Switch
               testID="mail-grant-ungated-read"

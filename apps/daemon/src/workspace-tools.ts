@@ -60,8 +60,8 @@ export type WorkspaceToolCtx = {
   signal: AbortSignal;
   /** Whose call it is: its permission mode decides a change (ADR 0092). Absent: the app's mode. */
   botId?: string | null;
-  /** Optional effective permission mode override (e.g. untrusted-mail taint downgrade, ADR 0126). */
-  permissionOverride?: PermissionMode;
+  /** The mode this call goes by, when not simply the Bot's: its turn read mail from outside (ADR 0126). */
+  permission?: PermissionMode;
   /**
    * This turn's work dir, workspace-relative. It is where a `shell` with no `cwd` runs, which is
    * what keeps downloads, renders and script output out of the workspace root without the model
@@ -555,7 +555,7 @@ function gateChange(
   args: Record<string, unknown>,
 ): ToolResult | null {
   if (opts.approved) return null;
-  const verdict = changeVerdict(ctx.permissionOverride ?? ctx.store.permissionModeFor(ctx.botId));
+  const verdict = changeVerdict(ctx.permission ?? ctx.store.permissionModeFor(ctx.botId));
   if (verdict === "allow") return null;
   if (verdict === "refuse") return fail("refused", READ_ONLY_REFUSAL);
   return {

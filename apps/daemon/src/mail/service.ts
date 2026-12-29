@@ -196,8 +196,13 @@ export function createMailService(deps: MailServiceDeps) {
       });
     },
 
-    suggestContacts(query: string, limit = 20): MailAddress[] {
-      return mail.getCache().suggestContacts(query, limit);
+    suggestContacts(query: string, limit = 20, accountIds?: readonly string[]): MailAddress[] {
+      return mail.getCache().suggestContacts(query, limit, accountIds);
+    },
+
+    /** What waits on your OK in Settings › Mail has changed. */
+    actionRequestsChanged(): void {
+      publish({ event: "mail.meta.changed", occurred_at: isoNow(), area: "preferences" });
     },
 
     applyBatchOp(messageIds: string[], op: MailBatchOp): { ok: true; count: number } {

@@ -28,7 +28,6 @@ export type ExecuteMailToolDeps = {
   service: MailService;
   caller: MailCaller;
   markTainted: () => void;
-  approved?: boolean;
 };
 
 export async function executeMailTool(

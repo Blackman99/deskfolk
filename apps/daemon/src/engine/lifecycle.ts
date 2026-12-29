@@ -483,6 +483,7 @@ export function createLifecycle(deps: LifecycleDeps): Lifecycle {
     if (store.capabilities().engine_level >= ENGINE_LEVELS.work_items && turn.mode !== "readonly") {
       store.adoptWaitingInbox({ botId: turn.bot_id, sessionId: turn.session_id, turnId: turn.id });
     }
+    store.inheritMailTaint(turn.id);
     const live: Live = {
       abort: new AbortController(),
       loop: carry ? [{ role: "user", content: carry }] : [],

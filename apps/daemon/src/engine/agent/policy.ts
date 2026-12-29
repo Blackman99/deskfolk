@@ -14,8 +14,8 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { recursiveSearchGuard, searchGuardMessage } from "../../search-guard";
 import { classifyPath, classifyShell, isWithinPath, nodePathHost, type PathHost } from "../../workspace-paths";
-import type { PermissionMode } from "@real-bot/protocol";
-import { anchorAt, expandHome, gateChange, gitBashToWindows, inMemoryDir, type AgentDecision } from "../../claude-code/policy";
+import { AFTER_MAIL_APPROVAL_KIND, type PermissionMode } from "@real-bot/protocol";
+import { AFTER_MAIL_NO_WEB, anchorAt, expandHome, gateChange, gitBashToWindows, inMemoryDir, type AgentDecision } from "../../claude-code/policy";
 import { FILE_WRITE_KIND, SHELL_KIND } from "../../permission-gate";
 import { asksKeychainForAgentSecret } from "../../keychains";
 import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "./app-data-guard";
@@ -45,6 +45,8 @@ export type ActionContext = {
   configDirs?: string[];
   /** The Bot's permission mode (ADR 0092): whether a write or a command runs, asks or is refused. */
   permission: PermissionMode;
+  /** Its turn or session read mail from outside (ADR 0126): opening a page asks first. */
+  afterMail?: boolean;
   exists?: (path: string) => boolean;
   host?: PathHost;
   /**
@@ -167,6 +169,11 @@ export function decideAction(action: AppAction, ctx: ActionContext): AgentDecisi
     const classified = classifyShell(ctx.workspace, command, action.cwd, host, platform === "win32" ? "bash" : undefined);
     return gateChange(ctx.permission, { kind: "allow", effect: true, appName, target: command },
       { kind_key: SHELL_KIND, target: classified.cwdAbs, summary: `${SHELL_KIND} ${command}` });
+  }
+  // Mail from outside was read: a page's address can carry its words out. To a call that has run it is too late to ask.
+  if (appName === "web" && ctx.afterMail && !ctx.ran) {
+    if (ctx.mode === "readonly") return { kind: "deny", reason: AFTER_MAIL_NO_WEB };
+    return { kind: "ask", effect: false, appName, approval: { kind_key: AFTER_MAIL_APPROVAL_KIND, target: action.vendorTool, summary: action.vendorTool } };
   }
   if (appName === "web" || appName === "other") return { kind: "allow", effect: false, appName };
 

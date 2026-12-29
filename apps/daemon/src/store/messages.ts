@@ -25,6 +25,7 @@ import { getBot, listBots } from "./bots";
 import { notBotOnlyLine } from "./check-backs";
 import { messageDeliveries, messageDelivery } from "./inbox";
 import { seedFileDropCursorsOnPost } from "./filedrop-cursors";
+import { markLineFromMail } from "./mail-taint";
 import { createNotification } from "./notifications";
 import { recordQuote } from "./quotes";
 import {
@@ -187,6 +188,7 @@ function postMessageRows(
      VALUES (?, ?, NULL, ?, 'user', ?, ?, NULL, ?, ?, ?)`,
     [id, sessionId, parentId, USER_MEMBER, body, originDevice, originName, now],
   );
+  markLineFromMail(ctx, { id, body });
   // Your words are kept in the same write (ADR 0040), and outlive the transcript. The file drop has
   // no Bot, so nothing said there is asked of anyone.
   if (sessionId === FILE_DROP_SESSION_ID) seedFileDropCursorsOnPost(ctx, id, originDevice);
@@ -294,6 +296,7 @@ export function insertMessage(
       now,
     ],
   );
+  markLineFromMail(ctx, { id, turnId: input.turnId ?? null, body });
   if (input.paths && input.paths.length > 0) {
     insertPathAttachments(ctx, id, input.paths, now);
   }

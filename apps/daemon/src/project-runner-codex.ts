@@ -43,7 +43,7 @@ import { pictureMime } from "./loop-pictures";
 import { changeVerdict } from "./permission-gate";
 import { questionDesk, type AgentQuestion, type QuestionDesk } from "./project-asks";
 import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRunner } from "./project-runner";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { CONSULT_CODEX_TIMEOUT_S, CONSULT_SERVER, type ConsultDesk } from "./project-consult";
 import { consultBrief } from "./project-consult-brief";
 import type { Store } from "./store";
@@ -458,11 +458,7 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
     void exited.then(() => rpc.close(new Error("Codex exited")));
     live.rpc = rpc;
 
-    const effectivePermission = () =>
-      effectiveUntrustedMailPermissionMode(
-        store.projectPermissionMode(live.sessionId),
-        isProjectSessionTainted(live.sessionId),
-      );
+    const effectivePermission = () => projectPermission(store, live.sessionId);
     const configDirs = store.allAgentConfigDirs();
     /**
      * Codex's own folders it works with (ADR 0099 addendum 2026-11-17): the memories it writes itself,
@@ -547,7 +543,8 @@ export function createCodexProjectRunner(deps: CodexProjectDeps): ProjectRunner 
     /** The app's rules for one command or file change: allowed, refused, or a card that waits on you. */
     const gate = async (action: AppAction): Promise<boolean> => {
       if (live.stopped) return false;
-      const decision = decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: ownDirs, readableDirs: records });
+      if (namesSavedMail([action.command, action.paths])) store.markMailTaint("session", live.sessionId);
+      const decision = decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), afterMail: sessionReadMail(store, live.sessionId), openDirs: ownDirs, readableDirs: records });
       if (decision.kind === "deny") return false;
       if (decision.kind === "allow") return true;
       return askYou(decision.approval);

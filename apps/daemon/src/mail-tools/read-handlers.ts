@@ -196,7 +196,7 @@ export function runMailSearch(
   if (op === "contacts") {
     markTainted();
     const q = String(args.query ?? "");
-    const items = service.suggestContacts(q, limit).map((c) => ({ name: c.name.slice(0, 80), address: c.address }));
+    const items = service.suggestContacts(q, limit, reqAccountId ? [reqAccountId] : [...readableIds]).map((c) => ({ name: c.name.slice(0, 80), address: c.address }));
     return { ok: true, data: { items }, emitted: [] };
   }
 

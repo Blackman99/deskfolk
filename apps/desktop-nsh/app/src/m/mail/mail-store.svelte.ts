@@ -390,6 +390,7 @@ export class MailStore {
         else if (event.area === "preferences") {
           void api.mailPreferences().then((p) => this.preferences.set(p)).catch(() => undefined);
           void api.mailOAuthConfig().then((c) => this.oauthConfig.set(c)).catch(() => undefined);
+          void this.refreshGrantsAndRequests(api);
         }
         break;
     }

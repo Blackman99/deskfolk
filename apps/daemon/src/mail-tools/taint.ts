@@ -1,77 +1,46 @@
 /**
- * Anti-prompt-injection taint tracking for untrusted external email content (ADR 0125 / ADR 0126).
- *
- * - For Bots, taint lives on `Live.taintedByUntrustedMail` per turn and propagates to child turns/delegations.
- * - For Project sessions, taint persists per `sessionId` (because local agents resume their own history)
- *   until the session is cleared or deleted.
- * - Once tainted, both `auto` and `allow_all` downgrade to `ask_first` for subsequent shell, file writes,
- *   web fetches, non-read-only external MCP calls, and cross-turn persistent writes (memory/skills/routines).
+ * What reading mail from outside costs (ADR 0126). Whoever sent the mail may have written it for the
+ * agent to obey, so once a Bot's turn or a project session has read one, nothing it does with an
+ * effect goes by itself: `auto` and `allow_all` both ask first, and so do a page fetched from the web
+ * (its address can carry the mail out), a change that outlives the turn (memory, skills, routines,
+ * prompts) and a call to an outside MCP server. The mark itself is kept by the store
+ * (`store/mail-taint.ts`), which hands it on from line to turn to line.
  */
 import type { PermissionMode } from "@real-bot/protocol";
+import type { Store } from "../store";
 
-const taintedProjectSessions = new Set<string>();
-const taintedMessages = new Set<string>();
-const MAX_TAINTED_MESSAGES = 4096;
+/** The kind of a card asked only because of a mail read earlier: it decides that one call. */
+export { AFTER_MAIL_APPROVAL_KIND } from "@real-bot/protocol";
 
-export function markProjectSessionTainted(sessionId: string): void {
-  if (sessionId) taintedProjectSessions.add(sessionId);
+/** The permission mode once mail from outside was read: read-only stays, everything else asks. */
+export function permissionAfterMail(mode: PermissionMode, readMail: boolean): PermissionMode {
+  return readMail && mode !== "read_only" ? "ask_first" : mode;
 }
 
-export function isProjectSessionTainted(sessionId: string): boolean {
-  return taintedProjectSessions.has(sessionId);
+export function turnReadMail(store: Store, turnId: string): boolean {
+  return store.hasMailTaint("turn", turnId);
 }
 
-export function clearProjectSessionTainted(sessionId: string): void {
-  taintedProjectSessions.delete(sessionId);
+export function sessionReadMail(store: Store, sessionId: string): boolean {
+  return store.hasMailTaint("session", sessionId);
 }
 
-/** Marks a chat message (e.g. sent by a mail-tainted Bot) so any Bot woken by it inherits taint. */
-export function markMessageTainted(messageId: string): void {
-  if (!messageId) return;
-  if (taintedMessages.size >= MAX_TAINTED_MESSAGES) {
-    const oldest = taintedMessages.values().next().value;
-    if (oldest) taintedMessages.delete(oldest);
-  }
-  taintedMessages.add(messageId);
+/** A Bot's permission mode in one of its turns. */
+export function botPermission(store: Store, botId: string, turnId: string): PermissionMode {
+  return permissionAfterMail(store.permissionModeFor(botId), turnReadMail(store, turnId));
 }
 
-export function isMessageTainted(messageId: string | null | undefined): boolean {
-  return Boolean(messageId && taintedMessages.has(messageId));
+/** A project session's permission mode. */
+export function projectPermission(store: Store, sessionId: string): PermissionMode {
+  return permissionAfterMail(store.projectPermissionMode(sessionId), sessionReadMail(store, sessionId));
 }
 
 /**
- * Detects messages that embed quoted external email content from the desktop/mobile "Quote in Chat"
- * action so turns/sessions reading them inherit untrusted-mail taint immediately.
+ * Whether a call names the folders saved attachments and `.eml` files go to (`mail-attachments/` in
+ * a workspace, `.deskfolk/mail/` in a project): opening one there is reading mail. `call` is a path,
+ * a command, or a call's whole input.
  */
-export function hasQuotedMailContent(body: string | null | undefined): boolean {
-  if (!body) return false;
-  return (
-    body.includes("<!-- deskfolk-quoted-mail -->") ||
-    /(?:^|\n)(?:> )?(?:【引用邮件】|\[Quoted Email\]|\[邮件引用\])/.test(body) ||
-    /(?:^|\n)> \*\*Email\*\*:\s.+\n> \*\*From\*\*:\s.+\n> \*\*Date\*\*:\s/m.test(body) ||
-    /(?:^|\n)From:\s.+\nSubject:\s.+\nDate:\s/m.test(body)
-  );
-}
-
-/**
- * Effective permission mode once a turn or project session has read untrusted external mail content.
- * `read_only` stays `read_only`; both `auto` and `allow_all` downgrade to `ask_first`.
- */
-export function effectiveUntrustedMailPermissionMode(
-  baseMode: PermissionMode,
-  tainted: boolean,
-): PermissionMode {
-  if (!tainted) return baseMode;
-  if (baseMode === "read_only") return "read_only";
-  return "ask_first";
-}
-
-/**
- * True when a path refers to Deskfolk's isolated mail attachment drop folders
- * (`.../mail-attachments/...` for Bots or `.../.deskfolk/mail/...` for project sessions).
- * Reading files from these folders re-triggers untrusted mail taint.
- */
-export function isMailAttachmentStoragePath(pathValue: string): boolean {
-  const norm = pathValue.replace(/\\/g, "/");
-  return /(?:^|\/)(?:mail-attachments|\.deskfolk\/mail)(?:\/|$)/.test(norm);
+export function namesSavedMail(call: unknown): boolean {
+  const text = (typeof call === "string" ? call : JSON.stringify(call) ?? "").replace(/\\+/g, "/");
+  return /(?:^|[/\s'"=:([{,<>|;&])(?:mail-attachments|\.deskfolk\/+mail)(?![\w.-])/.test(text);
 }

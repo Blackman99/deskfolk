@@ -1050,8 +1050,21 @@ export class MailCacheDb {
     return groupRowsToThreads(rows, options.vipEmails ?? new Set(), options.reminderMap ?? new Map()).slice(0, limit);
   }
 
-  suggestContacts(prefix: string, limit = 15): MailAddress[] {
+  /** People seen in your mail; with `accountIds`, only in what those accounts hold. */
+  suggestContacts(prefix: string, limit = 15, accountIds?: readonly string[]): MailAddress[] {
     const clean = prefix.trim().toLowerCase();
+    if (accountIds) {
+      const like = `%${clean}%`;
+      const people = (column: string) => `SELECT lower(json_extract(p.value, '$.address')) AS email, json_extract(p.value, '$.name') AS name, m.date_ms AS seen
+        FROM messages m, json_each(m.${column}) p WHERE m.account_id IN (SELECT value FROM json_each(?1))`;
+      return this.db
+        .query<{ email: string; name: string | null }, [string, string, number]>(
+          `SELECT email, max(name) AS name FROM (${people("from_json")} UNION ALL ${people("to_json")})
+           WHERE email LIKE ?2 OR lower(name) LIKE ?2 GROUP BY email ORDER BY count(*) DESC, max(seen) DESC LIMIT ?3`,
+        )
+        .all(JSON.stringify(accountIds), like, limit)
+        .map((r) => ({ name: r.name ?? "", address: r.email }));
+    }
     const rows = clean
       ? this.db
           .query<{ email: string; name: string }, [string, string, number]>(

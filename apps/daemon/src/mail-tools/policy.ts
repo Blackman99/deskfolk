@@ -172,15 +172,18 @@ export function isRecipientAllowlisted(address: string, allowlist: readonly stri
   });
 }
 
+/** Why a send waits on your OK, for the card to say in your language. */
+export type SendAskCause = "mode" | "per_mail" | "no_allowlist" | "outside_allowlist" | "hourly_limit" | "automated" | "your_draft" | "after_mail";
+
 export type SendPolicyDecision =
   | { kind: "refuse"; reason: string }
-  | { kind: "ask"; reason: string }
+  | { kind: "ask"; cause: SendAskCause; reason: string }
   | { kind: "allow_direct"; minUndoSeconds: number };
 
 /**
  * Strictest-wins outbound send decision matrix (ADR 0126):
  * 1. Read-only / plan mode / consultant / hold -> refuse
- * 2. `ask_first` mode or `!grant.send_without_card` -> ask
+ * 2. `ask_first` mode, a draft you wrote yourself, or `!grant.send_without_card` -> ask
  * 3. Any recipient outside `grant.send_allowlist` -> ask
  * 4. Account hourly send quota exceeded -> ask
  * 5. Replying to auto-submitted / mailing-list message -> ask
@@ -214,30 +217,35 @@ export function evaluateSendPolicy(opts: {
     }
   }
   if (caller.permissionMode === "ask_first") {
-    return { kind: "ask", reason: "Permission mode is ask_first." };
+    return { kind: "ask", cause: "mode", reason: "Permission mode is ask_first." };
+  }
+  if (draft.drafted_by === null) {
+    return { kind: "ask", cause: "your_draft", reason: "The user wrote this draft; sending it is theirs to confirm." };
   }
   if (!grant.send_without_card) {
-    return { kind: "ask", reason: "Account requires per-email approval." };
+    return { kind: "ask", cause: "per_mail", reason: "Account requires per-email approval." };
   }
   if (grant.send_allowlist.length === 0) {
-    return { kind: "ask", reason: "Auto-send allowlist is empty; confirmation required." };
+    return { kind: "ask", cause: "no_allowlist", reason: "Auto-send allowlist is empty; confirmation required." };
   }
   const outside = allRecipients.filter((r) => !isRecipientAllowlisted(r, grant.send_allowlist));
   if (outside.length > 0) {
-    return { kind: "ask", reason: `Recipient(s) outside auto-send allowlist: ${outside.join(", ")}` };
+    return { kind: "ask", cause: "outside_allowlist", reason: `Recipient(s) outside auto-send allowlist: ${outside.join(", ")}` };
   }
   if (recentHourlySends >= grant.send_hourly_limit) {
     return {
       kind: "ask",
+      cause: "hourly_limit",
       reason: `Auto-send hourly limit (${grant.send_hourly_limit}/hour) reached; confirmation required.`,
     };
   }
   if (replyTargetIsAutoOrList) {
-    return { kind: "ask", reason: "Source message is an automated or mailing-list email (Auto-Submitted/List-Id)." };
+    return { kind: "ask", cause: "automated", reason: "Source message is an automated or mailing-list email (Auto-Submitted/List-Id)." };
   }
   if (caller.tainted && (draft.attachments.length > 0 || draft.reply_mode === "forward")) {
     return {
       kind: "ask",
+      cause: "after_mail",
       reason: "Turn/session read untrusted external mail; sending attachments or forwarding requires confirmation.",
     };
   }

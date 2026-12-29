@@ -281,7 +281,7 @@ export function createProjectState(selected: () => SessionSummary, onOpenArtifac
     if (!r || answering()) return;
     answering.set(true);
     answerFailed.set(false);
-    const failure = await runtime.answerAgentRun(r.id, allow);
+    const failure = await runtime.answerAgentRun(r.id, allow, r.approval?.id);
     answering.set(false);
     // null is also what a dropped link answers; the run's own event says what became of it.
     answerFailed.set(failure !== null);

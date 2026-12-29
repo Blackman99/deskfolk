@@ -13,7 +13,7 @@
  */
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { PLAN_APPROVAL_KIND, type PermissionMode } from "@real-bot/protocol";
+import { AFTER_MAIL_APPROVAL_KIND, PLAN_APPROVAL_KIND, type PermissionMode } from "@real-bot/protocol";
 import { FILE_WRITE_KIND, READ_ONLY_REFUSAL, SHELL_KIND, changeVerdict } from "../permission-gate";
 import { AGENT_CREDENTIALS_REFUSAL, isAgentCredentialPath, touchesAgentCredentials } from "../engine/agent/credentials";
 import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "../engine/agent/app-data-guard";
@@ -30,6 +30,9 @@ export const AGENT_WORK_TOOLS = ["Read", "Write", "Edit", "NotebookEdit", "Glob"
 export const AGENT_BACKGROUND_TOOLS = ["Monitor", "TaskStop"] as const;
 /** A read-only turn's: it can look and answer, nothing else (ADR 0040 I2). */
 export const AGENT_READONLY_TOOLS = ["Read", "Glob", "Grep", "WebFetch", "WebSearch"] as const;
+
+/** A read-only turn has no card to ask on. */
+export const AFTER_MAIL_NO_WEB = "this turn read mail from outside: no page is opened in a read-only turn after that";
 
 const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const READS = new Set(["Read", "Glob", "Grep"]);
@@ -52,6 +55,8 @@ export type AgentCall = {
   cwd: string;
   /** Set when a subagent makes the call. */
   agentId?: string | null;
+  /** Its turn or session read mail from outside (ADR 0126): opening a page asks first. */
+  afterMail?: boolean;
   mode: "work" | "desk" | "readonly";
   workspace: string;
   home?: string;
@@ -143,6 +148,12 @@ export function decideAgentCall(call: AgentCall): AgentDecision {
     const isolation = call.input.isolation;
     if (typeof isolation === "string" && isolation !== "none") return { kind: "deny", reason: "subagents run here, in this workspace" };
     return { kind: "allow", effect: false, appName };
+  }
+  // Mail from outside was read: a page's address can carry its words out, so you see where it goes.
+  if (call.tool === "WebFetch" && call.afterMail) {
+    const url = typeof call.input.url === "string" ? call.input.url : "";
+    if (call.mode === "readonly") return { kind: "deny", reason: AFTER_MAIL_NO_WEB };
+    return { kind: "ask", effect: false, appName, approval: { kind_key: AFTER_MAIL_APPROVAL_KIND, target: url, summary: `${call.tool} ${url}` } };
   }
   if (FREE.has(call.tool)) return { kind: "allow", effect: false, appName };
 

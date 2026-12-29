@@ -244,6 +244,13 @@ export function migrateMail(db: Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_mail_agent_send_log_rate ON mail_agent_send_log (account_id, sent_at);
+
+    CREATE TABLE IF NOT EXISTS mail_taints (
+      scope TEXT NOT NULL,
+      id TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (scope, id)
+    );
   `);
 
   // Safe additive column migrations for any DB created with the initial schema.
@@ -253,6 +260,9 @@ export function migrateMail(db: Database): void {
   ensureColumn(db, "mail_pending_ops", "uids_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "mail_pending_ops", "next_retry_at", "TEXT");
   ensureColumn(db, "mail_preferences", "google_oauth_client_id", "TEXT");
+
+  // Which agent wrote a draft: a draft of yours is not an agent's to change, throw away or send by itself.
+  ensureColumn(db, "mail_outbox", "drafted_by", "TEXT");
 
   // One-time idempotent backfill from legacy `mail_accounts.bot_access` into `mail_agent_grants` (ADR 0126).
   // Never widens permissions: 'read' -> can_read=1; 'draft' -> can_read=1, can_compose=1.

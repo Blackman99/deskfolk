@@ -1,6 +1,6 @@
 /**
  * Unified flat-schema definitions for the 8 risk-stratified mail tools (ADR 0126).
- * Shared by both Bot collaboration tools (`prompts/tools/mail.ts`) and Project-session
+ * Shared by Bots (`bot-bridge.ts`) and Project-session
  * `deskfolk` MCP / API bridges (`project-consult.ts` & `project-api-tools.ts`).
  */
 import type { Locale } from "@real-bot/protocol";

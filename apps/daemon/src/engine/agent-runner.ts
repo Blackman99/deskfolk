@@ -47,7 +47,8 @@ import { assembleAgentTurnInput } from "../context";
 import { memoryDigest } from "../context/memory-digest";
 import type { ToolCall } from "../completions";
 import { botMailChatTools } from "../mail-tools/bot-bridge";
-import { effectiveUntrustedMailPermissionMode } from "../mail-tools/taint";
+import { isMailToolName } from "../project-app-tools";
+import { botPermission, namesSavedMail, turnReadMail } from "../mail-tools/taint";
 import { INTERRUPT_FLAG, OWN_FILE_TOOLS, builtinTools, type ChatTool, type FailKind } from "../prompts";
 import { agentSystemPrompt, AGENT_MCP_SERVER, agentToolName } from "../prompts/agent-system";
 import { classifyMessage } from "../route-decision";
@@ -632,10 +633,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (raw.tool_name.startsWith(`mcp__${AGENT_MCP_SERVER}__`)) {
         // The app gates its own tools itself. A subagent may only look, never speak or end for the Bot.
         const name = raw.tool_name.slice(`mcp__${AGENT_MCP_SERVER}__`.length);
-        if (raw.agent_id && !readOnlyNames.has(name)) return deny(en ? "only the Bot itself may do that, not a subagent" : "只有 Bot 自己能做这件事，子任务不行");
+        if (raw.agent_id && (!readOnlyNames.has(name) || isMailToolName(name))) return deny(en ? "only the Bot itself may do that, not a subagent" : "只有 Bot 自己能做这件事，子任务不行");
         return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } };
       }
       if (state.ended) return deny(en ? "this segment has ended" : "这一段已经结束了");
+      if (namesSavedMail(raw.tool_input)) store.markMailTaint("turn", turnId);
       const decision = decideAgentCall({
         tool: raw.tool_name,
         input: (raw.tool_input ?? {}) as Record<string, unknown>,
@@ -645,7 +647,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         workspace: root,
         configDirs: store.claudeCodeConfigDirs(),
         readableMemoryRoot: process.env.CLAUDE_CONFIG_DIR?.trim() || defaultConfigDir(),
-        permission: effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)),
+        permission: botPermission(store, current.bot_id, turnId),
+        afterMail: turnReadMail(store, turnId),
       });
       if (decision.kind === "deny") return deny(decision.reason);
       let context: string | undefined;
@@ -899,7 +902,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const entry = pending.get(id);
       // Claude Code asked on its own (a protected file, say): a change, as the Bot's mode has it (ADR 0092).
       if (!entry?.approval) {
-        const verdict = changeVerdict(effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)));
+        const verdict = changeVerdict(botPermission(store, current.bot_id, turnId));
         if (verdict === "refuse") return { behavior: "deny", message: READ_ONLY_REFUSAL };
         if (verdict === "allow") {
           if (entry?.effect && !beginEffect(id, entry.appName)) return { behavior: "deny", message: en ? "this work is held or no longer yours to do" : "这件事被停住了，或者已经不归你做" };

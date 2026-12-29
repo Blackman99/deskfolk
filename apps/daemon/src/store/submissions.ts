@@ -367,7 +367,7 @@ function requestReview(ctx: StoreContext, submission: Submission, reviewer: stri
     ? `(app) Please review submission ${submission.id} of ticket ${number} "${ticket.title}": ${handedOver}. Read what you judge (frames for anything about the picture), then call review with a verdict and evidence per required item.`
     : `（应用）请审查任务 ${number}「${ticket.title}」的交付 ${submission.id}：${handedOver}。先看要判的内容（画面类要读帧），再调 review 对每条必查要求给结论和依据。`;
   const queued = queueWork(ctx, { botId: reviewer, sessionId, taskId: submission.task_id, ticketId: submission.ticket_id, messageId: null,
-    author: "app", body, source: "review", kind: "change", priority: 2, notice: false });
+    fromTurnId: submission.turn_id, author: "app", body, source: "review", kind: "change", priority: 2, notice: false });
   refreshHeldInbox(ctx, { botId: reviewer });
   recordWorkEvent(ctx, { kind: "review.requested", actor: "app", botId: reviewer, taskId: submission.task_id, ticketId: submission.ticket_id,
     payload: { submission_id: submission.id, work_item_id: queued.workItem.id, inbox_seq: queued.inbox.seq, at: now } });
@@ -405,7 +405,7 @@ function failOnGates(ctx: StoreContext, submission: Submission, checks: Submissi
  * that you are being asked how to go on, and is not woken to try again (the ball is yours).
  */
 function tellAfterFailure(ctx: StoreContext, submission: Submission, said: { what: string; retry: string }, ceiling: CeilingOutcome, now: string,
-  answeredIn: string | null = null): void {
+  answeredIn: string | null = null, fromTurnId: string | null = null): void {
   if (!producerIsBot(ctx, submission)) return;
   const sessionId = yourDirectWith(ctx, answeredIn, submission.bot_id) ?? producerSession(ctx, submission);
   if (!sessionId) return;
@@ -414,10 +414,10 @@ function tellAfterFailure(ctx: StoreContext, submission: Submission, said: { wha
   if (ceiling.all) {
     if (submission.work_item_id) {
       queueInboxItem(ctx, { botId: submission.bot_id, sessionId, turnId: null, workItemId: submission.work_item_id, taskId: submission.task_id,
-        ticketId: submission.ticket_id, messageId: null, author: "app", body: `${said.what}${note}`, source: "review", kind: "result", priority: 2, wakes: false, now });
+        ticketId: submission.ticket_id, messageId: null, fromTurnId, author: "app", body: `${said.what}${note}`, source: "review", kind: "result", priority: 2, wakes: false, now });
     }
   } else {
-    queueWork(ctx, { botId: submission.bot_id, sessionId, taskId: submission.task_id, ticketId: submission.ticket_id, messageId: null, author: "app",
+    queueWork(ctx, { botId: submission.bot_id, sessionId, taskId: submission.task_id, ticketId: submission.ticket_id, messageId: null, fromTurnId, author: "app",
       body: `${said.what}${said.retry ? `${en ? " " : ""}${said.retry}` : ""}${note}`, source: "review", kind: "result", priority: 2, notice: false });
   }
   refreshHeldInbox(ctx, { botId: submission.bot_id });
@@ -663,7 +663,7 @@ function tellProducer(ctx: StoreContext, submission: Submission, review: ReviewR
   if (review.outcome === "reject") {
     tellAfterFailure(ctx, submission, en
       ? { what: `(app) Submission ${submission.id} did not pass review${failed.length ? ` (failing: ${failed.join(", ")})` : ""}${review.note ? `: ${review.note}` : "."}`, retry: "Rework it and submit again." }
-      : { what: `（应用）交付 ${submission.id} 没通过审查${failed.length ? `（不通过：${failed.join("、")}）` : ""}${review.note ? `：${review.note}` : "。"}`, retry: "返工后再交。" }, ceiling, now);
+      : { what: `（应用）交付 ${submission.id} 没通过审查${failed.length ? `（不通过：${failed.join("、")}）` : ""}${review.note ? `：${review.note}` : "。"}`, retry: "返工后再交。" }, ceiling, now, null, review.turn_id);
     return;
   }
   if (work && work.state !== "closed") {

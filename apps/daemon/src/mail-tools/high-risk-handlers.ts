@@ -2,7 +2,7 @@
  * High-risk mail tool handlers (`mail_send` and `mail_manage`) + atomic hash-checked execution
  * of approved `mail_action_requests` (ADR 0126).
  */
-import type { MailActionRequest, MailOutboxItem } from "@real-bot/protocol";
+import type { MailActionRequest, MailOutboxItem, MailRule } from "@real-bot/protocol";
 import type { ToolResult } from "../collab-tools";
 import { HttpError } from "../errors";
 import { isoNow } from "../ids";
@@ -10,7 +10,9 @@ import type { MailService } from "../mail/service";
 import type { MailSupervisor } from "../mail/supervisor";
 import type { Store } from "../store";
 import { computeDraftSendHash, computePayloadHash } from "../store/mail-action-requests";
+import { sayIn } from "../text";
 import { toolFail as fail } from "../tool-result";
+import { sendCardText, type SendOp } from "./approval-text";
 import {
   assertAccountCapability,
   evaluateSendPolicy,
@@ -22,37 +24,7 @@ export type MailHighRiskDeps = {
   mail: MailSupervisor;
   service: MailService;
   caller: MailCaller;
-  approved?: boolean;
 };
-
-function formatDraftApprovalSummary(
-  draft: MailOutboxItem,
-  op: string,
-  reason: string,
-  scheduledAt?: string | null,
-): string {
-  const lines = [
-    `[${op.toUpperCase()}] From: ${draft.from_address}`,
-    `To: ${draft.to.map((a) => a.address).join(", ") || "(none)"}`,
-  ];
-  if (draft.cc.length) lines.push(`Cc: ${draft.cc.map((a) => a.address).join(", ")}`);
-  if (draft.bcc.length) lines.push(`Bcc: ${draft.bcc.map((a) => a.address).join(", ")}`);
-  lines.push(`Subject: ${draft.subject || "(no subject)"}`);
-  if (scheduledAt) lines.push(`Scheduled: ${scheduledAt}`);
-  if (draft.smime_sign || draft.smime_encrypt) {
-    lines.push(`S/MIME: ${[draft.smime_sign ? "sign" : "", draft.smime_encrypt ? "encrypt" : ""].filter(Boolean).join("+")}`);
-  }
-  if (draft.attachments.length) {
-    lines.push(
-      `Attachments:\n${draft.attachments
-        .map((a) => `  - ${a.filename} (${a.size} B, sha256=${(a.sha256 ?? "unhashed").slice(0, 12)}${a.source_path ? `, from ${a.source_path}` : ""})`)
-        .join("\n")}`,
-    );
-  }
-  lines.push(`Reason for approval: ${reason}`);
-  lines.push("", draft.text_body.slice(0, 1600));
-  return lines.join("\n");
-}
 
 function isSourceAutoOrList(service: MailService, sourceMessageId: string | null): boolean {
   if (!sourceMessageId) return false;
@@ -116,6 +88,7 @@ export async function executeApprovedMailActionRequest(
       draft_id: liveDraft.id,
       recipient_count: liveDraft.to.length + liveDraft.cc.length + liveDraft.bcc.length,
     });
+    service.actionRequestsChanged();
     return { request: decided, result: { draft_id: item.id, state: item.state, scheduled_at: item.scheduled_at, undo_until: item.undo_until } };
   }
 
@@ -184,6 +157,16 @@ export async function executeApprovedMailActionRequest(
   }
 }
 
+/** You said no on the card: the same request is not left waiting in Settings › Mail. */
+export function rejectRequest(store: Store, service: MailService, id: string): void {
+  try {
+    store.decideMailActionRequest(id, "rejected");
+    service.actionRequestsChanged();
+  } catch {
+    // decided meanwhile, or gone with its account
+  }
+}
+
 export function runMailSend(
   args: Record<string, unknown>,
   deps: MailHighRiskDeps,
@@ -229,11 +212,11 @@ export function runMailSend(
   }
 
   // Direct send permitted under strict allowlist + quota + taint guardrails (always with >=30s undo buffer).
-  if (policy.kind === "allow_direct" || deps.approved) {
+  if (policy.kind === "allow_direct") {
     let submitted: MailOutboxItem;
     if (op === "send") {
       submitted = service.submitDraft(draft.id, {
-        minUndoSeconds: policy.kind === "allow_direct" ? policy.minUndoSeconds : 0,
+        minUndoSeconds: policy.minUndoSeconds,
       });
     } else if (op === "schedule") {
       submitted = service.submitDraft(draft.id, { scheduled_at: scheduledAt });
@@ -256,7 +239,7 @@ export function runMailSend(
         state: submitted.state,
         undo_until: submitted.undo_until,
         scheduled_at: submitted.scheduled_at,
-        auto_sent: policy.kind === "allow_direct" && !deps.approved,
+        auto_sent: true,
       },
       emitted: [],
     };
@@ -264,7 +247,7 @@ export function runMailSend(
 
   // Create durable content-hashed approval request + return waitApproval for in-turn card.
   const contentHash = computeDraftSendHash(draft, { op, scheduled_at: scheduledAt });
-  const summary = formatDraftApprovalSummary(draft, op, policy.reason, scheduledAt);
+  const summary = sendCardText(draft, op as SendOp, policy.cause, scheduledAt, store.settingsCached().locale);
   const req = store.createMailActionRequest({
     account_id: draft.account_id,
     action_kind: op as "send" | "schedule" | "reschedule" | "retry",
@@ -276,6 +259,7 @@ export function runMailSend(
     source_actor_id: caller.actorId,
     summary,
   });
+  service.actionRequestsChanged();
 
   return {
     ok: true,
@@ -292,9 +276,15 @@ export function runMailSend(
           return fail("conflict", err instanceof Error ? err.message : String(err));
         }
       },
+      denied: () => rejectRequest(store, service, req.id),
     },
     emitted: [],
   };
+}
+
+/** A rule this account's: one of another account, or for all of them, is not this grant's to touch. */
+function ruleOf(store: Store, id: string, accountId: string): MailRule | undefined {
+  return store.listMailRules().find((rule) => rule.id === id && rule.account_id === accountId);
 }
 
 export function runMailManage(
@@ -317,6 +307,13 @@ export function runMailManage(
   const gate = assertAccountCapability(store, accountId, caller, "manage");
   if (!gate.ok) return fail("permission_denied", gate.message);
 
+  const say = sayIn(store.settingsCached().locale);
+  /** A rule as written, its folders by path rather than by id. */
+  const withFolderNames = (value: unknown) => JSON.stringify(value).replace(/"folder_id":"([^"]+)"/g, (whole, id: string) => {
+    const folder = mail.getCache().getFolder(id);
+    return folder ? `"folder":${JSON.stringify(folder.path)}` : whole;
+  });
+  const everywhere = say("（对所有邮箱生效）", " (for every mailbox)");
   let payload: Record<string, unknown>;
   let target: string;
   let summary: string;
@@ -338,7 +335,8 @@ export function runMailManage(
       }
       payload = { op, account_id: accountId, message_ids: ids };
       target = `${ids.length} message(s)`;
-      summary = `Permanently delete ${ids.length} message(s) (irreversible):\n${previews.slice(0, 10).join("\n")}`;
+      const more = previews.length > 20 ? `\n${say(`……还有 ${previews.length - 20} 封`, `… and ${previews.length - 20} more`)}` : "";
+      summary = `${say(`永久删除 ${ids.length} 封邮件，不能恢复：`, `Permanently delete ${ids.length} mail(s), with no way back:`)}\n${previews.slice(0, 20).join("\n")}${more}`;
       break;
     }
     case "folder_create": {
@@ -346,7 +344,7 @@ export function runMailManage(
       if (!folderPath) return fail("invalid_args", "folder_path is required");
       payload = { op, account_id: accountId, folder_path: folderPath };
       target = folderPath;
-      summary = `Create IMAP folder "${folderPath}" on ${gate.account.email}`;
+      summary = say(`在 ${gate.account.email} 新建文件夹「${folderPath}」`, `Create the folder "${folderPath}" on ${gate.account.email}`);
       break;
     }
     case "folder_rename": {
@@ -357,7 +355,7 @@ export function runMailManage(
       if (!folder || folder.account_id !== accountId) return fail("not_found", "folder not found in this account");
       payload = { op, account_id: accountId, folder_id: folderId, folder_path: folderPath };
       target = folder.path;
-      summary = `Rename IMAP folder "${folder.path}" -> "${folderPath}" on ${gate.account.email}`;
+      summary = say(`把 ${gate.account.email} 的文件夹「${folder.path}」改名为「${folderPath}」`, `Rename the folder "${folder.path}" on ${gate.account.email} to "${folderPath}"`);
       break;
     }
     case "folder_delete": {
@@ -367,7 +365,7 @@ export function runMailManage(
       if (!folder || folder.account_id !== accountId) return fail("not_found", "folder not found in this account");
       payload = { op, account_id: accountId, folder_id: folderId };
       target = folder.path;
-      summary = `Delete IMAP folder "${folder.path}" and its cached contents on ${gate.account.email} (irreversible)`;
+      summary = say(`删除 ${gate.account.email} 的文件夹「${folder.path}」和里面的 ${folder.total_count} 封邮件，不能恢复`, `Delete the folder "${folder.path}" on ${gate.account.email} with its ${folder.total_count} mail(s), with no way back`);
       break;
     }
     case "rule_upsert": {
@@ -375,6 +373,8 @@ export function runMailManage(
       if (!name || !args.filter || !Array.isArray(args.actions)) {
         return fail("invalid_args", "name, filter, and actions are required for rule_upsert");
       }
+      const replaces = typeof args.id === "string" && args.id.trim() ? ruleOf(store, args.id.trim(), accountId) : null;
+      if (replaces === undefined) return fail("not_found", "rule not found in this account");
       const rule = {
         ...(typeof args.id === "string" && args.id.trim() ? { id: args.id.trim() } : {}),
         name,
@@ -385,15 +385,23 @@ export function runMailManage(
       };
       payload = { op, account_id: accountId, rule };
       target = name;
-      summary = `Create/update mail rule "${name}" on ${gate.account.email}\nActions: ${JSON.stringify(args.actions).slice(0, 400)}`;
+      summary = [
+        replaces
+          ? say(`改 ${gate.account.email} 的邮件规则「${replaces.name}」${replaces.name === name ? "" : `，新名字「${name}」`}`, `Change the mail rule "${replaces.name}" on ${gate.account.email}${replaces.name === name ? "" : `, now "${name}"`}`)
+          : say(`在 ${gate.account.email} 新建邮件规则「${name}」`, `Create the mail rule "${name}" on ${gate.account.email}`),
+        `${say("条件：", "When: ")}${withFolderNames(args.filter)}`,
+        `${say("动作：", "Then: ")}${withFolderNames(args.actions)}`,
+      ].join("\n");
       break;
     }
     case "rule_delete": {
       const id = String(args.id ?? "").trim();
       if (!id) return fail("invalid_args", "id is required");
+      const rule = ruleOf(store, id, accountId);
+      if (!rule) return fail("not_found", "rule not found in this account");
       payload = { op, account_id: accountId, id };
-      target = id;
-      summary = `Delete mail rule ${id}`;
+      target = rule.name;
+      summary = say(`删除 ${gate.account.email} 的邮件规则「${rule.name}」`, `Delete the mail rule "${rule.name}" on ${gate.account.email}`);
       break;
     }
     case "smart_mailbox_upsert": {
@@ -406,15 +414,19 @@ export function runMailManage(
       };
       payload = { op, account_id: accountId, smart_mailbox };
       target = name;
-      summary = `[Global across all accounts] Create/update smart mailbox "${name}"`;
+      const replaces = store.listMailSmartMailboxes().find((one) => one.id === smart_mailbox.id);
+      if (smart_mailbox.id && !replaces) return fail("not_found", "smart mailbox not found");
+      summary = `${replaces ? say(`改智能邮箱「${replaces.name}」`, `Change the smart mailbox "${replaces.name}"`) : say(`新建智能邮箱「${name}」`, `Create the smart mailbox "${name}"`)}${everywhere}\n${say("条件：", "When: ")}${JSON.stringify(args.filter)}`;
       break;
     }
     case "smart_mailbox_delete": {
       const id = String(args.id ?? "").trim();
       if (!id) return fail("invalid_args", "id is required");
+      const box = store.listMailSmartMailboxes().find((one) => one.id === id);
+      if (!box) return fail("not_found", "smart mailbox not found");
       payload = { op, account_id: accountId, id };
-      target = id;
-      summary = `[Global across all accounts] Delete smart mailbox ${id}`;
+      target = box.name;
+      summary = `${say(`删除智能邮箱「${box.name}」`, `Delete the smart mailbox "${box.name}"`)}${everywhere}`;
       break;
     }
     case "vip_add": {
@@ -422,7 +434,7 @@ export function runMailManage(
       if (!email) return fail("invalid_args", "email is required");
       payload = { op, account_id: accountId, email, name: String(args.name ?? "") };
       target = email;
-      summary = `[Global across all accounts] Add VIP sender: ${email}`;
+      summary = `${say(`把 ${email} 加为 VIP`, `Make ${email} a VIP`)}${everywhere}`;
       break;
     }
     case "vip_remove": {
@@ -430,7 +442,7 @@ export function runMailManage(
       if (!emailOrId) return fail("invalid_args", "email or id is required");
       payload = { op, account_id: accountId, email: emailOrId, id: emailOrId };
       target = emailOrId;
-      summary = `[Global across all accounts] Remove VIP sender: ${emailOrId}`;
+      summary = `${say(`取消 VIP：${emailOrId}`, `Remove the VIP ${emailOrId}`)}${everywhere}`;
       break;
     }
     case "blocked_add": {
@@ -439,15 +451,17 @@ export function runMailManage(
       const block_action = args.block_action === "trash" ? "trash" : "junk";
       payload = { op, account_id: accountId, pattern, block_action };
       target = pattern;
-      summary = `[Global across all accounts] Block sender "${pattern}" -> ${block_action}`;
+      summary = `${say(`屏蔽发件人「${pattern}」，来信直接进${block_action === "trash" ? "废纸篓" : "垃圾邮件"}`, `Block the sender "${pattern}": its mail goes to ${block_action === "trash" ? "Trash" : "Junk"}`)}${everywhere}`;
       break;
     }
     case "blocked_remove": {
       const id = String(args.id ?? "").trim();
       if (!id) return fail("invalid_args", "id is required");
+      const blocked = store.listBlockedMailSenders().find((one) => one.id === id);
+      if (!blocked) return fail("not_found", "blocked sender not found");
       payload = { op, account_id: accountId, id };
-      target = id;
-      summary = `[Global across all accounts] Unblock sender rule ${id}`;
+      target = blocked.pattern;
+      summary = `${say(`不再屏蔽「${blocked.pattern}」`, `Stop blocking "${blocked.pattern}"`)}${everywhere}`;
       break;
     }
     default:
@@ -466,6 +480,7 @@ export function runMailManage(
     source_actor_id: caller.actorId,
     summary,
   });
+  service.actionRequestsChanged();
 
   // High-risk & global management ALWAYS emits a once-only approval card (ADR 0126).
   return {
@@ -483,6 +498,7 @@ export function runMailManage(
           return fail("conflict", err instanceof Error ? err.message : String(err));
         }
       },
+      denied: () => rejectRequest(store, service, req.id),
     },
     emitted: [],
   };

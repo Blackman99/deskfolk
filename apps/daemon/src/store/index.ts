@@ -24,6 +24,7 @@ import * as mailAccounts from "./mail-accounts";
 import * as mailOutbox from "./mail-outbox";
 import * as mailGrants from "./mail-grants";
 import * as mailActionRequests from "./mail-action-requests";
+import * as mailTaint from "./mail-taint";
 import * as mailRules from "./mail-rules";
 import * as mailSmime from "./mail-smime";
 import * as approvals from "./approvals";
@@ -1231,5 +1232,10 @@ export class Store {
   readonly decideMailActionRequest = this.bind(mailActionRequests.decideMailActionRequest);
   readonly invalidateDraftActionRequests = this.bind(mailActionRequests.invalidateDraftActionRequests);
   readonly recordAgentMailSend = this.bind(mailActionRequests.recordAgentMailSend);
+  readonly hasMailTaint = this.bindRead(mailTaint.hasMailTaint);
+  readonly markMailTaint = this.bind(mailTaint.markMailTaint);
+  readonly clearMailTaint = this.bind(mailTaint.clearMailTaint);
+  readonly hearLineFromMail = this.bind(mailTaint.hearLineFromMail);
+  readonly inheritMailTaint = this.bind(mailTaint.inheritMailTaint);
   readonly countRecentAgentMailSends = this.bindRead(mailActionRequests.countRecentAgentMailSends);
 }

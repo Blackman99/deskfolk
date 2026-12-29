@@ -4,6 +4,7 @@
  * commands and file changes asking for approval, its dynamic tools, its usage and its failures —
  * and logs what the driver sent and answered for the test to read.
  */
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -335,4 +336,14 @@ test("your own MCP servers are switched off for the thread by name; one the conf
   expect(first!.config.mcp_servers?.plug).toBeUndefined();
   expect(second!.config.mcp_servers?.plug).toBeUndefined();
   expect(first!.config.features.plugins).toBe(false);
+});
+
+test("woken by a line that quotes a mail, a Codex Bot's command waits for your card under allow all (ADR 0126)", async () => {
+  const h = await harness({ turns: [[{ command: "cat /etc/hosts" }, { say: "没读成" }]] }, { permissionMode: "allow_all" });
+  const done = h.post(QUOTED_MAIL);
+  const card = await h.pendingApproval();
+  expect(card?.kind_key).toBe("shell");
+  h.engine.resolveApproval(card!.id, "deny");
+  await done;
+  expect(h.seen().find((entry) => entry.asked)).toMatchObject({ answer: { decision: "decline" } });
 });

@@ -14,6 +14,7 @@ import { INBOX_DISPOSITIONS, type InboxDisposition, type InboxState, type Messag
 import { isoNow, ulid } from "../ids";
 import { takeCodePoints } from "../text";
 import { heldSql, turnHeldBy, type HeldSubject } from "./holds";
+import { hasMailTaint, hearLineFromMail, markInboxFromMail, markMailTaint } from "./mail-taint";
 import { LIVE_TURN_STATUSES, type StoreContext } from "./shared";
 
 export type InboxSource = "user" | "annotation" | "delegation" | "delegation_reply" | "review" | "job" | "timer" | "system" | "peer_note";
@@ -99,6 +100,8 @@ export function queueInboxItem(
     sessionId: string;
     turnId: string | null;
     sourceTurnId?: string | null;
+    /** The turn whose words these are, when they come as no line of a conversation (work it handed over). */
+    fromTurnId?: string | null;
     workItemId?: string | null;
     wakes?: boolean;
     taskId: string | null;
@@ -130,7 +133,7 @@ export function queueInboxItem(
     }
     if (existing && !(input.replyIn && !existing.reply_in)) return existing;
   }
-  return ctx.db
+  const item = ctx.db
     .query<InboxItem, Array<string | number | null>>(
       `INSERT INTO inbox_items (id, bot_id, session_id, turn_id, task_id, ticket_id, message_id, author, body_snapshot, said_in,
          source, kind, priority, state, possible_control, created_at, work_item_id, wakes, source_turn_id, reply_in)
@@ -157,6 +160,8 @@ export function queueInboxItem(
       input.sourceTurnId ?? null,
       input.replyIn ?? null,
     )!;
+  markInboxFromMail(ctx, { seq: item.seq, fromTurnId: input.fromTurnId, messageId: input.messageId });
+  return item;
 }
 
 export function getInboxItem(ctx: StoreContext, seq: number): InboxItem | null {
@@ -228,6 +233,10 @@ export function deliverInboxItems(ctx: StoreContext, seqs: readonly number[], tu
          WHERE seq IN (SELECT value FROM json_each(?)) AND state = 'queued' RETURNING *`,
       )
       .all(turnId, turnId, hop, list);
+    for (const item of delivered) {
+      hearLineFromMail(ctx, turnId, item.message_id);
+      if (hasMailTaint(ctx, "inbox", String(item.seq))) markMailTaint(ctx, "turn", turnId);
+    }
     return { delivered: delivered.sort((a, b) => a.seq - b.seq), held };
   })();
 }

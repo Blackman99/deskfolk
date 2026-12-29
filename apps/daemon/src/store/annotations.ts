@@ -38,6 +38,7 @@ import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { classifyPath, expandHome, isAbsoluteHostPath } from "../workspace-paths";
 import { getBot, listBots } from "./bots";
+import { markLineFromMail } from "./mail-taint";
 import { hydrateMessage, resolveAttachmentLocation } from "./messages";
 import { recordQuote } from "./quotes";
 import { AGENT_AUTHOR, projectDirs, projectOf } from "./project-sessions";
@@ -597,6 +598,7 @@ function sendAnnotationsRows(ctx: StoreContext, input: SendAnnotationsRequest): 
      VALUES (?, ?, NULL, ?, 'user', ?, ?, NULL, ?, ?, ?)`,
     [id, sessionId, parentId, USER_MEMBER, body, taskId, sourceId, now],
   );
+  markLineFromMail(ctx, { id, body });
   for (const row of rows) {
     ctx.db.run(`UPDATE annotations SET status = 'open', message_id = ?, updated_at = ? WHERE id = ?`, [id, now, row.id]);
   }
@@ -631,6 +633,7 @@ function sendToAgent(ctx: StoreContext, sessionId: string, summary: string, rows
      VALUES (?, ?, NULL, NULL, 'user', ?, ?, NULL, ?)`,
     [id, sessionId, USER_MEMBER, summary, now],
   );
+  markLineFromMail(ctx, { id, body: summary });
   for (const row of rows) {
     ctx.db.run(`UPDATE annotations SET status = 'open', message_id = ?, updated_at = ? WHERE id = ?`, [id, now, row.id]);
   }

@@ -25,7 +25,7 @@ import { memoryDigest } from "../../context/memory-digest";
 import type { ToolCall } from "../../completions";
 import { GROUP_STOP_GRACE_MS, recordLiveProc } from "../../live-procs";
 import { botMailChatTools } from "../../mail-tools/bot-bridge";
-import { effectiveUntrustedMailPermissionMode } from "../../mail-tools/taint";
+import { botPermission, namesSavedMail, turnReadMail } from "../../mail-tools/taint";
 import { INTERRUPT_FLAG, OWN_FILE_TOOLS, builtinTools, type ChatTool, type FailKind } from "../../prompts";
 import { agentSystemPrompt } from "../../prompts/agent-system";
 import { editedToolDescription, promptPage, turnPromptTextsIn } from "../../prompts/book";
@@ -292,14 +292,18 @@ export async function runExternalSession(input: {
       arguments: JSON.stringify(command ? { command, cwd: action.cwd } : path ? { path: target } : {}), phase: "started", ...(target ? { target } : {}),
       ...(model ? { model } : {}) });
   };
-  const policyContext = () => ({
-    mode: current.mode === "readonly" ? "readonly" as const : current.mode === "desk" ? "desk" as const : "work" as const,
-    workspace: root,
-    configDirs: store.allAgentConfigDirs(),
-    permission: effectiveUntrustedMailPermissionMode(store.permissionModeFor(current.bot_id), Boolean(live.taintedByUntrustedMail)),
-    // An agent that cannot be made to ask first uses its own folder as in its terminal (ADR 0079 addendum 2026-11-24).
-    ...(driver.ownDirs ? { ownAgentDirs: driver.ownDirs() } : {}),
-  });
+  const policyContext = (action: AppAction) => {
+    if (namesSavedMail([action.command, action.paths])) store.markMailTaint("turn", turnId);
+    return {
+      mode: current.mode === "readonly" ? "readonly" as const : current.mode === "desk" ? "desk" as const : "work" as const,
+      workspace: root,
+      configDirs: store.allAgentConfigDirs(),
+      permission: botPermission(store, current.bot_id, turnId),
+      afterMail: turnReadMail(store, turnId),
+      // An agent that cannot be made to ask first uses its own folder as in its terminal (ADR 0079 addendum 2026-11-24).
+      ...(driver.ownDirs ? { ownAgentDirs: driver.ownDirs() } : {}),
+    };
+  };
 
   /** What steps of your own look at in a call (ADR 0105); this agent names no MCP tool of its own apart. */
   const stepCallOf = (action: AppAction): EffectCall => ({ ...(action.appName === "shell" && action.command ? { command: action.command, cwd: action.cwd } : {}),
@@ -309,7 +313,7 @@ export async function runExternalSession(input: {
   const gate = async (callId: string, action: AppAction): Promise<GateAnswer> => {
     store.touchTurn(turnId);
     if (state.ended || !active(turnId, live)) return { kind: "deny", reason: en ? "this segment has ended" : "这一段已经结束了" };
-    const decision = decideAction(action, policyContext());
+    const decision = decideAction(action, policyContext(action));
     if (decision.kind === "deny") return { kind: "deny", reason: decision.reason };
     const call = stepCallOf(action);
     let stepApproval: { kind_key: string; target: string; summary: string } | undefined;
@@ -368,7 +372,7 @@ export async function runExternalSession(input: {
   const audit = (callId: string, action: AppAction): boolean => {
     if (pending.has(callId)) return true;
     // It has run: judged by the lines it crossed, not by advice on how to make the call (ADR 0079 addendum 2026-11-26).
-    const decision = decideAction(action, { ...policyContext(), ran: true });
+    const decision = decideAction(action, { ...policyContext(action), ran: true });
     if (decision.kind === "allow") {
       // Never asked about, so no step of yours looked before it; the ones after it still do (ADR 0105).
       pending.set(callId, { appName: decision.appName, effect: decision.effect, startedAt: Date.now(), gated: false, call: stepCallOf(action),

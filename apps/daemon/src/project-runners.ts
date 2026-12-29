@@ -18,7 +18,6 @@ import { createCompletionsClient, type CompletionsClient } from "./completions";
 import { createCodexProjectRunner } from "./project-runner-codex";
 import { createEndpointProjectRunner } from "./project-runner-endpoint";
 import { createConsultDesk } from "./project-consult";
-import { clearProjectSessionTainted, hasQuotedMailContent, markProjectSessionTainted } from "./mail-tools/taint";
 import type { MailService } from "./mail/service";
 import type { MailSupervisor } from "./mail/supervisor";
 import type { ProjectRunner, ProjectRunnerDeps } from "./project-runner";
@@ -115,12 +114,19 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
   // A row older than the agent column is Claude Code's (`projectOf` reads it so).
   const of = (sessionId: string): ProjectRunner => runners[store.projectOf(sessionId)?.agent ?? "claude_code"];
   const ofRun = (runId: string): ProjectRunner => of(store.getAgentRun(runId).session_id);
+  /** A line of yours that quotes a mail puts it in the agent's conversation, as reading it would (ADR 0126). */
+  const noteQuotedMail = (message: { id: string; session_id: string }): void => {
+    if (store.hasMailTaint("message", message.id)) store.markMailTaint("session", message.session_id);
+  };
   whole = {
     heard: (message) => {
-      if (hasQuotedMailContent(message.body)) markProjectSessionTainted(message.session_id);
+      noteQuotedMail(message);
       of(message.session_id).heard(message);
     },
-    noteEdited: (result) => of(result.message.session_id).noteEdited(result),
+    noteEdited: (result) => {
+      noteQuotedMail(result.message);
+      of(result.message.session_id).noteEdited(result);
+    },
     answer: (runId, allow) => ofRun(runId).answer(runId, allow),
     answerAsk: (sessionId, askId, input) => of(sessionId).answerAsk(sessionId, askId, input),
     // A session's consultants stop with it (ADR 0116): its Stop, its history cleared, it deleted.
@@ -135,7 +141,7 @@ export function createProjectRunners(deps: ProjectRunnersDeps): ProjectRunner {
     },
     // Its consultants' records go with it (ADR 0116): each on its own agent, a Claude Code session's Antigravity one too.
     discardAgentSession: (sessionId) => {
-      clearProjectSessionTainted(sessionId);
+      store.clearMailTaint("session", sessionId);
       for (const consultant of store.consultantsOf(sessionId)) of(consultant).discardAgentSession?.(consultant);
       of(sessionId).discardAgentSession?.(sessionId);
     },

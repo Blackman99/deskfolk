@@ -3,6 +3,7 @@
  * and offline/optimistic remote mutation queue `mail_pending_ops` (ADR 0125).
  */
 import type {
+  MailGrantSurface,
   MailAddress,
   MailBatchOp,
   MailDraftAttachment,
@@ -43,6 +44,7 @@ type OutboxRow = {
   attempts: number;
   last_error: string | null;
   created_by_bot_id: string | null;
+  drafted_by: MailGrantSurface | null;
   created_at: string;
   updated_at: string;
 };
@@ -82,9 +84,10 @@ export type CreateDraftInput = {
   smime_encrypt?: boolean;
   smime_cert_id?: string | null;
   created_by_bot_id?: string | null;
+  drafted_by?: MailGrantSurface | null;
 };
 
-export type PatchDraftInput = Partial<Omit<CreateDraftInput, "account_id" | "created_by_bot_id">> & {
+export type PatchDraftInput = Partial<Omit<CreateDraftInput, "account_id" | "created_by_bot_id" | "drafted_by">> & {
   account_id?: string;
   remote_draft_uid?: number | null;
 };
@@ -117,6 +120,7 @@ function toOutbox(row: OutboxRow): MailOutboxItem {
     attempts: row.attempts,
     last_error: row.last_error,
     created_by_bot_id: row.created_by_bot_id,
+    drafted_by: row.drafted_by,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -170,8 +174,8 @@ export function createMailDraft(ctx: StoreContext, input: CreateDraftInput): Mai
       in_reply_to, references_json, reply_mode, source_message_id,
       attachments_json, smime_sign, smime_encrypt, smime_cert_id,
       message_id_header, remote_draft_uid, state, undo_until, scheduled_at,
-      attempts, last_error, created_by_bot_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, NULL, 0, NULL, ?, ?, ?)`,
+      attempts, last_error, created_by_bot_id, drafted_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, NULL, 0, NULL, ?, ?, ?, ?)`,
     [
       id,
       account.id,
@@ -193,6 +197,7 @@ export function createMailDraft(ctx: StoreContext, input: CreateDraftInput): Mai
       input.smime_cert_id ?? account.default_smime_cert_id ?? null,
       msgIdHeader,
       input.created_by_bot_id ?? null,
+      input.drafted_by ?? null,
       now,
       now,
     ],

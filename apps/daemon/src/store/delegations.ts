@@ -135,7 +135,7 @@ function resultInbox(ctx: StoreContext, delegation: Delegation): InboxItem | nul
   return delegation.result_inbox_seq === null ? null : ctx.db.query<InboxItem, [number]>("SELECT * FROM inbox_items WHERE seq = ?").get(delegation.result_inbox_seq) ?? null;
 }
 
-function resolve(ctx: StoreContext, delegation: Delegation, from: Pick<Actor, "bot_id">, input: {
+function resolve(ctx: StoreContext, delegation: Delegation, from: Pick<Actor, "bot_id"> & { id?: string }, input: {
   answer: string; replyRef: string; now: string; status: "replied" | "cancelled"; wakes?: boolean;
 }): InboxItem {
   const sender = ctx.db.query<{ bot_id: string; home_session_id: string; ticket_id: string | null }, [string]>(
@@ -146,7 +146,7 @@ function resolve(ctx: StoreContext, delegation: Delegation, from: Pick<Actor, "b
   const queued = queueInboxItem(ctx, { botId: sender.bot_id, sessionId: sender.home_session_id, turnId: live?.id ?? delegation.from_turn_id ?? null,
     sourceTurnId: delegation.from_turn_id,
     workItemId: delegation.from_work_item_id, taskId: delegation.task_id, ticketId: sender.ticket_id,
-    messageId: null, author: from.bot_id, body: input.answer, saidIn: delegation.thread_session_id,
+    messageId: null, fromTurnId: from.id ?? null, author: from.bot_id, body: input.answer, saidIn: delegation.thread_session_id,
     source: "delegation_reply", kind: "result", priority: 2, wakes: input.wakes, now: input.now });
   ctx.db.run("UPDATE delegations SET status = ?, reply_ref = ?, result_inbox_seq = ? WHERE id = ? AND status = 'open'",
     [input.status, input.replyRef, queued.seq, delegation.id]);
@@ -232,7 +232,8 @@ export function deliverDelegations(ctx: StoreContext, submission: {
     const answer = en
       ? `(app) ${name} handed in "${delegation.ask}", and it was approved (submission ${submission.id}): ${what}`
       : `（应用）${name} 交了「${delegation.ask}」，已通过（交付 ${submission.id}）：${what}`;
-    out.push(resolve(ctx, delegation, { bot_id: delegation.to_bot_id }, { answer, replyRef: `submission:${submission.id}`, now: input.now, status: "replied" }));
+    const wrote = ctx.db.query<{ turn_id: string | null }, [string]>("SELECT turn_id FROM submissions WHERE id = ?").get(submission.id)?.turn_id;
+    out.push(resolve(ctx, delegation, { bot_id: delegation.to_bot_id, ...(wrote ? { id: wrote } : {}) }, { answer, replyRef: `submission:${submission.id}`, now: input.now, status: "replied" }));
   }
   return out;
 }
@@ -463,7 +464,7 @@ export function delegateWork(ctx: StoreContext, input: {
     const recipientLive = ctx.db.query<{ id: string; session_id: string }, [string]>(`SELECT id, session_id FROM turns
       WHERE work_item_id = ? AND status IN ${LIVE_TURN_STATUSES} ORDER BY created_at LIMIT 1`).get(recipient.id);
     const inbox = queueInboxItem(ctx, { botId: target.id, sessionId: threadId, turnId: recipientLive?.id ?? null, workItemId: recipient.id,
-      taskId: from.task_id, ticketId, messageId: null, author: from.bot_id, body: ask, source: "delegation", kind: "change", priority: 3, now });
+      taskId: from.task_id, ticketId, messageId: null, fromTurnId: from.id, author: from.bot_id, body: ask, source: "delegation", kind: "change", priority: 3, now });
     ctx.db.run("UPDATE delegations SET request_inbox_seq = ? WHERE id = ?", [inbox.seq, id]);
     refreshHeldInbox(ctx, { botId: target.id });
     if (recipientLive && holdsCovering(ctx, { botId: target.id, sessionId: recipientLive.session_id,

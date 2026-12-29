@@ -40,6 +40,7 @@ export function recordHeard(
   entry: Omit<InboxEntry, "message"> & { message: Message },
 ): InboxEntry {
   const source = inboxSourceOf(entry.message, entry.item.checkBack);
+  store.hearLineFromMail(turn.id, entry.message.id);
   const item = store.queueInboxItem({
     botId: turn.bot_id,
     sessionId: turn.session_id,

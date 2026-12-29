@@ -42,7 +42,7 @@ import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRu
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
 import { ulid } from "./ids";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
@@ -465,11 +465,7 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
     live.rpc = rpc;
     live.exited = exited;
 
-    const effectivePermission = () =>
-      effectiveUntrustedMailPermissionMode(
-        store.projectPermissionMode(live.sessionId),
-        isProjectSessionTainted(live.sessionId),
-      );
+    const effectivePermission = () => projectPermission(store, live.sessionId);
     // A session of yours gets the app tools through a stdio shim; a consultant's run gets no tools of its own (ADR 0116).
     const consultant = project.parentId !== null;
     const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
@@ -557,7 +553,8 @@ export function createAgyProjectRunner(deps: AgyProjectDeps): ProjectRunner {
       }
       // It cannot be asked first, so the agents' folders are judged file by file (ADR 0111 addendum 2026-11-24) and the
       // keychain item by item; a call already under way is not stopped over advice on how to make it (addendum 2026-11-26).
-      return { action, decision: decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: own, readableDirs: records, ownAgentDirs: [agyHomeDir(home)], ran }) };
+      if (namesSavedMail([action.command, action.paths])) store.markMailTaint("session", live.sessionId);
+      return { action, decision: decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), afterMail: sessionReadMail(store, live.sessionId), openDirs: own, readableDirs: records, ownAgentDirs: [agyHomeDir(home)], ran }) };
     };
 
     const ended = (tool: Tool, ok: boolean, exitCode?: number | null) => {

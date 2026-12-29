@@ -62,7 +62,7 @@ import { decideAction, type AppAction } from "./engine/agent/policy";
 import { agentTrace } from "./engine/agent/trace";
 import { HttpError } from "./errors";
 import { ulid } from "./ids";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { READ_ONLY_REFUSAL } from "./permission-gate";
@@ -637,10 +637,8 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       }
 
       // Read-only / consultant mode: refuse unknown tools (`other`, e.g. `execute`).
-      const permMode = effectiveUntrustedMailPermissionMode(
-        store.projectPermissionMode(live.sessionId),
-        isProjectSessionTainted(live.sessionId),
-      );
+      if (namesSavedMail([action.command, action.paths])) store.markMailTaint("session", live.sessionId);
+      const permMode = projectPermission(store, live.sessionId);
       if (action.appName === "other") {
         if (isSearchOnlyExecute(tool)) return { allow: true };
         if (permMode === "read_only") return { deny: true, action, reason: READ_ONLY_REFUSAL };
@@ -657,6 +655,7 @@ export function createAcpProjectRunner(profile: ProjectAcpProfile, deps: AcpProj
       const decision = decideAction(action, {
         mode: "work",
         permission: permMode,
+        afterMail: sessionReadMail(store, live.sessionId),
         workspace: project.dir,
         home: homedir(),
         configDirs: store.allAgentConfigDirs(),

@@ -13,6 +13,7 @@ import { HttpError } from "../errors";
 import { isoNow, ulid } from "../ids";
 import { takeCodePoints } from "../text";
 import { heldSql } from "./holds";
+import { markLineFromMail } from "./mail-taint";
 import { assertUserMayPost, getMessage, withReplyMention } from "./messages";
 import { projectOf } from "./project-sessions";
 import { changedWords, recordQuote, type UserQuote } from "./quotes";
@@ -117,6 +118,7 @@ export function editMessage(ctx: StoreContext, id: string, input: { body: unknow
     if (body === row.body) return { message: getMessage(ctx, id), edit: null, quote: null, told: 0 };
     const now = isoNow();
     ctx.db.run(`UPDATE messages SET body = ?, edited_at = ? WHERE id = ?`, [body, now, id]);
+    markLineFromMail(ctx, { id, body });
     const edit = ctx.db
       .query<MessageEdit, [string, string, string, string, string]>(
         `INSERT INTO message_edits (id, message_id, body_before, body_after, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *`,

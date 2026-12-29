@@ -229,11 +229,11 @@ export class AdminMutations {
   }
 
   /** Your answer to the approval a run waits on; the run's own event brings the new state. */
-  async answerAgentRun(runId: string, allow: boolean): Promise<ApiError | null> {
+  async answerAgentRun(runId: string, allow: boolean, approvalId?: string): Promise<ApiError | null> {
     const api = this.host.api;
     if (!api) return null;
     try {
-      await api.answerAgentRun(runId, allow);
+      await api.answerAgentRun(runId, allow, approvalId);
       return null;
     } catch (error) {
       return this.sheetFailure(error, api);

@@ -522,7 +522,9 @@ export function parseMimeMessage(rawInput: Uint8Array | string): ParsedMimeMessa
   const dateMs = Number.isFinite(parsedDate) ? parsedDate : Date.now();
   const subject = decodeMimeWords(headerValue(rawHeaders, "subject"));
   const htmlBody = htmlParts.length ? htmlParts.join("\n") : null;
-  const textBody = textParts.length ? textParts.join("\n") : htmlBody ? stripHtmlToText(htmlBody) : "";
+  // A plain part is often there and empty, beside the HTML that says it all.
+  const plain = textParts.join("\n");
+  const textBody = plain.trim() || !htmlBody ? plain : stripHtmlToText(htmlBody);
 
   return {
     messageId,

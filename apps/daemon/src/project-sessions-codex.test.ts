@@ -3,6 +3,7 @@
  * (`fixtures/agents/fake-codex.ts`) plays one script per run against the Codex project runner and
  * logs what it was sent and how its approvals were answered.
  */
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -909,4 +910,16 @@ test("editing a sent message in a Codex project session updates queued lines in 
   const corr = ((h.sent(1, "turn/start")[0]!.input as Array<{ type: string; text?: string }>).find((part) => part.type === "text")?.text) ?? "";
   expect(corr).toContain("先做第一件事（补充）");
   expect(corr).toContain("先做第一件事");
+});
+
+test("once a mail was quoted into the session, Codex's commands wait on your card under allow all too (ADR 0126)", async () => {
+  const h = start([{ turns: [[{ command: "npm test" }, { say: "好" }]] }]);
+  h.store.patchSettings({ permission_mode: "allow_all" });
+  const id = await h.open();
+  await h.say(id, QUOTED_MAIL);
+  await h.until(async () => (await h.run(id))?.status === "waiting_approval");
+  expect((await h.run(id))?.approval).toMatchObject({ kind_key: "shell" });
+  expect((await h.call("POST", `/v1/agent-runs/${(await h.run(id))!.id}/approve`)).status).toBe(200);
+  await h.settled(id);
+  expect((await h.run(id))?.status).toBe("completed");
 });

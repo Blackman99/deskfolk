@@ -49,8 +49,11 @@ export const SETUP_APPROVAL_KINDS = ["mcp-add", "mcp-edit", "endpoint-add", "end
 /** Approval kinds about outbound external communication or irreversible mail management (always asks, once-only). */
 export const EXTERNAL_SEND_APPROVAL_KINDS = ["mail-send", "mail-manage"] as const;
 
+/** A call that asks only because its turn or session read mail from outside (ADR 0126). */
+export const AFTER_MAIL_APPROVAL_KIND = "after-mail";
+
 /** Approval kinds that only decide this one call and never offer "allow from now on" mode escalation. */
-export const ONCE_ONLY_APPROVAL_KINDS = ["step-approval", "mail-send", "mail-manage"] as const;
+export const ONCE_ONLY_APPROVAL_KINDS = ["step-approval", "mail-send", "mail-manage", AFTER_MAIL_APPROVAL_KIND] as const;
 
 export function allowsFromNow(kindKey: string | null | undefined): boolean {
   return kindKey == null || !(ONCE_ONLY_APPROVAL_KINDS as readonly string[]).includes(kindKey);

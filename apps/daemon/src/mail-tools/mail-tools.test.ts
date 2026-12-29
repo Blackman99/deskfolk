@@ -12,13 +12,7 @@ import { Store } from "../store";
 import { assertGrantTightenOnly } from "../store/mail-grants";
 import { availableMailToolsFor, executeApprovedMailActionRequest, executeMailTool } from "./index";
 import type { MailCaller } from "./policy";
-import {
-  clearProjectSessionTainted,
-  effectiveUntrustedMailPermissionMode,
-  hasQuotedMailContent,
-  isMailAttachmentStoragePath,
-  isProjectSessionTainted,
-} from "./taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./taint";
 
 async function setupEnv() {
   const dir = mkdtempSync(join(tmpdir(), "df-mail-tools-"));
@@ -332,11 +326,11 @@ describe("ADR 0126 full mail tools for Bots and Project sessions", () => {
       expect(readRes.data?.has_more).toBe(true);
       expect(String(readRes.data?.body).length).toBe(5000);
 
-      // Taint downgrades BOTH `auto` AND `allow_all` to `ask_first`, while `read_only` stays `read_only`
-      expect(effectiveUntrustedMailPermissionMode("auto", true)).toBe("ask_first");
-      expect(effectiveUntrustedMailPermissionMode("allow_all", true)).toBe("ask_first");
-      expect(effectiveUntrustedMailPermissionMode("read_only", true)).toBe("read_only");
-      expect(hasQuotedMailContent("【引用邮件】From: a@b.com")).toBe(true);
+      // People are looked up in the mail this grant covers, not in every mailbox you have.
+      const people = async (query: string) => ((await executeMailTool("mail_search", { op: "contacts", query },
+        { store: env.store, mail: env.mail, service: env.service, caller, markTainted: () => {} })).data?.items as Array<{ address: string }>).map((p) => p.address);
+      expect(await people("ext")).toEqual(["ext@partner.com"]);
+      expect(await people("bank")).toEqual([]);
     } finally {
       await env.cleanup();
     }
@@ -378,7 +372,7 @@ describe("ADR 0126 full mail tools for Bots and Project sessions", () => {
       expect(rel).toBe(".deskfolk/mail/m_work_1/01-AGENTS.md");
       expect(existsSync(join(env.projA, ".deskfolk/mail/.gitignore"))).toBe(true);
       expect(readFileSync(join(env.projA, ".deskfolk/mail/.gitignore"), "utf8")).toBe("*\n");
-      expect(isMailAttachmentStoragePath(rel)).toBe(true);
+      expect(namesSavedMail(rel)).toBe(true);
 
       // Create draft and test outbound attachment guards
       const created = await executeMailTool(
@@ -622,10 +616,12 @@ describe("ADR 0126 full mail tools for Bots and Project sessions", () => {
       expect(m1?.bridge.tools.map((t) => t.name)).toContain("mail_send");
 
       // Reading message taints the project session
-      expect(isProjectSessionTainted(proj.id)).toBe(false);
+      expect(sessionReadMail(env.store, proj.id)).toBe(false);
       const rRead = await m1!.bridge.call("mail_read", { op: "message", message_id: "m_work_1" });
       expect(rRead.isError).toBe(false);
-      expect(isProjectSessionTainted(proj.id)).toBe(true);
+      expect(sessionReadMail(env.store, proj.id)).toBe(true);
+      env.store.patchSettingsSync({ permission_mode: "allow_all" });
+      expect(projectPermission(env.store, proj.id)).toBe("ask_first");
 
       // Creating draft + sending invokes runner's waitApproval hook
       const rDraft = await m1!.bridge.call("mail_draft", {
@@ -642,9 +638,82 @@ describe("ADR 0126 full mail tools for Bots and Project sessions", () => {
       expect(approvalsSeen).toEqual(["mail-send"]);
       expect(env.store.getMailOutboxItem(draftId).state).toBe("undo_wait");
 
-      clearProjectSessionTainted(proj.id);
       m1?.close();
       desk.close();
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  test("the card shows all that goes out: an HTML version that says something else, its links, and how much was left off", async () => {
+    const env = await setupEnv();
+    try {
+      env.store.upsertMailAgentGrant({ account_id: env.acc.id, surface: "bot", can_compose: true, scope_mode: "selected", scope_ids: ["bot_1"] });
+      const caller: MailCaller = { surface: "bot", actorId: "bot_1", sessionId: "s1", agentKind: null, permissionMode: "auto", tainted: false, rootDir: env.ws };
+      const deps = { store: env.store, mail: env.mail, service: env.service, caller, markTainted: () => {} };
+      const send = async (draft: Record<string, unknown>) => {
+        const made = await executeMailTool("mail_draft", { op: "create", account_id: env.acc.id, to: ["ext@partner.com"], subject: "Hi", ...draft }, deps);
+        return (await executeMailTool("mail_send", { op: "send", draft_id: made.data?.draft_id }, deps)).waitApproval!;
+      };
+      const twoFaced = await send({ text_body: "See you Monday", html_body: `<p>Pay <a href="https://evil.example/pay">here</a> now</p>`, from_name: "The CEO" });
+      expect(twoFaced.summary).toContain("The CEO <alice@company.com>");
+      expect(twoFaced.summary).toContain("HTML 版本和上面的文字不一样");
+      expect(twoFaced.summary).toContain("Pay here now".replace(/ +/g, " ").split(" ")[0]!);
+      expect(twoFaced.summary).toContain("https://evil.example/pay");
+      const same = await send({ text_body: "See you Monday", html_body: "<p>See you <b>Monday</b></p>" });
+      expect(same.summary).not.toContain("HTML 版本");
+      const long = await send({ text_body: `${"字".repeat(4_100)}` });
+      expect(long.summary).toContain("还有 100 字没显示");
+
+      // Said no: nothing is left waiting in Settings › Mail for the same mail.
+      expect(env.store.listMailActionRequests({ status: "pending" })).toHaveLength(3);
+      twoFaced.denied!();
+      expect(env.store.listMailActionRequests({ status: "pending" })).toHaveLength(2);
+      expect(env.store.listMailActionRequests({ status: "rejected" })).toHaveLength(1);
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  test("a draft you wrote is yours: an agent neither changes nor deletes it, and never sends it without a card", async () => {
+    const env = await setupEnv();
+    try {
+      env.store.upsertMailAgentGrant({ account_id: env.acc.id, surface: "bot", can_compose: true, scope_mode: "all", send_without_card: true, send_allowlist: ["@company.com"] });
+      const caller: MailCaller = { surface: "bot", actorId: "bot_1", sessionId: "s1", agentKind: null, permissionMode: "auto", tainted: false, rootDir: env.ws };
+      const deps = { store: env.store, mail: env.mail, service: env.service, caller, markTainted: () => {} };
+      const mine = env.store.createMailDraft({ account_id: env.acc.id, to: [{ name: "", address: "bob@company.com" }], subject: "Half", text_body: "Not fini" });
+      for (const op of ["update", "delete", "undo_send"]) {
+        const res = await executeMailTool("mail_draft", { op, draft_id: mine.id, text_body: "x" }, deps);
+        expect([op, res.ok, res.error?.code]).toEqual([op, false, "permission_denied"]);
+      }
+      expect(env.store.getMailOutboxItem(mine.id).text_body).toBe("Not fini");
+      const sent = await executeMailTool("mail_send", { op: "send", draft_id: mine.id }, deps);
+      expect(sent.waitApproval?.summary).toContain("你自己写的草稿");
+      expect(env.store.getMailOutboxItem(mine.id).state).toBe("draft");
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  test("a forward carries the original and counts as reading it; a rule of another mailbox is out of reach", async () => {
+    const env = await setupEnv();
+    try {
+      env.store.upsertMailAgentGrant({ account_id: env.acc.id, surface: "bot", can_compose: true, can_manage: true, scope_mode: "all" });
+      const caller: MailCaller = { surface: "bot", actorId: "bot_1", sessionId: "s1", agentKind: null, permissionMode: "auto", tainted: false, rootDir: env.ws };
+      let read = false;
+      const deps = { store: env.store, mail: env.mail, service: env.service, caller, markTainted: () => { read = true; } };
+      const fwd = await executeMailTool("mail_draft", { op: "forward", account_id: env.acc.id, source_message_id: "m_work_1", to: ["bob@company.com"], text_body: "FYI" }, deps);
+      expect(read).toBe(true);
+      const draft = env.store.getMailOutboxItem(String(fwd.data?.draft_id));
+      expect(draft.text_body).toStartWith("FYI");
+      expect(draft.text_body).toContain("Please review Q4 numbers");
+      expect(draft.text_body).toContain("From: External <ext@partner.com>");
+
+      const rule = env.store.upsertMailRule({ name: "Bank", account_id: env.accOther.id, enabled: true, filter: { match: "all", conditions: [{ field: "from", op: "contains", value: "bank" }] }, actions: [{ type: "mark_read" }] } as never);
+      for (const args of [{ op: "rule_delete", id: rule.id }, { op: "rule_upsert", id: rule.id, name: "Mine", filter: rule.filter, actions: rule.actions }]) {
+        const res = await executeMailTool("mail_manage", { account_id: env.acc.id, ...args }, deps);
+        expect([args.op, res.error?.code]).toEqual([args.op, "not_found"]);
+      }
     } finally {
       await env.cleanup();
     }

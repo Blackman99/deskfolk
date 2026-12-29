@@ -402,7 +402,7 @@ export function MailSettingsTab() {
       {/* Pending Mail Action Approvals (timed-out MCP requests / async approvals) */}
       <If when={mailStore.actionRequests().length > 0}>
         <SettingsCard testID="mail-pending-actions-card">
-          <SettingsCardHeader title={m().pendingActionsTitle} subtitle={m().grantAutoSendDesc} />
+          <SettingsCardHeader title={m().pendingActionsTitle} subtitle={m().pendingActionsDesc} />
           <View class="flex-col gap-2">
             <Each of={mailStore.actionRequests()} key={(r) => r.id}>
               {(req) => (

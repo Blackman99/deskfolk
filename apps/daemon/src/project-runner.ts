@@ -33,7 +33,7 @@ import { findClaudeSessionFile } from "./claude-code/sessions";
 import { inputQueue, LIMIT_ERRORS, SIGNED_OUT_ERRORS, userMessage, zodShape, type AgentToolBridge } from "./engine/agent-runner";
 import { CONSULT_SERVER, CONSULT_TOOL, CONSULT_WAIT_MS, type ConsultDesk } from "./project-consult";
 import { ulid } from "./ids";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { isDeskfolkAppTool, isMailToolName } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import { consultBrief } from "./project-consult-brief";
@@ -516,11 +516,7 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
 
     // A consultant only looks (ADR 0116); every other session reads its permission dynamically so
     // untrusted-mail tainting (ADR 0126) takes effect immediately on the very next tool call.
-    const effectivePermission = () =>
-      effectiveUntrustedMailPermissionMode(
-        store.projectPermissionMode(live.sessionId),
-        isProjectSessionTainted(live.sessionId),
-      );
+    const effectivePermission = () => projectPermission(store, live.sessionId);
     const consultant = project.parentId !== null;
     const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
       if (live.stopped) return "deny";
@@ -594,11 +590,12 @@ export function createProjectRunner(deps: ProjectRunnerDeps): ProjectRunner {
       if (raw.tool_name === CONSULT_CALL && raw.agent_id) return deny(en ? "only the agent itself may ask a consultant, not a subagent" : "只有它自己能请参谋，子代理不行");
       if (raw.tool_name === SHOW_PAGE_CALL && raw.agent_id) return deny(en ? "only the agent itself may present a live page, not a subagent" : "只有它自己能展示活页，子代理不行");
       if (isMailToolName(raw.tool_name, CONSULT_SERVER) && raw.agent_id) return deny(en ? "only the main agent may access mail tools, not a subagent" : "只有主代理能调用邮件工具，子代理不行");
+      if (namesSavedMail(toolInput)) store.markMailTaint("session", live.sessionId);
       const decision = (APP_MCP_CALLS.has(raw.tool_name) || isDeskfolkAppTool(raw.tool_name, CONSULT_SERVER)) && mount
         ? { kind: "allow" as const, effect: false, appName: raw.tool_name }
         : decideAgentCall({
           tool: raw.tool_name, input: toolInput, cwd: raw.cwd || project.dir, agentId: raw.agent_id ?? null,
-          mode: "work", workspace: project.dir, configDirs, memoryDirs, readableDirs, plan: { on: planning, dirs: planDirs }, background: !consultant, questions: true, permission: effectivePermission(),
+          mode: "work", workspace: project.dir, configDirs, memoryDirs, readableDirs, plan: { on: planning, dirs: planDirs }, background: !consultant, questions: true, permission: effectivePermission(), afterMail: sessionReadMail(store, live.sessionId),
         });
       if (decision.kind === "deny") return deny(decision.reason);
       if (TASK_TOOLS.has(raw.tool_name)) taskCalls.set(id, { tool: raw.tool_name, input: toolInput });

@@ -7,6 +7,8 @@ import {
   type MailAddress,
   type MailBatchOp,
   type MailFlagColor,
+  type MailMessageDetail,
+  type MailOutboxItem,
 } from "@real-bot/protocol";
 import type { ToolResult } from "../collab-tools";
 import { assertSafeEmailAddress, buildMimeMessage } from "../mail/mime";
@@ -46,6 +48,13 @@ function parseSafeAddressList(raw: unknown): { ok: true; list: MailAddress[] } |
   return { ok: true, list: out };
 }
 
+/** The mail a forward passes on, under the words that go with it. */
+function forwardedText(src: MailMessageDetail): string {
+  const people = (list: MailAddress[]) => list.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join(", ");
+  return ["", "", "---------- Forwarded message ----------", `From: ${people(src.from)}`, `Date: ${new Date(src.date_ms).toUTCString()}`,
+    `Subject: ${src.subject}`, `To: ${people(src.to)}`, "", src.text_body].join("\n");
+}
+
 function checkWriteMode(caller: MailCaller, label: string): ToolResult | null {
   if (caller.isConsultant) return fail("permission_denied", `Consultants cannot ${label}.`);
   if (caller.isReadOnlyTurn || caller.permissionMode === "read_only") {
@@ -57,12 +66,19 @@ function checkWriteMode(caller: MailCaller, label: string): ToolResult | null {
   return null;
 }
 
+/** A draft you wrote is yours: an agent changes, sends back or throws away only what an agent wrote. */
+function agentsOwnDraft(draft: MailOutboxItem): ToolResult | null {
+  return draft.drafted_by === null
+    ? fail("permission_denied", "The user wrote this draft: leave it as it is, and create a draft of your own instead.")
+    : null;
+}
+
 export async function runMailDraft(
   args: Record<string, unknown>,
   deps: MailWriteDeps,
 ): Promise<ToolResult> {
   const op = String(args.op ?? "");
-  const { store, mail, service, caller } = deps;
+  const { store, mail, service, caller, markTainted } = deps;
 
   if (op === "list") {
     const allowed = authorizedAccountsFor(store, caller, "compose");
@@ -85,6 +101,7 @@ export async function runMailDraft(
         cc: d.cc.map((a) => a.address),
         bcc: d.bcc.map((a) => a.address),
         subject: d.subject,
+        written_by_user: d.drafted_by === null,
         reply_mode: d.reply_mode,
         attachments: d.attachments.map((a) => ({ id: a.id, filename: a.filename, size: a.size, sha256: a.sha256 ?? null })),
         smime_sign: d.smime_sign,
@@ -118,6 +135,7 @@ export async function runMailDraft(
     let subject = typeof args.subject === "string" ? args.subject : "";
     let inReplyTo: string | null = null;
     let references: string[] = [];
+    let forwarded = "";
     const sourceMessageId = typeof args.source_message_id === "string" && args.source_message_id.trim()
       ? args.source_message_id.trim()
       : null;
@@ -148,6 +166,9 @@ export async function runMailDraft(
         }
       } else if (op === "forward") {
         if (!subject) subject = /^fwd:/i.test(src.subject) ? src.subject : `Fwd: ${src.subject}`;
+        // What is passed on is the mail itself, from here on in a draft: as good as having read it.
+        markTainted();
+        forwarded = forwardedText(src);
       }
     }
 
@@ -176,8 +197,8 @@ export async function runMailDraft(
       cc,
       bcc,
       subject,
-      text_body: String(args.text_body ?? ""),
-      html_body: typeof args.html_body === "string" ? args.html_body : null,
+      text_body: `${String(args.text_body ?? "")}${forwarded}`,
+      html_body: typeof args.html_body === "string" && !forwarded ? args.html_body : null,
       in_reply_to: inReplyTo,
       references,
       reply_mode: op === "create" ? "new" : op,
@@ -185,10 +206,12 @@ export async function runMailDraft(
       smime_sign: args.smime_sign === true,
       smime_encrypt: args.smime_encrypt === true,
       created_by_bot_id: caller.surface === "bot" ? caller.actorId : null,
+      drafted_by: caller.surface,
     });
     return {
       ok: true,
-      data: { draft_id: draft.id, state: draft.state, account_id: draft.account_id, account: gate.account.email },
+      data: { draft_id: draft.id, state: draft.state, account_id: draft.account_id, account: gate.account.email,
+        ...(forwarded ? { note: "The original mail's text was added below yours; its attachments were not." } : {}) },
       emitted: [],
     };
   }
@@ -199,6 +222,8 @@ export async function runMailDraft(
     const existing = store.getMailOutboxItem(draftId);
     const gate = assertAccountCapability(store, existing.account_id, caller, "compose");
     if (!gate.ok) return fail("permission_denied", gate.message);
+    const yours = agentsOwnDraft(existing);
+    if (yours) return yours;
 
     const patch: Record<string, unknown> = {};
     if (args.to !== undefined) {
@@ -231,6 +256,8 @@ export async function runMailDraft(
     const existing = store.getMailOutboxItem(draftId);
     const gate = assertAccountCapability(store, existing.account_id, caller, "compose");
     if (!gate.ok) return fail("permission_denied", gate.message);
+    const yours = agentsOwnDraft(existing);
+    if (yours) return yours;
     service.deleteDraft(draftId);
     return { ok: true, data: { deleted: true, draft_id: draftId }, emitted: [] };
   }
@@ -241,6 +268,8 @@ export async function runMailDraft(
     const existing = store.getMailOutboxItem(draftId);
     const gate = assertAccountCapability(store, existing.account_id, caller, "compose");
     if (!gate.ok) return fail("permission_denied", gate.message);
+    const yours = agentsOwnDraft(existing);
+    if (yours) return yours;
     const reverted = service.undoSend(draftId);
     return { ok: true, data: { draft_id: reverted.id, state: reverted.state }, emitted: [] };
   }
@@ -254,6 +283,8 @@ export async function runMailDraft(
     if (existing.state !== "draft") return fail("conflict", `cannot attach files to outbox item in state ${existing.state}`);
     const gate = assertAccountCapability(store, existing.account_id, caller, "compose");
     if (!gate.ok) return fail("permission_denied", gate.message);
+    const yours = agentsOwnDraft(existing);
+    if (yours) return yours;
 
     const staged = stageOutboundAttachment({
       rawPath: filePath,

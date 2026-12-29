@@ -315,8 +315,8 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
       accountIds: enabledAccountIds,
       folderId,
       smartFilter: smart?.filter,
-      vipEmails: vipSet(),
-      reminderMap: reminderMap(),
+      vipEmails: svc.vipSet(),
+      reminderMap: svc.reminderMap(),
       flagColor: isMailFlagColor(flagParam) ? (flagParam as MailFlagColor) : undefined,
     });
     if (!unread.length) {
@@ -437,7 +437,7 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
     return jsonResponse({ items: svc.listOutbox({ account_id: accountId, states }) }, 200, null);
   }
   if (method === "POST" && path === "/v1/mail/drafts") {
-    return jsonResponse(svc.createDraft(body as unknown as CreateDraftInput), 201, null);
+    return jsonResponse(svc.createDraft({ ...(body as unknown as CreateDraftInput), drafted_by: null }), 201, null);
   }
   const draftSend = matchPath(path, "/v1/mail/drafts/:id/send");
   if (method === "POST" && draftSend) {

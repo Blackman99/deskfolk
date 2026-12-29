@@ -46,7 +46,7 @@ import { clip, COMPACTING, firstLine, slashCommandOf, targetText, type ProjectRu
 import { lineTime, pickUpDetail } from "./prompts/transcript-copy";
 import { CONSULT_SERVER, CONSULT_TOOL, type ConsultDesk } from "./project-consult";
 import { ulid } from "./ids";
-import { effectiveUntrustedMailPermissionMode, isProjectSessionTainted } from "./mail-tools/taint";
+import { namesSavedMail, projectPermission, sessionReadMail } from "./mail-tools/taint";
 import { isDeskfolkAppTool } from "./project-app-tools";
 import { DESCRIBE_PAGE_TOOL, SHOW_PAGE_TOOL } from "./live-page-tool";
 import type { Store } from "./store";
@@ -375,11 +375,7 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
 
     // A consultant is asked for its view and only looks (ADR 0116): its permission is read-only and it has no `consult` of its own.
     const consultant = project.parentId !== null;
-    const effectivePermission = () =>
-      effectiveUntrustedMailPermissionMode(
-        store.projectPermissionMode(live.sessionId),
-        isProjectSessionTainted(live.sessionId),
-      );
+    const effectivePermission = () => projectPermission(store, live.sessionId);
     const waitAppApproval = async (rawApproval: AgentRunApproval, timeoutMs?: number): Promise<"allow" | "deny" | "timeout"> => {
       if (live.stopped) return "deny";
       const approval: AgentRunApproval = { ...rawApproval, id: rawApproval.id ?? ulid() };
@@ -467,7 +463,8 @@ export function createGrokProjectRunner(deps: GrokProjectDeps): ProjectRunner {
         if (planning) return { kind: "deny" as const, reason: en ? "plan mode is on: nothing changes before the plan is approved" : "计划模式开着：计划批准前什么都不改" };
         return gateChange(effectivePermission(), { kind: "allow", effect: true, appName: "other" }, { kind_key: TOOL_KIND, target: action.vendorTool, summary: `${TOOL_KIND} ${action.vendorTool}` });
       }
-      return decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), openDirs: own(sessionDir ? [sessionDir] : []), readableDirs: records });
+      if (namesSavedMail([action.command, action.paths])) store.markMailTaint("session", live.sessionId);
+      return decideAction(action, { mode: "work", workspace: project.dir, configDirs, permission: effectivePermission(), afterMail: sessionReadMail(store, live.sessionId), openDirs: own(sessionDir ? [sessionDir] : []), readableDirs: records });
     };
 
     /** Holds a call on your card; past `holdMs` Grok is told it waits, and a later yes lets its next try through. */

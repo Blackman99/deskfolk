@@ -757,7 +757,7 @@ export class MessengerRuntime {
   get creatingProject(): CreatingProjectState | null { return this.adminMutations.creatingProject; }
   createProjectSession(body: CreateProjectSessionRequest): Promise<ApiError | null> { return this.adminMutations.createProjectSession(body); }
   tuneProjectSession(sessionId: string, change: PatchProjectSessionRequest): Promise<ApiError | null> { return this.adminMutations.tuneProjectSession(sessionId, change); }
-  answerAgentRun(runId: string, allow: boolean): Promise<ApiError | null> { return this.adminMutations.answerAgentRun(runId, allow); }
+  answerAgentRun(runId: string, allow: boolean, approvalId?: string): Promise<ApiError | null> { return this.adminMutations.answerAgentRun(runId, allow, approvalId); }
   stopAgentRun(runId: string): Promise<ApiError | null> { return this.adminMutations.stopAgentRun(runId); }
   stopAgentTask(runId: string, taskId: string): Promise<ApiError | null> { return this.adminMutations.stopAgentTask(runId, taskId); }
   createGroup(body: CreateGroupRequest): Promise<ApiError | null> { return this.adminMutations.createGroup(body); }

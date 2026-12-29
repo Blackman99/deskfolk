@@ -31,6 +31,8 @@ export type ToolResult = {
     requiresApiKey?: boolean;
     /** Runs the call once you allow it; `approval_id` / `message_id` say which card let it through. */
     run: (opts?: { api_key?: string; approval_id?: string; message_id?: string | null }) => Promise<ToolResult> | ToolResult;
+    /** You said no: what the call left waiting elsewhere for the same answer goes too. */
+    denied?: () => void;
   };
   /** A picture `read_file` found; the engine shows it after the hop's tool results (see loop-pictures.ts). */
   picture?: LoopPicture;

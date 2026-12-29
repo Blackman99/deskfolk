@@ -2,6 +2,7 @@
 import type { ToolCtx } from "../collab-tools";
 import { HttpError } from "../errors";
 import { ulid } from "../ids";
+import { botPermission } from "../mail-tools/taint";
 import { READ_ONLY_REFUSAL, verdictFor } from "../permission-gate";
 import { requestDigest } from "../request-digest";
 import type { KeyOperation } from "../store/receipts";
@@ -17,7 +18,7 @@ export function assertActive(ctx: ToolCtx): void {
  */
 export function setupVerdict(ctx: ToolCtx): "allow" | "ask" {
   if (ctx.approved) return "allow";
-  const verdict = verdictFor(ctx.store.permissionModeFor(ctx.botId), "setup");
+  const verdict = verdictFor(botPermission(ctx.store, ctx.botId, ctx.turnId), "setup");
   if (verdict === "refuse") throw new HttpError(403, "refused", READ_ONLY_REFUSAL);
   return verdict;
 }
@@ -29,7 +30,7 @@ export function setupVerdict(ctx: ToolCtx): "allow" | "ask" {
  */
 export function changeVerdict(ctx: ToolCtx): "allow" | "ask" {
   if (ctx.approved) return "allow";
-  const verdict = verdictFor(ctx.store.permissionModeFor(ctx.botId), "change");
+  const verdict = verdictFor(botPermission(ctx.store, ctx.botId, ctx.turnId), "change");
   if (verdict === "refuse") throw new HttpError(403, "refused", READ_ONLY_REFUSAL);
   return verdict;
 }

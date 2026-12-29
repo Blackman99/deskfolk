@@ -362,8 +362,9 @@ export abstract class ApiBase<Row extends PendingRow> {
     return this.get<SessionReplay>(`/v1/sessions/${encodeURIComponent(sessionId)}/replay`);
   }
 
-  async answerAgentRun(runId: string, allow: boolean): Promise<AgentRun> {
-    return this.post<AgentRun>(`/v1/agent-runs/${encodeURIComponent(runId)}/${allow ? "approve" : "deny"}`);
+  /** `approvalId`: the card you pressed; refused when another has taken its place meanwhile. */
+  async answerAgentRun(runId: string, allow: boolean, approvalId?: string): Promise<AgentRun> {
+    return this.post<AgentRun>(`/v1/agent-runs/${encodeURIComponent(runId)}/${allow ? "approve" : "deny"}`, approvalId ? { approval_id: approvalId } : undefined);
   }
 
   async stopAgentRun(runId: string): Promise<AgentRun> {

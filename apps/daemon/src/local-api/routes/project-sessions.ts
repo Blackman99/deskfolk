@@ -592,7 +592,12 @@ export function projectSessionRoutes(ctx: RouteCtx): Response | Promise<Response
     if (action !== "stop") {
       const reqBody = (ctx.input.body ?? {}) as Record<string, unknown>;
       const expectedApprovalId = typeof reqBody.approval_id === "string" ? reqBody.approval_id.trim() : "";
-      if (expectedApprovalId && current.approval?.id && current.approval.id !== expectedApprovalId) {
+      const shown = current.approval;
+      // The card you pressed may have given way to another meanwhile: a mail's gives up after a while,
+      // and the next call's card takes its place under the same two buttons. A page from before cards
+      // had ids sends none; it can answer anything but a mail.
+      const isMail = shown?.kind_key === "mail-send" || shown?.kind_key === "mail-manage";
+      if (expectedApprovalId ? shown?.id !== expectedApprovalId : isMail) {
         throw new HttpError(409, "conflict", "approval card is no longer current");
       }
     }

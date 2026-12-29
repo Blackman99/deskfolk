@@ -8,6 +8,7 @@ import { isoNow, ulid } from "../ids";
 import { queueInboxItem, type InboxItem, type InboxKind, type InboxSource } from "./inbox";
 import { getMessage, insertMessage } from "./messages";
 import { heldSql } from "./holds";
+import { hasMailTaint, markMailTaint } from "./mail-taint";
 import { ENGINE_LEVELS, readEngineLevel } from "./schema-gate";
 import { settingsCached } from "./settings";
 import { LIVE_TURN_STATUSES, planStageSql, type StoreContext } from "./shared";
@@ -94,6 +95,8 @@ export type QueueWorkInput = {
   kind?: InboxKind;
   priority?: number;
   turnId?: string | null;
+  /** The turn whose words these are (`queueInboxItem`). */
+  fromTurnId?: string | null;
   possibleControl?: boolean;
   wakes?: boolean;
   notice?: boolean;
@@ -187,6 +190,7 @@ export function prepareQueuedTrigger(ctx: StoreContext, id: string): Message | n
       body: inbox.body_snapshot, botOnly: true });
     ctx.db.run("UPDATE messages SET task_id = ?, ticket_id = ? WHERE id = ?", [item.task_id, item.ticket_id, message.id]);
     ctx.db.run("UPDATE inbox_items SET message_id = ? WHERE seq = ? AND message_id IS NULL", [message.id, inbox.seq]);
+    if (hasMailTaint(ctx, "inbox", String(inbox.seq))) markMailTaint(ctx, "message", message.id);
     return getMessage(ctx, message.id);
   });
 }
