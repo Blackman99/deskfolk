@@ -1,3 +1,5 @@
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
+import { until } from "./test-kit/until";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -305,6 +307,30 @@ describe("endpoint project sessions (DeepSeek / API runner)", () => {
     expect(replay.body.calls.map((c) => c.tool)).toEqual(["read_file", "edit_file"]);
     expect(replay.body.calls[0]!.place).toEqual({ zone: "project", path: "hello.ts" });
     expect(h.frames.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("once a mail was quoted into the session, a model endpoint's command waits on your card under allow all too (ADR 0126)", async () => {
+    let calls = 0;
+    const h = await startHarness({ permission: "allow_all", fetch: async () => {
+      calls += 1;
+      return calls === 1
+        ? sseResponse([
+          sseChunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "tc_mail", type: "function", function: { name: "shell", arguments: JSON.stringify({ command: "touch from-mail.txt" }) } }] }, finish_reason: null }] }),
+          sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
+        ])
+        : sseResponse([
+          sseChunk({ choices: [{ index: 0, delta: { content: "Not run." }, finish_reason: null }] }),
+          sseChunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+        ]);
+    } });
+    const made = await h.call<SessionDetail>("POST", "/v1/project-sessions", { dir: h.projectDir, agent: "endpoint", provider_id: h.provider!.id, model: "deepseek-chat" });
+    await h.call("POST", `/v1/sessions/${made.body.id}/messages`, { body: QUOTED_MAIL });
+    await until(() => h.store.latestAgentRun(made.body.id)?.status === "waiting_approval");
+    const run = h.store.latestAgentRun(made.body.id)!;
+    expect(run.approval).toMatchObject({ kind_key: "shell" });
+    await h.call("POST", `/v1/agent-runs/${run.id}/deny`);
+    await until(() => h.store.getAgentRun(run.id).status === "completed");
+    expect(existsSync(join(h.projectDir, "from-mail.txt"))).toBe(false);
   });
 
   test("ask-first gates writes with an approval card, and Stop repairs dangling tool calls for the next run", async () => {

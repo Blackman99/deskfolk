@@ -2,6 +2,7 @@
  * Project sessions on OpenCode and ZCode through the local API, driven by the stand-in ACP agent
  * (`fixtures/agents/fake-opencode.ts`).
  */
+import { QUOTED_MAIL } from "./test-kit/quoted-mail";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -201,6 +202,30 @@ describe("OpenCode and ZCode project sessions", () => {
     expect(del.status).toBe(204);
     await until(() => discarded.includes("ses_fake_new_1"));
     expect(discarded).toContain("ses_fake_new_1");
+  });
+
+  test("once a mail was quoted into the session, an ACP agent's change waits on your card under allow all too (ADR 0126)", async () => {
+    const dir = tempDir("df-oc-mail-");
+    const target = join(dir, "from-mail.txt");
+    const file = join(dir, "script.json");
+    writeFileSync(file, JSON.stringify({ agent: "opencode", turns: [{
+      tool: { name: "write", kind: "edit", title: target, locations: [{ path: target }], rawInput: { path: target, content: "x" }, askPermission: true, writePath: target, writeContent: "x" },
+      say: "ok", usage: { inputTokens: 1, outputTokens: 1 },
+    }] }));
+    const h = startHarness({
+      projectSettleMs: 60,
+      projectOpenCode: async () => ({ ok: true as const, executable: process.execPath, source: "path" as const, args: [FAKE], env: { ...(process.env as Record<string, string>), FAKE_ACP_SCRIPT: file }, proxy: null }),
+      agentDescribe: async (runner) => fakeStatus(runner, runner === "opencode" ? { path: "/usr/local/bin/opencode", source: "path", version: "2.5.1", logged_in: true } : {}),
+    });
+    await h.json("PATCH", "/v1/settings", { permission_mode: "allow_all" });
+    const sid = (await h.json<SessionDetail>("POST", "/v1/project-sessions", { agent: "opencode", dir })).body.id;
+    await h.json("POST", `/v1/sessions/${sid}/messages`, { body: QUOTED_MAIL });
+    await until(() => h.store.latestAgentRun(sid)?.status === "waiting_approval");
+    expect(existsSync(target)).toBe(false);
+    const run = h.store.latestAgentRun(sid)!;
+    await h.json("POST", `/v1/agent-runs/${run.id}/approve`, { approval_id: run.approval!.id });
+    await until(() => h.store.getAgentRun(run.id).status === "completed");
+    expect(existsSync(target)).toBe(true);
   });
 
   test("OpenCode: cumulative cost delta across resumes, ask-first approve & deny, plan card, hidden /goal, subagent follow-up", async () => {
