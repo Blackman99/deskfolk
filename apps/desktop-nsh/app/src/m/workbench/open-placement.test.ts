@@ -44,6 +44,8 @@ test("the defaults keep the conversation in view: its things beside it, terminal
     git: "side-right",
     web: "side-right",
     filedrop: "side-right",
+    mail: "tab",
+    "mail-compose": "side-right",
   });
 });
 

@@ -43,6 +43,7 @@ describe("Notifications Production Lifecycle", () => {
         interrupted: true,
         reply: false,
         routine_result: true,
+        mail: true,
       },
       quiet_hours: {
         enabled: true,
