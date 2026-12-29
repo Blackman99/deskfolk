@@ -18,6 +18,7 @@ import type { PermissionMode } from "@real-bot/protocol";
 import { anchorAt, expandHome, gateChange, gitBashToWindows, inMemoryDir, type AgentDecision } from "../../claude-code/policy";
 import { FILE_WRITE_KIND, SHELL_KIND } from "../../permission-gate";
 import { asksKeychainForAgentSecret } from "../../keychains";
+import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "./app-data-guard";
 import { AGENT_CREDENTIALS_REFUSAL, AGENT_KEYCHAIN_REFUSAL, isAgentCredentialPath, isAgentSecretPath, namesAgentSecret, namesAgentSettingsFile, touchesAgentCredentials, withoutHomeGlobs, withoutOpenDirs, withoutQuotedHomes } from "./credentials";
 
 /** What a call of an agent's own does, as the app counts it. */
@@ -149,6 +150,7 @@ export function decideAction(action: AppAction, ctx: ActionContext): AgentDecisi
   if (action.background) return { kind: "deny", reason: "background tasks are not available here: run it in the foreground and wait for it" };
   if (appName === "shell") {
     const command = action.command ?? "";
+    if (touchesProtectedAppData(command, home, platform, action.cwd)) return { kind: "deny", reason: APP_DATA_REFUSAL };
     // The keychain, for an agent that cannot be made to ask first: what signs an agent in or holds the app's keys, by the item's name.
     if (own && asksKeychainForAgentSecret(command, platform)) return { kind: "deny", reason: AGENT_KEYCHAIN_REFUSAL };
     const refused = own
@@ -184,6 +186,7 @@ export function decideAction(action: AppAction, ctx: ActionContext): AgentDecisi
         return writes && isAgentCredentialPath(path, home, platform, configDirs) && !own.some((dir) => isWithinPath(dir, path, platform));
       })
       : spellings.some((path) => isAgentCredentialPath(path, home, platform, configDirs));
+    if (spellings.some((path) => isProtectedAppDataPath(path, home, platform, (at) => realOf(at, host)))) return { kind: "deny", reason: APP_DATA_REFUSAL };
     if (!open && shut) return { kind: "deny", reason: AGENT_CREDENTIALS_REFUSAL };
     // How to name a path is advice too: a call that has run opened what it opened.
     if (!ctx.ran && platform === "win32" && /^[\\/](?![\\/])/.test(raw)) {

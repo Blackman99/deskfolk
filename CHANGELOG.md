@@ -20,6 +20,7 @@ All notable changes to Deskfolk are documented in this file. 0.1.0 is the first 
 ### Local runtime
 
 - A request to the local runtime that takes longer than 10 seconds to answer (a model, a mail server, GitHub) is no longer cut off before its answer arrives.
+- Bots and project sessions can no longer open Deskfolk's own API token, or the mail, attachments and S/MIME files it keeps on this machine, in any permission mode; a command that names them is refused too. The logs, `state.sqlite` and the files you send into a conversation are read as before. This raises the bar and is not a sandbox: a command that reaches them without naming the path is not recognised.
 
 ### NSH 0.11.0
 

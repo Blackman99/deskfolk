@@ -303,7 +303,7 @@ async function runShell(
   // `/c/x` is `C:\x`, PowerShell's is `C:\c\x`.
   const shell = toolShell();
   const classified = classifyShell(root, command, cwd, undefined, shell.kind);
-  if (touchesProtectedAppData(command, homedir(), process.platform, [], classified.cwdAbs)) {
+  if (touchesProtectedAppData(command, homedir(), process.platform, classified.cwdAbs)) {
     return fail("refused", APP_DATA_REFUSAL);
   }
   // Ahead of approval and of every permission mode, allow_all too (ADR 0040 P1, fixture F-g): a

@@ -3,6 +3,7 @@
  * and .mbox / .eml import/export helpers (ADR 0125).
  */
 import type { MailAddress } from "@real-bot/protocol";
+import { stripHtmlToText } from "./html-text";
 
 export type ParsedAttachment = {
   partId: string;
@@ -544,50 +545,18 @@ export function parseMimeMessage(rawInput: Uint8Array | string): ParsedMimeMessa
   };
 }
 
-export function stripHtmlToText(html: string): string {
-  // Strip HTML comments and hidden containers often used for invisible prompt injection.
-  let cleaned = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(head|title|style|script|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
-  // Iteratively drop elements with `hidden` attribute or invisible inline styles (display:none,
-  // visibility:hidden, opacity:0, font-size:0, max-height:0) up to 4 nesting passes.
-  const hiddenTag =
-    /<([a-z][a-z0-9-]*)\b[^>]*(?:\bhidden(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?|\bstyle\s*=\s*(?:"[^"]*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$)|max-height\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$))[^"]*"|'[^']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$)|max-height\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$))[^']*'))[^>]*>[\s\S]*?<\/\1>/gi;
-  for (let i = 0; i < 4; i++) {
-    const next = cleaned.replace(hiddenTag, " ");
-    if (next === cleaned) break;
-    cleaned = next;
-  }
-  return cleaned
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    // Strip zero-width & Unicode bidi spoofing characters.
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 const UNSAFE_HEADER_RE = /[\r\n\0]/;
-const SAFE_EMAIL_RE = /^[^\s<>@,;"'\\/\x00-\x1f\x7f]+@[^\s<>@,;"'\\/\x00-\x1f\x7f]+$/;
+/**
+ * An address as RFC 5322 writes one without quotes: anything but blanks, control characters and the
+ * characters that end or group an address in a header. `o'brien` and `a/b` are names like any other.
+ */
+const SAFE_EMAIL_RE = /^[^\s<>()[\]:;@\\,"\x00-\x1f\x7f]+@[^\s<>();@\\,"\x00-\x1f\x7f]+$/;
 
-/** Reject CR/LF/NUL/angle-bracket characters that could inject SMTP commands or RFC 5322 headers. */
+/** Reject what could end an address early and add SMTP commands or header lines of its own. */
 export function assertSafeEmailAddress(address: string, field = "address"): string {
   const trimmed = address.trim();
   if (!trimmed || UNSAFE_HEADER_RE.test(trimmed) || !SAFE_EMAIL_RE.test(trimmed)) {
     throw new Error(`Invalid ${field}: contains illegal characters or malformed email address`);
-  }
-  const at = trimmed.indexOf("@");
-  const domain = trimmed.slice(at + 1);
-  if (!domain || (!domain.includes(".") && domain.toLowerCase() !== "localhost")) {
-    throw new Error(`Invalid ${field}: malformed domain`);
   }
   return trimmed;
 }

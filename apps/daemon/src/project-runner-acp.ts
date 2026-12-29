@@ -54,6 +54,7 @@ import type { ResolvedAgent } from "./agents/runtime";
 import { noteAgentModels } from "./agents/status";
 import { type AgentDecision } from "./claude-code/policy";
 import { placeOfCall } from "./claude-code/tool-place";
+import { APP_DATA_REFUSAL } from "./engine/agent/app-data-guard";
 import { AGENT_CREDENTIALS_REFUSAL, AGENT_KEYCHAIN_REFUSAL, agentRecordDirs } from "./engine/agent/credentials";
 import { classifyAcpError, usageOf } from "./engine/agent/drivers/acp";
 import { rpcPeer, RpcError, type RpcPeer } from "./engine/agent/jsonrpc";
@@ -237,6 +238,7 @@ function childMetaOf(params: Record<string, unknown>, update?: Record<string, un
 function stopReason(decision: AgentDecision, en: boolean): string {
   if (decision.kind !== "deny") return en ? "the permission mode asks first" : "权限模式要求先问你";
   if (decision.reason === AGENT_CREDENTIALS_REFUSAL) return en ? "your agents' own settings and credentials are off limits" : "本机 Agent 自己的设置和凭据碰不得";
+  if (decision.reason === APP_DATA_REFUSAL) return en ? "Deskfolk's own API token, its mail and its data folder as a whole are off limits" : "Deskfolk 自己的接口令牌、邮件和整个数据目录碰不得";
   if (decision.reason === AGENT_KEYCHAIN_REFUSAL) {
     return en ? "the keychain items that sign your agents in and hold this app's keys are off limits" : "钥匙串里 Agent 的登录和应用自己的密钥碰不得";
   }

@@ -7,6 +7,7 @@ import net from "node:net";
 import tls from "node:tls";
 import type { MailTlsMode } from "@real-bot/protocol";
 import { encodeXoauth2 } from "./imap-client";
+import { assertSafeEmailAddress } from "./mime";
 
 export type SmtpConnectionOptions = {
   host: string;
@@ -24,8 +25,6 @@ export type SmtpSendResult =
   | { outcome: "ambiguous_verify"; error: string }
   | { outcome: "failed_retryable"; error: string }
   | { outcome: "failed_permanent"; error: string };
-
-import { assertSafeEmailAddress } from "./mime";
 
 const CRLF = "\r\n";
 

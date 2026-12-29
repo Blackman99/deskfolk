@@ -32,6 +32,14 @@ On 2026-12-23 you asked Deskfolk to take over all features of the system email c
    - 手机端按 Remote E2EE 白名单提供完整邮件功能（统一视图/多文件夹/智能邮箱、搜索筛选、沙箱无脚本 HTML 阅读、附件下载与 `.eml` 导出、写信/回复/转发/定时发送/撤销发送、7 色旗标、VIP、稍后提醒、规则、S/MIME、引用进对话及邮箱设置管理；桌面本机回环浏览器 OAuth 与系统默认程序注册仍保留桌面端）；Web Push 严守无明文发件人/主题。
    - Bot 协作按风险渐进开放：先支持用户手动「引用邮件到输入框」；按账号显式授权后方开放只读与写草稿工具；新增 `external_send` 权限类别（`read_only` 拒绝，其余含 `allow_all` 一律弹一次性批准卡且无「以后都直接干」）；一轮读过邮件正文后对后续 `shell`/写文件自动降权为先问，防 Prompt Injection；不通过 MCP 暴露邮件工具。
 
+## 补记 / Addendum (2026-12-28)
+
+- **应用自己的令牌和邮件，Agent 打不开 / The app's own token and mail are shut to agents.** `local-api.json`、`mail.sqlite*`、`mail-cache/`、`mail-smime/`、`dev-remote/`，以及整个数据目录本身，三处决策点（`claude-code/policy.ts`、`engine/agent/policy.ts`、`workspace-tools.ts`）在任何权限模式下都拒绝；规则在 `engine/agent/app-data-guard.ts`。同目录的日志、`state.sqlite` 和 `inbox/` 要写出完整路径才能读。
+  - 命令按文本里写出的路径判断，和 Agent 凭据的规则一样：`cd` 到上一层、更高处的通配、程序自己拼的路径认不出来。它提高门槛，不是沙箱。
+  - 主库的 `mail_*` 表（草稿和发件箱的正文）在 `state.sqlite` 里，`query_data` 拒绝这些表，直接用 `sqlite3` 仍读得到。
+- **HTML 转文字宁可多留 / HTML to text keeps what it is unsure of.** 只有 HTML 的邮件，列表摘要、搜索和给 Agent 的正文都来自 `mail/html-text.ts`：发件人藏起来的文字去掉，`overflow:hidden`、排版表格的 `font-size:0`、没有闭合的元素不算藏。一遍扫完，不随嵌套变慢。
+- **发不发得出去说清楚 / A send never quietly loses a file.** 附件不在了或内容变了，这封信停在失败，不会少着附件发出去；结果不明的信只有你自己按「发送」才会重发。
+
 ## Phase 0 实测记录 / Phase 0 spike verification (2026-12-23)
 
 - **`mail.sqlite` FTS5 trigram 基准（Bun 1.4.2）**：写入并索引 50,000 封含中文内容邮件耗时 **1.31 s**；3+ 字中文 FTS5 查询耗时 **0.51 ms**；2 字中文短词扫描耗时 **6.16 ms**。

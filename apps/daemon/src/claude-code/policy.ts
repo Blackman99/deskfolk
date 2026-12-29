@@ -16,6 +16,7 @@ import { posix, win32 } from "node:path";
 import { PLAN_APPROVAL_KIND, type PermissionMode } from "@real-bot/protocol";
 import { FILE_WRITE_KIND, READ_ONLY_REFUSAL, SHELL_KIND, changeVerdict } from "../permission-gate";
 import { AGENT_CREDENTIALS_REFUSAL, isAgentCredentialPath, touchesAgentCredentials } from "../engine/agent/credentials";
+import { APP_DATA_REFUSAL, isProtectedAppDataPath, touchesProtectedAppData } from "../engine/agent/app-data-guard";
 import { asksKeychainForSecret, isKeychainPath } from "../keychains";
 import { recursiveSearchGuard, searchGuardMessage } from "../search-guard";
 import { classifyPath, classifyShell, isAbsoluteHostPath, isWithinPath, nodePathHost, workspaceRelative, type PathHost } from "../workspace-paths";
@@ -148,6 +149,7 @@ export function decideAgentCall(call: AgentCall): AgentDecision {
   // A Monitor runs a shell command as Bash does, and answers to the same rules.
   if (call.tool === "Bash" || call.tool === "Monitor") {
     const command = typeof call.input.command === "string" ? call.input.command : "";
+    if (touchesProtectedAppData(command, home, platform, call.cwd)) return { kind: "deny", reason: APP_DATA_REFUSAL };
     if (touchesClaudeCredentials(command, home, platform, call.configDirs)) {
       // Its memory and plans are open to the file tools only: a command could `cd` there and on to the rest.
       const memory = call.memoryDirs?.some((dir) => namesDir(command, dir, home, platform));
@@ -181,6 +183,7 @@ export function decideAgentCall(call: AgentCall): AgentDecision {
   const records = READS.has(call.tool) && !globLeaves(call, platform) && named.every((path) => inMemoryDir(path, call.readableDirs ?? [], host));
   const root = call.readableMemoryRoot;
   const open = memory || records || (root !== undefined && READS.has(call.tool) && !globLeaves(call, platform) && named.every((path) => inProjectMemory(path, root, host)));
+  if (named.some((path) => isProtectedAppDataPath(path, home, platform, (at) => realOf(at, host)))) return { kind: "deny", reason: APP_DATA_REFUSAL };
   if (!open && named.some((path) => isClaudeCredentialPath(path, home, platform, call.configDirs))) {
     return { kind: "deny", reason: offLimits(call) };
   }
@@ -222,6 +225,15 @@ export function planApproval(input: Record<string, unknown>): { kind_key: string
   const plan = typeof input.plan === "string" ? input.plan : "";
   const file = typeof input.planFilePath === "string" ? input.planFilePath : "";
   return { kind_key: PLAN_APPROVAL_KIND, target: file, summary: plan };
+}
+
+/** Where a path leads through its links, when it is there; null when it is not. */
+function realOf(path: string, host: PathHost): string | null {
+  try {
+    return host.realpath(path);
+  } catch {
+    return null;
+  }
 }
 
 const MEMORY_BY_FILE_TOOLS = "Claude Code's memory files for this project open with Read, Write, Edit, Glob and Grep, not in a command; its other settings and credentials are off limits";

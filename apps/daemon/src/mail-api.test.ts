@@ -63,6 +63,11 @@ describe("mail local API routes & remote whitelist (ADR 0125)", () => {
       expect(undoRes.status).toBe(200);
       expect(((await undoRes.json()) as { state: string }).state).toBe("draft");
 
+      // Sent, but no telling whether it arrived: 「发送」 on its row is your own decision to send again.
+      const lost = (await (await req("POST", "/v1/mail/drafts", { account_id: acc.id, to: [{ name: "", address: "bob@example.com" }], subject: "Again", text_body: "x" })).json()) as { id: string };
+      store.db.run("UPDATE mail_outbox SET state = 'ambiguous_verify' WHERE id = ?", [lost.id]);
+      expect((await req("POST", `/v1/mail/outbox/${lost.id}/retry`, {})).status).toBe(200);
+
       const future = isoPlus(new Date().toISOString(), 120_000);
       const schedRes = await req("POST", `/v1/mail/drafts/${draft.id}/send`, { scheduled_at: future });
       expect(schedRes.status).toBe(200);

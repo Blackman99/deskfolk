@@ -567,7 +567,8 @@ export function mailRoutes(ctx: RouteCtx): Response | Promise<Response> | null {
   }
   const outboxRetry = matchPath(path, "/v1/mail/outbox/:id/retry");
   if (method === "POST" && outboxRetry) {
-    const item = store.retryMailOutbox(outboxRetry.id!);
+    // Your own press: sending again a mail that may have gone out is yours to decide.
+    const item = store.retryMailOutbox(outboxRetry.id!, { forceAmbiguous: true });
     publish({ event: "mail.outbox.upsert", occurred_at: now, ...toMailOutboxEventSummary(item) });
     void mail.tick().catch(() => undefined);
     return jsonResponse(item, 200, null);
