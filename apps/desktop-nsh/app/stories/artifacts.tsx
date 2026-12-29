@@ -274,7 +274,7 @@ export default function Artifacts() {
         <Text testID="story-state" class="text-[12px] text-ink-muted">{`state:${state()}`}</Text>
         <Text testID="story-current" class="text-[12px] text-ink-muted">{`current:${current()?.original_filename ?? "none"}`}</Text>
         <Text testID="story-path" class="text-[12px] text-ink-muted">{`path:${current()?.workspace_relpath ?? "none"}`}</Text>
-        <Text testID="story-log" class="text-[12px] text-ink-muted">{`log:${log().join(" | ")}`}</Text>
+        <Text testID="story-log" class="w-full h-[20px] text-[12px] text-ink-muted line-clamp-1">{`log:${log().join(" | ")}`}</Text>
       </View>
       <If when={part() === "preview"}>
         <View testID="story-drop" ref={(node) => (dropRef = node)} class="flex-1 min-h-0">

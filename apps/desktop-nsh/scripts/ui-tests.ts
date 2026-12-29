@@ -210,6 +210,10 @@ try {
 } finally {
   rmSync(join(root, "app", ".ui", ".fixture.json"), { force: true });
   await handle.stop();
-  rmSync(dataDir, { recursive: true, force: true });
+  try {
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    // On Windows, SQLite or child helpers can hold a temp directory handle briefly after stop.
+  }
 }
 process.exit(status);
