@@ -129,7 +129,7 @@ jobs:
 
       - name: Restore the nsh CLI of that release
         id: nsh-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
           key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
@@ -149,7 +149,7 @@ jobs:
 
       - name: Save the nsh CLI of that release
         if: steps.nsh-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.DESKFOLK_NSH_CACHE }}
           key: nsh-cli-${{ runner.os }}-${{ steps.nsh.outputs.key }}
